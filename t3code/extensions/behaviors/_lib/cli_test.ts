@@ -161,6 +161,25 @@ Deno.test("settings the command cannot apply are refused", async (t) => {
     ["t3_thread_send", { threadId: "t", mode: "steer" }, "mode steer"],
     ["t3_thread_read", { threadId: "t", environmentId: "e" }, "environmentId"],
     ["t3_widget_set", {}, "no equivalent"],
+    ["t3_project_create", { title: "T" }, "needs workspaceRoot"],
+    ["t3_project_create", {
+      title: "T",
+      workspaceRoot: "/w",
+      createWorkspaceRootIfMissing: true,
+    }, "createWorkspaceRootIfMissing"],
+    ["t3_project_update", { projectId: "p" }, "Set title"],
+    [
+      "t3_project_update",
+      { projectId: "p", title: "T", pinned: true },
+      "pinned",
+    ],
+    ["t3_project_list", {}, "no equivalent"],
+    ["t3_theme_set", { themeId: "t3", appearance: "dark" }, "appearance"],
+    ["t3_theme_set", {}, "Set themeId"],
+    ["t3_theme_read", {}, "no equivalent"],
+    ["t3_mcp_server_update", { name: "a", server: null }, "no equivalent"],
+    ["schedule_task", {}, "no equivalent"],
+    ["link_pull_request", {}, "no equivalent"],
   ];
   for (const [tool, args, message] of cases) {
     await t.step(`${tool}: ${message}`, async () => {
@@ -326,6 +345,115 @@ Deno.test("workflow actions map to t3 workflow commands", async (t) => {
       assertEquals(requests[0].args, ["workflow", ...command]);
     });
   }
+});
+
+Deno.test("project, environment, and theme tools map to t3 commands", async (t) => {
+  const added = { id: "p-1", title: "A (b)", workspaceRoot: "/w/a.b" };
+  const create = { title: "A (b)", workspaceRoot: "/w/a.b" };
+  const add = ["project", "add", "--title=A (b)", "--", "/w/a.b"];
+  const rename = { projectId: "/w", title: "-New" };
+  const link = { environmentId: "e-1", label: "Box", urls: ["https://b"] };
+  const unlink = (removed: boolean, endedThere: boolean) => ({
+    environmentId: "e-1",
+    removed,
+    endedThere,
+  });
+  const cases: [string, Record<string, unknown>, string, string[], unknown][] =
+    [
+      [
+        "t3_project_create",
+        create,
+        "Added project p-1 (A (b)) at /w/a.b.\n",
+        add,
+        added,
+      ],
+      [
+        "t3_project_create",
+        create,
+        "Added project p-1 (A (b)) at /w/a.b. It also covers 2 other folders.\n",
+        add,
+        added,
+      ],
+      [
+        "t3_project_create",
+        create,
+        "Unarchived project p-1 (A (b)) at /w/a.b.\n",
+        add,
+        added,
+      ],
+      [
+        "t3_project_update",
+        rename,
+        "Renamed project p-1 to -New.\n",
+        ["project", "rename", "--", "/w", "-New"],
+        { id: "p-1", title: "-New" },
+      ],
+      [
+        "t3_project_update",
+        rename,
+        "Project p-1 is already named -New.\n",
+        ["project", "rename", "--", "/w", "-New"],
+        { id: "p-1", title: "-New" },
+      ],
+      [
+        "t3_project_delete",
+        { projectId: "p-1", force: true },
+        "Removed project p-1 (A (b)).\n",
+        ["project", "remove", "--force", "--", "p-1"],
+        { id: "p-1", title: "A (b)" },
+      ],
+      [
+        "t3_environment_links",
+        {},
+        JSON.stringify([link]),
+        ["environment", "list", "--json"],
+        { links: [link] },
+      ],
+      [
+        "t3_environment_unlink",
+        { environmentId: "e-1" },
+        "Forgot e-1 and ended its session there.\n",
+        ["environment", "unlink", "--", "e-1"],
+        unlink(true, true),
+      ],
+      [
+        "t3_environment_unlink",
+        { environmentId: "e-1" },
+        "Forgot e-1. It did not answer, so revoke it there.\n",
+        ["environment", "unlink", "--", "e-1"],
+        unlink(true, false),
+      ],
+      [
+        "t3_environment_unlink",
+        { environmentId: "e-1" },
+        "No linked environment e-1.\n",
+        ["environment", "unlink", "--", "e-1"],
+        unlink(false, false),
+      ],
+      [
+        "t3_theme_set",
+        { themeId: "nightfall" },
+        'Environment theme set to "nightfall" in /s.json.\n',
+        ["theme", "set", "--", "nightfall"],
+        { themeId: "nightfall", published: false },
+      ],
+    ];
+  for (const [tool, args, stdout, command, expected] of cases) {
+    await t.step(`${tool}: ${stdout.trim()}`, async () => {
+      const { backend, requests } = fake(ok(stdout));
+      assertEquals(await backend.callTool(tool, args), expected);
+      assertEquals(requests[0].args, command);
+    });
+  }
+});
+
+Deno.test("unrecognized text says the change may have been made", async () => {
+  const { backend } = fake(ok("Done."));
+  await assertRejects(
+    () => backend.callTool("t3_project_delete", { projectId: "p" }),
+    T3TransportError,
+    "Check T3 Code before repeating it",
+  );
 });
 
 Deno.test("command failures carry stderr", async () => {

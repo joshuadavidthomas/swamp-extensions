@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals } from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4";
+import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
 import { ConnectionSchema, ReviewSchema } from "./_lib/schemas.ts";
+import { behavior as environment } from "./environment.ts";
+import { behavior as forge } from "./forge.ts";
+import { behavior as project } from "./project.ts";
 import { behavior as runner } from "./runner.ts";
+import { behavior as schedule } from "./schedule.ts";
 import { behavior as thread } from "./thread.ts";
 import { behavior as widget } from "./widget.ts";
 import { behavior as workflow } from "./workflow.ts";
 
-const behaviors = { runner, thread, widget, workflow };
+const behaviors = {
+  environment,
+  forge,
+  project,
+  runner,
+  schedule,
+  thread,
+  widget,
+  workflow,
+};
 
 /** Methods whose handler would reject arguments its own schema produces. */
 type Mismatched<M> = {
@@ -19,6 +33,10 @@ type Mismatched<M> = {
     : K;
 }[keyof M];
 type AnyMismatch =
+  | Mismatched<typeof environment.methods>
+  | Mismatched<typeof forge.methods>
+  | Mismatched<typeof project.methods>
+  | Mismatched<typeof schedule.methods>
   | Mismatched<typeof runner.methods>
   | Mismatched<typeof thread.methods>
   | Mismatched<typeof widget.methods>
@@ -53,6 +71,101 @@ const TOOL_ARGUMENTS = {
   widgetDelete: "id",
   workflow:
     "action workflow input idempotencyKey runId status tag subject kind wait key channel value signalId reason before limit",
+};
+
+/**
+ * Arguments of the tools each later method forwards to, from pingdotgg/t3code
+ * at 5f99511697c2eec72ab57a700d6a4f24269caf28.
+ */
+const FORWARDED: Record<
+  string,
+  [{ arguments: z.ZodObject }, accepted: string]
+> = {
+  t3_project_list: [project.methods.list, "environmentId cursor limit"],
+  t3_project_read: [project.methods.read, "environmentId projectId"],
+  t3_project_create: [
+    project.methods.create,
+    "environmentId title workspaceRoot createWorkspaceRootIfMissing defaultModelSelection scripts trackedFolders",
+  ],
+  t3_project_update: [
+    project.methods.update,
+    "environmentId projectId title workspaceRoot defaultModelSelection autoPull projectIcon faviconPath defaultThreadEnvMode scripts trackedFolders pinned archived",
+  ],
+  t3_project_delete: [project.methods.delete, "environmentId projectId force"],
+  t3_project_clone: [
+    project.methods.clone,
+    "environmentId provider repository remoteUrl destinationPath protocol",
+  ],
+  t3_worktree_list: [
+    project.methods.listWorktrees,
+    "environmentId threadId query cursor limit refKind includeMatchingRemoteRefs",
+  ],
+  schedule_task: [
+    schedule.methods.create,
+    "environmentId projectId prompt schedule title enabled bindToCurrentThread freshSession sendMode clientRequestId scheduledTaskId",
+  ],
+  list_scheduled_tasks: [
+    schedule.methods.list,
+    "environmentId projectId scheduledTaskId",
+  ],
+  delete_scheduled_task: [
+    schedule.methods.delete,
+    "environmentId scheduledTaskId",
+  ],
+  run_scheduled_task_now: [schedule.methods.runNow, "environmentId taskId"],
+  t3_environment_read: [environment.methods.read, "environmentId"],
+  t3_environment_links: [environment.methods.listLinks, ""],
+  t3_environment_unlink: [environment.methods.unlink, "environmentId"],
+  t3_environment_preferences_update: [
+    environment.methods.updatePreferences,
+    "environmentId defaultThreadEnvMode newWorktreesStartFromOrigin enableProviderUpdateChecks backgroundActivity sourceControlWritingStyle",
+  ],
+  t3_mcp_servers_read: [
+    environment.methods.listMcpServers,
+    "environmentId projectId",
+  ],
+  t3_mcp_server_update: [
+    environment.methods.updateMcpServer,
+    "environmentId projectId name server",
+  ],
+  t3_theme_read: [environment.methods.readTheme, "themeId"],
+  t3_theme_set: [
+    environment.methods.setTheme,
+    "themeId theme appearance sidebarRowLayout",
+  ],
+  link_pull_request: [
+    forge.methods.linkPr,
+    "environmentId threadId url repository number host",
+  ],
+  link_pull_requests: [forge.methods.linkPrs, "environmentId threadId urls"],
+  unlink_pull_request: [
+    forge.methods.unlinkPr,
+    "environmentId threadId url repository number host",
+  ],
+  unlink_pull_requests: [
+    forge.methods.unlinkPrs,
+    "environmentId threadId states",
+  ],
+  list_thread_pull_requests: [
+    forge.methods.listThreadPrs,
+    "environmentId threadId states cursor",
+  ],
+  watch_pull_request: [
+    forge.methods.watchPr,
+    "environmentId threadId url repository number host until",
+  ],
+  unwatch_pull_request: [
+    forge.methods.unwatchPr,
+    "environmentId threadId url repository number host",
+  ],
+  read_pull_request_guide: [
+    forge.methods.readPrGuide,
+    "environmentId url repository number host",
+  ],
+  write_pull_request_guides: [
+    forge.methods.writePrGuides,
+    "environmentId pullRequests",
+  ],
 };
 
 /** Arguments this extension consumes instead of forwarding. */
@@ -98,6 +211,30 @@ Deno.test("forwarded arguments all exist in T3 Code", () => {
   assertEquals(unknown.flat(), []);
 });
 
+Deno.test("later behaviors forward only arguments T3 Code accepts", () => {
+  for (const [tool, [method, names]] of Object.entries(FORWARDED)) {
+    const accepted = new Set(names.split(" "));
+    const unknown = Object.keys(method.arguments.shape)
+      .filter((name) => !accepted.has(name));
+    assertEquals(unknown, [], tool);
+  }
+  const covered = Object.values(FORWARDED).map(([method]) => method);
+  for (const { methods } of [environment, forge, project, schedule]) {
+    for (const [name, method] of Object.entries(methods)) {
+      assertEquals(covered.includes(method), true, name);
+    }
+  }
+});
+
+Deno.test("linked environments are offered exactly where T3 Code routes", () => {
+  for (const [tool, [, names]] of Object.entries(FORWARDED)) {
+    // Here the environment is the one to forget, not where to act.
+    const routes = tool !== "t3_environment_unlink" &&
+      names.split(" ").includes("environmentId");
+    assertEquals(ENVIRONMENT_TOOLS.has(tool), routes, tool);
+  }
+});
+
 const shapeOf = (schema: z.ZodObject) =>
   z.toJSONSchema(schema, { io: "input" }).properties!;
 
@@ -130,6 +267,29 @@ Deno.test("stored reviews keep the fields agents are asked for", () => {
 Deno.test("webhook paths are stored as secrets", () => {
   const { hooks } = workflow.resources.hooks.schema.shape;
   assertEquals(hooks.element.shape.path.meta()?.sensitive, true);
+  const { url } = schedule.resources.webhook.schema.shape;
+  assertEquals(url.meta()?.sensitive, true);
+});
+
+/** Paths of every schema node marked sensitive. */
+function sensitivePaths(node: unknown, path = ""): string[] {
+  if (typeof node !== "object" || node === null) return [];
+  const here = (node as { sensitive?: boolean }).sensitive ? [path] : [];
+  const below = Object.entries(node).flatMap(([key, child]) =>
+    sensitivePaths(child, `${path}/${key}`)
+  );
+  return [...here, ...below];
+}
+
+Deno.test("arguments that can hold a credential are marked sensitive", () => {
+  const marked = (schema: z.ZodObject) =>
+    sensitivePaths(shapeOf(schema)).map((path) => path.split("/").at(-1));
+  assertEquals(
+    marked(environment.methods.updateMcpServer.arguments).sort(),
+    ["args", "clientSecret", "env", "headers", "url"],
+  );
+  assertEquals(marked(schedule.methods.create.arguments), ["secret"]);
+  assertEquals(marked(project.methods.clone.arguments), ["remoteUrl"]);
 });
 
 Deno.test("versions and entry points match the manifest", async () => {

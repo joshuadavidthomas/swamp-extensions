@@ -29,9 +29,27 @@ const MAX_SLICE_MS = 30_000;
 const MAX_TEXT_CHARS = 20_000;
 
 /** Tools whose `environmentId` selects the environment to act in. */
-const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set([
+export const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set([
+  "delete_scheduled_task",
+  "link_pull_request",
+  "link_pull_requests",
+  "list_scheduled_tasks",
+  "list_thread_pull_requests",
   "orchestrator_capabilities",
+  "read_pull_request_guide",
+  "run_scheduled_task_now",
+  "schedule_task",
+  "t3_environment_preferences_update",
+  "t3_environment_read",
+  "t3_mcp_server_update",
+  "t3_mcp_servers_read",
   "t3_pending_request",
+  "t3_project_clone",
+  "t3_project_create",
+  "t3_project_delete",
+  "t3_project_list",
+  "t3_project_read",
+  "t3_project_update",
   "t3_queue",
   "t3_thread_configure",
   "t3_thread_force_stop",
@@ -43,6 +61,12 @@ const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_search",
   "t3_thread_send",
   "t3_thread_wait",
+  "t3_worktree_list",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "unwatch_pull_request",
+  "watch_pull_request",
+  "write_pull_request_guides",
 ]);
 
 /** Executes tool calls for the client. */

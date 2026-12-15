@@ -10,7 +10,7 @@ import {
   parseWaitOutput,
 } from "./cli.ts";
 import { pause } from "./deadline.ts";
-import { T3CodeError } from "./errors.ts";
+import { T3CodeError, T3TransportError } from "./errors.ts";
 import { isObject } from "./mcp.ts";
 import {
   type ModelSelection,
@@ -296,12 +296,126 @@ const workflowActions: Record<string, (args: Args) => Translation> = {
   }),
 };
 
+/** Read what a command without JSON output said it did. */
+function parseText(
+  label: string,
+  { stdout }: CliResult,
+  pattern: RegExp,
+): string[] {
+  const match = pattern.exec(stdout);
+  if (match) return match.slice(1);
+  throw new T3TransportError(
+    `${label} succeeded, but its output was not recognized. Check T3 Code before repeating it.`,
+  );
+}
+
+function createProject(args: Args): Translation {
+  allowOnly("t3_project_create", args, ["title", "workspaceRoot"]);
+  if (!args.workspaceRoot) {
+    throw new T3CodeError(
+      "The local t3 command needs workspaceRoot to add a project. Use MCP to create one from a title.",
+    );
+  }
+  return {
+    command: ["project", "add"],
+    flags: flags({ title: text(args.title) }),
+    positional: [String(args.workspaceRoot)],
+    parse: (result) => {
+      const [id, title, workspaceRoot] = parseText(
+        "t3 project add",
+        result,
+        /^(?:Added|Unarchived) project (\S+) \((.*)\) at (.*?)\.(?: It (?:now )?also covers .*)?$/m,
+      );
+      return { id, title, workspaceRoot };
+    },
+  };
+}
+
+function updateProject(args: Args): Translation {
+  allowOnly("t3_project_update", args, ["projectId", "title"]);
+  if (!args.title) {
+    throw new T3CodeError(
+      "The local t3 command can only rename a project. Set title.",
+    );
+  }
+  const title = String(args.title);
+  return {
+    command: ["project", "rename"],
+    positional: [String(args.projectId), title],
+    parse: (result) => {
+      const [id] = parseText(
+        "t3 project rename",
+        result,
+        /^(?:Renamed project|Project) (\S+) (?:to|is already named) /m,
+      );
+      return { id, title };
+    },
+  };
+}
+
+function deleteProject(args: Args): Translation {
+  allowOnly("t3_project_delete", args, ["projectId", "force"]);
+  return {
+    command: ["project", "remove"],
+    flags: flags({ force: args.force === true }),
+    positional: [String(args.projectId)],
+    parse: (result) => {
+      const [id, title] = parseText(
+        "t3 project remove",
+        result,
+        /^Removed project (\S+) \((.*)\)\.$/m,
+      );
+      return { id, title };
+    },
+  };
+}
+
+function unlinkEnvironment({ environmentId }: Args): Translation {
+  return {
+    command: ["environment", "unlink"],
+    positional: [String(environmentId)],
+    parse: (result) => {
+      const [said] = parseText(
+        "t3 environment unlink",
+        result,
+        /^(No linked environment |Forgot \S+ and ended|Forgot \S+\. It did not)/m,
+      );
+      return {
+        environmentId,
+        removed: said.startsWith("Forgot"),
+        endedThere: said.endsWith("and ended"),
+      };
+    },
+  };
+}
+
+function setTheme(args: Args): Translation {
+  allowOnly("t3_theme_set", args, ["themeId"]);
+  if (!args.themeId) throw new T3CodeError("Set themeId to choose a theme.");
+  return {
+    command: ["theme", "set"],
+    positional: [String(args.themeId)],
+    parse: () => ({ themeId: args.themeId, published: false }),
+  };
+}
+
 const translations: Record<string, (args: Args) => Translation> = {
   t3_thread_launch: launch,
   t3_thread_send: send,
   t3_thread_list: list,
   t3_thread_read: read,
   t3_thread_configure: configure,
+  t3_project_create: createProject,
+  t3_project_update: updateProject,
+  t3_project_delete: deleteProject,
+  t3_environment_links: () => ({
+    command: ["environment", "list", "--json"],
+    parse: (result) => ({
+      links: parseOutput("t3 environment list", result),
+    }),
+  }),
+  t3_environment_unlink: unlinkEnvironment,
+  t3_theme_set: setTheme,
   t3_workflow: ({ action, ...args }) => workflowActions[String(action)](args),
 };
 

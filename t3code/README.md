@@ -1,6 +1,6 @@
 # T3 Code
 
-Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, and publish phone Home Screen widgets.
+Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets.
 
 ## Installation
 
@@ -31,7 +31,7 @@ Swamp looks for `t3` at `t3Bin`, then `T3_BIN`, `~/.local/bin/t3`, and `PATH`. S
 
 ### Over MCP
 
-Set `url` and `token` to reach a server on another machine, or to use a feature the `t3` command lacks. Copy the endpoint from **Settings → Sharing & access** in T3 Code. The token is the access token T3 Code issues when an [outside agent](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md) signs in; this extension does not perform that sign-in. Managing workflow runs requires full access.
+Set `url` and `token` to reach a server on another machine, or to use a feature the `t3` command lacks. Copy the endpoint from **Settings → Sharing & access** in T3 Code. The token is the access token T3 Code issues when an [outside agent](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md) signs in; this extension does not perform that sign-in. Managing workflow runs, projects, and environment settings, and running a scheduled task by hand, requires full access.
 
 These examples use an existing vault named `t3code-secrets`. The `vault put` command prompts for the token:
 
@@ -56,6 +56,14 @@ T3 Code sign-ins last 30 days. This extension does not renew them: when one expi
 | Search and capabilities | No | Yes |
 | Workflow runs, questions, and stored values | Yes | Yes |
 | Trigger a workflow webhook | With `url` set | Yes |
+| Add, rename, and remove projects | Yes | Yes |
+| List, read, and clone projects, change other settings, list worktrees | No | Yes |
+| List and forget linked environments | Yes | Yes |
+| Choose a theme by id | Yes | Yes |
+| Read or publish themes, set the mode or sidebar layout | No | Yes |
+| Environment details, preferences, and agents' MCP servers | No | Yes |
+| Scheduled tasks | No | Yes |
+| Pull request links, watches, and guides | No | Yes |
 | Widgets | No | Yes |
 | Linked environments (`environmentId`) | No | Yes |
 
@@ -152,6 +160,86 @@ swamp behavior run phone set --input '{
 
 `set` without an `id` creates a new widget each time. Pass the stored `id` to update one. List widgets before replacing one with a checklist or counter, because people change those on their phones. Widget tools require a T3 Code server with `homeWidgets` enabled (otherwise `t3_widget_*` is unavailable).
 
+## Schedule tasks
+
+```sh
+swamp behavior create @josh/t3code/schedule nightly \
+  --global-arg url=https://t3.example.com/mcp \
+  --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
+swamp behavior run nightly create --input '{
+  "projectId": "PROJECT_ID",
+  "prompt": "Update the dependencies and run the tests.",
+  "schedule": {"type": "fixed_time", "timeOfDay": "02:30", "weekdays": [1, 2, 3, 4, 5]}
+}'
+swamp behavior run nightly create \
+  --input '{"scheduledTaskId": "TASK_ID", "enabled": false}'
+```
+
+A `schedule` has the type `interval`, `fixed_time`, `once`, or `webhook`. `create` with a `scheduledTaskId` updates that task and changes only the settings you give.
+
+T3 Code returns a webhook's URL once, when the task is created, and only if T3 Connect is on. Anyone with the URL can start the task, so `create` stores it as a secret in a separate `webhook` record. This needs a vault, which `swamp repo init` creates. Without one, the task is still created, and the method fails with instructions to copy the URL from T3 Code's settings.
+
+`runNow` starts a task and returns without waiting for it. Follow the stored `threadId` with a `thread` behavior.
+
+## Projects
+
+```sh
+swamp behavior create @josh/t3code/project projects
+swamp behavior run projects create \
+  --input '{"title": "Billing", "workspaceRoot": "/srv/billing"}'
+swamp behavior run projects update \
+  --input '{"projectId": "PROJECT_ID", "title": "Billing API"}'
+```
+
+Over MCP, `clone` fetches a repository first, and `create` without a `workspaceRoot` makes a new repository. `clone` does not register a project: pass its stored `cwd` to `create`. Raise `timeoutMs` for a large repository.
+
+The `t3` command reports only a project's id, title, and, for `create`, its folder. Use MCP `read` to record the rest.
+
+`delete` leaves the folder on disk. A project with threads needs `force: true`, which deletes them.
+
+## Environment settings
+
+```sh
+swamp behavior create @josh/t3code/environment workstation \
+  --global-arg url=https://t3.example.com/mcp \
+  --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
+swamp behavior run workstation read
+swamp behavior run workstation updateMcpServer --input '{
+  "name": "tracker",
+  "server": {
+    "url": "https://tracker.example.com/mcp",
+    "headers": {"Authorization": "Bearer ${TRACKER_TOKEN}"}
+  }
+}'
+```
+
+`updateMcpServer` replaces the whole server, and `"server": null` removes it. T3 Code saves a text value as plain text in its settings file, so name an environment variable of the T3 Code server, as above, or pass `{"stored": true}` to keep a secret entered in T3 Code.
+
+The stored record says only where each value comes from: `stored`, `missing`, `variable`, or `literal`. It leaves out values, command arguments, and everything in the URL after the host.
+
+`unlink` takes the `environmentId` to forget. To change another environment's settings, set the global argument `environmentId` instead.
+
+## Pull requests
+
+```sh
+swamp behavior create @josh/t3code/forge prs \
+  --global-arg url=https://t3.example.com/mcp \
+  --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
+swamp behavior run prs watchPr --input '{
+  "threadId": "THREAD_ID",
+  "url": "https://github.com/acme/billing/pull/42",
+  "until": "merged"
+}'
+swamp behavior run prs writePrGuides \
+  --input '{"pullRequests": [{"url": "https://github.com/acme/billing/pull/42"}]}'
+swamp behavior run prs readPrGuide \
+  --input url=https://github.com/acme/billing/pull/42
+```
+
+`watchPr` wakes the thread's agent when checks fail or pass, when someone comments or reviews, and when the pull request closes. Guides take minutes to write and must be turned on in T3 Code.
+
+T3 Code offers the rest of its pull request tools, its CI tools, and its issue tools only to agents inside its threads. To open, review, or merge a pull request, read CI logs, or work on issues, ask an agent with `@josh/t3code/runner`, or use an extension for your Git host.
+
 ## Behaviors
 
 | Type | Methods |
@@ -159,6 +247,10 @@ swamp behavior run phone set --input '{
 | `@josh/t3code/runner` | `run`, `review`, `send`, `capabilities`, `list`, `search` |
 | `@josh/t3code/thread` | `start`, `lookup`, `send`, `attach`, `wait`, `read`, `configure`, `interrupt`, `forceStop`, `organize`, `handoff`, `answerPending`, `queue` |
 | `@josh/t3code/workflow` | `start`, `list`, `read`, `questions`, `signal`, `withdraw`, `resume`, `cancel`, `hooks`, `storeList`, `storeSet`, `storeDelete`, `triggerHook` |
+| `@josh/t3code/schedule` | `create`, `list`, `delete`, `runNow` |
+| `@josh/t3code/project` | `list`, `read`, `create`, `update`, `delete`, `clone`, `listWorktrees` |
+| `@josh/t3code/environment` | `read`, `listLinks`, `unlink`, `updatePreferences`, `listMcpServers`, `updateMcpServer`, `readTheme`, `setTheme` |
+| `@josh/t3code/forge` | `linkPr`, `linkPrs`, `unlinkPr`, `unlinkPrs`, `listThreadPrs`, `watchPr`, `unwatchPr`, `readPrGuide`, `writePrGuides` |
 | `@josh/t3code/widget` | `set`, `list`, `delete` |
 
 Inspect the arguments and stored fields of any type:
@@ -171,7 +263,7 @@ swamp behavior type describe @josh/t3code/runner --json
 
 ### Retries
 
-Nothing that starts or changes work is retried after a lost reply. Check T3 Code first. Over MCP, pass the same `clientRequestId` to repeat a `run`, `review`, `start`, or `send` safely. Workflow `start` uses `idempotencyKey` and `signal` uses `signalId`.
+Nothing that starts or changes work is retried after a lost reply. Check T3 Code first. Over MCP, pass the same `clientRequestId` to repeat a `run`, `review`, `start`, or `send` safely. Schedule `create` takes it for a new task. Workflow `start` uses `idempotencyKey` and `signal` uses `signalId`.
 
 ### Time and size
 
@@ -187,7 +279,9 @@ Each method call holds the lock on its behavior instance until it finishes. Use 
 
 ### Secrets
 
-Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository. `hooks` needs a vault in the repository, because each webhook path is itself a secret. `triggerHook` does not store the path.
+Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository. `hooks` needs a vault in the repository, because each webhook path is itself a secret. `triggerHook` does not store the path. A webhook task's URL needs a vault too.
+
+Pass a secret argument as a vault reference. Project scripts, task prompts, and theme files are stored as returned, so keep secrets out of them.
 
 Use HTTPS for `url` outside a trusted network, because the token is sent with every request. Redirects are refused. To give this client less than its token allows, set `modeLimit`, such as `auto/default`.
 

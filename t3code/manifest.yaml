@@ -9,7 +9,8 @@ paths:
 description: |
   Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding
   agents in T3 Code threads, get structured reviews, steer durable workflow
-  runs, and publish phone Home Screen widgets.
+  runs, schedule tasks, manage projects and environment settings, track pull
+  requests, and publish phone Home Screen widgets.
 
   ## Installation
 
@@ -47,6 +48,10 @@ description: |
   | `@josh/t3code/runner` | Agent runs, reviews, and messages across many threads. |
   | `@josh/t3code/thread` | One thread, from start to archive. |
   | `@josh/t3code/workflow` | Durable T3 Code workflow runs, questions, stored values, and webhooks. |
+  | `@josh/t3code/schedule` | Scheduled and webhook-started agent tasks. |
+  | `@josh/t3code/project` | Projects, clones, and worktree listings. |
+  | `@josh/t3code/environment` | Preferences, linked environments, agents' MCP servers, and the theme. |
+  | `@josh/t3code/forge` | Pull requests linked to threads, watches, and review guides. |
   | `@josh/t3code/widget` | Phone Home Screen widgets. |
 
   A run that asks a question is recorded with `waitingForAnswer: true` and a link
@@ -54,7 +59,11 @@ description: |
   transport differences and operational limits.
 
 behaviors:
+  - extensions/behaviors/environment.ts
+  - extensions/behaviors/forge.ts
+  - extensions/behaviors/project.ts
   - extensions/behaviors/runner.ts
+  - extensions/behaviors/schedule.ts
   - extensions/behaviors/thread.ts
   - extensions/behaviors/widget.ts
   - extensions/behaviors/workflow.ts

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /** Method plumbing shared by every T3 Code behavior. @module */
+import type { z } from "npm:zod@4";
 import { createClient, type T3Client, type WaitOptions } from "./client.ts";
 import { T3CodeError, T3WaitingForInputError } from "./errors.ts";
 import type { Connection, RunOutcome } from "./schemas.ts";
@@ -43,22 +44,44 @@ export interface RunPolicy {
 /** Current time in the format stored records use. */
 export const now = (): string => new Date().toISOString();
 
-/** Run one method against T3 Code and store the single record it returns. */
+/** Run one method against T3 Code and report the records it stores. */
 export async function withClient(
   ctx: BehaviorContext,
   action: string,
-  run: (client: T3Client) => Promise<DataHandle>,
+  run: (client: T3Client) => Promise<DataHandle | DataHandle[]>,
 ): Promise<MethodResult> {
   ctx.logger.info("T3 Code: starting {action}", { action });
   const client = ctx.t3Client ??
     createClient(ctx.globalArgs, { signal: ctx.signal, cwd: ctx.repoDir });
   try {
-    const handle = await run(client);
+    const handles = [await run(client)].flat();
     ctx.logger.info("T3 Code: finished {action}", { action });
-    return { dataHandles: [handle] };
+    return { dataHandles: handles };
   } finally {
     await client.close();
   }
+}
+
+/** Build a method that calls one tool and stores what it returns. */
+export function callAndStore<S extends z.ZodType>(
+  tool: string,
+  schema: S,
+  store: (
+    ctx: BehaviorContext,
+    result: z.output<S>,
+    args: Record<string, unknown>,
+  ) => Promise<DataHandle | DataHandle[]>,
+) {
+  return (
+    args: Record<string, unknown>,
+    ctx: BehaviorContext,
+  ): Promise<MethodResult> =>
+    withClient(
+      ctx,
+      tool,
+      async (client) =>
+        await store(ctx, await client.call(tool, args, schema), args),
+    );
 }
 
 /** Start a run and, if asked, follow it; every known state is saved first. */

@@ -3,7 +3,11 @@
 import ts from "npm:typescript@5.9.3";
 
 const behaviorFiles = [
+  "environment.ts",
+  "forge.ts",
+  "project.ts",
   "runner.ts",
+  "schedule.ts",
   "thread.ts",
   "widget.ts",
   "workflow.ts",
@@ -163,4 +167,6 @@ if (failures.length) {
     `Behavior contracts are not self-contained:\n${failures.join("\n")}`,
   );
 }
-console.log("Verified four self-contained public behavior contracts.");
+console.log(
+  `Verified ${behaviorFiles.length} self-contained public behavior contracts.`,
+);
