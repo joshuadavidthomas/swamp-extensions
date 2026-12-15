@@ -1,10 +1,10 @@
 # Accessing Data in Expressions
 
-Use CEL expressions to access model data in workflows and model inputs.
+Use CEL expressions to access behavior data in workflows and behavior inputs.
 
-**Note:** `model.<name>.resource.<spec>` requires the model to have previously
-produced data (a method was run that called `writeResource`). If no data exists
-yet, accessing `.resource` will fail with "No such key". Use
+**Note:** `model.<name>.resource.<spec>` requires the behavior to have
+previously produced data (a method was run that called `writeResource`). If no
+data exists yet, accessing `.resource` will fail with "No such key". Use
 `swamp data list <model-name>` to verify data exists.
 
 ```yaml
@@ -15,12 +15,16 @@ value: ${{ model.my-model.resource.output.main.attributes.result }}
 value: ${{ data.version("my-model", "main", 2).attributes.result }}
 
 # Access file metadata
-path: ${{ model.my-model.file.content.primary.path }}
-size: ${{ model.my-model.file.content.primary.size }}
+path: ${{ data.latest("my-model", "primary").path }}
+size: ${{ data.latest("my-model", "primary").size }}
 
 # Lazy-load file contents
 body: ${{ file.contents("my-model", "content") }}
 ```
+
+> **Combining two behaviors' data?** An expression that calls `data.*` inside a
+> `map`/`filter`/`exists` lambda, or looks records up with `filter(...)[0]`,
+> belongs in a behavior method — see [joins.md](joins.md).
 
 ## Data Namespace Functions
 
@@ -43,7 +47,9 @@ a single key, or history beyond a single version.
 
 Every shortcut is equivalent to a specific `data.query()` call. Results have the
 same `DataRecord[]` shape — anything that works on a shortcut result works on a
-query result.
+query result. One difference: when several workflow steps wrote the same data
+name, `findByTag` and `findBySpec` return each step's latest record, while
+`data.query()` returns only the newest.
 
 | Shortcut                      | Underlying query                                                           |
 | ----------------------------- | -------------------------------------------------------------------------- |
@@ -81,13 +87,13 @@ current: ${{ data.latest("my-model", "output").attributes.result }}
 # List versions for conditional logic
 hasHistory: ${{ size(data.listVersions("my-model", "state")) > 1 }}
 
-# Find all resources across models
+# Find all resources across behaviors
 allResources: ${{ data.findByTag("type", "resource") }}
 
 # Find data from a specific workflow
 workflowData: ${{ data.findByTag("workflow", "my-workflow") }}
 
-# Find all instances from a factory model's output spec
+# Find all instances from a factory behavior's output spec
 subnets: ${{ data.findBySpec("my-scanner", "subnet") }}
 
 # Query with a multi-field predicate — reach for data.query() when no
@@ -104,11 +110,11 @@ manifest: ${{ data.query('tags.role == "manifest"', '{"name": name, "version": v
   version of a resource. Works both within a workflow run (in-memory updates)
   and across workflow runs (persisted data).
 - `model.<name>.file.<specName>.<instanceName>` — accesses file metadata (path,
-  size, contentType). Same behavior as resource expressions.
+  size, contentType). Works like resource expressions.
 - `data.latest(modelName, dataName)` — reads the latest persisted data for a
-  model. Sees writes made by earlier steps in the same workflow run.
+  behavior. Sees writes made by earlier steps in the same workflow run.
 - Use `data.version()` function for specific versions
-- Use `data.findByTag()` to query across models
+- Use `data.findByTag()` to query across behaviors
 - See the workflow skill's
   [data-chaining reference](../../workflow/references/data-chaining.md) for
   detailed guidance on expression choice in workflows.

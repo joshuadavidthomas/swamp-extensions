@@ -58,6 +58,14 @@ the specific requirements.
 
 ### Vault Access
 
+_Include this note when the repo still has a `local_encryption` vault (usually
+`default`, created by `swamp repo init`)._
+
+**Local vaults:** the `default` vault's key and secrets live only on the machine
+that wrote them, so your clone starts with an empty `default` vault and its own
+key. Ask the repo owner for any secrets you need, and store them with
+`swamp vault put default <KEY>`.
+
 _Include this section for each vault that is NOT `local_encryption`._
 
 **For `@swamp/aws-sm` vaults:**
@@ -80,7 +88,10 @@ configured vault.
 
 Extensions auto-install on first use. The `@swamp/*` official extensions are
 trusted by default. The repo's `upstream_extensions.json` lockfile pins exact
-versions so everyone uses the same extension builds.
+versions so everyone uses the same extension builds. With a shared S3 or GCS
+datastore, an extension that auto-installs for you is recorded only in your
+checkout until you run the `swamp extension pull <name>@<version> --force`
+command its output names.
 
 No manual extension setup is needed.
 
@@ -91,7 +102,7 @@ After cloning and configuring credentials, verify everything works:
 ```bash
 swamp doctor datastores    # check datastore connectivity
 swamp doctor vaults        # check vault access
-swamp model search         # list available models
+swamp behavior search         # list available behaviors
 ```
 
 ---

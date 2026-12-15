@@ -44,7 +44,14 @@ async function record(
 /** A checkpoint slot can be retaken; its previous id remains in resource history. */
 export const model = {
   type: "@josh/sprites/checkpoint",
-  version: "2026.09.11.1",
+  version: "2026.12.15.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.15.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     token: z.string().meta({ sensitive: true }).min(1).regex(
       /^[\x21-\x7e]+$/,

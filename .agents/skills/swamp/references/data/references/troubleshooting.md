@@ -5,11 +5,14 @@
 - [Common Errors](#common-errors)
   - ["No such key: resource" in CEL Expressions](#no-such-key-resource-in-cel-expressions)
   - ["No such key: attributes" after data.latest()](#no-such-key-attributes-after-datalatest)
-  - ["No data found for model"](#no-data-found-for-model)
-  - ["Data ownership validation failed"](#data-ownership-validation-failed)
+  - ["No data found for behavior"](#no-data-found-for-behavior)
+  - ["Ownership validation failed"](#ownership-validation-failed)
   - ["Version not found"](#version-not-found)
   - ["GC deleted data I needed"](#gc-deleted-data-i-needed)
 - [Rename Issues](#rename-issues)
+- [Stale Catalog Records](#stale-catalog-records)
+  - [Query returns each item twice](#query-returns-each-item-twice)
+  - [Moving a behavior type to another name](#moving-a-behavior-type-to-another-name)
 - [Expression Debugging](#expression-debugging)
 - [Data Recovery](#data-recovery)
 
@@ -22,7 +25,7 @@ resource"
 
 **Causes**:
 
-1. **Model never executed** — the `resource` key only exists after a method
+1. **Behavior never executed** — the `resource` key only exists after a method
    writes data
 
 2. **Wrong spec or instance name** — the path must match exactly what
@@ -37,10 +40,10 @@ resource"
 swamp data list <model-name> --json
 
 # 2. Check exact spec and instance names
-swamp data get <model-name> <data-name> --json
+swamp data query 'modelName == "<model-name>"' --select '{"name": name, "specName": specName}'
 
 # 3. Run the create method first
-swamp model method run <model-name> create
+swamp behavior run <model-name> create
 ```
 
 **CEL path anatomy**:
@@ -71,13 +74,24 @@ model and data names, or use .?attributes if the record may not exist yet.
 
 **Solutions**:
 
+When the name passed is an output spec name rather than a data name, swamp adds
+a second paragraph naming the data written under that spec:
+
+```
+"syncRunSummary" is an output spec name, but data.latest() takes a data name.
+mirror has 2 records of spec "syncRunSummary": "sync-2026-01-02T…",
+"sync-2026-01-01T…" (newest first). Pass one of those names to data.latest(),
+or use data.findBySpec("mirror", "syncRunSummary") to get every record of that
+spec.
+```
+
 ```bash
 # 1. Confirm the record exists under the name the expression uses
 swamp data list <model-name> --json
 
 # 2. The data name is not always the spec name — a spec that varies is stored
 #    under a composite name, which data.latest() takes as a third argument
-swamp data get <model-name> <data-name> --json
+swamp data query 'modelName == "<model-name>" && specName == "<spec-name>"' --select 'name'
 ```
 
 ```
@@ -89,58 +103,59 @@ assert that runs before the producing step — use optional selection instead of
 plain select:
 
 ```
-data.latest("model", "spec").?attributes.?ready.orValue(false)
+data.latest("model", "result").?attributes.?ready.orValue(false)
 ```
 
-### "No data found for model"
+### "No data found for behavior"
 
 **Symptom**: `swamp data list <model>` returns empty or error
 
 **Causes**:
 
-1. Model exists but no method has been run yet
-2. Model was deleted
-3. Wrong model name (typo or case mismatch)
+1. Behavior exists but no method has been run yet
+2. Behavior was deleted
+3. Wrong behavior name (typo or case mismatch)
 
 **Solutions**:
 
 ```bash
-# List all models to verify name
-swamp model search --json
+# List all behaviors to verify name
+swamp behavior search --json
 
 # Run a method to produce data
-swamp model method run <model-name> <method>
+swamp behavior run <model-name> <method>
 
-# Check if model input exists
-swamp model get <model-name> --json
+# Check if behavior input exists
+swamp behavior get <model-name> --json
 ```
 
-### "Data ownership validation failed"
+### "Ownership validation failed"
 
 **Symptom**:
-`Error: Data ownership validation failed - definition hash mismatch`
+`Ownership validation failed for "<data-name>": existing owner "<type>:<ref>" does not match new owner "<type>:<ref>"`
 
 **Causes**:
 
-1. A different model with the same data name is trying to overwrite data
-2. Model definition changed after data was created
+1. A different behavior with the same data name is trying to overwrite data
+2. The same name is written under a different owner type (for example `manual`
+   data later written by a method)
 3. Manual data manipulation
+
+Ownership is checked on `ownerType` and `ownerRef` only. A legacy
+`definitionHash` on older data plays no part.
 
 **Solutions**:
 
 ```bash
-# View ownership information
-swamp data get <model-name> <data-name> --json
-
-# Check the ownerDefinition.definitionHash in output
-# Compare with current model's hash
+# View the existing item's owner type and ref
+swamp data query 'modelName == "<model-name>" && name == "<data-name>"' --select '{"ownerType": ownerType, "ownerRef": ownerRef}'
 
 # If intentional: delete the old data first
-swamp model delete <old-model-name> --json
+swamp behavior delete <old-model-name> --json
 ```
 
-**Prevention**: Use unique, model-specific data names. Avoid generic names like
-"output" or "state" across multiple models.
+**Prevention**: Use unique, behavior-specific data names. Avoid generic names
+like "output" or "state" across multiple behaviors.
 
 ### "Version not found"
 
@@ -150,7 +165,7 @@ swamp model delete <old-model-name> --json
 
 1. Version number never existed
 2. GC deleted the version
-3. Typo in model or data name
+3. Typo in behavior or data name
 
 **Solutions**:
 
@@ -158,9 +173,9 @@ swamp model delete <old-model-name> --json
 # List all versions
 swamp data versions <model-name> <data-name> --json
 
-# Check GC settings
-swamp data get <model-name> <data-name> --json
-# Look at garbageCollection field
+# Check the GC setting: a number keeps that many versions, a duration
+# keeps versions created within it
+swamp data query 'modelName == "<model-name>" && name == "<data-name>"' --select garbageCollection
 ```
 
 ### "GC deleted data I needed"
@@ -175,7 +190,7 @@ swamp data get <model-name> <data-name> --json
 
 **Solutions**:
 
-1. **Prevent future issues** — adjust model's resource spec:
+1. **Prevent future issues** — adjust behavior's resource spec:
 
 ```typescript
 resources: {
@@ -206,13 +221,17 @@ identical.
 
 ### Forward reference not resolving after rename
 
-**Symptom**: `swamp data get model old-name` returns null after rename
+**Symptom**: `data.latest("model", "old-name")` returns null after rename, or
+`swamp data query 'model("model") && name == "old-name"'` returns no results
 
 **Causes**:
 
-1. A model re-ran and wrote new data to the old name, overwriting the forward
+1. A behavior re-ran and wrote new data to the old name, overwriting the forward
    reference tombstone
 2. The rename chain is too deep (more than 5 levels)
+3. (`data query` only) The predicate names `version` or `isLatest`, or tests the
+   name other than with a plain `name == "old-name"` term — only latest reads by
+   exact name follow a rename
 
 **Solutions**:
 
@@ -232,50 +251,91 @@ swamp data rename <model> <old-name> <new-name>
 **Solution**: This is a bug — the deduplication logic should prevent this. File
 a bug report with `swamp issue`.
 
-### "Model not found" during rename
+### "Behavior not found" during rename
 
-**Symptom**: `swamp data rename <model> old new` fails with "Model not found"
+**Symptom**: `swamp data rename <model> old new` fails with "Behavior not found"
 
-**Solution**: The first argument must be a valid model ID or name. Check
-available models:
+**Solution**: The first argument must be a valid behavior ID or name. Check
+available behaviors:
 
 ```bash
-swamp model search --json
+swamp behavior search --json
 ```
+
+## Stale Catalog Records
+
+The catalog (`.swamp/data/_catalog.db`) indexes data on disk. A rebuild only
+adds and updates rows, so rows whose files were moved or removed by hand stay
+until doctor removes them.
+
+### Query returns each item twice
+
+**Symptom**: `swamp data query` or `data search` returns every item twice, or
+returns data for a type whose folder no longer exists.
+
+**Solution**: Preview, then remove the catalog records with no data on disk:
+
+```bash
+swamp doctor datastores --repair      # preview
+swamp doctor datastores --repair -y   # remove them
+```
+
+Only those records go; rows pulled from other namespaces stay. If the catalog is
+also missing records, the repair rebuilds the whole catalog instead, which drops
+pulled rows until `swamp datastore catalog pull` restores them. This is the
+supported way to reindex the catalog. It applies to the default and
+external-path filesystem datastores; custom (S3/GCS) and v3 datastores are never
+reported.
+
+### Moving a behavior type to another name
+
+There is no rename command for a behavior type yet (for example moving
+`@old-namespace/es-events` to `@new-namespace/es-events`). On a filesystem
+datastore, move it by hand:
+
+1. Stop `swamp serve` and wait for running workflows to finish.
+2. Change the type in the extension source and in every definition YAML.
+3. Move `.swamp/data/<old-type>/`, `.swamp/outputs/<old-type>/` and
+   `.swamp/definitions-evaluated/<old-type>/` to the new type's path.
+4. Run `swamp doctor datastores --repair`, then again with `-y`.
+
+New versions then continue from the old history. Limits: workflow run records
+keep the old type per step, so history shows the old name; v3 and S3/GCS
+datastores cannot be moved this way.
 
 ## Expression Debugging
 
 ### Step 1: Verify Data Exists
 
 ```bash
-# Check if model has any data
+# Check if behavior has any data
 swamp data list <model-name> --json
 
 # Get specific data item
-swamp data get <model-name> <data-name> --json
+swamp data query 'modelName == "<model-name>" && name == "<data-name>"' --select content --json
 ```
 
 ### Step 2: Verify Path Components
 
 For expression `model.my-vpc.resource.vpc.main.attributes.VpcId`:
 
-| Component | Check Command                                           |
-| --------- | ------------------------------------------------------- |
-| `my-vpc`  | `swamp model get my-vpc --json`                         |
-| `vpc`     | `swamp data list my-vpc --json` (check specName in tag) |
-| `VpcId`   | `swamp data get my-vpc vpc --json` (check attributes)   |
+| Component | Check Command                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `my-vpc`  | `swamp behavior get my-vpc --json`                                                               |
+| `vpc`     | `swamp data list my-vpc --json` (check specName in tag)                                          |
+| `VpcId`   | `swamp data query 'modelName == "my-vpc" && name == "main"' --select content` (check attributes) |
 
-### Step 3: Validate Model Definition
+### Step 3: Validate Behavior Definition
 
 ```bash
-swamp model validate <model-name> --json
+swamp behavior validate <model-name> --json
 ```
 
 Look for expression validation errors in the output.
 
 ### Step 4: Test Expression in Isolation
 
-Create a test model that uses the expression and run validate:
+Create a test behavior that uses the expression and run validate:
 
 ```yaml
 name: test-expression
@@ -284,7 +344,7 @@ globalArguments:
 ```
 
 ```bash
-swamp model validate test-expression --json
+swamp behavior validate test-expression --json
 ```
 
 ## Data Recovery
@@ -335,7 +395,7 @@ Data is stored in `.swamp/data/`. Structure:
 1. **Check method output** — verify dataHandles were returned:
 
 ```bash
-swamp model output get <model-name> --json
+swamp behavior output get <model-name> --json
 # Look for artifacts in output
 ```
 

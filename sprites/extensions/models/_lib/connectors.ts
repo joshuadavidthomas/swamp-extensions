@@ -48,6 +48,7 @@ export const ConnectionSchema = z.object({
   access_policy: AccessPolicySchema.optional(),
   provider_info: z.record(z.string(), z.json()).optional(),
   user_id: z.string().nullish(),
+  // swamp-quality-ignore credentials-sensitive-field: ISO timestamp of token expiry, not a credential
   token_expires_at: z.iso.datetime({ offset: true }).meta({ sensitive: false })
     .nullish(),
   inserted_at: z.iso.datetime({ offset: true }).optional(),

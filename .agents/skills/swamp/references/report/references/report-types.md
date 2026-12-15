@@ -72,6 +72,19 @@ interface MethodReportContext extends BaseReportContext {
   errorMessage?: string;
   dataHandles: DataHandle[];
   outputSpecs?: OutputSpecInfo[];
+  // The run's recorded provenance, as `swamp behavior history get` shows it.
+  provenance?: {
+    definitionHash: string; // compare across runs to spot a definition change
+    modelVersion: string; // compare across runs to spot an extension upgrade
+    triggeredBy: "manual" | "workflow" | "model";
+    initiatedBy?: string;
+    workflowId?: string;
+    workflowRunId?: string;
+    stepName?: string;
+    parentOutputId?: string; // set when another behavior's method ran this one
+    callerExtension?: string;
+    bundleFingerprint?: string;
+  };
 }
 ```
 
@@ -106,9 +119,9 @@ interface WorkflowReportContext extends BaseReportContext {
 
 ## Report Registry
 
-**Extension models define reports inline** on the model's `reports` field (just
-like `checks` and `methods`). The model loader auto-registers them — do not call
-`register()` directly from extension code.
+**Extension behaviors define reports inline** on the behavior's `reports` field
+(just like `checks` and `methods`). The model loader auto-registers them — do
+not call `register()` directly from extension code.
 
 The global `reportRegistry` singleton manages report registration internally:
 
@@ -125,7 +138,9 @@ Names must be unique — `register()` throws on duplicates.
 
 If `execute()` throws, the error is **advisory** — it does not fail the workflow
 or change the exit code. Swamp persists a fallback error artifact under the same
-data name so `swamp data get report-{name}-json` returns structured error info:
+data name so
+`swamp data query 'modelName == "<model>" && name == "report-{name}-json"' --select content --json`
+returns structured error info:
 
 ```json
 {
@@ -174,7 +189,7 @@ execution data:
 | ----------------- | ------------------------------------- | -------------------- | ----------------------------------------------- |
 | `getContent`      | `(type, modelId, dataName, version?)` | `Uint8Array \| null` | Get raw content bytes                           |
 | `findByName`      | `(type, modelId, dataName, version?)` | `Data \| null`       | Get data metadata (tags, version, content type) |
-| `findAllForModel` | `(type, modelId)`                     | `Data[]`             | List all data for a model instance              |
+| `findAllForModel` | `(type, modelId)`                     | `Data[]`             | List all data for a behavior instance           |
 
 **Parameter mapping from report context:**
 
@@ -196,7 +211,7 @@ actual data bytes, then parse as needed (e.g.
 
 The `dataHandles` array contains handles returned by `writeResource` /
 `createFileWriter` during method execution. See the
-[extension model API reference](../../extension/references/model/api.md#datahandle-structure)
+[extension behavior API reference](../../extension/references/model/api.md#datahandle-structure)
 for the full structure.
 
 **`metadata` sub-fields:**
@@ -214,7 +229,7 @@ for the full structure.
 
 ## OutputSpecInfo
 
-Lightweight description of a data output spec, available on method and model
+Lightweight description of a data output spec, available on `method` and `model`
 scope contexts via `outputSpecs`:
 
 ```typescript

@@ -2,7 +2,7 @@
 
 Namespaces partition a shared remote datastore so multiple repos can use the
 same bucket/prefix without colliding. Each repo owns a namespace slug; all
-runtime data (model data, outputs, workflow runs) is written under
+runtime data (behavior data, outputs, workflow runs) is written under
 `{namespace}/` instead of at the root.
 
 ## Why Namespaces Matter
@@ -22,7 +22,9 @@ All commands support `--json` for machine-readable output.
 swamp datastore namespace set <slug> --json
 ```
 
-- Validates the slug (lowercase alphanumeric + hyphens, max 64 chars)
+- Validates the slug (lowercase alphanumeric + hyphens, max 64 chars). Rejects a
+  datastore layout directory name (`data`, `outputs`, `config`, `logs`, ...) and
+  any name in the repo's `datastore.directories`
 - Checks for conflicts — rejects if the slug is already registered by a
   different repo (via `.namespace.json` manifest)
 - Registers the namespace manifest at `{slug}/.namespace.json`
@@ -108,8 +110,15 @@ swamp datastore catalog pull --namespaces infra,platform --json
 ```
 
 This fetches `.catalog-export.json` from each foreign namespace and imports it
-into the local catalog. After pulling, `data.query` can reference models from
+into the local catalog. After pulling, `data.query` can reference behaviors from
 those namespaces.
+
+Each export speaks only for its own namespace. The pull refuses the repository's
+own namespace and any value not shaped like a namespace. It drops export rows
+that name another namespace, and rows whose behavior type, id or data name is
+not a plain path segment (such as `..` or a name holding `/`). It warns with the
+count and reports it as `rejectedRows` in the JSON output. Exports for
+namespaces that were not requested are ignored and listed under `ignored`.
 
 Foreign content (the actual data attributes) is fetched on demand when a CEL
 expression accesses them — it is not persisted locally.
@@ -133,6 +142,31 @@ The manifest enables:
   by a different `repoId`
 - **Discovery**: `namespace list` scans for manifests to enumerate all
   namespaces
+
+## Repo Bound to a Reserved Namespace
+
+A repo bound to a layout directory name before the name was reserved still
+loads, but `namespace migrate`, `namespace unset --migrate` and re-running
+`datastore setup extension` refuse to run, and `swamp doctor datastores` fails
+its `reserved_namespace` check. `doctor datastores --repair` skips the
+un-migrated data repair and, on an extension datastore, the unpushed cache files
+repair, so it refuses a contamination wipe. It runs the rest. Move it to another
+name by hand (filesystem datastore, `<ds>` is the datastore path, `<old>` the
+reserved name):
+
+1. `swamp datastore namespace set <new>`
+2. Move the layout directories inside `<ds>/<old>/` (`data`, `outputs`,
+   `definitions-evaluated`, ...) into `<ds>/<new>/`. Leave anything that is not
+   a layout directory — it is un-namespaced data that happens to share the
+   directory.
+3. Delete `<ds>/<old>/.namespace.json`, and `<ds>/<old>/` if it is now empty.
+4. If un-namespaced data remains at the datastore root, run
+   `swamp datastore namespace migrate --confirm`.
+5. `swamp doctor datastores` — every check should pass.
+
+For a bucket-backed datastore (S3, GCS) the same move is a copy of the `<old>/`
+key prefix to `<new>/`; that path has not been exercised, so confirm with the
+user and back up the bucket first.
 
 ## Path Resolution
 

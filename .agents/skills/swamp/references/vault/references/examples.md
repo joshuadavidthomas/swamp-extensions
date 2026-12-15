@@ -3,7 +3,7 @@
 ## Table of Contents
 
 - [Multi-Vault Setup](#multi-vault-setup)
-- [Using Vaults in Models](#using-vaults-in-models)
+- [Using Vaults in Behaviors](#using-vaults-in-behaviors)
 - [Using Vaults in Workflows](#using-vaults-in-workflows)
 - [Using User-Defined Vaults](#using-user-defined-vaults)
 - [Migration Patterns](#migration-patterns)
@@ -66,6 +66,9 @@ swamp vault put dev-secrets API_KEY
 # 2. Piped from stdin (recommended for scripts/CI)
 echo "$DB_PASSWORD" | swamp vault put dev-secrets DB_PASSWORD --json
 cat secret.txt | swamp vault put dev-secrets CERT --json
+#    Also works with --server: the value is read locally and sent over the
+#    authenticated connection (use --force to overwrite an existing key)
+op read "op://prod/api-key/credential" | swamp vault put prod-secrets API_KEY --server wss://swamp.example.com --force --json
 
 # 3. Inline KEY=VALUE (insecure — exposes value in shell history/process tables;
 #    use only for non-sensitive test data)
@@ -86,7 +89,7 @@ op read "op://prod/api-key/credential" | swamp vault put prod-secrets API_KEY --
 op read "op://prod/db-password/credential" | swamp vault put prod-secrets DB_PASSWORD --json
 ```
 
-## Using Vaults in Models
+## Using Vaults in Behaviors
 
 ### Basic Secret Reference
 
@@ -148,12 +151,12 @@ jobs:
     steps:
       - name: deploy-service
         task:
-          type: model_method
-          modelIdOrName: deploy-service
+          type: behavior
+          behavior: deploy-service
           methodName: deploy
 ```
 
-The model referenced by the workflow uses vault secrets:
+The behavior referenced by the workflow uses vault secrets:
 
 ```yaml
 # models/deploy-service/input.yaml (for dev)
@@ -165,9 +168,9 @@ globalArguments:
   environment: dev
 ```
 
-### Environment-Specific Model Instances
+### Environment-Specific Behavior Instances
 
-Create model instances per environment, each using the appropriate vault:
+Create behavior instances per environment, each using the appropriate vault:
 
 ```yaml
 # models/deploy-service-dev/input.yaml
@@ -217,8 +220,8 @@ jobs:
     steps:
       - name: run-deploy
         task:
-          type: model_method
-          modelIdOrName: deploy-service
+          type: behavior
+          behavior: deploy-service
           methodName: deploy
         env:
           DB_PASSWORD: ${{ vault.get(my-hcv, db-password) }}
@@ -236,7 +239,7 @@ swamp vault create @hashicorp/vault prod-hcv \
   --config '{"address": "https://vault.prod.internal:8200", "path_prefix": "prod"}' --json
 ```
 
-Reference both in models:
+Reference both in behaviors:
 
 ```yaml
 globalArguments:
@@ -276,9 +279,9 @@ swamp vault read-secret prod-secrets API_KEY --json
 swamp vault put prod-secrets-aws API_KEY=<copied-value> --json
 ```
 
-**Step 3: Update model references**
+**Step 3: Update behavior references**
 
-Update models to use the new vault name:
+Update behaviors to use the new vault name:
 
 ```yaml
 # Before
@@ -288,20 +291,20 @@ apiKey: ${{ vault.get("prod-secrets", "API_KEY") }}
 apiKey: ${{ vault.get("prod-secrets-aws", "API_KEY") }}
 ```
 
-**Step 4: Validate models**
+**Step 4: Validate behaviors**
 
 ```bash
-swamp model validate --json
+swamp behavior validate --json
 ```
 
 **Step 5: Test in staging first**
 
 Run workflows with staging vault before switching production.
 
-**Step 6: Delete old vault (optional)**
+**Step 6: Remove old vault (optional)**
 
 ```bash
-swamp vault delete prod-secrets --json
+swamp vault remove prod-secrets --yes --json
 ```
 
 ### Consolidating Multiple Vaults
@@ -329,13 +332,13 @@ swamp vault list-keys db-secrets --json
 
 **Step 3: Update references**
 
-Search for vault references in models:
+Search for vault references in behaviors:
 
 ```bash
 grep -r "vault.get" models/
 ```
 
-Update each model to use `app-secrets`.
+Update each behavior to use `app-secrets`.
 
 ## Rotation Patterns
 
@@ -391,15 +394,15 @@ require a web console to regenerate), rotate manually:
 swamp vault put prod-secrets API_KEY=new-key-value --json
 ```
 
-**Step 3: Re-evaluate affected models**
+**Step 3: Re-evaluate affected behaviors**
 
 ```bash
-# Find models using this vault
+# Find behaviors using this vault
 grep -r "prod-secrets" models/
 
 # Re-evaluate them
-swamp model evaluate model-1 --json
-swamp model evaluate model-2 --json
+swamp behavior evaluate model-1 --json
+swamp behavior evaluate model-2 --json
 ```
 
 **Step 4: Re-run workflows if needed**
@@ -407,31 +410,39 @@ swamp model evaluate model-2 --json
 ### Rotation Workflow
 
 For complex rotation that requires coordination (update secret, then redeploy
-services), create a workflow:
+services), store the new value in the vault first, then run a workflow that
+takes only the vault name and key. Never pass the secret value itself as a
+workflow input: input values are recorded in the run record, the history index,
+and step data.
+
+```bash
+swamp vault put prod-secrets API_KEY   # prompts for the value
+swamp workflow run rotate-secrets --input vaultName=prod-secrets --input secretKey=API_KEY
+```
 
 ```yaml
 # workflows/rotate-secrets/workflow.yaml
 name: rotate-secrets
 version: 1
-description: Rotate secrets and redeploy services
+description: Push a rotated secret to its consumer and redeploy services
 inputs:
   properties:
-    secretName:
+    vaultName:
       type: string
-    newValue:
+    secretKey:
       type: string
-  required: ["secretName", "newValue"]
+  required: ["vaultName", "secretKey"]
 jobs:
   - name: update-secret
     steps:
-      - name: store-new-secret
+      - name: push-new-secret
         task:
-          type: model_method
-          modelIdOrName: secret-updater
+          type: behavior
+          behavior: secret-updater
           methodName: update
           inputs:
-            key: ${{ inputs.secretName }}
-            value: ${{ inputs.newValue }}
+            key: ${{ inputs.secretKey }}
+            value: ${{ vault.get(inputs.vaultName, inputs.secretKey) }}
   - name: redeploy
     dependsOn:
       - job: update-secret

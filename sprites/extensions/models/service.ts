@@ -82,7 +82,14 @@ async function sendServiceSignal(
 /** One service on one Sprite. Bind it with put or get; every other method refuses a replaced Sprite. */
 export const model = {
   type: "@josh/sprites/service",
-  version: "2026.09.11.1",
+  version: "2026.12.15.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.15.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     token: z.string().meta({ sensitive: true }).min(1).regex(
       /^[\x21-\x7e]+$/,

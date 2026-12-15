@@ -27,8 +27,35 @@ Retrieves a secret value from the vault.
 
 - `secretKey` — the key identifier for the secret
 - Returns the secret value as a string
-- Throws `Error` if the secret cannot be retrieved (not found, access denied,
-  network error, etc.)
+- When the key does not exist, throws `SecretNotFoundError` from
+  `jsr:@swamp-club/swamp-testing`, or any error whose `code` is
+  `"secret_not_found"`
+- Throws any other `Error` for every other failure (access denied, expired
+  credentials, network error, etc.) — never `secret_not_found`
+- The code must be on the error `get()` rejects with. swamp ignores a
+  `secret_not_found` buried in a `cause`, since that may be some other secret's
+  absence (your own login token, say), not the key that was asked for
+
+swamp keeps the `secret_not_found` code intact through `context.readResource()`
+on local and remote workers, and through a vault expression that reads the
+value, so a behavior can tell a missing secret from a broken vault without
+matching your error text. If your provider implements `has()`, a vault
+expression whose key `has()` reports absent fails earlier, with code
+`secret_reference_unavailable`. Raise it only when the key is absent: a behavior
+may treat it as "safe to recreate".
+
+```typescript
+import { SecretNotFoundError } from "jsr:@swamp-club/swamp-testing";
+
+get: async (secretKey: string): Promise<string> => {
+  const value = await lookup(secretKey);
+  if (value === undefined) throw new SecretNotFoundError(name, secretKey);
+  return value;
+},
+```
+
+`assertVaultConformance` checks that `get()` of a missing key rejects with this
+code.
 
 ### `put(secretKey, secretValue)`
 
@@ -50,6 +77,38 @@ values themselves.
 
 Returns the name of this vault instance. This is the `name` parameter passed to
 `createProvider` — typically the vault instance name from `.swamp.yaml`.
+
+## VaultExistenceProvider (optional)
+
+A provider that can answer whether a secret exists without reading its value
+also implements `VaultExistenceProvider`. swamp detects it at run time. swamp
+reads a `vault.get()` value only when it delivers it, and checks each reference
+exists when the expression is evaluated. A provider without `has` still works:
+the check makes one probe read per reference per run, in addition to the read
+that delivers the value, so implement `has` when a read has a cost or an effect
+(such as minting a dynamic credential).
+
+```typescript
+interface VaultExistenceProvider {
+  has(secretKey: string): Promise<boolean>;
+}
+```
+
+### `has(secretKey)`
+
+- Resolves `true` exactly when `get(secretKey)` would succeed under the same
+  credentials, and `false` for a key that does not exist
+- Rejects with the same `Error` `get` raises when the caller is not authorized
+- Never reads the value. Presence in a listing or a describe call is not enough:
+  a key the credentials can list but not read is not `true`
+- Implement it only when the backing API answers without reading the value (a
+  describe or head call that also enforces read access); otherwise leave it out
+- Detection is by method name: any `has` on the provider opts it in, so an
+  existing `has` with another meaning must be brought to this contract or
+  renamed
+
+Hold an implementation to the contract with `assertVaultExistenceConformance`
+(see [testing.md](testing.md)).
 
 ## VaultConfiguration
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
-import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { z } from "npm:zod@4.4.3";
 import { ApiError } from "./core.ts";
 import { fanOut, SpriteSelector } from "./fanout.ts";

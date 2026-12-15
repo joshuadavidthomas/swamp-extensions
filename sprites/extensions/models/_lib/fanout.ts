@@ -24,6 +24,7 @@ export const LookupArgsSchema = z.object({
 const ApiPageSchema = z.object({
   sprites: z.array(SpriteResponse),
   has_more: z.boolean(),
+  // swamp-quality-ignore credentials-sensitive-field: API pagination cursor, not a credential
   next_continuation_token: z.string().meta({ sensitive: false }).nullish(),
   name: z.string(),
   running_limit: z.number().int().nonnegative().optional(),

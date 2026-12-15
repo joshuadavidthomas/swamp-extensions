@@ -84,7 +84,14 @@ async function request(
 /** Bind once with a creation method, or adopt an existing connection with lookup. */
 export const model = {
   type: "@josh/sprites/connector",
-  version: "2026.09.11.1",
+  version: "2026.12.15.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.15.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     token: z.string().meta({ sensitive: true }).min(1).regex(
       /^[\x21-\x7e]+$/,
@@ -146,6 +153,7 @@ export const model = {
         ).optional(),
         provider_info: z.record(z.string(), z.json()).optional(),
         user_id: z.string().nullish(),
+        // swamp-quality-ignore credentials-sensitive-field: ISO timestamp of token expiry, not a credential
         token_expires_at: z.iso.datetime({ offset: true }).meta({
           sensitive: false,
         }).nullish(),
