@@ -2,7 +2,7 @@
 import {
   createModelTestContext,
   withMockedFetch,
-} from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+} from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { type Auth, type Context } from "./core.ts";
 import { type Channel, type Message } from "./socket.ts";
 import { assertEquals } from "jsr:@std/assert@1.0.14";

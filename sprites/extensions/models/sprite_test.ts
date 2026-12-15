@@ -4,7 +4,7 @@ import {
   assertRejects,
   assertThrows,
 } from "jsr:@std/assert@1.0.14";
-import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { testContext } from "./_lib/test_support.ts";
 import { model } from "./sprite.ts";
 import { type SpriteContext, spritePath } from "./_lib/sprite.ts";

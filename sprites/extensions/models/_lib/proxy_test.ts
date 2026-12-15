@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import {
   assertEquals,
   assertRejects,

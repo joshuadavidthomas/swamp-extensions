@@ -54,7 +54,14 @@ async function record(
 /** One task hold on one Sprite; saved snapshots do not renew the hold. */
 export const model = {
   type: "@josh/sprites/task",
-  version: "2026.09.11.1",
+  version: "2026.12.15.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.15.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     token: z.string().meta({ sensitive: true }).min(1).regex(
       /^[\x21-\x7e]+$/,

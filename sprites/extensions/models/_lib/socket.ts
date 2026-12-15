@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /** Authenticated, cancellable WebSocket transport with bounded receive queues. @module */
-import WebSocket from "npm:ws@8.21.3";
+// @deno-types="npm:@types/ws@8.18.1"
+import WebSocket from "npm:ws@8.23.2";
 import { Buffer } from "node:buffer";
 import {
   apiUrl,
@@ -11,8 +12,6 @@ import {
 } from "./core.ts";
 import { z } from "npm:zod@4.4.3";
 import { type SpriteContext, spritePath } from "./sprite.ts";
-
-// @deno-types="npm:@types/ws@8.18.1"
 
 const MAX_QUEUED_MESSAGES = 1_024;
 
