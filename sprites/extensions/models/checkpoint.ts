@@ -71,62 +71,19 @@ export const model = {
   }),
   resources: {
     state: {
-      schema: z.object({
-        id: z.string(),
-        create_time: z.iso.datetime({ offset: true }),
-        comment: z.string().optional(),
-        health: z.string().optional(),
-        source_id: z.string().optional(),
-        sprite: z.object({ name: z.string(), id: z.string() }),
-      }),
+      schema: CheckpointRecord,
       description: "Saved checkpoint and its Sprite identity",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     create: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("info"),
-            data: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            data: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-          z.object({
-            type: z.literal("error"),
-            error: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-        ])),
-      }),
+      schema: CheckpointEvents,
       description: "Checkpoint creation progress",
       lifetime: "7d",
       garbageCollection: 10,
     },
     restore: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("info"),
-            data: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            data: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-          z.object({
-            type: z.literal("error"),
-            error: z.string(),
-            time: z.iso.datetime({ offset: true }),
-          }),
-        ])),
-      }),
+      schema: CheckpointEvents,
       description: "Checkpoint restoration progress",
       lifetime: "7d",
       garbageCollection: 10,
