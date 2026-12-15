@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "strict": true
+  },
+  "nodeModulesDir": "auto",
+  "lint": {
+    "rules": {
+      "exclude": [
+        "no-import-prefix"
+      ]
+    }
+  },
+  "tasks": {
+    "check": "deno check extensions/behaviors/**/*.ts scripts/*.ts",
+    "lint": "deno lint extensions/behaviors scripts",
+    "fmt": "deno fmt extensions/behaviors scripts",
+    "fmt:check": "deno fmt --check extensions/behaviors scripts",
+    "verify:contracts": "deno run --no-lock --allow-env --allow-read scripts/verify_behavior_contracts.ts",
+    "test": "deno task verify:contracts && deno test --allow-env --allow-read --allow-write --allow-run extensions/behaviors --ignore=extensions/behaviors/_lib/mcp_test.ts",
+    "test:transport": "deno test --allow-net=127.0.0.1 extensions/behaviors/_lib/mcp_test.ts"
+  }
+}

@@ -1,0 +1,70 @@
+manifestVersion: 1
+name: "@josh/t3code"
+version: "2026.12.15.1"
+license: MIT
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding
+  agents in T3 Code threads, get structured reviews, steer durable workflow
+  runs, and publish phone Home Screen widgets.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/t3code
+  ```
+
+  ## Usage
+
+  On the machine that runs T3 Code, the behaviors use the local `t3` command and
+  need no credentials:
+
+  ```sh
+  swamp behavior create @josh/t3code/runner agents
+  swamp behavior run agents run \
+    --input name=slow-tests \
+    --input projectId=/path/to/project \
+    --input 'prompt=Find why the tests are slow.'
+  ```
+
+  To reach another machine, or to use the features `t3` does not offer, store an
+  MCP token in a vault and set the server's MCP endpoint:
+
+  ```sh
+  swamp vault put t3code-secrets MCP_TOKEN
+  swamp behavior create @josh/t3code/runner remote-agents \
+    --global-arg url=https://t3.example.com/mcp \
+    --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
+  ```
+
+  ## Behaviors
+
+  | Type | Manages |
+  | --- | --- |
+  | `@josh/t3code/runner` | Agent runs, reviews, and messages across many threads. |
+  | `@josh/t3code/thread` | One thread, from start to archive. |
+  | `@josh/t3code/workflow` | Durable T3 Code workflow runs, questions, stored values, and webhooks. |
+  | `@josh/t3code/widget` | Phone Home Screen widgets. |
+
+  A run that asks a question is recorded with `waitingForAnswer: true` and a link
+  to the thread, so a Swamp workflow can stop for a person. See the README for
+  transport differences and operational limits.
+
+behaviors:
+  - extensions/behaviors/runner.ts
+  - extensions/behaviors/thread.ts
+  - extensions/behaviors/widget.ts
+  - extensions/behaviors/workflow.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms: []
+labels:
+  - agents
+  - mcp
+  - t3code

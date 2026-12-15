@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: MIT
+/** MCP client for T3 Code's Streamable HTTP endpoint. @module */
+import { limitBytes, readText } from "./bytes.ts";
+import { withDeadline } from "./deadline.ts";
+import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
+
+/** Protocol revision T3 Code uses for clients with a session. */
+export const MCP_PROTOCOL_VERSION = "2025-06-18";
+
+/** Signature of `fetch`, injectable for tests. */
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Limits and transport shared by every HTTP request. */
+export interface HttpOptions {
+  url: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  signal?: AbortSignal;
+  fetch?: Fetch;
+}
+
+/** Connection settings for one MCP endpoint. */
+export interface McpOptions extends HttpOptions {
+  token: string;
+  modeLimit?: string;
+}
+
+type JsonObject = Record<string, unknown>;
+
+/** Narrow an unknown value to a JSON object. */
+export function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function eventData(event: string): string {
+  return event.split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).replace(/^ /, ""))
+    .join("\n");
+}
+
+/** Yield the data of each server-sent event as it arrives. */
+export async function* readEvents(
+  stream: ReadableStream<Uint8Array>,
+): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of stream) {
+    pending += decoder.decode(chunk, { stream: true });
+    // Hold a trailing CR back: its LF may open the next chunk.
+    const events = pending.replace(/\r\n|\r(?!$)/g, "\n").split("\n\n");
+    pending = events.pop() ?? "";
+    yield* events.map(eventData).filter((data) => data !== "");
+  }
+  const last = eventData(pending.replaceAll("\r", "\n"));
+  if (last !== "") yield last;
+}
+
+async function* readMessages(
+  response: Response,
+  maxBytes: number,
+): AsyncGenerator<JsonObject> {
+  if (!response.body) return;
+  const isStream = response.headers.get("content-type")
+    ?.includes("text/event-stream");
+  const label = "T3 Code response";
+  const texts = isStream
+    ? readEvents(limitBytes(response.body, maxBytes, label))
+    : [await readText(response.body, maxBytes, label)];
+  for await (const text of texts) {
+    const payload = parseJson(text);
+    yield* (Array.isArray(payload) ? payload : [payload]).filter(isObject);
+  }
+}
+
+function resultText(result: JsonObject): string {
+  const content = Array.isArray(result.content) ? result.content : [];
+  const part = content.find((item) =>
+    isObject(item) && typeof item.text === "string"
+  );
+  return part?.text ?? "";
+}
+
+function toolFailure(tool: string, result: JsonObject): T3ToolError {
+  const text = resultText(result);
+  const detail = isObject(result.structuredContent)
+    ? result.structuredContent
+    : parseJson(text);
+  if (!isObject(detail)) {
+    return new T3ToolError(tool, "tool_error", text || "No detail was given.");
+  }
+  return new T3ToolError(
+    tool,
+    String(detail.code ?? "tool_error"),
+    String(detail.message ?? text),
+  );
+}
+
+/** Extract a tool's data, or throw the failure it reported. */
+export function toolData(tool: string, result: unknown): unknown {
+  if (!isObject(result)) {
+    throw new T3TransportError(`${tool} returned an unreadable result.`);
+  }
+  if (result.isError === true) throw toolFailure(tool, result);
+  return result.structuredContent ?? parseJson(resultText(result));
+}
+
+function safeErrorCode(text: string): string {
+  const parsed = parseJson(text);
+  if (!isObject(parsed) || typeof parsed.error !== "string") return "";
+  const code = parsed.error.trim();
+  return /^[a-zA-Z0-9_.:-]{1,64}$/.test(code) ? ` (${code})` : "";
+}
+
+async function rejectHttp(response: Response): Promise<never> {
+  const text = await readText(response.body, 65_536, "T3 Code error response");
+  const code = safeErrorCode(text);
+  if (response.status === 401 || response.status === 403) {
+    throw new T3AuthError(
+      `T3 Code refused the request (HTTP ${response.status}${code}). Check that the token is current and allows this access.`,
+    );
+  }
+  throw new T3TransportError(
+    `T3 Code answered HTTP ${response.status}${code}.`,
+    response.status,
+  );
+}
+
+async function fetchResponse(
+  { url, fetch: send = fetch }: HttpOptions,
+  init: RequestInit,
+): Promise<Response> {
+  let response: Response;
+  try {
+    // Redirects are refused so credentials never follow one to another host.
+    response = await send(url, { ...init, redirect: "manual" });
+  } catch (cause) {
+    throw new T3TransportError(
+      `Could not reach T3 Code at ${new URL(url).origin}.`,
+      undefined,
+      { cause },
+    );
+  }
+  return response.ok ? response : await rejectHttp(response);
+}
+
+/** POST to a server path that carries its own authorization, without the token. */
+export function postToServer(
+  options: HttpOptions,
+  path: string,
+  init: Pick<RequestInit, "body" | "headers">,
+): Promise<string> {
+  const origin = new URL(options.url).origin;
+  const url = new URL(path, origin);
+  if (url.origin !== origin) {
+    throw new T3TransportError("T3 Code returned a path on another origin.");
+  }
+  return withDeadline(
+    { ...options, label: "T3 Code upload or webhook" },
+    async (signal) => {
+      const response = await fetchResponse(
+        { ...options, url: url.href },
+        { ...init, method: "POST", signal },
+      );
+      return await readText(
+        response.body,
+        options.maxResponseBytes,
+        "T3 Code response",
+      );
+    },
+  );
+}
+
+/** One MCP session, opened on first use and reused until closed. */
+export class McpClient {
+  readonly kind = "mcp";
+  #session: string | null = null;
+  #ready = false;
+  #nextId = 1;
+
+  constructor(private readonly options: McpOptions) {}
+
+  /** Call a tool and return its structured result. */
+  async callTool(tool: string, args: JsonObject): Promise<unknown> {
+    const call = async () => {
+      if (!this.#ready) await this.#initialize();
+      return await this.#request("tools/call", { name: tool, arguments: args });
+    };
+    try {
+      return toolData(tool, await call());
+    } catch (error) {
+      if (!this.#sessionExpired(error)) throw error;
+      this.#reset();
+      return toolData(tool, await call());
+    }
+  }
+
+  /** End the session. Failures are ignored because the work is already done. */
+  async close(): Promise<void> {
+    if (!this.#session) return;
+    await withDeadline(
+      { label: "Closing the session", timeoutMs: 5_000 },
+      async (signal) => {
+        const response = await fetchResponse(this.options, {
+          method: "DELETE",
+          headers: this.#headers(),
+          signal,
+        });
+        await response.body?.cancel();
+      },
+    ).catch(() => undefined);
+    this.#reset();
+  }
+
+  #reset(): void {
+    this.#session = null;
+    this.#ready = false;
+  }
+
+  // A 404 for a known session means the request was never run.
+  #sessionExpired(error: unknown): boolean {
+    return this.#session !== null && error instanceof T3TransportError &&
+      error.status === 404;
+  }
+
+  async #initialize(): Promise<void> {
+    await this.#request("initialize", {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "swamp-t3code", version: "1.0.0" },
+    });
+    await this.#notify({ method: "notifications/initialized" });
+    this.#ready = true;
+  }
+
+  #headers(): Record<string, string> {
+    const { token, modeLimit } = this.options;
+    return {
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+      ...(this.#session ? { "mcp-session-id": this.#session } : {}),
+      ...(modeLimit ? { "T3-Mode-Limit": modeLimit } : {}),
+    };
+  }
+
+  async #post(message: JsonObject, signal: AbortSignal): Promise<Response> {
+    const response = await fetchResponse(this.options, {
+      method: "POST",
+      headers: this.#headers(),
+      body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+      signal,
+    });
+    this.#session = response.headers.get("mcp-session-id") ?? this.#session;
+    return response;
+  }
+
+  async #notify(message: JsonObject): Promise<void> {
+    await withDeadline(
+      { ...this.options, label: "T3 Code notification" },
+      async (signal) => {
+        const response = await this.#post(message, signal);
+        await response.body?.cancel();
+      },
+    );
+  }
+
+  #request(method: string, params: JsonObject): Promise<unknown> {
+    const id = this.#nextId++;
+    const label = `T3 Code ${params.name ?? method}`;
+    return withDeadline({ ...this.options, label }, async (signal) => {
+      const response = await this.#post({ id, method, params }, signal);
+      const reply = await this.#awaitReply(response, id);
+      if (!reply) throw new T3TransportError(`${label} returned no reply.`);
+      if (!isObject(reply.error)) return reply.result;
+      throw new T3ToolError(
+        String(params.name ?? method),
+        String(reply.error.code),
+        String(reply.error.message),
+      );
+    });
+  }
+
+  async #awaitReply(
+    response: Response,
+    id: number,
+  ): Promise<JsonObject | undefined> {
+    const messages = readMessages(response, this.options.maxResponseBytes);
+    for await (const message of messages) {
+      if (typeof message.method === "string") {
+        await this.#answerServer(message);
+      } else if (message.id === id) {
+        return message;
+      }
+    }
+  }
+
+  async #answerServer({ id, method }: JsonObject): Promise<void> {
+    if (id === undefined) return;
+    await this.#notify(
+      method === "ping"
+        ? { id, result: {} }
+        : { id, error: { code: -32601, message: "Method not found" } },
+    );
+  }
+}
