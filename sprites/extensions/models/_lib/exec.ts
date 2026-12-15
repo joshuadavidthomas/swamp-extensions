@@ -227,6 +227,49 @@ class WireReader {
   }
 }
 
+async function readHttpResponseHead(
+  reader: WireReader,
+): Promise<{ status: number; headers: Headers }> {
+  let status: number;
+  let headers: Headers;
+  do {
+    const line = await reader.line();
+    const match = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(line);
+    if (!match) {
+      throw new Error("HTTP exec returned an invalid HTTP status line.");
+    }
+    status = Number(match[1]);
+    headers = new Headers();
+    let headerBytes = 0;
+    while (true) {
+      const header = await reader.line();
+      headerBytes += header.length;
+      if (headerBytes > 65_536) {
+        throw new Error("HTTP exec response headers exceed 64 KiB.");
+      }
+      if (!header) break;
+      const colon = header.indexOf(":");
+      if (colon <= 0) {
+        throw new Error("HTTP exec returned a malformed header.");
+      }
+      headers.append(header.slice(0, colon), header.slice(colon + 1).trim());
+    }
+  } while (status >= 100 && status < 200 && status !== 101);
+  return { status, headers };
+}
+
+async function drainChunkTrailers(reader: WireReader): Promise<void> {
+  let trailerBytes = 0;
+  while (true) {
+    const trailer = await reader.line();
+    if (!trailer) return;
+    trailerBytes += trailer.length;
+    if (trailerBytes > 65_536) {
+      throw new Error("HTTP exec trailers exceed 64 KiB.");
+    }
+  }
+}
+
 /** Decode actual HTTP chunks, not arbitrary fetch/ReadableStream chunks. */
 export async function decodeHttpExec(
   stream: ReadableStream<Uint8Array>,
@@ -238,31 +281,7 @@ export async function decodeHttpExec(
   let exitCode: number | undefined;
   let received = 0;
   try {
-    let status: number;
-    let headers: Headers;
-    do {
-      const line = await reader.line();
-      const match = /^HTTP\/1\.[01] (\d{3})(?: |$)/.exec(line);
-      if (!match) {
-        throw new Error("HTTP exec returned an invalid HTTP status line.");
-      }
-      status = Number(match[1]);
-      headers = new Headers();
-      let headerBytes = 0;
-      while (true) {
-        const header = await reader.line();
-        headerBytes += header.length;
-        if (headerBytes > 65_536) {
-          throw new Error("HTTP exec response headers exceed 64 KiB.");
-        }
-        if (!header) break;
-        const colon = header.indexOf(":");
-        if (colon <= 0) {
-          throw new Error("HTTP exec returned a malformed header.");
-        }
-        headers.append(header.slice(0, colon), header.slice(colon + 1).trim());
-      }
-    } while (status >= 100 && status < 200 && status !== 101);
+    const { status, headers } = await readHttpResponseHead(reader);
     if (status < 200 || status >= 300) {
       throw new Error(`HTTP exec returned HTTP ${status}.`);
     }
@@ -287,15 +306,7 @@ export async function decodeHttpExec(
         );
       }
       if (!size) {
-        let trailerBytes = 0;
-        while (true) {
-          const trailer = await reader.line();
-          if (!trailer) break;
-          trailerBytes += trailer.length;
-          if (trailerBytes > 65_536) {
-            throw new Error("HTTP exec trailers exceed 64 KiB.");
-          }
-        }
+        await drainChunkTrailers(reader);
         break;
       }
       received += size;

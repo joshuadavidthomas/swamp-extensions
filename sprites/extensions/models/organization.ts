@@ -20,7 +20,11 @@ import {
   segment,
   withHandles,
 } from "./_lib/core.ts";
-import { Checkpoint, checkpointStream } from "./_lib/checkpoints.ts";
+import {
+  Checkpoint,
+  checkpointStream,
+  newestCheckpoint,
+} from "./_lib/checkpoints.ts";
 import { envPairs, executeHttp } from "./_lib/exec.ts";
 import { type ManagementExec } from "./_lib/local-api.ts";
 import { Service, ServiceSpec, serviceStream } from "./_lib/services.ts";
@@ -106,6 +110,52 @@ const ServiceDurationArgs = z.object({
   service_name: z.string().min(1),
   duration: z.string().min(1).optional(),
 });
+
+function runOrganizationServiceAction(
+  args: z.output<typeof ServiceDurationArgs>,
+  context: Context,
+  method: "startService" | "restartService",
+  spec: "spriteStartService" | "spriteRestartService",
+  action: "start" | "restart",
+) {
+  return runMethod(
+    context,
+    methodDescription(method),
+    method,
+    summarySchema(serviceExitExtra),
+    () =>
+      fanOut(
+        context,
+        args.select,
+        spec,
+        method,
+        serviceExitExtra,
+        async (sprite) => {
+          const path = spritePath(
+            sprite.name,
+            `/services/${segment(args.service_name)}`,
+          );
+          const { events } = await serviceStream(
+            context,
+            "POST",
+            `${path}/${action}`,
+            { query: { duration: args.duration } },
+            "progress",
+          );
+          const exited = events.find((event) => event.type === "exit");
+          if (exited) {
+            return {
+              failed: `exited during startup with code ${exited.exit_code}`,
+              exitCode: exited.exit_code,
+            };
+          }
+          await jsonRequest(context, "GET", path, Service);
+          return { exitCode: null };
+        },
+        { serviceName: args.service_name },
+      ),
+  );
+}
 
 /** Run organization exec through an injectable HTTP exec transport. */
 async function executeOrganizationExec(
@@ -880,29 +930,9 @@ export const model = {
                   spritePath(sprite.name, "/checkpoint"),
                   { comment: args.comment },
                 );
-                const checkpoints = await jsonRequest(
-                  context,
-                  "GET",
-                  spritePath(sprite.name, "/checkpoints"),
-                  z.array(Checkpoint),
-                );
-                const newest = checkpoints.reduce<
-                  z.output<typeof Checkpoint> | undefined
-                >(
-                  (latest, candidate) =>
-                    !latest ||
-                      Date.parse(candidate.create_time) >
-                        Date.parse(latest.create_time)
-                      ? candidate
-                      : latest,
-                  undefined,
-                );
-                if (!newest) {
-                  throw new Error(
-                    "Checkpoint creation completed but no checkpoint was listed.",
-                  );
-                }
-                return { checkpoint: newest };
+                return {
+                  checkpoint: await newestCheckpoint(context, sprite.name),
+                };
               },
             ),
         ),
@@ -969,50 +999,15 @@ export const model = {
         "Start the named service on every Sprite the selector matches; each Sprite's outcome is also saved as startService-<sprite-id>",
       arguments: ServiceDurationArgs,
       execute: (
-        args: {
-          select: z.output<typeof SpriteSelector>;
-          service_name: string;
-          duration?: string;
-        },
+        args: z.output<typeof ServiceDurationArgs>,
         context: Context,
       ) =>
-        runMethod(
+        runOrganizationServiceAction(
+          args,
           context,
-          methodDescription("startService"),
           "startService",
-          summarySchema(serviceExitExtra),
-          () =>
-            fanOut(
-              context,
-              args.select,
-              "spriteStartService",
-              "startService",
-              serviceExitExtra,
-              async (sprite) => {
-                const path = spritePath(
-                  sprite.name,
-                  `/services/${segment(args.service_name)}`,
-                );
-                const { events } = await serviceStream(
-                  context,
-                  "POST",
-                  `${path}/start`,
-                  { query: { duration: args.duration } },
-                  "progress",
-                );
-                const exited = events.find((event) => event.type === "exit");
-                if (exited) {
-                  return {
-                    failed:
-                      `exited during startup with code ${exited.exit_code}`,
-                    exitCode: exited.exit_code,
-                  };
-                }
-                await jsonRequest(context, "GET", path, Service);
-                return { exitCode: null };
-              },
-              { serviceName: args.service_name },
-            ),
+          "spriteStartService",
+          "start",
         ),
     },
     stopService: {
@@ -1069,50 +1064,15 @@ export const model = {
         "Restart the named service on every Sprite the selector matches; each Sprite's outcome is also saved as restartService-<sprite-id>",
       arguments: ServiceDurationArgs,
       execute: (
-        args: {
-          select: z.output<typeof SpriteSelector>;
-          service_name: string;
-          duration?: string;
-        },
+        args: z.output<typeof ServiceDurationArgs>,
         context: Context,
       ) =>
-        runMethod(
+        runOrganizationServiceAction(
+          args,
           context,
-          methodDescription("restartService"),
           "restartService",
-          summarySchema(serviceExitExtra),
-          () =>
-            fanOut(
-              context,
-              args.select,
-              "spriteRestartService",
-              "restartService",
-              serviceExitExtra,
-              async (sprite) => {
-                const path = spritePath(
-                  sprite.name,
-                  `/services/${segment(args.service_name)}`,
-                );
-                const { events } = await serviceStream(
-                  context,
-                  "POST",
-                  `${path}/restart`,
-                  { query: { duration: args.duration } },
-                  "progress",
-                );
-                const exited = events.find((event) => event.type === "exit");
-                if (exited) {
-                  return {
-                    failed:
-                      `exited during startup with code ${exited.exit_code}`,
-                    exitCode: exited.exit_code,
-                  };
-                }
-                await jsonRequest(context, "GET", path, Service);
-                return { exitCode: null };
-              },
-              { serviceName: args.service_name },
-            ),
+          "spriteRestartService",
+          "restart",
         ),
     },
     deleteService: {

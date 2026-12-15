@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /** Sprite checkpoint creation, discovery, and restoration. @module */
 import { z } from "npm:zod@4.4.3";
-import { type Context, ndjson, requireComplete } from "./core.ts";
+import { type Context, jsonRequest, ndjson, requireComplete } from "./core.ts";
+import { spritePath } from "./sprite.ts";
 
 export const Checkpoint = z.object({
   id: z.string(),
@@ -47,4 +48,31 @@ export async function checkpointStream(
     { json },
   );
   return { events: requireComplete(events, path) };
+}
+
+/** Read listed checkpoints and return the newest by create_time. */
+export async function newestCheckpoint(
+  ctx: Context,
+  spriteName: string,
+): Promise<z.output<typeof Checkpoint>> {
+  const checkpoints = await jsonRequest(
+    ctx,
+    "GET",
+    spritePath(spriteName, "/checkpoints"),
+    z.array(Checkpoint),
+  );
+  const newest = checkpoints.reduce<z.output<typeof Checkpoint> | undefined>(
+    (latest, candidate) =>
+      !latest ||
+        Date.parse(candidate.create_time) > Date.parse(latest.create_time)
+        ? candidate
+        : latest,
+    undefined,
+  );
+  if (!newest) {
+    throw new Error(
+      "Checkpoint creation completed but no checkpoint was listed.",
+    );
+  }
+  return newest;
 }

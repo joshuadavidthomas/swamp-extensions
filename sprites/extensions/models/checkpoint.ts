@@ -6,6 +6,7 @@ import {
   Checkpoint,
   CheckpointEvents,
   checkpointStream,
+  newestCheckpoint,
 } from "./_lib/checkpoints.ts";
 import {
   bindSprite,
@@ -109,28 +110,7 @@ export const model = {
             );
             // The complete event carries progress text, not the new id, so take the newest listed
             // checkpoint. A checkpoint someone else creates at the same moment could win that race.
-            const checkpoints = await jsonRequest(
-              ctx,
-              "GET",
-              spritePath(ctx.globalArgs.sprite, "/checkpoints"),
-              z.array(Checkpoint),
-            );
-            const newest = checkpoints.reduce<
-              z.output<typeof Checkpoint> | undefined
-            >(
-              (latest, candidate) =>
-                !latest ||
-                  Date.parse(candidate.create_time) >
-                    Date.parse(latest.create_time)
-                  ? candidate
-                  : latest,
-              undefined,
-            );
-            if (!newest) {
-              throw new Error(
-                "Checkpoint creation completed but no checkpoint was listed.",
-              );
-            }
+            const newest = await newestCheckpoint(ctx, ctx.globalArgs.sprite);
             const progress = await ctx.writeResource(
               "create",
               "create",
