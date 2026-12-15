@@ -61,6 +61,7 @@ The config JSON is validated against `configSchema` if provided.
 ```typescript
 // extensions/vaults/hashicorp.ts
 import { z } from "npm:zod";
+import { SecretNotFoundError } from "jsr:@swamp-club/swamp-testing";
 
 class HashiCorpVaultProvider {
   private readonly name: string;
@@ -97,9 +98,7 @@ class HashiCorpVaultProvider {
     );
     if (!resp.ok) {
       if (resp.status === 404) {
-        throw new Error(
-          `Secret '${secretKey}' not found in vault '${this.name}'`,
-        );
+        throw new SecretNotFoundError(this.name, secretKey);
       }
       throw new Error(`Failed to get '${secretKey}': ${resp.status}`);
     }
@@ -230,7 +229,7 @@ export const vault = {
 
 ## Key Rules
 
-1. **Import**: Use `import { z } from "npm:zod";` (same as extension models)
+1. **Import**: Use `import { z } from "npm:zod";` (same as extension behaviors)
 2. **Export**: Must be `export const vault` (named export, not default)
 3. **Collectives**: `swamp` and `si` collectives are reserved for built-in types
    (with or without `@` prefix)

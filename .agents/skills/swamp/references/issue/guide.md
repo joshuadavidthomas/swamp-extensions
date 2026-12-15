@@ -22,8 +22,8 @@ type to `security` to restrict visibility, but cannot change it back from
 Before filing any report (bug, feature, or security), classify where the issue
 lives:
 
-1. **Swamp's own CLI/binary behavior** — file against swamp itself with no
-   `--extension` flag.
+1. **Swamp's own CLI/binary** — file against swamp itself with no `--extension`
+   flag.
 2. **A third-party published extension you don't control** — file with
    `--extension <name>` to route it to that extension's publisher.
 3. **An extension you (or the human you're working with) are actively developing
@@ -38,6 +38,14 @@ ones without re-checking the premise.
 With `--extension <name>`, reports are routed to the extension's publisher
 instead — either as a tagged swamp.club Lab issue (for `@swamp/*` extensions) or
 to the publisher's declared repository (for third-party extensions).
+
+For a report about the swamp-club platform rather than the CLI, add
+`--source platform`. Any logged-in user can use it; it cannot be combined with
+`--extension` or `--email`. A source is what an issue is raised against: `swamp`
+(the CLI, the default) and `platform` are sources. It is separate from the issue
+type, and the admin-only `platform` type (shown as Internal in the Lab) still
+cannot be filed from the CLI. Visibility follows the type, so a platform
+security report stays restricted to admins and the author.
 
 To follow up on an existing Lab issue (e.g. add a related finding, link a
 sibling issue, or update reproduction steps discovered later), use
@@ -78,6 +86,7 @@ swamp issue edit 42 --title "Updated title"
 swamp issue edit 42 --title "Updated title" --body "Updated body" --json
 swamp issue edit 42 --type security
 swamp issue bug --title "CLI crashes on empty input" --body "When running..." --json
+swamp issue bug --source platform --title "Lab filter is broken" --body "When filtering..." --json
 swamp issue feature --title "Add dark mode" --body "I'd like..." --json
 swamp issue security --title "..." --body "..." --json
 swamp issue bug --email --title "Crash report" --body "Details..."

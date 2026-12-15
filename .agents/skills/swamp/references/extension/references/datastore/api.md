@@ -8,6 +8,8 @@ Source files:
 - `src/domain/datastore/distributed_lock.ts`
 - `src/domain/datastore/datastore_health.ts`
 - `src/domain/datastore/datastore_sync_service.ts`
+- `src/domain/datastore/datastore_storage.ts`
+- `src/domain/datastore/replica_target.ts`
 
 ## DatastoreProvider
 
@@ -21,6 +23,11 @@ interface DatastoreProvider {
   createSyncService?(repoDir: string, cachePath: string): DatastoreSyncService;
   resolveDatastorePath(repoDir: string): string;
   resolveCachePath?(repoDir: string): string | undefined;
+  datastoreControlPlaneStore?(): DatastoreControlPlaneStore;
+  readonly datastoreWideLease?: boolean;
+  storage?(): DatastoreStorage;
+  replicaTarget?(): V3ReplicaTarget;
+  replicaPaths?(): ReplicaPathStore;
 
   registerNamespace?(
     datastorePath: string,
@@ -43,7 +50,7 @@ explicit to readers.
 ### `createLock(datastorePath, options?)`
 
 Returns a `DistributedLock` for serializing write access. Called by every write
-command (`model create`, `model method run`, `workflow run`, `data gc`, etc.).
+command (`behavior create`, `behavior run`, `workflow run`, `data gc`, etc.).
 
 - `datastorePath` — the resolved datastore path from `resolveDatastorePath`
 - `options` — optional lock configuration (see `LockOptions` below)
@@ -87,13 +94,167 @@ core's `~/.swamp/repos/<repoId>` default. Convention details above. When a
 concrete path is returned, swamp uses it for local caching and syncs to/from the
 remote backend via the sync service.
 
+### `datastoreControlPlaneStore()?`
+
+Optional. Returns a read-only store, `{ get(key, { signal }?) }`, for records at
+the datastore-wide `_control/<key>`, whatever namespace a repo uses. Swamp reads
+the datastore format marker (`datastore-format`) through it before every command
+that opens the datastore, so keep it cheap:
+
+- build no sync service, bind no namespace, make no request until `get`;
+- make `get` one request, with no credentials preflight;
+- return `null` only when the record is missing; reject on access denied and
+  every other failure;
+- honour `signal`: stop the request and any retry backoff when it aborts.
+
+Without it, swamp reads the marker through a fresh sync service's
+`controlPlaneStore()`. Check an implementation with
+`assertDatastoreControlPlaneStoreConformance` (see testing.md).
+
+A v3-capable datastore returns a writable store (`put`, create-only
+`putIfAbsent`, `delete`, `list`, all at the root `_control/`, binding no
+namespace): the v3 writer lease keeps its records under `_control/writer/`.
+
+### `datastoreWideLease?`
+
+Set it to `true` only when no namespaced pull or push moves or copies
+`_control/writer/` or `_control/lineage/`, so the writer lease and the
+replication lineages stay at the datastore root, and
+`datastoreControlPlaneStore()` returns a writable store. Swamp refuses to bind
+the v3 writer lease without it, whatever the store offers. Only the literal
+`true` counts. Prove it with
+`assertWritableDatastoreControlPlaneStoreConformance` with the namespaced-push
+case running (see testing.md).
+
+### `storage()?`
+
+Optional; a v3 datastore needs it. It holds a v3 datastore's content chunks.
+Returns a [`DatastoreStorage`](#datastorestorage) scoped to the datastore root,
+like `datastoreControlPlaneStore()`.
+
+### `replicaTarget()?`
+
+Optional; a v3 datastore needs it. It says where a v3 datastore's Litestream
+replica lives. Swamp appends `_litestream/<fence>/` to `prefix`, so never build
+replica paths yourself.
+
+```typescript
+type V3ReplicaTarget =
+  | {
+    type: "s3";
+    bucket: string;
+    prefix: string; // datastore root: no leading or trailing "/", or ""
+    region?: string;
+    endpoint?: string; // http(s) URL, no userinfo, query or fragment
+    forcePathStyle?: boolean; // unset: on whenever endpoint is set
+  }
+  | { type: "gcs"; bucket: string; prefix: string };
+```
+
+- `prefix` must be the root that `storage()` and `datastoreControlPlaneStore()`
+  write under.
+- Never put credentials in it. Swamp refuses any field outside these, and
+  Litestream resolves credentials from the AWS SDK default chain or Google ADC.
+  A datastore whose credentials come from anywhere else cannot be replicated.
+- Throw when Litestream cannot reach the datastore, for example GCS with a
+  custom `apiEndpoint`, rather than return a target that replicates somewhere
+  else. Swamp shows your message, naming the datastore.
+
+Prove it with `assertReplicaTargetConformance` (see testing.md).
+
+### `replicaPaths()?`
+
+Optional for a datastore that never hosts v3; a v3 datastore requires it, and
+swamp refuses to host v3 without it. Implement it beside `replicaTarget()` so
+swamp can remove the Litestream path of a lineage a takeover replaced:
+`storage()` is chunk-keyed and cannot reach those objects.
+
+```typescript
+interface ReplicaPathStore {
+  // Fence directory names under <prefix>/_litestream/, without a slash.
+  list(signal: AbortSignal): Promise<string[]>;
+  // Delete every object under <prefix>/_litestream/<fence>/, paging.
+  removePath(fence: string, signal: AbortSignal): Promise<void>;
+}
+```
+
+- Use the same `prefix` as `replicaTarget()`; touch nothing outside
+  `<prefix>/_litestream/<fence>/`. Match keys with the trailing slash, so
+  `000000000001/` never matches `000000000001-other/`.
+- Refuse, deleting nothing, any `fence` that is not exactly 12 ASCII digits from
+  `000000000001`.
+- `removePath` succeeds when nothing is there, and keeps listing until no object
+  is left.
+
+Prove it with `assertReplicaPathConformance` (see testing.md).
+
+## DatastoreStorage
+
+The `storage/1` contract: immutable chunks keyed by namespace and the SHA-256 of
+their bytes. Swamp cuts content into chunks of `min(16 MiB, maxChunkBytes)`,
+uploads each one after `has`, and verifies every chunk it reads, so the storage
+never hashes anything.
+
+```typescript
+interface DatastoreStorage {
+  readonly contract: "storage/1";
+  capabilities(): { maxChunkBytes: number; touch: boolean };
+  has(
+    ns: string,
+    hashes: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Set<string>>;
+  put(
+    ns: string,
+    sha256: string,
+    bytes: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<void>;
+  get(
+    ns: string,
+    sha256: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null>;
+  touch?(
+    ns: string,
+    hashes: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Set<string>>;
+  list(
+    ns: string,
+    signal: AbortSignal,
+  ): AsyncIterable<{ sha256: string; lastModified: Date }>;
+  delete(ns: string, sha256: string, signal: AbortSignal): Promise<void>;
+}
+```
+
+- **Key layout:** `<prefix>/_blobs/<ns>/sha256/<first two hex>/<sha256>`, beside
+  `_control/`. `ns` is the namespace slug, or `_default` for an unnamespaced
+  datastore (solo, or a team datastore with no namespace).
+- **`put`** replaces the chunk atomically (no reader sees half of one), sets
+  `lastModified` to now, and copies `bytes`. Concurrent puts of one hash must
+  leave one complete chunk.
+- **`get`** returns `null` only for a missing chunk; reject on every other
+  failure.
+- **`touch`** sets `lastModified` to now for present hashes and returns the ones
+  it did not find. Implement it exactly when `capabilities().touch` is true;
+  without it, swamp puts present chunks again instead.
+- **`delete`** of a missing chunk succeeds.
+- Every method returns a promise that rejects when `signal` has aborted. Do not
+  throw synchronously.
+- No range reads: swamp reads whole chunks so it can verify them.
+
+Validate `ns` and `sha256` before building a key. The filesystem reference
+implementation is `src/infrastructure/persistence/fs_datastore_storage.ts`.
+Check an implementation with `assertStorageConformance` (see testing.md).
+
 ## DistributedLock
 
 Distributed lock for serializing write access across processes.
 
 ```typescript
 interface DistributedLock {
-  acquire(): Promise<void>;
+  acquire(signal?: AbortSignal): Promise<void>;
   release(): Promise<void>;
   withLock<T>(fn: () => Promise<T>): Promise<T>;
   inspect(): Promise<LockInfo | null>;
@@ -101,12 +262,17 @@ interface DistributedLock {
 }
 ```
 
-### `acquire()`
+### `acquire(signal?)`
 
 Acquire the lock. Starts an internal heartbeat to prevent expiry. Retries until
 `maxWaitMs`. Force-acquires stale locks (TTL expired).
 
 Throws `LockTimeoutError` if the lock cannot be acquired within `maxWaitMs`.
+
+`signal` is optional: swamp passes a cancelled step's signal so the wait stops.
+Honour it by rejecting with `signal.reason` between retries, holding nothing;
+never abort a request that may already have granted the lock. A provider that
+ignores it keeps waiting until `maxWaitMs`.
 
 ### `release()`
 
@@ -142,7 +308,7 @@ interface LockInfo {
 
 ## LockOptions
 
-Configuration for lock behavior.
+Options that configure a lock.
 
 ```typescript
 interface LockOptions {
@@ -194,6 +360,10 @@ interface DatastoreSyncService {
   fetchForeignContent?(
     namespace: string,
     relPath: string,
+  ): Promise<Uint8Array | null>;
+  fetchContent?(
+    relPath: string,
+    options?: DatastoreSyncOptions,
   ): Promise<Uint8Array | null>;
 }
 
@@ -257,8 +427,8 @@ supports:
 - `namespacedSync` — when `true`, the extension correctly handles the
   `namespace` field on `DatastoreSyncOptions`, scoping its index walk and upload
   to `{namespace}/` in the remote datastore. Extensions that don't advertise
-  this still receive the namespace field but are expected to ignore it
-  (solo-mode behavior).
+  this still receive the namespace field but are expected to ignore it (as in
+  solo mode).
 - `scopedSync` — supports domain-level sync context.
 - `lazyHydration` — supports metadata-only pulls with on-demand content fetch.
 
@@ -282,3 +452,22 @@ cross-namespace content access when a CEL expression references another
 namespace's data attributes. Returns the file contents, or `null` if the file
 does not exist. Fetched content is NOT persisted locally — it is ephemeral,
 cached only for the duration of the current command.
+
+### `fetchContent(relPath, options?)?`
+
+Optional. Read one file as the remote holds it, without touching the local
+cache. Core treats the method's presence as the capability, and uses it to
+compare a cached file with the remote one before acting on it.
+
+- Return the file's bytes, or `null` when the remote has no such file. Reject on
+  any other failure, so an unreachable remote is never read as a deleted file.
+- Write nothing locally: no cache file, dirty state or pull watermark changes,
+  and a differing local file is left alone.
+- `relPath` is cache-relative and forward-slash-normalized. With a namespace it
+  already starts with `{namespace}/` — do not add the namespace again. With no
+  namespace in `options`, read from the datastore root.
+- Reject a `relPath` that is absolute or has a `..` segment.
+- Do not keep the returned bytes on the service instance.
+
+Check it with the `fetch-content`, `fetch-content-error` and
+`fetch-content-namespace` cases of `assertSyncServiceRoundTripConformance`.

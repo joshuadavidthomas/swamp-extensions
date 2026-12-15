@@ -18,15 +18,18 @@ piece in the output.
 
 Reach for a doctor command when the symptom maps to a known integration:
 
-| Symptom                                                    | Run                       |
-| ---------------------------------------------------------- | ------------------------- |
-| Audit log empty after init/upgrade or after AI-tool change | `swamp doctor audit`      |
-| Hooks aren't firing for the configured AI tool             | `swamp doctor audit`      |
-| Extension model/vault/datastore/report missing from CLI    | `swamp doctor extensions` |
-| `swamp-warning:` line on stderr mentioning a load failure  | `swamp doctor extensions` |
-| Workflow YAML fails to parse or construct                  | `swamp doctor workflows`  |
-| `swamp workflow get` errors on a file that search finds    | `swamp doctor workflows`  |
-| CI preflight needs to gate on integration health           | any, with `--json`        |
+| Symptom                                                                           | Run                                                      |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Audit log empty after init/upgrade or after AI-tool change                        | `swamp doctor audit`                                     |
+| Hooks aren't firing for the configured AI tool                                    | `swamp doctor audit`                                     |
+| Extension behavior/vault/datastore/report missing from CLI                        | `swamp doctor extensions`                                |
+| `swamp-warning:` line on stderr mentioning a load failure                         | `swamp doctor extensions`                                |
+| Pulled extension has missing source files (startup warning)                       | `swamp doctor extensions`                                |
+| Pulled extension on disk does not match the lockfile version (startup warning)    | `swamp extension install`                                |
+| Datastore extension broken and the datastore cannot be resolved (startup warning) | the `swamp extension pull <name>@<pin> --force` it names |
+| Workflow YAML fails to parse or construct                                         | `swamp doctor workflows`                                 |
+| `swamp workflow get` errors on a file that search finds                           | `swamp doctor workflows`                                 |
+| CI preflight needs to gate on integration health                                  | any, with `--json`                                       |
 
 If the symptom is generic ("command errored", "method failed"), skip Tier 1 and
 go to Tier 2 (error inspection).
@@ -42,7 +45,8 @@ swamp doctor audit --tool kiro      # override
 swamp doctor audit --json           # machine-readable
 ```
 
-Supported tools: `claude | cursor | kiro | opencode | codex | copilot | none`.
+Supported tools:
+`amp | claude | cursor | kiro | opencode | codex | copilot | pi | antigravity | none`.
 
 ### Preflight checks
 
@@ -93,37 +97,55 @@ Fail rows print a `hint:` line beneath them with the remediation step.
 Fields per check: `name`, `status` (`pass | fail | skip`), `message`, optional
 `hint` (on fail), optional `details` (structured payload for consumers).
 
-`overallStatus` is `pass` if no fails, `warn` if every check skipped, `fail`
+A passing check can also carry a `warning`. `overallStatus` is `fail` if any
+check fails, `warn` if every check skipped or any carries a warning, `pass`
 otherwise. Exit code mirrors `fail` only.
+
+For Claude, `agent-config-loadable` warns when the repo sits below its git root
+and neither a user-level hook nor the git root's own settings run the audit
+hook: Claude Code reads `.claude/settings.local.json` from the git root, so the
+repo's own audit hook does not fire for sessions started there. Fix it with
+`swamp audit install --user`, which adds the hook to `~/.claude/settings.json`
+(or `settings.json` in `CLAUDE_CONFIG_DIR`). It records calls whose working
+directory is inside any swamp repo; it runs on every Bash and PowerShell call in
+every project. Remove it with `swamp audit uninstall --user`. A user-level hook
+also satisfies the check when the repo file has none. The check also warns when
+the repo and user settings run different audit handlers, which records every
+call twice; keep one form.
 
 ### Common failures
 
-| Hint contains           | Fix                                                                  |
-| ----------------------- | -------------------------------------------------------------------- |
-| "Not found on PATH"     | Install the AI tool, or add its bin dir to `$PATH`                   |
-| "swamp not on PATH"     | Install the `swamp` binary into a directory on `$PATH`               |
-| "Could not parse"       | Run the AI tool to regenerate its config; check for hand edits       |
-| "No default agent"      | Set the default agent through the AI tool's UI/config                |
-| "audit record rejected" | Check `swamp` and AI tool versions match; rerun `swamp repo upgrade` |
+| Hint contains             | Fix                                                                               |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| "Not found on PATH"       | Install the AI tool, or add its bin dir to `$PATH`                                |
+| "swamp not on PATH"       | Install the `swamp` binary into a directory on `$PATH`                            |
+| "Could not parse"         | Run the AI tool to regenerate its config; check for hand edits                    |
+| "No default agent"        | Set the default agent through the AI tool's UI/config                             |
+| "audit record rejected"   | Check `swamp` and AI tool versions match; rerun `swamp repo upgrade`              |
+| "below the git root"      | Run `swamp audit install --user`                                                  |
+| "records each call twice" | Keep one form of the hook: `swamp repo upgrade` or `swamp audit uninstall --user` |
 
 ### `NoToolConfiguredError`
 
 If neither `--tool` nor `.swamp.yaml` declares a tool, the command exits with:
 
 ```
-No AI tool configured in .swamp.yaml and no --tool flag provided.
-Pass --tool <name> (claude | cursor | kiro | opencode | codex | copilot | none)
-or run `swamp init --tool <name>`.
+No AI tool enrolled in .swamp.yaml (`tools` is empty) and no --tool flag
+provided. Pass --tool <name> to audit a specific tool (amp | claude | cursor |
+kiro | opencode | codex | copilot | pi | antigravity), or enroll a tool with
+`swamp repo upgrade --tool <name>` and try again. Repos initialized with
+`--tool none` are not auditable until a tool is enrolled.
 ```
 
-This is expected first-run UX, not a bug. Either pass `--tool` or set the tool
-in `.swamp.yaml` via `swamp init --tool <name>`.
+This is expected first-run UX, not a bug. Either pass `--tool` or enroll a tool
+with `swamp repo upgrade --tool <name>`.
 
 ## `swamp doctor extensions`
 
-Verifies that every user-defined extension in this repo loads cleanly. Forces a
-catalog rescan and re-runs each registry's loader from scratch — cached lazy
-entries cannot mask failures. Exits 1 on any registry fail.
+Verifies that every user-defined extension in this repo loads cleanly and that
+every lockfile-pinned extension is on disk. Forces a catalog rescan and re-runs
+each registry's loader from scratch — cached lazy entries cannot mask failures.
+Exits 1 on any registry fail or any pinned extension missing from disk.
 
 ```bash
 swamp doctor extensions
@@ -146,15 +168,15 @@ swamp doctor extensions --repair
 
 Four user-facing registries, in fixed order:
 
-| Registry    | Covers                                               |
-| ----------- | ---------------------------------------------------- |
-| `model`     | `extensions/models/` and registered model extensions |
-| `vault`     | `extensions/vaults/`                                 |
-| `datastore` | `extensions/datastores/`                             |
-| `report`    | `extensions/reports/`                                |
+| Registry    | Covers                                                  |
+| ----------- | ------------------------------------------------------- |
+| `model`     | `extensions/models/` and registered behavior extensions |
+| `vault`     | `extensions/vaults/`                                    |
+| `datastore` | `extensions/datastores/`                                |
+| `report`    | `extensions/reports/`                                   |
 
 The `model` row absorbs both `model` and `extension` load warnings — extensions
-that augment an existing model type fold into the model registry's row.
+that augment an existing behavior type fold into the model registry's row.
 
 ### Output — log mode
 
@@ -205,6 +227,35 @@ The error string identifies the cause. Most failures fall into these buckets:
 | Syntax / unresolvable import           | Fix the file so `~/.swamp/deno/deno check` passes                                                                         |
 | `<registry> loader>: …`                | The loader itself threw — read the message; usually a config issue in the source's `deno.json` or a missing native binary |
 
+### Missing pinned extensions
+
+`missingExtensions` (always present in JSON) lists each lockfile entry whose
+tracked source files are not on disk: `state` is `absent` (nothing remains) or
+`truncated` (some files remain). Either fails the run, while every registry row
+still passes:
+
+```
+✗ 1 pinned extension(s) missing from disk:
+  • @example/missing  absent  .swamp/pulled-extensions/@example/missing
+    missing: .swamp/pulled-extensions/@example/missing/manifest.yaml
+    → Run 'swamp extension install' to restore it.
+
+5 passed, 0 failed, 1 missing pinned extension(s) — OVERALL: FAIL
+```
+
+The fix is in each entry's `remedy`: `install` means run
+`swamp extension install`; `deleteAndAutoResolve` means delete the paths in
+`removeToReinstall` so the auto-resolver reinstalls it (pulling would pin it in
+the team lockfile). Entries with `installsOnNextUse: true` (`remedy: nextUse`)
+are advisory: the auto-resolver installs them when a command needs one of their
+behavior types. A workflow lookup does not install them, and a managed-config
+`swamp serve` restores the team-pinned ones at boot. A fresh clone without a
+managed config has every pinned extension absent, so run
+`swamp extension install` before `doctor extensions` in CI.
+`swamp extension list` marks the same entries `(absent on disk)`,
+`(truncated on disk)` or
+`(absent on disk, installed when one of its behavior types is next needed)`.
+
 For the deeper "extension not in type search" walkthrough (stderr inspection,
 source registration, `deno.json` discovery), see
 [error-inspection.md](error-inspection.md).
@@ -213,10 +264,9 @@ source registration, `deno.json` discovery), see
 
 Checks that every workflow YAML file in the repo can be parsed and constructed
 into a valid Workflow domain object. This catches YAML syntax errors and schema
-construction failures that `findAll()` silently skips — meaning
-`swamp workflow
-validate` never sees these broken files. Exits 1 on any load
-failure.
+construction failures that `findAll()` silently skips, and YAML files the loader
+never reads because of their name. Exits 1 on any load failure. Warnings
+(`OVERALL: WARN`) exit 0.
 
 ```bash
 swamp doctor workflows
@@ -225,17 +275,30 @@ swamp doctor workflows --json
 
 ### What it checks
 
-Walks all workflow directories (primary `workflows/`, extension workflows,
-source-mounted workflows, pulled extension workflows) and for each `*.yaml`
-file:
+Checks the same directories and files the workflow loader reads — locally and
+over `swamp serve` (`--server`) alike — and for each workflow file:
 
 1. Reads the file content
 2. Parses YAML via `@std/yaml`
 3. Constructs the domain object via `Workflow.fromData()`
 
+| Directory                                                                 | Files checked                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Primary `workflows/` (the managed config copy when managed config is on)  | Top level only. Every `workflow-*.yaml` must load, so one without `jobs` fails. Any other `*.yaml` / `*.yml` is never loaded: it warns (`⚠`, exit 0), naming its full path, unless it is a `*.yaml` that fails to load, which still fails |
+| Extension workflows dir (`extensions/workflows/` or `workflowsDir`)       | `*.yaml` and `*.yml` at any depth                                                                                                                                                                                                         |
+| Source-mounted (`.swamp-sources.yaml`) and pulled extension workflow dirs | `*.yaml` and `*.yml` at any depth                                                                                                                                                                                                         |
+
+Extension, source-mounted and pulled directories also hold manifests and data
+files an extension ships, so doctor applies the extension loader's rule there:
+`manifest.yaml` / `manifest.yml` and any YAML without a top-level `jobs:` key
+are not workflows and are skipped. A file there whose `jobs:` key is missing or
+misspelled (`job:`) is therefore neither loaded nor reported; only a debug log
+line names it. A file reachable through more than one directory is reported
+once.
+
 Scope is **load-ability only** — whether the file can be parsed and constructed.
-Schema validity (DAG integrity, model references, expression validation) is the
-job of `swamp workflow validate`.
+Schema validity (DAG integrity, behavior references, expression validation) is
+the job of `swamp workflow validate`.
 
 ### Output — log mode
 
@@ -269,28 +332,38 @@ Checking workflows...
     }
   ],
   "totalPassed": 2,
+  "totalWarnings": 0,
   "totalFailed": 1
 }
 ```
 
+Fields per workflow: `file`, `name`, `status` (`pass | warn | fail`), `error` on
+a failure, `warning` on a warning. `overallStatus` is `fail` if any file failed,
+else `warn` if any file warned, else `pass`.
+
 ### Common failures
 
-| Error fragment                        | Fix                                                                   |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| YAML parse error at line N            | Fix the YAML syntax at the indicated line/column                      |
-| `type "shell" is no longer supported` | Replace `type: shell` with `type: model_method` using `command/shell` |
-| Invalid uuid / missing name           | Add required `id` (UUID) and `name` fields to the workflow YAML       |
-| Invalid cron expression               | Fix the `trigger.schedule` cron expression                            |
+| Error fragment                                                  | Fix                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YAML parse error at line N                                      | Fix the YAML syntax at the indicated line/column                                                                                                                                                                                                                          |
+| `type "shell" is no longer supported`                           | Replace `type: shell` with `type: behavior` using `command/shell`                                                                                                                                                                                                         |
+| Invalid uuid / missing name                                     | Add required `id` (UUID) and `name` fields to the workflow YAML                                                                                                                                                                                                           |
+| Invalid cron expression                                         | Fix the `trigger.schedule` cron expression                                                                                                                                                                                                                                |
+| Extension workflow missing, no error                            | Check its top-level `jobs:` key; rerun with `--log-level debug`                                                                                                                                                                                                           |
+| `Not loaded: swamp only reads files named workflow-<name>.yaml` | A warning, or appended to the load error of a broken misnamed `*.yaml`. The message names the file. A workflow: rename it to `workflow-<name>.yaml`, or remove it if it is a stale copy of one that already loads. Not a workflow: move it out of the workflows directory |
 
 ### Relationship with `swamp workflow validate`
 
 These two commands are complementary:
 
 - `doctor workflows` catches files that **fail to load** (YAML syntax, missing
-  fields, invalid types). These files are silently dropped by the workflow
-  loader, so `workflow validate` never sees them.
+  fields, invalid types) and files the loader **skips for their name**, across
+  the whole repo. `workflow validate <name>` and `workflow run <name>` report
+  only the file that declares the requested name or id: a broken
+  `workflow-*.yaml` as its load error, a misnamed file as `Workflow not found`
+  followed by the same `Not loaded` sentence, naming the file by its base name.
 - `workflow validate` checks **loaded** workflows for semantic validity (DAG
-  cycles, undefined model references, expression errors).
+  cycles, undefined behavior references, expression errors).
 
 Run both in CI for complete coverage.
 
@@ -311,9 +384,9 @@ swamp doctor workflows --json > workflow-health.json
 ```
 
 Run `doctor extensions` after every PR that touches `extensions/` or
-`.swamp-sources.yaml`. Run `doctor workflows` after every PR that touches
-workflow YAML files. Run `doctor audit` after every `init` or `upgrade` step in
-CI bootstrap.
+`.swamp-sources.yaml`, after `swamp extension install` on a fresh checkout. Run
+`doctor workflows` after every PR that touches workflow YAML files. Run
+`doctor audit` after every `init` or `upgrade` step in CI bootstrap.
 
 ## Escalating to other tiers
 
@@ -328,3 +401,12 @@ Tier 1 cannot diagnose:
   [tracing.md](tracing.md).
 - A "how does X work internally" question, or a Tier-1-clean integration that
   still misbehaves → go to Tier 4: [source-reading.md](source-reading.md).
+
+When `recording-smoke-test` fails with "the swamp-club account check blocks
+audit hooks", the hook is not broken: in hook mode the account check never calls
+swamp-club, so it passes only on a cached sign-in proof, and without one every
+agent hook silently records nothing. `details.hookGate` names the proof state
+(`no_credential`, `missing`, `expired`, `invalid`) and `details.configDirOwned`
+whether the user owns the config dir. Follow the `hint` (usually
+`swamp auth login`, or fixing the config dir's ownership or permissions); do not
+edit the hook normalizer.

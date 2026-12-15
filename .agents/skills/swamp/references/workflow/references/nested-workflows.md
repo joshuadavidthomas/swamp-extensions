@@ -7,6 +7,9 @@
 - [Workflow Task Fields](#workflow-task-fields)
 - [Nested Workflow with forEach](#nested-workflow-with-foreach)
 - [Data Access in Sub-Workflows](#data-access-in-sub-workflows)
+- [Reading the Child's Outputs](#reading-the-childs-outputs)
+- [Authorization, Identity and Versions](#authorization-identity-and-versions)
+- [Approval Gates in a Child Workflow](#approval-gates-in-a-child-workflow)
 - [Limitations](#limitations)
 
 Steps can invoke another workflow using `type: workflow`. The parent step waits
@@ -57,8 +60,8 @@ jobs:
           item: ep
           in: ${{ inputs.episodes }}
         task:
-          type: model_method
-          modelIdOrName: transmission
+          type: behavior
+          behavior: transmission
           methodName: add
           inputs:
             uri: ${{ self.ep.magnet }}
@@ -106,8 +109,8 @@ jobs:
     steps:
       - name: dispatch
         task:
-          type: model_method
-          modelIdOrName: notification-sender
+          type: behavior
+          behavior: notification-sender
           methodName: send
           inputs:
             channel: ${{ inputs.channel }}
@@ -131,8 +134,8 @@ jobs:
     steps:
       - name: run-deploy
         task:
-          type: model_method
-          modelIdOrName: deploy-service
+          type: behavior
+          behavior: deploy-service
           methodName: deploy
           inputs:
             environment: ${{ inputs.environment }}
@@ -204,7 +207,7 @@ the step targets `lab-capability-ssh`. The resolved target appears in
 
 ## Data Access in Sub-Workflows
 
-Sub-workflow model instances can access data produced by the parent workflow
+Sub-workflow behavior instances can access data produced by the parent workflow
 using either `model.*` or `data.latest()` expressions. Both work for
 cross-workflow data access since `type: "resource"` is preserved on
 workflow-produced data.
@@ -218,8 +221,8 @@ jobs:
     steps:
       - name: create-vpc
         task:
-          type: model_method
-          modelIdOrName: networking-vpc
+          type: behavior
+          behavior: networking-vpc
           methodName: create
   - name: tag
     dependsOn:
@@ -233,10 +236,11 @@ jobs:
           workflowIdOrName: tag-networking
 ```
 
-The `tag-networking` sub-workflow's model instances can reference the VPC data:
+The `tag-networking` sub-workflow's behavior instances can reference the VPC
+data:
 
 ```yaml
-# tag-vpc model instance (used by tag-networking workflow)
+# tag-vpc behavior instance (used by tag-networking workflow)
 name: tag-vpc
 attributes:
   region: us-east-1
@@ -248,9 +252,161 @@ attributes:
 See [data-chaining.md](data-chaining.md) for more details on expression choice
 and data chaining patterns.
 
+## Reading the Child's Outputs
+
+A parent reads a child's outputs whether or not the child has an approval gate.
+The `type: workflow` step's outputs are the child's succeeded behavior steps,
+keyed by child step name:
+
+```yaml
+# parent — the child `segment-audit` has a step named raise_ticket
+- name: audit
+  task:
+    type: workflow
+    workflowIdOrName: segment-audit
+    inputs:
+      summary: ${{ inputs.summary }}
+- name: announce
+  dependsOn:
+    - step: audit
+      condition:
+        type: succeeded
+  task:
+    type: behavior
+    behavior: slack-notify
+    methodName: post
+    inputs:
+      text: "Ticket ${{ steps.audit.outputs.raise_ticket.key }}"
+```
+
+- One level deep: a workflow the child calls is not propagated.
+- Only steps that wrote JSON resources contribute (see
+  [data-chaining.md](data-chaining.md#step-results-steps)); `dependsOn` on the
+  nested step is required.
+- Use bracket access for child step names that are not CEL identifiers:
+  `steps.audit.outputs["raise-ticket"].key`.
+- When the parent suspends and resumes later, child outputs are reloaded from
+  the datastore, so ephemeral-lifetime data is gone by then.
+
+## Authorization, Identity and Versions
+
+- **Grants (`swamp serve`).** `run` on the parent covers the whole run: the
+  child and the behaviors it calls are not checked again. Only adding a step
+  that targets a workflow the parent does not already call needs `run` on that
+  workflow. To keep a shared child from being started directly, withhold `run`
+  on it (or deny it) and give it no schedule or webhook trigger; nested calls
+  still work. There is no "only callable from" setting, and local CLI runs do no
+  authorization. With `--steps-require-explicit-grant` serve instead needs `run`
+  on each child and behavior the run reaches (see the serve guide).
+- **Vaults.** Vault operations in the child are judged against the principal
+  that started the parent, and the child's `vaults:` list is intersected with
+  the parent's, so a parent that declares `vaults:` must list every vault the
+  child uses.
+- **Identity.** The child inherits the parent's `initiatedBy`
+  (`run.initiatedBy`) and records a `parentRun` link to the parent's run and
+  step.
+- **Versions.** The child is looked up by name or ID when the step runs, so
+  every caller gets the current definition; nothing pins a version. Stage
+  changes with versioned names (`segment-audit-v2`) when callers must move one
+  at a time.
+- **Approvals.** A gate inside the child is approved against the child's
+  workflow, so one `approve` grant covers every caller. Keep the gate in each
+  parent when approver grants must differ per caller.
+
+## Approval Gates in a Child Workflow
+
+When a child workflow suspends at a `manual_approval` gate, the parent suspends
+too, on the step that runs the child. The child stays an ordinary suspended run:
+approve, reject, resume and cancel it under its own workflow name and run id.
+Then resume the parent, which reads the child's outcome:
+
+```
+swamp workflow approve <child> <gate> --run <child-run-id>
+swamp workflow resume  <child> --run <child-run-id>
+swamp workflow resume  <parent> --run <parent-run-id>
+```
+
+- Resuming the parent while the child is unfinished is refused, naming what the
+  child needs (approve, resume, recover or cancel).
+- Resuming the parent while the child's run record cannot be read (a garbled
+  file) is refused too, naming the child. Repair the record and resume, or
+  cancel the parent. The read error itself is in the warning log.
+- A rejected child fails the parent's step as a rejected approval; a plain retry
+  of the parent then refuses, as for a gate of its own.
+- `swamp workflow approvals` lists the child's gate; its row names the parent.
+- A child that waits for a signal (`wait_for_signal`) suspends the parent the
+  same way: `swamp workflow signal <wait-id> --payload '<json>'`, resume the
+  child, then resume the parent. The parent's `workflow run` output names the
+  wait ID, with and without `--server` (`signalRequired.waitId` and
+  `nestedSignalWaits[]` with `--json`), and so does its refusal. A keyed wait
+  also gets the by-key command (`--workflow <child> --key <key>`) and `key` in
+  `signalRequired` and `nestedSignalWaits[]`. A wait further down prints the
+  resume of the run that holds it: run that first, then each run above it. The
+  parent cannot read the child's payload through `steps.<nested>.outputs`.
+- Under `swamp serve`, the parent resumes on its own once the child finishes,
+  when the parent's auto-resume policy is on and the caller who approved or
+  signalled the child may also `approve` or `signal` the parent. Otherwise
+  resume the parent yourself: serve's periodic check never resumes a parent that
+  waits on a nested run.
+- In `--json` output, the suspended document's `approvalRequired` names the gate
+  to decide (`workflowName`, `runId`, `stepId`), and `waitingOnNestedRun` names
+  the child the parent waits on.
+- Cancelling, rejecting or superseding the parent cancels its suspended child
+  runs with it, and theirs. `--json` lists them as `cancelledNestedRuns`; a
+  running child serve asked to stop is in `stopRequestedNestedRuns`. A child it
+  could not cancel (running elsewhere, owned by a serve instance when the cancel
+  is local, or changed by another host) is in `detachedNestedRuns` with the
+  command that cancels it.
+- A child whose parent has ended cannot be approved, rejected or resumed: the
+  command fails and cancels the child. `swamp workflow approvals` shows only the
+  cancel for such a row (`parentEnded` with `--json`). If the parent's record
+  cannot be read, or differs from the datastore's copy, the command refuses and
+  changes nothing: retry, or cancel the child. A row whose parent record no
+  longer exists also shows only the cancel (`parentMissing`). `swamp run gc`
+  keeps a finished parent until its nested runs have finished.
+- A new `workflow run` does not supersede a parent whose nested run, at any
+  depth, waits for a signal: it reports the parent as kept with the wait ID.
+- With mixed swamp versions, approve the child's gate rather than the parent's
+  waiting step: an older version approving the parent's step skips the child's
+  outputs. A child an older version approved or resumed is still adopted, but
+  serve does not resume its parent automatically: resume the parent yourself.
+
 ## Limitations
 
 - **Max nesting depth: 10** - prevents infinite recursion
 - **Cycle detection** - workflow A calling workflow B calling workflow A is
   rejected with a clear error
 - The child workflow run is tracked as a separate run in workflow history
+
+## Placement on workers
+
+A child runs where the step that calls it would run, so a workflow behaves the
+same on a local swamp, on serve, and on serve with workers.
+
+```yaml
+jobs:
+  - name: install
+    target: web-1 # caddy and the sudo child both run on web-1
+    steps:
+      - name: caddy
+        task: { type: model_method, modelIdOrName: caddy, methodName: install }
+      - name: setcap
+        task: { type: workflow, workflowIdOrName: sudo-setcap }
+      - name: audit
+        placement: own # the child uses only its own placement
+        task: { type: workflow, workflowIdOrName: audit-report }
+```
+
+- The calling step's merged placement and affinity pin pass to the child and its
+  grandchildren, and stay with a child resumed on its own.
+- `target`, `labels` or `platform` on the calling step place that child.
+- `placement: own` hands nothing down; it is refused beside `target`, `labels`
+  or `platform`, and on any step that is not a workflow call.
+- Decided per child step: a step whose workflow, job or own fields set `target`,
+  `labels` or `platform` is placed only by them and drops the pin, so one job of
+  a child can inherit while another places itself. `labels: {}` at the child's
+  workflow level keeps every step on the orchestrator.
+- A child moved to a worker gets its vault secrets on that worker, as any placed
+  step does.
+- `swamp workflow run` output names the step a child inherited its placement
+  from.

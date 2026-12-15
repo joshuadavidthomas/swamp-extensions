@@ -5,6 +5,11 @@
 Steps can iterate over arrays or objects using `forEach`. Each iteration creates
 a separate step instance.
 
+swamp's CEL has no `range()` or other list generator: build the list from a
+literal (`${{ ["a", "b"] }}`), a workflow input, or data (`data.latest`,
+`data.query`). `swamp workflow validate` refuses a call to a function swamp does
+not provide.
+
 ### Iterate Over Array
 
 ```yaml
@@ -23,8 +28,8 @@ jobs:
           item: env
           in: ${{ inputs.environments }}
         task:
-          type: model_method
-          modelIdOrName: my-service
+          type: behavior
+          behavior: my-service
           methodName: deploy
           inputs:
             environment: ${{ self.env }}
@@ -53,8 +58,8 @@ jobs:
           item: tag
           in: ${{ inputs.tags }}
         task:
-          type: model_method
-          modelIdOrName: tag-manager
+          type: behavior
+          behavior: tag-manager
           methodName: apply
           inputs:
             key: ${{ self.tag.key }}
@@ -69,7 +74,7 @@ With `--input '{"tags": {"env": "prod", "team": "platform"}}'`, creates steps:
 ### Dynamic Targeting
 
 During forEach expansion, `self.*` expressions resolve in **any** task field —
-the step `name`, model targets (`modelIdOrName`, `modelName`, `methodName`),
+the step `name`, behavior targets (`behavior`, `behaviorName`, `methodName`),
 workflow targets (`workflowIdOrName`), `inputs`, and shell `args` — so each
 iteration can pick a different target:
 
@@ -80,8 +85,8 @@ steps:
       item: region
       in: ${{ inputs.regions }}
     task:
-      type: model_method
-      modelIdOrName: aws-alarms-${{ self.region }}
+      type: behavior
+      behavior: aws-alarms-${{ self.region }}
       methodName: get_summary
       inputs:
         historyHours: 24
@@ -117,12 +122,38 @@ expansion — they resolve at their own runtime/execution stage.
 | `self.{item}`       | Current item (array iteration) |
 | `self.{item}.key`   | Key name (object iteration)    |
 | `self.{item}.value` | Value (object iteration)       |
+| `self._index`       | Zero-based iteration index     |
+
+`self._index` exists only inside a forEach step. It counts iterations in the
+order they run: array order, or the order object entries are iterated. It gives
+each iteration a slug-safe identifier when the item itself is not one, such as a
+file path, so each iteration can target its own behavior:
+
+```yaml
+steps:
+  - name: process-${{ self._index }}
+    forEach:
+      item: file
+      in: ${{ data.latest('repo', 'diff').attributes.files }}
+    task:
+      type: behavior
+      behavior: processor-${{ run.id }}-${{ self._index }}
+      methodName: run
+      inputs:
+        path: ${{ self.file }}
+```
+
+In CEL string concatenation, convert it with `string(self._index)`. An item
+named `_index` shadows the index. The index follows position, not the item, so
+reordering `forEach.in` gives an item a different index; scope index-based
+behavior names to the run (as `run.id` does above) rather than reusing them
+across runs.
 
 ### forEach.in with Data Helpers
 
 `forEach.in` awaits async CEL expressions during expansion, so it accepts data
 helpers directly. A common pattern is iterating over every instance produced by
-a factory model:
+a factory behavior:
 
 ```yaml
 jobs:
@@ -133,8 +164,8 @@ jobs:
           item: instance
           in: ${{ data.findBySpec("my-factory", "instance") }}
         task:
-          type: model_method
-          modelIdOrName: processor
+          type: behavior
+          behavior: processor
           methodName: run
           inputs:
             target: ${{ self.instance.name }}
@@ -144,12 +175,31 @@ Any async data helper works here — `data.findByTag()`, `data.findBySpec()`,
 `data.latest()`, `data.query()`. The evaluator resolves the Promise before
 walking the items.
 
+`forEach.in` resolves when its **job starts**, before any of the job's steps
+run. It cannot see data that a step in the same job writes, even one the forEach
+step `dependsOn`: the collection is empty and the step is skipped
+(`empty forEach`), along with every dependent whose condition is `succeeded`.
+`swamp workflow validate` warns about this shape. To iterate data produced in
+the same run, either:
+
+- put the forEach step in a later job that depends on the producer's job, or
+- iterate a fixed collection and skip unwanted iterations with a guard reading
+  `data.latest(name, data, [key])` (a truthy guard skips).
+
+To act on an empty fan-out, depend on the forEach step with
+`condition: { type: skipped }`.
+
 If you want a **typed boundary** between the producer of the list and the
 consumer that iterates it — for shape validation, reusable sub-processes, or
 independent cadence — split into a parent + child workflow and pass the list
 through `task.inputs`. See
 [nested-workflows.md § When to Use Nested Workflows](nested-workflows.md#when-to-use-nested-workflows)
 for the full pattern.
+
+To iterate data combined from several behaviors (tickets per owning team,
+instances per VPC owner), compute the list in a behavior method and iterate its
+output; don't join inside `forEach.in` or a step input. See
+[joins.md](../../data/references/joins.md).
 
 ### forEach with Guards
 
@@ -166,8 +216,8 @@ steps:
       in: ${{ inputs.environments }}
     guard: ${{ data.latest("deploy-service", "result", [self.env]) }}
     task:
-      type: model_method
-      modelIdOrName: deploy-service
+      type: behavior
+      behavior: deploy-service
       methodName: deploy
       inputs:
         environment: ${{ self.env }}
@@ -194,19 +244,20 @@ steps:
       in: ${{ inputs.targets }}
     concurrency: 3
     task:
-      type: model_method
-      modelIdOrName: api-client
+      type: behavior
+      behavior: api-client
       methodName: call
       inputs:
         target: ${{ self.target }}
 ```
 
 With 10 targets and `concurrency: 3`, at most 3 iterations execute at once. The
-remaining iterations queue until a permit is released. Resolution order:
-`step → job → workflow → unbounded` — the most-local non-zero value wins.
+remaining iterations queue until a permit is released. The limit applies to this
+step's iterations only: another forEach step in the same job runs alongside
+under its own limit, or under the job's (then workflow's) limit if it sets none.
 
-A global `SWAMP_MAX_CONCURRENT_STEPS` environment variable provides a host-level
-ceiling: `min(local, global)` is the effective limit.
+A global `SWAMP_MAX_CONCURRENT_STEPS` environment variable provides a ceiling on
+top: `min(local, global)` is the effective limit.
 
 ### forEach with Vary Dimensions
 
@@ -219,8 +270,8 @@ steps:
       item: env
       in: ${{ inputs.environments }}
     task:
-      type: model_method
-      modelIdOrName: my-service
+      type: behavior
+      behavior: my-service
       methodName: deploy
       inputs:
         environment: ${{ self.env }}
@@ -239,8 +290,8 @@ steps:
       item: env
       in: ${{ inputs.environments }}
     task:
-      type: model_method
-      modelIdOrName: health-checker
+      type: behavior
+      behavior: health-checker
       methodName: check
       inputs:
         environment: ${{ self.env }}
@@ -260,14 +311,14 @@ each iteration its own versioned storage and `latest` symlink.
 
 ## Step Task Inputs
 
-When a step calls a model method, pass inputs to the model:
+When a step calls a method, pass inputs to the behavior:
 
 ```yaml
 steps:
   - name: create-resource
     task:
-      type: model_method
-      modelIdOrName: my-model
+      type: behavior
+      behavior: my-model
       methodName: create
       inputs:
         environment: ${{ inputs.environment }}
@@ -275,12 +326,21 @@ steps:
           replicas: ${{ inputs.replicas }}
 ```
 
-The `inputs` field on `model_method` tasks passes values to the model's input
+The `inputs` field on `behavior` tasks passes values to the behavior's input
 schema, enabling dynamic configuration at workflow runtime.
 
 ## Expressions in Workflows
 
-Model inputs can contain CEL expressions using `${{ <expression> }}` syntax.
+Behavior inputs can contain CEL expressions using `${{ <expression> }}` syntax.
+To keep another service's template text literal in the same value, pass it
+through with `literal()`:
+`${{ inputs.env }} alert on ${{ literal('{{host.name}}') }}`. `literal()` also
+carries vendor text that looks like a swamp expression, such as GitHub Actions
+`${{ literal('${{ inputs.version }}') }}`, through a step's `inputs` unchanged
+and without warnings. A `${{` built from `literal()` or any CEL string, such as
+`${{ literal('${{') }} inputs.version }}`, also reaches the method as text: it
+is never joined into an expression, even where the workflow writes the same
+expression elsewhere.
 
 ### Environment Variables
 
@@ -309,6 +369,32 @@ execution time** — not in workflow-level fields like `description`.
 The flat `workflowRunId` variable is also available (equivalent to `run.id`) for
 backward compatibility with `data.query()` predicates.
 
+`run.startedAt` is one instant for the whole run, while `now()` is read by each
+step as it runs (and again on `--last-evaluated` replays). Use
+`timestamp(run.startedAt)` when steps must agree on a date, `now()` for a
+rolling window in a scheduled run:
+
+```yaml
+inputs:
+  since: ${{ (now() - duration('72h')).format('%Y-%m-%d') }}
+  runDay: ${{ timestamp(run.startedAt).format('%F') }}
+```
+
+A schedule's `trigger.inputs` can read the clock too, resolved at each fire and
+recorded as the run's input; other `trigger.inputs` expressions on a scheduled
+run stay as written (only webhook fires resolve them):
+
+```yaml
+trigger:
+  schedule: "0 6 * * *"
+  inputs:
+    since: "${{ (now() - duration('24h')).format('%F') }}"
+```
+
+`format` takes strftime directives (`%Y %m %d %H %M %S %L %j %a %b %z %F %T %%`)
+and an optional zone, defaulting to UTC; see
+[expressions.md](../../behavior/references/expressions.md#current-time).
+
 Use `run.id` to prevent data collisions when the same workflow runs
 concurrently:
 
@@ -316,8 +402,8 @@ concurrently:
 steps:
   - name: process
     task:
-      type: model_method
-      modelIdOrName: my-processor
+      type: behavior
+      behavior: my-processor
       methodName: run
       inputs:
         outputKey: "result-${{ run.id }}"
@@ -396,6 +482,6 @@ workflowOutputs: ${{ data.findByTag("workflow", "my-deploy") }}
 # Find data from a specific step
 stepData: ${{ data.findByTag("step", "build.compile") }}
 
-# Find all instances from a factory model's output spec
+# Find all instances from a factory behavior's output spec
 subnets: ${{ data.findBySpec("my-scanner", "subnet") }}
 ```

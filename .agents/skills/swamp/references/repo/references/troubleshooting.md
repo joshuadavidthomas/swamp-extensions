@@ -135,7 +135,7 @@ host/runner that is no longer running, the lock is orphaned.
    The `--force` flag is required. Bypasses `release()` and deletes the lock
    directly. Use when a crashed process left a lock that hasn't expired yet.
 
-3. **Force-release a specific per-model lock**:
+3. **Force-release a specific per-behavior lock**:
 
    ```bash
    swamp datastore lock release --force --model <type>/<id>
@@ -148,6 +148,24 @@ host/runner that is no longer running, the lock is orphaned.
 - `SWAMP_DATASTORE_SYNC_TIMEOUT_MS` — hard deadline per direction (push or pull)
   in milliseconds. Default 300000 (5 minutes). Increase for very large
   datastores on slow networks; decrease to fail faster in tight CI loops.
+
+### Push Failed After the Command Succeeded
+
+**Symptom**: a command finishes its work, then exits non-zero with
+`datastore_push_failed`:
+`This command's changes are saved on this host but did
+not reach the datastore (...)`.
+
+**Cause**: the push to the remote datastore failed (a dropped connection, a
+refused upload). The local change is kept; only the remote copy is missing.
+
+**Fix**: run `swamp datastore sync --push` once the datastore is reachable. The
+next command that pushes publishes the change too.
+
+When the datastore was unreachable as the push began, a mutating run can instead
+fail with `model_lock_lost` ("could not confirm its lock"): swamp could not
+prove it still held the behavior's lock, so it discarded the run's data. Nothing
+is left to push. Run the method again once the datastore is reachable.
 
 ## Recovery Procedures
 
@@ -169,7 +187,7 @@ swamp repo init --force --json
 **Step 3: Verify**
 
 ```bash
-swamp model search --json
+swamp behavior search --json
 swamp workflow search --json
 ```
 
@@ -191,13 +209,13 @@ ls -la models/
 swamp repo init --force --json
 ```
 
-**Step 3: Recreate models from source (if you have backups)**
+**Step 3: Recreate behaviors from source (if you have backups)**
 
-If you have the model definition YAML files backed up:
+If you have the behavior definition YAML files backed up:
 
 ```bash
-# For each model definition
-swamp model create <type> <name> --json
+# For each behavior definition
+swamp behavior create <type> <name> --json
 # Then edit to restore the configuration
 ```
 
@@ -207,10 +225,10 @@ swamp model create <type> <name> --json
 
 Edit conflicting files in `.swamp/` to pick the correct version.
 
-**Step 2: Validate all models**
+**Step 2: Validate all behaviors**
 
 ```bash
-swamp model validate --json
+swamp behavior validate --json
 ```
 
 ### Fix Permissions Issues
@@ -249,7 +267,7 @@ swamp repo init --json
 cp -r extensions.backup/* extensions/
 ```
 
-**Note**: This loses all model data and workflow history. Only use as last
+**Note**: This loses all behavior data and workflow history. Only use as last
 resort.
 
 ## Lock Internals

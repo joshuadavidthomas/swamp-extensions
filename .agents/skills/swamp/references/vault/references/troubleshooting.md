@@ -23,9 +23,61 @@
    swamp vault get my-vault --json
    ```
 
+4. Name starts with `_` - Reserved for swamp's internal vaults and cannot be
+   created. `_token-secrets` holds access and worker token secrets; read one
+   with:
+   ```bash
+   swamp access token reveal <name>
+   ```
+
+### "Vault ... exists, but its type ... is not available"
+
+**Code**: `vault_type_unavailable`
+
+The vault's config is fine; nothing that provides its type is loaded. Do not
+recreate the vault.
+
+1. Pull the extension: `swamp extension pull <extension>`
+2. Already installed: `swamp doctor extensions --json` shows why it did not load
+3. Untrusted collective: `swamp extension trust add <collective>`
+
+### "Vault ... exists, but its type ... could not load it"
+
+**Code**: `vault_load_failed`
+
+The type is loaded but its provider could not be built, usually because it
+refused this vault's config. The `reason` field in `--json` output and the
+logged warning say why; over `--server` only the server's log does. Repair it
+with `swamp vault edit <vault>`.
+
+### "no vault is configured"
+
+**Symptom**:
+`Behavior "..." has sensitive resource output fields but no vault is
+configured`
+(or `Cannot persist data: ... but no vault is configured`)
+
+**Cause**: the repo has no user vault. New repos get a `default` vault from
+`swamp repo init`, so this means the repo was created with `--no-vault`, before
+swamp-club#3259, or its vaults were deleted.
+
+**Solution**: create one and make it the default:
+
+```bash
+swamp vault create local_encryption default --json
+```
+
+Then set `defaultVault: default` in `.swamp.yaml`.
+
 ### "Secret not found"
 
-**Symptom**: `Error: Secret 'API_KEY' not found in vault 'dev-secrets'`
+**Symptom**:
+`Failed to resolve vault expression vault.get(dev-secrets, API_KEY) (at globalArguments.apiKey): Secret 'API_KEY' not found in vault 'dev-secrets'`
+(code `secret_reference_unavailable` in `--json`), or, for a vault without an
+existence check, the same `... (at ...)` prefix with the provider's own
+`Secret 'API_KEY' not found ...` message. The check runs when the expression is
+evaluated, before any value is read; the `(at ...)` path names the argument that
+references the key.
 
 **Causes and solutions**:
 
@@ -158,6 +210,34 @@ swamp vault create @myorg/my-vault my-vault \
   --config '{"address": "https://example.com"}' --json
 ```
 
+### Vault Config File Does Not Parse
+
+**Symptom**: `Invalid vault config in <path>: ...` followed by
+`Repair it with 'swamp vault edit <id> --type <type>'`
+
+**Solution**: A file under `vaults/<type>/<id>.yaml` was hand-edited into
+invalid YAML or lost required fields. Commands that list every vault fail until
+it is fixed; vaults in other files keep working. Open it by id and type, or
+replace it from stdin:
+
+```bash
+swamp vault edit <id> --type <type>
+cat fixed.yaml | swamp vault edit <id> --type <type> --json
+```
+
+A stdin repair keeps the id from the file name and moves no secrets. If the
+vault had a different name before it broke, give it that name so its
+`local_encryption` secrets still match. Over `--server`, a repair needs `admin`
+on `access:*` plus `write` on the name.
+
+Until it is repaired, errors with code `vault_config_unreadable` mean either:
+
+- The named vault did not load and may be in that file. Do not recreate it. The
+  warning names the file, and so does `reason` in the `--json` errors of the
+  vault commands.
+- No vault was named and `defaultVault` is not loaded, so none is picked. Name
+  one (`vaultName` on the output), set `defaultVault` or repair the file.
+
 ### Expression Evaluation Errors
 
 **Symptom**: `Error evaluating vault expression: vault.get(dev-secrets, KEY)`
@@ -180,12 +260,9 @@ swamp vault create @myorg/my-vault my-vault \
    swamp vault list-keys dev-secrets --json
    ```
 
-3. Test retrieval manually (won't display value, but confirms access):
+3. Confirm the secret is readable without revealing its value:
    ```bash
-   # Use the swamp/lets-get-sensitive model to test
-   swamp model create swamp/lets-get-sensitive test-get --json
-   # Edit to set operation: get, vaultName, secretKey
-   swamp model method run test-get get
+   swamp vault inspect dev-secrets API_KEY --json
    ```
 
 ## Vault Name Validation

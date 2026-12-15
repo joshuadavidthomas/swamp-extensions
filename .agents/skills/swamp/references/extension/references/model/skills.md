@@ -1,7 +1,7 @@
 # Bundling Skills with Extensions
 
 Extensions can include **skills** — markdown guidance documents that teach
-agents and humans how to use the extension's models effectively within a
+agents and humans how to use the extension's behaviors effectively within a
 specific organizational context.
 
 Skills are passive — swamp never executes them. It registers metadata at install
@@ -10,15 +10,15 @@ tool's skill directory. The agent or human decides when to load and follow them.
 
 ## When to Bundle Skills
 
-Bundle skills when your extension's models support workflows that benefit from
-opinionated guidance. Common cases:
+Bundle skills when your extension's behaviors support workflows that benefit
+from opinionated guidance. Common cases:
 
-- **Workflow templates** — step-by-step processes built on top of generic models
-  (e.g., a story creation template for a Redmine model)
+- **Workflow templates** — step-by-step processes built on top of generic
+  behaviors (e.g., a story creation template for a Redmine behavior)
 - **Organizational conventions** — naming standards, approval checklists,
   security review steps
-- **Domain-specific instructions** — how to use model methods in combination for
-  a particular use case
+- **Domain-specific instructions** — how to use behavior methods in combination
+  for a particular use case
 
 A skills-only extension needs no TypeScript, no `deno.json`, no tests — just a
 manifest and markdown files.
@@ -46,7 +46,7 @@ SKILL.md must have YAML frontmatter with `name` and `description`:
 ---
 name: create-story
 description: >
-  Use when creating a Redmine story issue with the @webframp/redmine model.
+  Use when creating a Redmine story issue with the @webframp/redmine behavior.
   Triggers on "create story", "new story", "story template".
 ---
 
@@ -91,6 +91,7 @@ Declare skills in `manifest.yaml` as a flat list of directory names:
 manifestVersion: 1
 name: "@myorg/redmine-workflow"
 version: "2026.04.14.1"
+license: MIT
 description: "Workflow skills for @webframp/redmine"
 skills:
   - create-story
@@ -104,8 +105,14 @@ Each entry is a skill directory name resolved in priority order:
 
 1. **Manifest-relative** (only when `paths.base: manifest`) — e.g.,
    `sub/.claude/skills/create-story/` where `sub/` is the manifest's directory
-2. **Project-local skill directory** — e.g., `.claude/skills/create-story/`
-3. **Global skill directory** — e.g., `~/.claude/skills/create-story/`
+2. **Extensions root skill directory** — `<--extensions-dir>/.claude/skills/`,
+   or the root inferred from the manifest's location
+3. **Project-local skill directory** — e.g., `.claude/skills/create-story/`
+
+The global skill directory (`~/.claude/skills/`) is never searched: push does
+not package a skill from a locally installed copy by name. Without
+`--extensions-dir`, a skill found under both the inferred root and the repo dir
+is refused rather than guessed; with the flag, the flag's root wins.
 
 In multi-tool repos, all enrolled tools' directories are searched at each
 priority level. The tool determines the skill directory path:
@@ -169,13 +176,24 @@ Skills enable a clean split between generic integrations and opinionated
 workflows:
 
 ```
-@webframp/redmine                    ← generic model, anyone can use
+@webframp/redmine                    ← generic behavior, anyone can use
 @myorg/redmine-workflow              ← org-specific skills, depends on @webframp/redmine
-@corp/redmine-security-review        ← another org's skill pack, same model
+@corp/redmine-security-review        ← another org's skill pack, same behavior
 ```
 
 Use `dependencies` in the manifest to declare that your skills-only extension
-requires a model extension.
+requires a behavior extension.
+
+## Skills or Workflow Guidance
+
+To tell agents how to use one of the extension's workflows, put a `guidance:`
+block in that workflow's YAML instead of (or beside) a skill (see "Guidance" in
+the [workflow reference](../../../workflow/reference.md)). Guidance travels
+inside the workflow, so it reaches `swamp serve` MCP clients as well as local
+agents, and only readers of the workflow see it. Skills reach only agents in a
+repository that pulled the extension. Swamp releases older than the field refuse
+a workflow that sets `guidance:`, and the manifest cannot declare a minimum
+swamp version, so say so in the extension's README.
 
 ## Example: Skills-Only Extension
 
@@ -200,6 +218,7 @@ manifest.yaml
 manifestVersion: 1
 name: "@myorg/redmine-workflow"
 version: "2026.04.14.1"
+license: MIT
 description: "Story and hypothesis workflow skills for Redmine"
 skills:
   - create-story

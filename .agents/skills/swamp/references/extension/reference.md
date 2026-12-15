@@ -1,6 +1,6 @@
 ## Quick Starts
 
-### Model
+### Behavior
 
 ```typescript
 /**
@@ -8,7 +8,7 @@
  *
  * @module
  */
-// extensions/models/my_model.ts
+// extensions/behaviors/my_behavior.ts
 import { z } from "npm:zod@4";
 
 const GlobalArgsSchema = z.object({
@@ -23,14 +23,14 @@ const OutputSchema = z.object({
   timestamp: z.iso.datetime(),
 });
 
-/** Model definition for processing input messages. */
-export const model = {
-  type: "@myorg/my-model",
+/** Behavior definition for processing input messages. */
+export const behavior = {
+  type: "@myorg/my-behavior",
   version: "2026.02.09.1",
   globalArguments: GlobalArgsSchema,
   resources: {
     "result": {
-      description: "Model output data",
+      description: "Behavior output data",
       schema: OutputSchema,
       lifetime: "infinite",
       garbageCollection: 10,
@@ -154,11 +154,11 @@ All extension types follow the same lifecycle:
 1. **Confirm nothing covers it** — search built-in and community first.
 2. **Author the extension file** — use the Quick Start above;
    `~/.swamp/deno/deno check`.
-3. **Verify registration** — `swamp model type search --json` (models) or
+3. **Verify registration** — `swamp behavior type search --json` (behaviors) or
    `swamp vault status --json` / `swamp datastore status --json`.
 4. **Adversarial review** — see
    [Adversarial Review Gate](#adversarial-review-gate) below.
-5. **Smoke test** (models) — see
+5. **Smoke test** (behaviors) — see
    [references/model/smoke_testing.md](references/model/smoke_testing.md).
 6. **Unit tests** — colocate `*_test.ts`; `~/.swamp/deno/deno test` passes.
 7. **Version + manifest** — `swamp extension version`,
@@ -169,7 +169,8 @@ All extension types follow the same lifecycle:
    [references/model/upgrades.md](references/model/upgrades.md). `push` warns
    when it detects a version bump without an upgrade entry.
 9. **Quality check** (optional) — `swamp extension quality manifest.yaml`.
-10. **Publish** — use the `swamp-extension-publish` skill.
+10. **Publish** — follow the
+    [extension-publish guide](../extension-publish/guide.md).
 
 ### Adversarial Review Gate
 
@@ -201,10 +202,12 @@ All extension types follow the same lifecycle:
 
 ## Key Rules (All Types)
 
-1. **Import**: `import { z } from "npm:zod@4";` — never bare `"zod"` in source
-   files. The scorer strips the repo's `deno.json` and runs without an imports
-   map, so bare specifiers fail at score time even if a `deno.json` maps them
-   locally.
+1. **Import**: `import { z } from "npm:zod@4";`. A bare `"zod"` is fine only
+   when the `deno.json` imports map resolves it — push writes the map's target
+   in its place in the shipped source. In a `package.json` project, a bare
+   import of a registry dependency installed in `node_modules/` ships as
+   `npm:<name>@<installed version>`. The scorer strips the repo's `deno.json`,
+   so any other bare import fails at score time.
 2. **Static imports only**: Dynamic `import()` is rejected during push
 3. **Pin npm versions**: Always pin — inline, via `deno.json`, or `package.json`
 4. **Reserved collectives**: Cannot use `swamp` or `si` in the type
@@ -215,29 +218,42 @@ All extension types follow the same lifecycle:
 
 | Type      | Location                        | Export name              | Bundle cache                |
 | --------- | ------------------------------- | ------------------------ | --------------------------- |
-| Model     | `extensions/models/**/*.ts`     | `export const model`     | (bundled inline)            |
+| Behavior  | `extensions/behaviors/**/*.ts`  | `export const behavior`  | (bundled inline)            |
 | Vault     | `extensions/vaults/**/*.ts`     | `export const vault`     | `.swamp/vault-bundles/`     |
 | Datastore | `extensions/datastores/**/*.ts` | `export const datastore` | `.swamp/datastore-bundles/` |
 | Report    | `extensions/reports/*.ts`       | `export const report`    | (bundled inline)            |
 | Webhook   | `extensions/webhooks/**/*.ts`   | `export const webhook`   | `.swamp/webhook-bundles/`   |
 
-Files ending in `_test.ts` are excluded. Files without the correct export are
-silently skipped. When a file fails to load, swamp emits `swamp-warning:` on
-stderr.
+Behaviors also load from `extensions/models/**/*.ts`, and either directory
+accepts `export const model` as well as `export const behavior` (see
+[Behavior and model spellings](guide.md#behavior-and-model-spellings)). Files
+ending in `_test.ts` are excluded. Files without the correct export are silently
+skipped. When a file fails to load, swamp emits `swamp-warning:` on stderr.
 
 If an extension doesn't appear after creation, delete stale bundles
 (`rm -rf .swamp/<type>-bundles/`) and retry.
 
 ## Quality Scorecard
 
-Swamp Club scores published extensions against a 12-factor rubric. Maximum
-third-party score: **14/15 = 93% (Grade A)**.
+Swamp Club scores published extensions against a 12-factor, 16-point rubric
+(v5); `swamp extension quality` and the registry score with the same package, so
+the local percentage and grade use the registry's formula. Before publish, a
+public repository makes `repository-verified` provisional: its points are
+pending server verification, count as not earned yet, and the text output (and
+`ifProvisionalEarned` in `--json`) names the score they would raise it to. A
+private extension in a collective with private source hosting earns it locally,
+as the registry does.
 
-Key factors: README in `additionalFiles:`, LICENSE file, JSDoc coverage ≥80%,
-explicit return types, manifest `description:`, `repository:` URL on allowlisted
-host, dependency trust (no deprecated or vulnerable npm deps).
+Key factors: README in `additionalFiles:`, an SPDX `license:` and a LICENSE file
+(optional; one point each), JSDoc coverage ≥80%, a non-blank manifest
+`description:`, `repository:` URL on an allowlisted host, dependency trust
+(exact pins or a lock, nothing deprecated, vulnerable or unaudited, no URL, git
+or local package.json code), and `secret-safe-docs`: README, manifest
+description and describe strings keep secrets in a vault
+(`${{ vault.get(<vault>, <key>) }}`).
 
-Run `swamp extension quality manifest.yaml --json` for a local self-check.
+Run `swamp extension quality manifest.yaml --json` for a local self-check; it
+measures documentation from the archive's own source, as the registry does.
 Dependency trust is evaluated automatically — npm dependencies are audited
 against OSV.dev advisories and trust signals (downloads, license, recency,
 maintainer count). HIGH/CRITICAL vulnerabilities block push.
@@ -246,24 +262,24 @@ See [references/quality/rubric.md](references/quality/rubric.md) for the full
 rubric and [references/quality/templates.md](references/quality/templates.md)
 for manifest/README skeletons.
 
-## Model-Specific
+## Behavior-Specific
 
-Models have the richest API surface. For model-specific guidance:
+Behaviors have the richest API surface. For behavior-specific guidance:
 
-- **Model structure** (fields, resources, files, methods, checks, upgrades):
+- **Behavior structure** (fields, resources, files, methods, checks, upgrades):
   detailed in [references/model/api.md](references/model/api.md)
 - **Pre-flight checks**:
   [references/model/checks.md](references/model/checks.md)
 - **Execute function** (`context.writeResource`, `readResource`,
   `createFileWriter`, `dataRepository`, `extensionFile`):
   [references/model/api.md](references/model/api.md)
-- **Cross-model reads and calls** (`readModelData`, `queryData`, `runModel`) —
-  never shell out to `swamp` from a method:
-  [references/model/api.md](references/model/api.md#cross-model-access)
-- **Factory models**: multiple outputs from one spec —
-  [references/model/scenarios.md](references/model/scenarios.md#scenario-3-factory-model-for-discovery)
+- **Cross-behavior reads and calls** (`readModelData`, `queryData`, `runModel`)
+  — never shell out to `swamp` from a method:
+  [references/model/api.md](references/model/api.md#cross-behavior-access)
+- **Factory behaviors**: multiple outputs from one spec —
+  [references/model/scenarios.md](references/model/scenarios.md#scenario-3-factory-behavior-for-discovery)
 - **CRUD lifecycle**: create/update/delete/sync patterns —
-  [references/model/examples.md](references/model/examples.md#crud-lifecycle-model-vpc)
+  [references/model/examples.md](references/model/examples.md#crud-lifecycle-behavior-vpc)
 - **Extending existing types**: `export const extension` —
   [references/model/api.md](references/model/api.md)
 - **Version upgrades**:
@@ -301,6 +317,9 @@ the vault instance name, the second is the parsed config.
   [references/datastore/examples.md](references/datastore/examples.md)
 - **Testing**:
   [references/datastore/testing.md](references/datastore/testing.md)
+- **Add v3 support or the control plane** to an existing datastore extension,
+  step by step, and which backends can host v3:
+  [references/datastore/v3-support.md](references/datastore/v3-support.md)
 - **Troubleshooting**:
   [references/datastore/troubleshooting.md](references/datastore/troubleshooting.md)
 
@@ -311,8 +330,8 @@ For creating report extensions, see
 
 ## Manifest Path Resolution
 
-All extension types support the optional `paths.base` manifest field. Default
-behavior is unchanged — omit it and paths resolve relative to the configured
+All extension types support the optional `paths.base` manifest field. The
+default is unchanged — omit it and paths resolve relative to the configured
 `extensions/<type>/` directory. Set `paths.base: manifest` for
 per-extension-subdir layouts. See
 [extension-publish references/publishing.md](../extension-publish/references/publishing.md#path-resolution--pathsbase).
@@ -329,6 +348,10 @@ via the `binaries` manifest field. Files listed in `binaries` are:
   on POSIX systems.
 - **Warned at pull time** — `swamp extension pull` alerts users to inspect
   binaries before use.
+- **Shipped to remote workers** — a step placed on a worker gets them beside
+  `additionalFiles`, executable, so `context.extensionFile()` resolves them
+  there too. Only regular files inside the extension ship; a symlinked entry is
+  left on the orchestrator.
 
 ```yaml
 # manifest.yaml
@@ -340,6 +363,8 @@ binaries:
 Paths resolve the same way as `additionalFiles` (relative to the manifest
 directory, or following `paths.base`). Use `binaries` for executables and
 `additionalFiles` for non-code text files (README, LICENSE, config templates).
+Each entry in either field names one file: a directory is rejected, so list its
+files individually.
 
 ## CalVer Versioning
 
@@ -347,16 +372,16 @@ Use `swamp extension version --manifest manifest.yaml --json` to get the correct
 next version. See
 [publishing reference](../extension-publish/references/publishing.md#calver-versioning).
 
-## When to Use Other Skills
+## Related Guides
 
-| Need                       | Use Skill                 |
-| -------------------------- | ------------------------- |
-| Use existing models        | `swamp-model`             |
-| Use existing vaults        | `swamp-vault`             |
-| Create/run workflows       | `swamp-workflow`          |
-| Manage model data          | `swamp-data`              |
-| Repository setup           | `swamp-repo`              |
-| Run/configure reports      | `swamp-report`            |
-| Publish extensions         | `swamp-extension-publish` |
-| Debug runtime errors       | `swamp-troubleshooting`   |
-| Understand swamp internals | `swamp-troubleshooting`   |
+| Need                       | Guide                                              |
+| -------------------------- | -------------------------------------------------- |
+| Use existing behaviors     | [behavior](../behavior/guide.md)                   |
+| Use existing vaults        | [vault](../vault/guide.md)                         |
+| Create/run workflows       | [workflow](../workflow/guide.md)                   |
+| Manage behavior data       | [data](../data/guide.md)                           |
+| Repository setup           | [repo](../repo/guide.md)                           |
+| Run/configure reports      | [report](../report/guide.md)                       |
+| Publish extensions         | [extension-publish](../extension-publish/guide.md) |
+| Debug runtime errors       | [troubleshooting](../troubleshooting/guide.md)     |
+| Understand swamp internals | [troubleshooting](../troubleshooting/guide.md)     |

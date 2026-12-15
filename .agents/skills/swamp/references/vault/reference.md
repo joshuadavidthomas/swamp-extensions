@@ -13,23 +13,42 @@ Encrypted secrets (local_encryption vaults only) live in `.swamp/`:
 
 ```
 .swamp/secrets/local_encryption/{vault-name}/
-  .key          # Encryption key (NEVER commit)
-  {secret-key}  # Encrypted secret data
+  .key              # Encryption key (NEVER commit)
+  {secret-key}.enc  # Encrypted secret data
 ```
+
+Back up `.key` together with the secrets. If it is lost while secrets remain,
+every read and write refuses, saying the key file is missing; swamp never
+generates a replacement key for a vault that holds secrets. Restore the key to
+recover.
 
 ## Vault Types
 
-### Built-in Types
+### Built-in Type
 
-| Type               | Description                   | Key Config                 |
-| ------------------ | ----------------------------- | -------------------------- |
-| `aws-sm`           | AWS Secrets Manager           | `--region` or `AWS_REGION` |
-| `azure-kv`         | Azure Key Vault               | `--vault-url` or env var   |
-| `1password`        | 1Password via CLI             | `--op-vault` or `OP_VAULT` |
-| `local_encryption` | Local AES-GCM encrypted files | Auto-generated key         |
+| Type               | Description                   | Key Config         |
+| ------------------ | ----------------------------- | ------------------ |
+| `local_encryption` | Local AES-GCM encrypted files | Auto-generated key |
 
-See [references/providers.md](references/providers.md) for full configuration
-details on each built-in type.
+### Official Extension Types
+
+| Type               | Description         | Required `--config` key |
+| ------------------ | ------------------- | ----------------------- |
+| `@swamp/aws-sm`    | AWS Secrets Manager | `region`                |
+| `@swamp/azure-kv`  | Azure Key Vault     | `vault_url`             |
+| `@swamp/1password` | 1Password via `op`  | `op_vault`              |
+
+Non-local vault types need a logged-in swamp-club account, and a collective
+token must carry the `vault:*` scope.
+
+The legacy names `aws-sm`, `aws`, `azure-kv`, `azure` and `1password` are
+deprecated. `vault migrate`, and `vault create` once you are logged in, refuse
+them with an error naming the scoped type; a stored vault config that still uses
+one is remapped with a warning when it loads.
+
+See [references/providers.md](references/providers.md) for each type's
+configuration, and `swamp extension info @swamp/<name>` for the extension's own
+documentation.
 
 ### User-Defined Types
 
@@ -47,13 +66,13 @@ referenced in vault configurations — no manual `extension pull` needed. Use
 ## Create a Vault
 
 ```bash
-# Built-in types
+# Built-in type
 swamp vault create local_encryption dev-secrets --json
-swamp vault create aws-sm prod-secrets --region us-east-1 --json
-swamp vault create azure-kv azure-secrets --vault-url https://myvault.vault.azure.net/ --json
-swamp vault create 1password op-secrets --op-vault "my-vault" --json
 
-# User-defined types (pass config as JSON)
+# Extension types (pass config as JSON)
+swamp vault create @swamp/aws-sm prod-secrets --config '{"region": "us-east-1"}' --json
+swamp vault create @swamp/azure-kv azure-secrets --config '{"vault_url": "https://myvault.vault.azure.net"}' --json
+swamp vault create @swamp/1password op-secrets --config '{"op_vault": "my-vault"}' --json
 swamp vault create @hashicorp/vault my-hcv --config '{"address": "https://vault.example.com:8200"}' --json
 ```
 
@@ -64,15 +83,43 @@ swamp vault create @hashicorp/vault my-hcv --config '{"address": "https://vault.
   "id": "8f4e2d1c-9a3b-4c5d-ae7f-0a1b2c3d4e5f",
   "name": "dev-secrets",
   "type": "local_encryption",
-  "path": ".swamp/vault/local_encryption/8f4e2d1c-9a3b-4c5d-ae7f-0a1b2c3d4e5f.yaml"
+  "typeName": "Local Encryption",
+  "config": {
+    "auto_generate": true
+  }
 }
 ```
+
+`vault create` and `vault migrate` to `local_encryption` refuse a name whose
+`.swamp/secrets/local_encryption/{vault-name}/` already holds a key or secrets
+from an earlier vault of that name (its config was deleted, or a removal left
+it). To keep those secrets, restore the old vault's config; to start empty,
+delete the directory and run the command again.
 
 After creation, edit the config if needed:
 
 ```bash
 swamp vault edit dev-secrets
 ```
+
+To edit without an editor (scripts, agents, or `--server`, which never opens an
+editor on the server), pipe the full vault YAML on stdin. The id is kept and the
+type cannot change. Renaming a `local_encryption` vault moves its stored secrets
+and key to the new name, and is refused if secrets already exist under that
+name. Renaming a vault breaks references to its old name:
+
+```bash
+cat dev-secrets.yaml | swamp vault edit dev-secrets --json
+```
+
+Over `--server`, a `local_encryption` vault's `base_dir`, `key_file`,
+`ssh_key_path` and `auto_generate` must keep their stored values, and
+`vault create` / `vault migrate` refuse any value other than the server's
+defaults (`auto_generate: true`, `base_dir` the serve repo) and store
+`auto_generate: true` with `base_dir` unset, which resolves to the serve repo.
+
+If a vault's YAML no longer parses, address it by id with `--type`; see
+[troubleshooting](references/troubleshooting.md#vault-config-file-does-not-parse).
 
 ## Store Secrets
 
@@ -113,18 +160,24 @@ agent context or chat history.
 
 ```json
 {
-  "vault": "dev-secrets",
-  "key": "API_KEY",
-  "status": "stored"
+  "vaultName": "dev-secrets",
+  "secretKey": "API_KEY",
+  "vaultType": "local_encryption",
+  "overwritten": false,
+  "timestamp": "2026-11-13T18:11:44.179Z"
 }
 ```
+
+`overwritten` is `true` when the key already held a value.
 
 ## Automatic Refresh
 
 Attach a refresh hook to a secret so swamp automatically re-runs a command when
 the TTL elapses, replacing the stored value with the command's stdout. If the
-refresh command fails, swamp logs a WARN with the command's stderr and falls
-back to the last-known-good value — no corruption.
+refresh command fails or prints nothing, swamp logs a WARN naming the secret and
+vault and falls back to the last-known-good value — no corruption. The warning
+leaves out the command's output, which can carry the secret; run the command by
+hand to see why it failed.
 
 ```bash
 # Auto-refresh a GCP access token every 50 minutes
@@ -191,10 +244,32 @@ swamp vault list-keys dev-secrets --json
 
 ```json
 {
-  "vault": "dev-secrets",
-  "keys": ["API_KEY", "DB_PASSWORD"]
+  "vaultName": "dev-secrets",
+  "vaultType": "local_encryption",
+  "secretKeys": ["API_KEY", "DB_PASSWORD"],
+  "count": 2
 }
 ```
+
+## Remove a Vault
+
+`vault delete <vault> <key>` removes one secret; `vault remove` removes the
+vault:
+
+```bash
+swamp vault remove trip-planner --yes --json
+```
+
+- Deletes the config, then a `local_encryption` vault's secrets and key for
+  good. Other types lose only the local config.
+- Refuses the default vault (`defaultVault` in `.swamp.yaml`, or the first vault
+  by type, then id, when none is set); change `defaultVault` first.
+- Refuses a vault that definitions, workflows or the datastore config reference;
+  remove the references, or pass `--force`. Unlike `vault delete --force`, this
+  `--force` does not skip the prompt.
+- Keeps secrets stored outside this repository (an absolute or `$HOME`
+  `base_dir`).
+- `--json` never prompts, so confirm with the user before running it.
 
 ## Annotate Secrets
 
@@ -279,7 +354,7 @@ or `supportsRefreshHooks: false`.
 
 ## Vault Expressions
 
-Access secrets in model inputs and workflows using CEL expressions:
+Access secrets in behavior inputs and workflows using CEL expressions:
 
 ```yaml
 attributes:
@@ -300,21 +375,64 @@ fresh vault read. A step that writes to a vault makes the new value available to
 all subsequent steps (e.g., token-refresh-then-use patterns).
 
 **Never resolve a secret and pass the literal value.** This freezes the secret
-at model creation time and prevents rotation or in-workflow refresh:
+at behavior creation time and prevents rotation or in-workflow refresh:
 
 ```bash
 # WRONG — frozen at creation time
 TOKEN=$(swamp vault read-secret my-vault AUTH_TOKEN --force)
-swamp model create ... --global-arg "token=$TOKEN"
+swamp behavior create ... --global-arg "token=$TOKEN"
 
 # RIGHT — resolved fresh per-step
-swamp model create ... --global-arg 'token=${{ vault.get(my-vault, AUTH_TOKEN) }}'
+swamp behavior create ... --global-arg 'token=${{ vault.get(my-vault, AUTH_TOKEN) }}'
 ```
+
+The same applies to workflow inputs. `swamp workflow run --input` and
+`swamp workflow resume --input` / `--input-file` / `--stdin` values are recorded
+in cleartext (run record, history index, child runs, evaluated definitions, step
+data). Pass the vault name and key and resolve with
+`vault.get(inputs.vaultName, inputs.secretKey)` — see the workflow reference,
+"Inputs Are Inert and Recorded". If a secret already went through an input,
+rotate it first, then remove the recorded copies.
+
+Pass a vault **reference**, never the secret value:
+
+| Carrying                                                                           | Safe?                                                         |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `${{ vault.get(v, k) }}` via `behavior run` `--input` / `--input-file` / `--stdin` | Yes — resolved at run, redacted, only the expression recorded |
+| `${{ vault.get(v, env.KEY) }}` (env holds the key name)                            | Yes                                                           |
+| `${{ env.SECRET }}` (env holds the secret)                                         | No — resolved but not redacted in step data                   |
+| `${{ vault.get(...) }}` via `workflow run/resume` input                            | No effect — inert, stays literal text                         |
+| The secret value via any `--input` / `--stdin`                                     | No — recorded in cleartext                                    |
+
+In a `command/shell` run string, do not wrap a vault expression in single
+quotes: the secret is injected as an environment variable reference, which
+single quotes keep literal.
+
+### Trust Boundary: Which Inputs Are Evaluated
+
+`swamp behavior run --input` (and `--input-file`, `--stdin`) values are treated
+as operator-written and **evaluated**: a `${{ vault.get(...) }}` or
+`${{ env.X }}` inside them resolves and reaches the method in plaintext (vault
+values are redacted in stored output; env values are not). Pass untrusted text —
+issue bodies, tickets, scraped pages — with `--literal-inputs`, or route it
+through a workflow input or behavior data. All three are inert: left literal,
+with a warning, even when the text matches an expression the author wrote.
+
+| Source                                   | Expressions     |
+| ---------------------------------------- | --------------- |
+| Behavior definitions, workflow YAML      | evaluated       |
+| `swamp behavior run --input`             | evaluated       |
+| `swamp behavior run --literal-inputs`    | inert (literal) |
+| `swamp behavior run --input-data`        | inert (literal) |
+| An argument the type marks `data: true`  | inert (literal) |
+| `swamp workflow run/resume --input`      | inert (literal) |
+| Data content (`data.latest(...)` etc.)   | inert (literal) |
+| `forEach` items, webhook/trigger payload | inert (literal) |
 
 ## Using Vaults in Workflows
 
-For detailed workflow integration including the `swamp/lets-get-sensitive`
-model, see the **swamp-workflow** skill.
+For detailed workflow integration, see the
+[workflow reference](../workflow/reference.md#working-with-vaults).
 
 **Quick syntax reference:**
 
@@ -329,7 +447,7 @@ devToken: ${{ vault.get(dev-secrets, auth-token) }}
 
 ## Automatic Sensitive Field Storage
 
-Model output schemas can mark fields as sensitive. When a method executes,
+Behavior output schemas can mark fields as sensitive. When a method executes,
 sensitive values are stored in a vault and replaced with vault references before
 persistence — no manual `vault put` needed.
 
@@ -358,24 +476,37 @@ The actual value is stored in the vault.
 - `vaultName` on the spec or field metadata — override which vault stores values
 - `vaultKey` on field metadata — override the auto-generated vault key
 
+Fields marked inside arrays, records and unions are stored too, one vault key
+per element. A declared `vaultKey` on such a field becomes a prefix
+(`my-key.users.0.password`), so match it in vault grants with
+`key.startsWith("my-key.")`.
+
 A vault must be configured or an error is thrown at write time.
 
-See the **swamp-extension** skill for full schema examples.
+**Which vault:** the field's `vaultName`, else a data output override's, else
+the spec's, else `defaultVault` from `.swamp.yaml`, else the first vault by
+vault type, then id: the order of `swamp vault list`, not creation order. A repo
+with more than one vault should set `defaultVault`; `swamp doctor vaults --json`
+reports a `fallbackWarning` naming the vault the fallback picks when it does
+not.
+
+See [Resource Specs](../extension/references/model/api.md#resource-specs) for
+full schema examples.
 
 ## Security Best Practices
 
 Use separate vaults for dev/staging/prod to enforce environment separation.
 
-## When to Use Other Skills
+## Related Guides
 
-| Need                       | Use Skill               |
-| -------------------------- | ----------------------- |
-| Vault usage in workflows   | `swamp-workflow`        |
-| Create/run models          | `swamp-model`           |
-| Create custom model types  | `swamp-extension`       |
-| Repository structure       | `swamp-repo`            |
-| Manage model data          | `swamp-data`            |
-| Understand swamp internals | `swamp-troubleshooting` |
+| Need                         | Guide                                          |
+| ---------------------------- | ---------------------------------------------- |
+| Vault usage in workflows     | [workflow](../workflow/guide.md)               |
+| Create/run behaviors         | [behavior](../behavior/guide.md)               |
+| Create custom behavior types | [extension](../extension/guide.md)             |
+| Repository structure         | [repo](../repo/guide.md)                       |
+| Manage behavior data         | [data](../data/guide.md)                       |
+| Understand swamp internals   | [troubleshooting](../troubleshooting/guide.md) |
 
 ## References
 
