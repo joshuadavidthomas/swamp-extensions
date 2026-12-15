@@ -432,49 +432,94 @@ export const EOF_FRAME = new Uint8Array([4]);
 export function envPairs(env: Record<string, string> | undefined): string[] {
   return Object.entries(env ?? {}).map(([key, value]) => `${key}=${value}`);
 }
-/** Run the exec protocol, preserving text control frames and binary stream frames. */
-export async function executeSocket(
-  ctx: SpriteContext,
+/** Scheduled input, EOF, resize, or signal action sent during an exec session. */
+export type ExecAction = z.output<typeof Action>;
+/** Serialize one exec action into its wire frame, or null when it is a no-op. */
+export function encodeActionFrame(
+  tty: boolean,
+  action: ExecAction,
+): Uint8Array | string | null {
+  switch (action.type) {
+    case "stdin":
+      return stdinFrame(tty, inputBytes(action.input));
+    case "eof":
+      return tty ? null : EOF_FRAME;
+    case "resize":
+      if (!tty) throw new Error("Resize requires a TTY session.");
+      return JSON.stringify({
+        type: "resize",
+        cols: action.cols,
+        rows: action.rows,
+      });
+    case "signal":
+      return JSON.stringify({ type: "signal", signal: action.signal });
+  }
+}
+function buildSocketRequest(
+  spriteName: string,
   args: z.output<typeof ExecArgs> | z.output<typeof AttachArgs>,
-  connect: ConnectChannel = openChannel,
-): Promise<SocketResult> {
-  const attaching = "session_id" in args;
-  const command = attaching ? {} : args.tty
+): { path: string; query: Query } {
+  const shared: Query = {
+    stdin: true,
+    tty: args.tty,
+    detachable: args.detachable,
+    cc: args.cc,
+    max_run_after_disconnect: args.max_run_after_disconnect,
+  };
+  if ("session_id" in args) {
+    return {
+      path: spritePath(spriteName, `/exec/${segment(args.session_id)}`),
+      query: { ...shared, rows: args.rows, cols: args.cols },
+    };
+  }
+  const command = args.tty
     ? initializeTerminal(
       { cmd: args.cmd, path: args.path },
       args.rows,
       args.cols,
     )
     : { cmd: args.cmd, path: args.path };
-  const query = {
-    ...(!attaching
-      ? {
-        ...command,
-        env: envPairs(args.env),
-        dir: args.dir,
-      }
-      : {}),
-    stdin: true,
-    tty: args.tty,
-    rows: attaching ? args.rows : undefined,
-    cols: attaching ? args.cols : undefined,
-    detachable: args.detachable,
-    cc: args.cc,
-    max_run_after_disconnect: args.max_run_after_disconnect,
+  return {
+    path: spritePath(spriteName, "/exec"),
+    query: {
+      ...command,
+      env: envPairs(args.env),
+      dir: args.dir,
+      ...shared,
+    },
   };
-  const channel = await connect(
-    ctx,
-    spritePath(
-      ctx.globalArgs.name,
-      attaching ? `/exec/${segment(args.session_id)}` : "/exec",
-    ),
-    query,
-  );
+}
+function validateSessionInfo(
+  value: z.output<typeof ExecControl>,
+  expectedSessionId: string | null,
+): { sessionId: string; tty: boolean } {
+  if (
+    value.type !== "session_info" ||
+    value.session_id === undefined ||
+    value.tty === undefined
+  ) {
+    throw new Error("Exec session_info omitted session_id or tty.");
+  }
+  if (expectedSessionId !== null && value.session_id !== expectedSessionId) {
+    throw new Error("Exec attached to an unexpected session.");
+  }
+  return { sessionId: value.session_id, tty: value.tty };
+}
+/** Run the exec protocol, preserving text control frames and binary stream frames. */
+export async function executeSocket(
+  ctx: SpriteContext,
+  args: z.output<typeof ExecArgs> | z.output<typeof AttachArgs>,
+  connect: ConnectChannel = openChannel,
+): Promise<SocketResult> {
+  const expectedSessionId = "session_id" in args ? args.session_id : null;
+  const attaching = expectedSessionId !== null;
+  const { path, query } = buildSocketRequest(ctx.globalArgs.name, args);
+  const channel = await connect(ctx, path, query);
   const stdout: Uint8Array[] = [], stderr: Uint8Array[] = [];
   const controls: z.output<typeof ExecControl>[] = [];
   let totalBytes = 0;
   let tty = args.tty;
-  let sessionId: string | null = attaching ? args.session_id : null;
+  let sessionId: string | null = expectedSessionId;
   let exitCode: number | null = null;
   let detached = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -483,15 +528,14 @@ export async function executeSocket(
   let ready = !attaching;
   const scrollback: Uint8Array[] = [];
   const receiveBinary = (bytes: Uint8Array): void => {
-    if (tty) stdout.push(bytes);
-    else {
-      const frame = decodeStreamFrame(bytes);
-      if (frame.kind === "exit") exitCode = frame.code;
-      else (frame.kind === "stdout" ? stdout : stderr).push(frame.data);
+    if (tty) {
+      stdout.push(bytes);
+      return;
     }
+    const frame = decodeStreamFrame(bytes);
+    if (frame.kind === "exit") exitCode = frame.code;
+    else (frame.kind === "stdout" ? stdout : stderr).push(frame.data);
   };
-  const sendInput = (data: Uint8Array): Promise<void> =>
-    channel.send(stdinFrame(tty, data));
   const startActions = async (): Promise<void> => {
     if (
       attaching && tty && args.rows !== undefined && args.cols !== undefined
@@ -500,7 +544,9 @@ export async function executeSocket(
         JSON.stringify({ type: "resize", rows: args.rows, cols: args.cols }),
       );
     }
-    if (args.input) await sendInput(inputBytes(args.input));
+    if (args.input) {
+      await channel.send(stdinFrame(tty, inputBytes(args.input)));
+    }
     if (
       args.closeStdin && !tty &&
       !args.actions.some((action) =>
@@ -510,28 +556,21 @@ export async function executeSocket(
     for (const action of args.actions) {
       const timer = setTimeout(() => {
         timers.delete(timer);
-        const perform = async (): Promise<void> => {
-          if (action.type === "stdin") {
-            await sendInput(inputBytes(action.input));
-          } else if (action.type === "eof") {
-            if (!tty) await channel.send(EOF_FRAME);
-          } else if (action.type === "resize") {
-            if (!tty) throw new Error("Resize requires a TTY session.");
-            await channel.send(
-              JSON.stringify({
-                type: "resize",
-                cols: action.cols,
-                rows: action.rows,
-              }),
-            );
-          } else {await channel.send(
-              JSON.stringify({ type: "signal", signal: action.signal }),
-            );}
+        const send = async (): Promise<void> => {
+          const frame = encodeActionFrame(tty, action);
+          if (frame !== null) await channel.send(frame);
         };
-        perform().catch(rejectAction);
+        send().catch(rejectAction);
       }, action.atMs);
       timers.add(timer);
     }
+  };
+  const activateSession = async (): Promise<void> => {
+    if (ready) return;
+    ready = true;
+    for (const bytes of scrollback) receiveBinary(bytes);
+    scrollback.length = 0;
+    if (exitCode === null) await startActions();
   };
   let stop: ReturnType<typeof setTimeout> | undefined;
   const detach = new Promise<null>((resolve) => {
@@ -557,38 +596,27 @@ export async function executeSocket(
           "Exec output exceeded maxResponseBytes; no complete result was saved.",
         );
       }
-      if (!message.binary) {
-        const value = decodeFrame(
-          message.bytes,
-          ExecControl,
-          "Exec returned an invalid JSON control frame.",
-        );
-        controls.push(value);
-        if (value.type === "error" || ("error" in value && value.error)) {
-          throw new Error("Exec reported a protocol error.");
-        }
-        if (value.type === "session_info") {
-          if (value.session_id === undefined || value.tty === undefined) {
-            throw new Error("Exec session_info omitted session_id or tty.");
-          }
-          if (attaching && value.session_id !== args.session_id) {
-            throw new Error("Exec attached to an unexpected session.");
-          }
-          sessionId = value.session_id;
-          tty = value.tty;
-          if (!ready) {
-            ready = true;
-            for (const bytes of scrollback) receiveBinary(bytes);
-            scrollback.length = 0;
-            if (exitCode === null) await startActions();
-          }
-        }
-        if (value.type === "exit") {
-          exitCode = value.exit_code;
-        }
-      } else {
+      if (message.binary) {
         if (!ready) scrollback.push(message.bytes);
         else receiveBinary(message.bytes);
+        continue;
+      }
+      const value = decodeFrame(
+        message.bytes,
+        ExecControl,
+        "Exec returned an invalid JSON control frame.",
+      );
+      controls.push(value);
+      if (value.type === "error" || ("error" in value && value.error)) {
+        throw new Error("Exec reported a protocol error.");
+      }
+      if (value.type === "session_info") {
+        const info = validateSessionInfo(value, expectedSessionId);
+        sessionId = info.sessionId;
+        tty = info.tty;
+        await activateSession();
+      } else if (value.type === "exit") {
+        exitCode = value.exit_code;
       }
     }
     if (detached && !sessionId) {

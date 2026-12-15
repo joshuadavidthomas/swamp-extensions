@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MIT
 /** Bounded sequential exec operations over a persistent control channel. @module */
 import { z } from "npm:zod@4.4.3";
+import { concatenate, deadline, decodeFrame, withHandles } from "./core.ts";
 import {
-  concatenate,
-  deadline,
-  decodeFrame,
-  inputBytes,
-  withHandles,
-} from "./core.ts";
-import { ExecArgs, ExecControl } from "./exec.ts";
+  decodeStreamFrame,
+  encodeActionFrame,
+  envPairs,
+  ExecArgs,
+  ExecControl,
+  initializeTerminal,
+} from "./exec.ts";
 import { type Channel, type ConnectChannel, openChannel } from "./socket.ts";
 import { type SpriteContext, spritePath } from "./sprite.ts";
-import { decodeStreamFrame, envPairs, EOF_FRAME, stdinFrame } from "./exec.ts";
-import { initializeTerminal } from "./exec.ts";
 
 const CONTROL_PREFIX = "control:";
 const CONTROL_PREFIX_BYTES = new TextEncoder().encode(CONTROL_PREFIX);
@@ -142,6 +141,49 @@ function decodeControl(bytes: Uint8Array) {
     );
 }
 
+async function waitForNextEvent(
+  pendingRead: ReturnType<Channel["read"]>,
+  actionRemaining: number,
+  abort: Promise<never>,
+  budget: ReturnType<typeof deadline>,
+): Promise<RaceResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wake = !Number.isFinite(actionRemaining)
+    ? new Promise<RaceResult>(() => {})
+    : new Promise<RaceResult>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ type: "wake" }),
+        Math.min(actionRemaining, budget.remainingMs(), 2_147_483_647),
+      );
+    });
+  try {
+    return await Promise.race([
+      pendingRead.then((message) => ({ type: "message", message } as const)),
+      wake,
+      abort,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function reconcileOperationExit(
+  nativeExit: number | undefined,
+  completedExit: number | undefined,
+): number {
+  if (
+    nativeExit !== undefined && completedExit !== undefined &&
+    nativeExit !== completedExit
+  ) {
+    throw new Error("Control exec returned conflicting exit statuses.");
+  }
+  const exitCode = nativeExit ?? completedExit;
+  if (exitCode === undefined) {
+    throw new Error("Control exec completed without an exit status.");
+  }
+  return exitCode;
+}
+
 async function runOperation(
   channel: Channel,
   operation: Operation,
@@ -154,28 +196,12 @@ async function runOperation(
     await Promise.race([channel.send(payload), abort]);
     budget.check(TIMEOUT_MESSAGE);
   };
-  async function sendAction(
+  const sendAction = async (
     action: Operation["actions"][number],
-  ): Promise<void> {
-    let payload: Uint8Array | string;
-    if (action.type === "stdin") {
-      payload = stdinFrame(operation.tty, inputBytes(action.input));
-    } else if (action.type === "eof") {
-      payload = EOF_FRAME;
-    } else if (action.type === "resize") {
-      payload = JSON.stringify({
-        type: "resize",
-        cols: action.cols,
-        rows: action.rows,
-      });
-    } else {
-      payload = JSON.stringify({
-        type: "signal",
-        signal: action.signal,
-      });
-    }
-    await send(payload);
-  }
+  ): Promise<void> => {
+    const payload = encodeActionFrame(operation.tty, action);
+    if (payload !== null) await send(payload);
+  };
   await send(startFrame(operation));
   const started = performance.now();
   const stdout: Uint8Array[] = [];
@@ -193,16 +219,30 @@ async function runOperation(
     return code;
   };
   let actionIndex = 0;
+  const receiveBinary = (bytes: Uint8Array): void => {
+    if (operation.tty) {
+      stdout.push(bytes);
+      return;
+    }
+    const frame = decodeStreamFrame(bytes);
+    if (frame.kind === "exit") {
+      nativeExit = recordExit("binary", frame.code);
+      actionIndex = operation.actions.length;
+      return;
+    }
+    if (nativeExit !== undefined) {
+      throw new Error("Control exec returned output after its exit frame.");
+    }
+    (frame.kind === "stdout" ? stdout : stderr).push(frame.data);
+  };
   if (operation.input !== undefined) {
     await sendAction({ type: "stdin", atMs: 0, input: operation.input });
-  }
-  if (
-    operation.input !== undefined && operation.closeStdin && !operation.tty &&
-    !operation.actions.some((action) =>
+    const hasManualStdin = operation.actions.some((action) =>
       action.type === "stdin" || action.type === "eof"
-    )
-  ) {
-    await sendAction({ type: "eof", atMs: 0 });
+    );
+    if (operation.closeStdin && !operation.tty && !hasManualStdin) {
+      await sendAction({ type: "eof", atMs: 0 });
+    }
   }
 
   let pendingRead = channel.read();
@@ -217,25 +257,12 @@ async function runOperation(
       actionIndex++;
       continue;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const wake = nextAction === undefined
-      ? new Promise<RaceResult>(() => {})
-      : new Promise<RaceResult>((resolve) => {
-        timer = setTimeout(
-          () => resolve({ type: "wake" }),
-          Math.min(actionRemaining, budget.remainingMs(), 2_147_483_647),
-        );
-      });
-    let outcome: RaceResult;
-    try {
-      outcome = await Promise.race([
-        pendingRead.then((message) => ({ type: "message", message } as const)),
-        wake,
-        abort,
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
+    const outcome = await waitForNextEvent(
+      pendingRead,
+      actionRemaining,
+      abort,
+      budget,
+    );
     budget.check(TIMEOUT_MESSAGE);
     if (outcome.type === "wake") continue;
     const message = outcome.message;
@@ -246,22 +273,7 @@ async function runOperation(
     }
     account(message.bytes.length);
     if (message.binary) {
-      if (operation.tty) {
-        stdout.push(message.bytes);
-      } else {
-        const frame = decodeStreamFrame(message.bytes);
-        if (frame.kind === "exit") {
-          nativeExit = recordExit("binary", frame.code);
-          actionIndex = operation.actions.length;
-        } else {
-          if (nativeExit !== undefined) {
-            throw new Error(
-              "Control exec returned output after its exit frame.",
-            );
-          }
-          (frame.kind === "stdout" ? stdout : stderr).push(frame.data);
-        }
-      }
+      receiveBinary(message.bytes);
       pendingRead = channel.read();
       continue;
     }
@@ -277,32 +289,20 @@ async function runOperation(
       pendingRead = channel.read();
       continue;
     }
-    if (control.type !== "op.complete") {
-      if (
-        "tty" in control && control.tty !== undefined &&
-        control.tty !== operation.tty
-      ) {
-        throw new Error("Control exec returned a mismatched TTY mode.");
-      }
-      pendingRead = channel.read();
-      continue;
+    if (control.type === "op.complete") {
+      return {
+        stdout: concatenate(stdout),
+        stderr: concatenate(stderr),
+        exitCode: reconcileOperationExit(nativeExit, control.args?.exitCode),
+      };
     }
-    const completedExit = control.args?.exitCode;
     if (
-      nativeExit !== undefined && completedExit !== undefined &&
-      nativeExit !== completedExit
+      "tty" in control && control.tty !== undefined &&
+      control.tty !== operation.tty
     ) {
-      throw new Error("Control exec returned conflicting exit statuses.");
+      throw new Error("Control exec returned a mismatched TTY mode.");
     }
-    const exitCode = nativeExit ?? completedExit;
-    if (exitCode === undefined) {
-      throw new Error("Control exec completed without an exit status.");
-    }
-    return {
-      stdout: concatenate(stdout),
-      stderr: concatenate(stderr),
-      exitCode,
-    };
+    pendingRead = channel.read();
   }
 }
 
