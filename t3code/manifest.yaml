@@ -74,6 +74,27 @@ description: |
   to the thread, so a Swamp workflow can stop for a person. See the README for
   transport differences and operational limits.
 
+  ## Webhook and report
+
+  `@josh/t3code-events` lets `swamp serve` start a workflow when T3 Code sends a
+  signed event, such as a finished turn or an agent's question:
+
+  ```yaml
+  # .swamp/serve.yaml
+  webhooks:
+    - route: /hooks/t3code
+      workflow: handle-t3code-event
+      secret: "@env=T3CODE_WEBHOOK_SECRET"
+      scheme: "@josh/t3code-events"
+  ```
+
+  `@josh/t3code-summary` runs after every method. It shows thread links, open
+  questions, review findings, workflow runs, and usage:
+
+  ```sh
+  swamp report get @josh/t3code-summary --model agents --markdown
+  ```
+
 behaviors:
   - extensions/behaviors/environment.ts
   - extensions/behaviors/forge.ts
@@ -85,6 +106,12 @@ behaviors:
   - extensions/behaviors/thread.ts
   - extensions/behaviors/widget.ts
   - extensions/behaviors/workflow.ts
+
+webhooks:
+  - extensions/webhooks/t3code_events.ts
+
+reports:
+  - extensions/reports/t3code_summary.ts
 
 additionalFiles:
   - LICENSE.md

@@ -155,6 +155,7 @@ async function saveWorkflowDef(
 export const behavior = {
   type: "@josh/t3code/ops",
   version: "2026.12.15.1",
+  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     url: z.url({ protocol: /^https?$/ }).describe(
       "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",

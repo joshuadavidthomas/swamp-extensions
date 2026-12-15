@@ -174,6 +174,7 @@ async function storeRun(
 export const behavior = {
   type: "@josh/t3code/schedule",
   version: "2026.12.15.1",
+  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",

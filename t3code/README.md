@@ -1,6 +1,6 @@
 # T3 Code
 
-Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition.
+Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition. A webhook starts Swamp workflows from T3 Code events, and a report summarizes each run.
 
 ## Installation
 
@@ -318,6 +318,84 @@ swamp behavior run workbench terminalOpen \
 ffmpeg -i note.m4a -ar 16000 -ac 1 -c:a pcm_s16le note.wav
 ```
 
+## Start workflows from T3 Code events
+
+The `@josh/t3code-events` webhook lets `swamp serve` start a workflow when a turn ends, an agent or guest needs an answer, a watched pull request changes, or a workflow run changes state. Add a route to `.swamp/serve.yaml`:
+
+```yaml
+webhooks:
+  - route: /hooks/t3code
+    workflow: handle-t3code-event
+    secret: "@env=T3CODE_WEBHOOK_SECRET"
+    scheme: "@josh/t3code-events"
+    config:
+      eventTypes: [thread.run_settled, thread.needs_input]
+      environmentId: ENVIRONMENT_ID
+```
+
+The secret is `whsec_` followed by the base64 of 24 to 64 random bytes. Make one with `echo "whsec_$(openssl rand -base64 32)"`.
+
+All `config` settings are optional:
+
+| Setting | Effect |
+| --- | --- |
+| `eventTypes` | Start the workflow only for these events. Others are acknowledged and dropped. |
+| `environmentId` | Your server's id, which T3 Code leaves out of deliveries. Without it, `link` is null. `ops` `serverInfo` records it. |
+| `appUrl` | Web app that links open. Defaults to `https://app.t3.codes`. |
+
+Map the fields you need to inputs in the workflow's YAML:
+
+```yaml
+trigger:
+  inputs:
+    event: "${{ webhook.body.event }}"
+    threadId: "${{ webhook.body.threadId }}"
+    status: "${{ webhook.body.status }}"
+```
+
+The body always has the same fields, and those that do not apply are null: `event`, `eventId`, `subscriptionId`, `timestamp`, `cursor`, `sequence`, `environmentId`, `projectId`, `threadId`, `parentThreadId`, `runId`, `workflowRunId`, `workflow`, `status`, `link`, `actor`, `inputKind`, `requestId`, `guestMessageId`, `step`, `title`, and `summary`. `isSubagentChild` and `watchEnded` are true or false, and `pullRequests` is a list.
+
+### Subscribe
+
+Start `swamp serve` first, because T3 Code checks the address while subscribing. This extension does not subscribe for you. From an MCP client signed in to T3 Code, call `events/subscribe` once for each event type:
+
+```json
+{
+  "name": "thread.run_settled",
+  "arguments": {"projectIds": ["PROJECT_ID"]},
+  "delivery": {
+    "mode": "webhook",
+    "url": "https://swamp.example.com/hooks/t3code",
+    "secret": "whsec_..."
+  },
+  "ttlMs": 3600000
+}
+```
+
+A subscription lasts at most an hour. Send the same request again before the `refreshBefore` time in the reply. T3 Code keeps subscriptions in memory, so a server restart also ends them. Filter arguments depend on the event family: thread milestones take `projectIds` / `threadIds`, while workflow milestones take `workflows` / `workflowRunIds`.
+
+T3 Code delivers only to public HTTPS addresses. To test locally, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on its server.
+
+Two events report on the subscription itself: `gap` when deliveries were lost, and `terminated` when T3 Code ended it, such as after its sign-in was revoked. If you set `eventTypes`, include them to be told. Expiry sends nothing.
+
+T3 Code retries a failed delivery up to four times with the same `eventId`. A delivery can therefore arrive twice, so use `eventId` to skip repeats if that matters. Deliveries signed more than five minutes ago are rejected.
+
+## Read run summaries
+
+The `@josh/t3code-summary` report runs after every method, including failed ones. It shows links to threads, questions waiting for an answer, review findings, workflow runs, and the figures from `usageSummary` and `hostResources`:
+
+```sh
+swamp report get @josh/t3code-summary --model agents --markdown
+swamp report get @josh/t3code-summary --model agents --json
+```
+
+It leaves out agents' replies and stored secrets. To turn it off for one behavior, add this to its definition:
+
+```yaml
+reports:
+  skip: ["@josh/t3code-summary"]
+```
+
 ## Behaviors
 
 | Type | Methods |
@@ -362,6 +440,8 @@ Each method call holds the lock on its behavior instance until it finishes. Use 
 Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository. `hooks` needs a vault in the repository, because each webhook path is itself a secret. `triggerHook` does not store the path. A webhook task's URL needs a vault too.
 
 Diffs, traces, workflow definitions, and transcripts are stored as returned. A preview tab's URL is stored without its query and fragment.
+
+Webhook bodies and summaries remove credentials they recognize from messages, such as tokens and URL passwords. They cannot recognize every secret.
 
 Pass a secret argument as a vault reference. Project scripts, task prompts, and theme files are stored as returned, so keep secrets out of them.
 

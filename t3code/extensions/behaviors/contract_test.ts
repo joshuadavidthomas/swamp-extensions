@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals } from "jsr:@std/assert@1.0.14";
+import { report } from "../reports/t3code_summary.ts";
 import { z } from "npm:zod@4";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
 import { ConnectionSchema, ReviewSchema } from "./_lib/schemas.ts";
@@ -376,7 +377,10 @@ Deno.test("versions and entry points match the manifest", async () => {
   const manifest = await Deno.readTextFile(
     new URL("../../manifest.yaml", import.meta.url),
   );
-  for (const [name, { type, version }] of Object.entries(allBehaviors)) {
+  for (
+    const [name, { type, version, reports }] of Object.entries(allBehaviors)
+  ) {
+    assertEquals(reports, [report.name]);
     assertEquals(type, `@josh/t3code/${name}`);
     assertEquals(manifest.includes(`version: "${version}"`), true);
     assertEquals(manifest.includes(`extensions/behaviors/${name}.ts`), true);
