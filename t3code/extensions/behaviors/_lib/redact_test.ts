@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals } from "jsr:@std/assert@1.0.14";
-import { originOf, withoutUserInfo } from "./redact.ts";
+import { originOf, stripUrlCredentials, withoutUserInfo } from "./redact.ts";
 
 Deno.test("credentials are removed from repository URLs", () => {
   const cases = [
@@ -23,4 +23,21 @@ Deno.test("an origin leaves out everything that can hold a key", () => {
   );
   assertEquals(originOf("${MCP_URL}"), null);
   assertEquals(originOf("custom:secret"), null);
+});
+
+Deno.test("stripUrlCredentials removes userinfo, query, fragment, and T3 secret paths", () => {
+  assertEquals(
+    stripUrlCredentials(
+      "https://u:p@t3.example.com/api/hooks/hook-1/secret-tok?x=1#y",
+    ),
+    "https://t3.example.com/api/hooks/hook-1/[redacted]",
+  );
+  assertEquals(
+    stripUrlCredentials("https://t3.example.com/guest/share-tok"),
+    "https://t3.example.com/guest/[redacted]",
+  );
+  assertEquals(
+    stripUrlCredentials("http://localhost:3000/dashboard?tab=1"),
+    "http://localhost:3000/dashboard",
+  );
 });

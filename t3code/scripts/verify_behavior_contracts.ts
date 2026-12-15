@@ -5,6 +5,8 @@ import ts from "npm:typescript@5.9.3";
 const behaviorFiles = [
   "environment.ts",
   "forge.ts",
+  "host.ts",
+  "ops.ts",
   "project.ts",
   "runner.ts",
   "schedule.ts",

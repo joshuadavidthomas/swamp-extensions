@@ -3,7 +3,9 @@
 import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
 import type { BehaviorContext } from "./behavior.ts";
 import { T3Client, type ToolBackend } from "./client.ts";
+import type { HttpRequest, ServerBackend } from "./rpc.ts";
 import { type Connection, ConnectionSchema } from "./schemas.ts";
+import type { ServerContext } from "./server.ts";
 
 type Args = Record<string, unknown>;
 
@@ -78,6 +80,61 @@ export function setup(
   return {
     ctx,
     backend,
+    written: () =>
+      getWrittenResources().map(({ specName, name, data }) => ({
+        specName,
+        name,
+        data,
+      })),
+  };
+}
+
+/** One recorded request to the environment API. */
+export interface ServerCall {
+  kind: "call" | "first" | "http";
+  target: string;
+  payload: unknown;
+}
+
+/** Build a method context around an environment API that replays replies. */
+export function setupServer(
+  replies: Record<string, unknown>,
+  // Set to act as a repository without a vault for this resource.
+  withoutVaultFor?: string,
+) {
+  const { context, getWrittenResources } = createModelTestContext({
+    globalArgs: {},
+  });
+  const calls: ServerCall[] = [];
+  const answer = (
+    kind: ServerCall["kind"],
+    target: string,
+    payload: unknown,
+  ): Promise<unknown> => {
+    calls.push({ kind, target, payload });
+    if (!(target in replies)) throw new Error(`Unexpected call to ${target}.`);
+    const reply = replies[target];
+    return reply instanceof Error
+      ? Promise.reject(reply)
+      : Promise.resolve(reply);
+  };
+  const t3Server: ServerBackend = {
+    call: (tag, payload) => answer("call", tag, payload),
+    first: (tag, payload) => answer("first", tag, payload),
+    httpJson: (path, request?: HttpRequest) => answer("http", path, request),
+  };
+  const write = context.writeResource as ServerContext["writeResource"];
+  const ctx = {
+    ...context,
+    t3Server,
+    writeResource: (spec: string, name: string, data: Args) =>
+      spec === withoutVaultFor
+        ? Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`))
+        : write(spec, name, data),
+  } as unknown as ServerContext;
+  return {
+    ctx,
+    calls,
     written: () =>
       getWrittenResources().map(({ specName, name, data }) => ({
         specName,

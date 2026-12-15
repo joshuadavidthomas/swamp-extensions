@@ -10,7 +10,8 @@ description: |
   Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding
   agents in T3 Code threads, get structured reviews, steer durable workflow
   runs, schedule tasks, manage projects and environment settings, track pull
-  requests, and publish phone Home Screen widgets.
+  requests, and publish phone Home Screen widgets. Read server usage and health,
+  and drive its preview browser, devices, terminals, and speech recognition.
 
   ## Installation
 
@@ -41,6 +42,19 @@ description: |
     --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
   ```
 
+  `@josh/t3code/ops` and `@josh/t3code/host` need a different, scoped token. Issue
+  it on the server's machine; the second command prompts for it:
+
+  ```sh
+  t3 auth session issue --scope orchestration:read --scope diagnostics:read \
+    --ttl 30d --token-only
+  swamp vault put t3code-secrets OPS_TOKEN
+  swamp behavior create @josh/t3code/ops server \
+    --global-arg url=https://t3.example.com \
+    --global-arg 'token=${{ vault.get("t3code-secrets", "OPS_TOKEN") }}'
+  swamp behavior run server hostResources
+  ```
+
   ## Behaviors
 
   | Type | Manages |
@@ -52,6 +66,8 @@ description: |
   | `@josh/t3code/project` | Projects, clones, and worktree listings. |
   | `@josh/t3code/environment` | Preferences, linked environments, agents' MCP servers, and the theme. |
   | `@josh/t3code/forge` | Pull requests linked to threads, watches, and review guides. |
+  | `@josh/t3code/ops` | Server usage, health, diffs, guest links, workflow definitions, and webhook tokens. |
+  | `@josh/t3code/host` | Preview browser, mobile devices, terminals, and speech recognition. |
   | `@josh/t3code/widget` | Phone Home Screen widgets. |
 
   A run that asks a question is recorded with `waitingForAnswer: true` and a link
@@ -61,6 +77,8 @@ description: |
 behaviors:
   - extensions/behaviors/environment.ts
   - extensions/behaviors/forge.ts
+  - extensions/behaviors/host.ts
+  - extensions/behaviors/ops.ts
   - extensions/behaviors/project.ts
   - extensions/behaviors/runner.ts
   - extensions/behaviors/schedule.ts

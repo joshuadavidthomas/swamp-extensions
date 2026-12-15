@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Client for T3 Code's environment API: HTTP routes, and the WebSocket RPCs
+ * its own apps use.
+ *
+ * @module
+ */
+import { readText } from "./bytes.ts";
+import { withDeadline } from "./deadline.ts";
+import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
+import { fetchResponse, type HttpOptions, isObject, parseJson } from "./mcp.ts";
+
+/** Orchestration protocol this client speaks; the server refuses any other. */
+export const ORCHESTRATION_PROTOCOL_VERSION = "2";
+const PROTOCOL_PARAM = "orchestrationProtocol";
+const TICKET_PARAM = "wsTicket";
+const REQUEST_ID = "1";
+
+type JsonObject = Record<string, unknown>;
+
+/** The parts of a WebSocket this client uses. */
+export type Socket = Pick<
+  WebSocket,
+  "send" | "close" | "onopen" | "onmessage" | "onclose" | "onerror"
+>;
+
+/** Connection settings for one T3 Code server. */
+export interface RpcOptions extends HttpOptions {
+  token: string;
+  /** Opens the socket; replaceable in tests. */
+  openSocket?: (url: string) => Socket;
+}
+
+/** An HTTP request to the server. */
+export interface HttpRequest {
+  method?: "GET" | "POST";
+  body?: Uint8Array<ArrayBuffer>;
+  /** Set false for public routes, so the token is not sent. */
+  authorize?: boolean;
+}
+
+/** What the behaviors need from a server connection. */
+export interface ServerBackend {
+  /** Call an RPC that replies once. */
+  call(tag: string, payload: JsonObject): Promise<unknown>;
+  /** Read the first value of an RPC that streams. */
+  first(tag: string, payload: JsonObject): Promise<unknown>;
+  /** Request an HTTP route and parse its JSON reply. */
+  httpJson(path: string, request?: HttpRequest): Promise<unknown>;
+}
+
+/** A name or code that is safe to repeat in an error. */
+function safeCode(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,64}$/.test(value)
+    ? value
+    : undefined;
+}
+
+/** Name why the server refused, from the fixed codes in its error body. */
+function describeHttpError(text: string): string {
+  const body = parseJson(text);
+  if (!isObject(body)) return "";
+  const scope = safeCode(body.requiredScope);
+  const codes = [
+    safeCode(body.code),
+    safeCode(body.credentialFailureReason) ?? safeCode(body.reason),
+    scope && `needs ${scope}`,
+  ].filter((code) => code !== undefined);
+  return codes.length ? ` (${codes.join(", ")})` : "";
+}
+
+/** Build the text of a declared failure without its cause or diagnostics. */
+function failureDetail(error: JsonObject, secrets: string[]): string {
+  const text = [error.message, error.detail, error.reason]
+    .find((part) => typeof part === "string" && part !== "");
+  const safe = secrets.reduce(
+    (result, secret) => result.replaceAll(secret, "***"),
+    String(text ?? "No detail was given."),
+  );
+  return safe.slice(0, 500);
+}
+
+function declaredFailure(
+  tag: string,
+  error: JsonObject,
+  secrets: string[],
+): Error {
+  const code = safeCode(error._tag) ?? "rpc_error";
+  if (code !== "EnvironmentAuthorizationError") {
+    return new T3ToolError(tag, code, failureDetail(error, secrets));
+  }
+  const scope = safeCode(error.requiredScope) ?? "another scope";
+  return new T3AuthError(
+    `${tag} needs a token with ${scope}. Issue one with t3 auth session issue.`,
+  );
+}
+
+/** Turn a failed exit into an error. Defects are not quoted: they can hold anything. */
+function exitFailure(tag: string, exit: JsonObject, secrets: string[]): Error {
+  const causes = Array.isArray(exit.cause) ? exit.cause.filter(isObject) : [];
+  const declared = causes.find(({ _tag }) => _tag === "Fail");
+  if (declared) {
+    const error = isObject(declared.error) ? declared.error : {};
+    return declaredFailure(tag, error, secrets);
+  }
+  return causes.some(({ _tag }) => _tag === "Die")
+    ? new T3ToolError(tag, "defect", "T3 Code hit an internal error.")
+    : new T3ToolError(tag, "interrupted", "T3 Code stopped the request.");
+}
+
+/** Decode one frame, which holds one message or an array of them. */
+function frameMessages(data: unknown): JsonObject[] {
+  const text = data instanceof ArrayBuffer
+    ? new TextDecoder().decode(data)
+    : String(data);
+  const payload = parseJson(text);
+  return [payload].flat().filter(isObject);
+}
+
+function frameBytes(data: unknown): number {
+  return data instanceof ArrayBuffer
+    ? data.byteLength
+    : new TextEncoder().encode(String(data)).byteLength;
+}
+
+/** The socket closed before it opened, so the request was never sent. */
+class SocketRefused extends Error {}
+
+interface Exchange {
+  tag: string;
+  payload: JsonObject;
+  stream: boolean;
+  maxBytes: number;
+  secrets: string[];
+  signal: AbortSignal;
+}
+
+/** Sends one request over a socket and waits for its reply. */
+class Conversation {
+  readonly #reply = Promise.withResolvers<unknown>();
+  #received = 0;
+  #sent = false;
+
+  constructor(
+    private readonly socket: Socket,
+    private readonly exchange: Exchange,
+  ) {}
+
+  async run(): Promise<unknown> {
+    const { socket, exchange: { signal } } = this;
+    const abort = () => this.#reply.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    socket.onopen = () => this.#request();
+    socket.onmessage = ({ data }) => this.#receive(data);
+    // An error is always followed by a close.
+    socket.onerror = () => {};
+    socket.onclose = () => this.#reply.reject(this.#closed());
+    try {
+      return await this.#reply.promise;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      socket.close();
+    }
+  }
+
+  #request(): void {
+    const { tag, payload } = this.exchange;
+    this.#sent = true;
+    this.#send({ _tag: "Request", id: REQUEST_ID, tag, payload, headers: [] });
+  }
+
+  #send(message: JsonObject): void {
+    this.socket.send(JSON.stringify(message));
+  }
+
+  #closed(): Error {
+    if (!this.#sent) return new SocketRefused();
+    return new T3TransportError(
+      `T3 Code closed the connection before ${this.exchange.tag} replied. A change may still have been applied; check before retrying.`,
+    );
+  }
+
+  #receive(data: unknown): void {
+    const { tag, maxBytes } = this.exchange;
+    this.#received += frameBytes(data);
+    if (this.#received > maxBytes) {
+      this.#reply.reject(
+        new T3TransportError(`${tag} reply exceeded ${maxBytes} bytes.`),
+      );
+      return;
+    }
+    frameMessages(data).forEach((message) => this.#handle(message));
+  }
+
+  #handle(message: JsonObject): void {
+    if (message._tag === "Ping") return this.#send({ _tag: "Pong" });
+    if (message._tag === "Defect") {
+      const { tag } = this.exchange;
+      return this.#reply.reject(
+        new T3ToolError(tag, "defect", "T3 Code hit an internal error."),
+      );
+    }
+    if (String(message.requestId) !== REQUEST_ID) return;
+    if (message._tag === "Exit") this.#exit(message.exit);
+    if (message._tag === "Chunk") this.#chunk(message.values);
+  }
+
+  #exit(exit: unknown): void {
+    const { tag, secrets, stream } = this.exchange;
+    if (!isObject(exit)) {
+      return this.#reply.reject(
+        new T3TransportError(`${tag} returned an unreadable reply.`),
+      );
+    }
+    if (exit._tag !== "Success") {
+      return this.#reply.reject(exitFailure(tag, exit, secrets));
+    }
+    // A stream's values come in chunks; its exit carries none.
+    this.#reply.resolve(stream ? null : exit.value);
+  }
+
+  #chunk(values: unknown): void {
+    if (!this.exchange.stream || !Array.isArray(values)) return;
+    this.#reply.resolve(values[0]);
+    this.#send({ _tag: "Interrupt", requestId: REQUEST_ID });
+  }
+}
+
+/** Calls one T3 Code server with a scoped access token. */
+export class RpcClient implements ServerBackend {
+  constructor(private readonly options: RpcOptions) {}
+
+  /** Call an RPC that replies once. */
+  call(tag: string, payload: JsonObject): Promise<unknown> {
+    return this.#rpc(tag, payload, false);
+  }
+
+  /** Read the first value of an RPC that streams, then stop it. */
+  first(tag: string, payload: JsonObject): Promise<unknown> {
+    return this.#rpc(tag, payload, true);
+  }
+
+  /** Request an HTTP route and parse its JSON reply. */
+  httpJson(path: string, request: HttpRequest = {}): Promise<unknown> {
+    return withDeadline(
+      { ...this.options, label: `T3 Code ${path}` },
+      (signal) => this.#fetchJson(path, request, signal),
+    );
+  }
+
+  #url(path: string): string {
+    return new URL(path, new URL(this.options.url).origin).href;
+  }
+
+  async #fetchJson(
+    path: string,
+    { method = "GET", body, authorize = true }: HttpRequest,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const headers = {
+      accept: "application/json",
+      ...(authorize ? { authorization: `Bearer ${this.options.token}` } : {}),
+      ...(body ? { "content-type": "application/octet-stream" } : {}),
+    };
+    const response = await fetchResponse(
+      { ...this.options, url: this.#url(path) },
+      { method, headers, body, signal },
+      describeHttpError,
+    );
+    const text = await readText(
+      response.body,
+      this.options.maxResponseBytes,
+      "T3 Code response",
+    );
+    const parsed = parseJson(text);
+    if (parsed !== undefined) return parsed;
+    throw new T3TransportError(
+      `T3 Code ${path} did not answer with JSON. Check that url is the server's address.`,
+    );
+  }
+
+  #rpc(tag: string, payload: JsonObject, stream: boolean): Promise<unknown> {
+    const { token, maxResponseBytes } = this.options;
+    return withDeadline({ ...this.options, label: tag }, async (signal) => {
+      const ticket = await this.#ticket(signal);
+      signal.throwIfAborted();
+      const conversation = new Conversation(this.#connect(ticket), {
+        tag,
+        payload,
+        stream,
+        signal,
+        maxBytes: maxResponseBytes,
+        secrets: [token, ticket],
+      });
+      try {
+        return await conversation.run();
+      } catch (error) {
+        if (!(error instanceof SocketRefused)) throw error;
+        throw await this.#explainRefusal(signal);
+      }
+    });
+  }
+
+  /** Trade the token for a short-lived ticket, so the token is never in a URL. */
+  async #ticket(signal: AbortSignal): Promise<string> {
+    const path = "/api/auth/websocket-ticket";
+    const reply = await this.#fetchJson(path, { method: "POST" }, signal);
+    if (isObject(reply) && typeof reply.ticket === "string" && reply.ticket) {
+      return reply.ticket;
+    }
+    throw new T3TransportError("T3 Code returned no WebSocket ticket.");
+  }
+
+  #connect(ticket: string): Socket {
+    const url = new URL(this.#url("/ws"));
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set(PROTOCOL_PARAM, ORCHESTRATION_PROTOCOL_VERSION);
+    url.searchParams.set(TICKET_PARAM, ticket);
+    const { openSocket = openWebSocket } = this.options;
+    return openSocket(url.href);
+  }
+
+  /**
+   * WebSocket failures hide the HTTP status, so ask again without upgrading.
+   * T3 Code checks the protocol before the credential, so none is sent.
+   */
+  async #explainRefusal(signal: AbortSignal): Promise<Error> {
+    const query = `${PROTOCOL_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+    const url = this.#url(`/ws?${query}`);
+    try {
+      const response = await fetchResponse({ ...this.options, url }, {
+        signal,
+      });
+      await response.body?.cancel();
+    } catch (error) {
+      if (error instanceof T3TransportError && error.status === 426) {
+        return new T3TransportError(
+          `T3 Code does not support orchestration protocol ${ORCHESTRATION_PROTOCOL_VERSION} (HTTP 426). Update T3 Code or this extension, whichever is older.`,
+          426,
+        );
+      }
+    }
+    return new T3TransportError(
+      "T3 Code refused the WebSocket connection. If a proxy is in front of it, check that the proxy forwards WebSocket upgrades to /ws.",
+    );
+  }
+}
+
+function openWebSocket(url: string): Socket {
+  const socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
+  return socket;
+}

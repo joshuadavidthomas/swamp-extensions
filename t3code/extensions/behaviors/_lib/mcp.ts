@@ -32,7 +32,8 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseJson(text: string): unknown {
+/** Parse JSON, or return undefined when the text is not JSON. */
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -120,9 +121,17 @@ function safeErrorCode(text: string): string {
   return /^[a-zA-Z0-9_.:-]{1,64}$/.test(code) ? ` (${code})` : "";
 }
 
-async function rejectHttp(response: Response): Promise<never> {
-  const text = await readText(response.body, 65_536, "T3 Code error response");
-  const code = safeErrorCode(text);
+async function rejectHttp(
+  response: Response,
+  describe: (text: string) => string,
+  maxBytes: number,
+): Promise<never> {
+  const text = await readText(
+    response.body,
+    Math.min(65_536, maxBytes),
+    "T3 Code error response",
+  );
+  const code = describe(text);
   if (response.status === 401 || response.status === 403) {
     throw new T3AuthError(
       `T3 Code refused the request (HTTP ${response.status}${code}). Check that the token is current and allows this access.`,
@@ -134,9 +143,14 @@ async function rejectHttp(response: Response): Promise<never> {
   );
 }
 
-async function fetchResponse(
-  { url, fetch: send = fetch }: HttpOptions,
+/**
+ * Send one request, refusing redirects. `describe` picks what an error body may
+ * add to the failure, since the body itself could hold a credential.
+ */
+export async function fetchResponse(
+  { url, maxResponseBytes, fetch: send = fetch }: HttpOptions,
   init: RequestInit,
+  describe = safeErrorCode,
 ): Promise<Response> {
   let response: Response;
   try {
@@ -149,7 +163,9 @@ async function fetchResponse(
       { cause },
     );
   }
-  return response.ok ? response : await rejectHttp(response);
+  return response.ok
+    ? response
+    : await rejectHttp(response, describe, maxResponseBytes);
 }
 
 /** POST to a server path that carries its own authorization, without the token. */

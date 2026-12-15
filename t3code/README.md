@@ -1,6 +1,6 @@
 # T3 Code
 
-Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets.
+Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition.
 
 ## Installation
 
@@ -44,6 +44,36 @@ swamp behavior run remote-agents capabilities
 ```
 
 T3 Code sign-ins last 30 days. This extension does not renew them: when one expires, store a new token.
+
+### With a scoped token
+
+`@josh/t3code/ops` and `@josh/t3code/host` use the API that T3 Code's own apps use. They need the server's address and a token with chosen scopes; an MCP token does not work, and neither does the local `t3` command. Issue the token on the server's machine, then store it. The `vault put` command prompts for it:
+
+```sh
+t3 auth session issue --label swamp-ops --ttl 30d --token-only \
+  --scope orchestration:read --scope diagnostics:read
+swamp vault put t3code-secrets OPS_TOKEN
+swamp behavior create @josh/t3code/ops server \
+  --global-arg url=https://t3.example.com \
+  --global-arg 'token=${{ vault.get("t3code-secrets", "OPS_TOKEN") }}'
+swamp behavior run server serverInfo
+```
+
+Without `--scope`, the token can do nearly everything. Grant only what your methods need:
+
+| Scope | Methods |
+| --- | --- |
+| None | `ops`: `serverInfo` |
+| `orchestration:read` | `ops`: `hostResources`, `databaseStorage`, `turnDiff`, `threadDiff`. `host`: `previewList`, `deviceList`, `deviceDetail` |
+| `diagnostics:read` | `ops`: `usageSummary`, `refreshUsageRates`, `traceDiagnostics` |
+| `filesystem:read` | `ops`: `getWorkflowDef` |
+| `settings:write` | `ops`: `storageCleanup` |
+| `access:write` and `orchestration:read` | `ops`: `createGuestShare` |
+| `orchestration:operate` | `ops`: `webhookDeliveries`, `rotateWebhookToken`. `host`: `deviceOpen`, `deviceClose`, `deviceShutdown`, `deviceAction`, `voiceStatus`, `transcribe`, and `deviceList` with `retryHostId` |
+| `preview:operate` | `host`: `previewOpen`, `previewClose` |
+| `terminal:operate` | `ops`: `saveWorkflowDef`, `deleteWorkflowDef`. `host`: `terminalOpen`, `terminalWrite`, `terminalClose` |
+
+`terminal:operate` lets its holder run any command on the server's machine. Give `ops` and `host` separate tokens. `t3 auth session list` shows issued tokens, and `t3 auth session revoke` ends one.
 
 ### What each transport supports
 
@@ -240,6 +270,54 @@ swamp behavior run prs readPrGuide \
 
 T3 Code offers the rest of its pull request tools, its CI tools, and its issue tools only to agents inside its threads. To open, review, or merge a pull request, read CI logs, or work on issues, ask an agent with `@josh/t3code/runner`, or use an extension for your Git host.
 
+## Server operations
+
+```sh
+swamp behavior run server usageSummary \
+  --input sinceDay=2026-12-01 --input untilDay=2026-12-15
+swamp behavior run server threadDiff \
+  --input '{"threadId": "THREAD_ID", "toTurnCount": 3}'
+swamp behavior run server saveWorkflowDef \
+  --input name=triage.ts --input sourceFile=workflows/triage.ts
+```
+
+`usageSummary` can return the last scan while a new one runs, with `refreshing: true` on its sources. Set `awaitRefresh: true` to wait.
+
+`saveWorkflowDef` takes the text as `source` or a repository file as `sourceFile`. It fails if T3 Code does not run the new version, after storing the `problems`.
+
+`createGuestShare` stores a link that lets one person without an account watch a thread for 24 hours. It replaces the thread's last link, and needs guest links turned on and T3 Connect running. `rotateWebhookToken` stores a webhook task's new URL; the old one stops working at once. Both store the URL as a secret, so add a vault to the repository first.
+
+`storageCleanup` deletes files by the cleanup rules set in T3 Code, without asking.
+
+## Previews, devices, terminals, and speech
+
+```sh
+t3 auth session issue --label swamp-host --ttl 30d --token-only \
+  --scope orchestration:read --scope orchestration:operate \
+  --scope preview:operate --scope terminal:operate
+swamp vault put t3code-secrets HOST_TOKEN
+swamp behavior create @josh/t3code/host workbench \
+  --global-arg url=https://t3.example.com \
+  --global-arg 'token=${{ vault.get("t3code-secrets", "HOST_TOKEN") }}'
+swamp behavior run workbench deviceList
+swamp behavior run workbench deviceAction --input '{
+  "deviceId": "DEVICE_ID",
+  "action": {"type": "setAppearance", "value": "dark"}
+}'
+swamp behavior run workbench terminalOpen \
+  --input '{"threadId": "THREAD_ID", "cwd": "/srv/billing"}'
+```
+
+`terminalWrite` types text into a terminal, and `enter: true` runs it. The text is not stored. To record a terminal's output, run `terminalOpen` again with `includeHistory: true`, which stores it as a secret. For a command whose result you need, ask an agent with `@josh/t3code/runner` instead.
+
+`deviceOpen` boots the device unless `boot` is false, which can outlast the default `timeoutMs`. A cloud device bills its account until you close it.
+
+`transcribe` takes a recording as base64 `audio`. It must be 16 kHz, mono, and 16-bit: T3 Code reads raw samples, not compressed audio. Convert other files first:
+
+```sh
+ffmpeg -i note.m4a -ar 16000 -ac 1 -c:a pcm_s16le note.wav
+```
+
 ## Behaviors
 
 | Type | Methods |
@@ -251,6 +329,8 @@ T3 Code offers the rest of its pull request tools, its CI tools, and its issue t
 | `@josh/t3code/project` | `list`, `read`, `create`, `update`, `delete`, `clone`, `listWorktrees` |
 | `@josh/t3code/environment` | `read`, `listLinks`, `unlink`, `updatePreferences`, `listMcpServers`, `updateMcpServer`, `readTheme`, `setTheme` |
 | `@josh/t3code/forge` | `linkPr`, `linkPrs`, `unlinkPr`, `unlinkPrs`, `listThreadPrs`, `watchPr`, `unwatchPr`, `readPrGuide`, `writePrGuides` |
+| `@josh/t3code/ops` | `serverInfo`, `usageSummary`, `refreshUsageRates`, `hostResources`, `databaseStorage`, `traceDiagnostics`, `storageCleanup`, `createGuestShare`, `turnDiff`, `threadDiff`, `getWorkflowDef`, `saveWorkflowDef`, `deleteWorkflowDef`, `webhookDeliveries`, `rotateWebhookToken` |
+| `@josh/t3code/host` | `previewList`, `previewOpen`, `previewClose`, `deviceList`, `deviceDetail`, `deviceOpen`, `deviceClose`, `deviceShutdown`, `deviceAction`, `terminalOpen`, `terminalWrite`, `terminalClose`, `voiceStatus`, `transcribe` |
 | `@josh/t3code/widget` | `set`, `list`, `delete` |
 
 Inspect the arguments and stored fields of any type:
@@ -280,6 +360,8 @@ Each method call holds the lock on its behavior instance until it finishes. Use 
 ### Secrets
 
 Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository. `hooks` needs a vault in the repository, because each webhook path is itself a secret. `triggerHook` does not store the path. A webhook task's URL needs a vault too.
+
+Diffs, traces, workflow definitions, and transcripts are stored as returned. A preview tab's URL is stored without its query and fragment.
 
 Pass a secret argument as a vault reference. Project scripts, task prompts, and theme files are stored as returned, so keep secrets out of them.
 

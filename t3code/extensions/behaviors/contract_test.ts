@@ -3,8 +3,11 @@ import { assertEquals } from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
 import { ConnectionSchema, ReviewSchema } from "./_lib/schemas.ts";
+import { ServerConnectionSchema } from "./_lib/server.ts";
 import { behavior as environment } from "./environment.ts";
 import { behavior as forge } from "./forge.ts";
+import { behavior as host } from "./host.ts";
+import { behavior as ops } from "./ops.ts";
 import { behavior as project } from "./project.ts";
 import { behavior as runner } from "./runner.ts";
 import { behavior as schedule } from "./schedule.ts";
@@ -22,6 +25,9 @@ const behaviors = {
   widget,
   workflow,
 };
+/** Behaviors that use the environment API instead of MCP tools. */
+const serverBehaviors = { host, ops };
+const allBehaviors = { ...behaviors, ...serverBehaviors };
 
 /** Methods whose handler would reject arguments its own schema produces. */
 type Mismatched<M> = {
@@ -35,6 +41,8 @@ type Mismatched<M> = {
 type AnyMismatch =
   | Mismatched<typeof environment.methods>
   | Mismatched<typeof forge.methods>
+  | Mismatched<typeof host.methods>
+  | Mismatched<typeof ops.methods>
   | Mismatched<typeof project.methods>
   | Mismatched<typeof schedule.methods>
   | Mismatched<typeof runner.methods>
@@ -247,6 +255,62 @@ Deno.test("every behavior takes the shared connection arguments", () => {
   }
 });
 
+Deno.test("environment API behaviors take the same connection arguments", () => {
+  const shared = shapeOf(ServerConnectionSchema);
+  for (const { globalArguments } of Object.values(serverBehaviors)) {
+    assertEquals(shapeOf(globalArguments), shared);
+  }
+  assertEquals((shared.token as { sensitive: boolean }).sensitive, true);
+});
+
+/** Scopes from RpcAuthorization.ts and clientRpcPermissions.ts at f2a767ef. */
+const SCOPES: Record<string, Record<string, string>> = {
+  host: {
+    previewList: "orchestration:read",
+    previewOpen: "preview:operate",
+    previewClose: "preview:operate",
+    deviceList: "orchestration:read",
+    deviceDetail: "orchestration:read",
+    deviceOpen: "orchestration:operate",
+    deviceClose: "orchestration:operate",
+    deviceShutdown: "orchestration:operate",
+    deviceAction: "orchestration:operate",
+    terminalOpen: "terminal:operate",
+    terminalWrite: "terminal:operate",
+    terminalClose: "terminal:operate",
+    voiceStatus: "orchestration:operate",
+    transcribe: "orchestration:operate",
+  },
+  ops: {
+    usageSummary: "diagnostics:read",
+    refreshUsageRates: "diagnostics:read",
+    hostResources: "orchestration:read",
+    databaseStorage: "orchestration:read",
+    traceDiagnostics: "diagnostics:read",
+    storageCleanup: "settings:write",
+    createGuestShare: "access:write and orchestration:read",
+    turnDiff: "orchestration:read",
+    threadDiff: "orchestration:read",
+    getWorkflowDef: "filesystem:read",
+    saveWorkflowDef: "terminal:operate",
+    deleteWorkflowDef: "terminal:operate",
+    webhookDeliveries: "orchestration:operate",
+    rotateWebhookToken: "orchestration:operate",
+  },
+};
+
+Deno.test("every environment API method names the scope it needs", () => {
+  for (const [name, { methods }] of Object.entries(serverBehaviors)) {
+    const named = Object.entries(methods)
+      .filter(([method]) => method !== "serverInfo")
+      .map(([method, { description }]) => [
+        method,
+        description.match(/ Needs (.+)$/)?.[1],
+      ]);
+    assertEquals(Object.fromEntries(named), SCOPES[name]);
+  }
+});
+
 Deno.test("launch arguments agree wherever a thread is started", () => {
   const pick = (schema: z.ZodObject, omit: string[]) => {
     const entries = Object.entries(shapeOf(schema));
@@ -271,6 +335,17 @@ Deno.test("webhook paths are stored as secrets", () => {
   assertEquals(url.meta()?.sensitive, true);
 });
 
+Deno.test("environment API secrets are stored only as secrets", () => {
+  const marked = ({ resources }: { resources: Record<string, unknown> }) =>
+    Object.entries(resources).flatMap(([name, resource]) => {
+      const { schema } = resource as { schema: z.ZodObject };
+      return sensitivePaths(z.toJSONSchema(schema).properties)
+        .map((path) => name + path);
+    });
+  assertEquals(marked(ops), ["guestShare/url", "webhook/url", "webhook/path"]);
+  assertEquals(marked(host), ["terminalHistory/history"]);
+});
+
 /** Paths of every schema node marked sensitive. */
 function sensitivePaths(node: unknown, path = ""): string[] {
   if (typeof node !== "object" || node === null) return [];
@@ -290,13 +365,18 @@ Deno.test("arguments that can hold a credential are marked sensitive", () => {
   );
   assertEquals(marked(schedule.methods.create.arguments), ["secret"]);
   assertEquals(marked(project.methods.clone.arguments), ["remoteUrl"]);
+  assertEquals(marked(host.methods.terminalOpen.arguments), ["env"]);
+  assertEquals(marked(host.methods.terminalWrite.arguments), ["data"]);
+  assertEquals(marked(host.methods.previewOpen.arguments), ["pageUrl"]);
+  assertEquals(marked(host.methods.deviceAction.arguments), ["url"]);
+  assertEquals(marked(host.methods.transcribe.arguments), ["audio"]);
 });
 
 Deno.test("versions and entry points match the manifest", async () => {
   const manifest = await Deno.readTextFile(
     new URL("../../manifest.yaml", import.meta.url),
   );
-  for (const [name, { type, version }] of Object.entries(behaviors)) {
+  for (const [name, { type, version }] of Object.entries(allBehaviors)) {
     assertEquals(type, `@josh/t3code/${name}`);
     assertEquals(manifest.includes(`version: "${version}"`), true);
     assertEquals(manifest.includes(`extensions/behaviors/${name}.ts`), true);

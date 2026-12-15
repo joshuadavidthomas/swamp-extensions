@@ -17,11 +17,15 @@ export function originOf(url: string): string | null {
   return parsed && parsed.origin !== "null" ? parsed.origin : null;
 }
 
-/** Remove userinfo, query parameters, and fragments from a web URL. */
+/** Remove userinfo, query parameters, fragments, and T3 secret path tokens from a web URL. */
 export function stripUrlCredentials(url: string): string {
+  const redactPath = (path: string) =>
+    path
+      .replace(/^(\/api\/hooks\/[^/]+)\/[^/]+/, "$1/[redacted]")
+      .replace(/^(\/guest)\/[^/]+/, "$1/[redacted]");
   const parsed = URL.parse(url);
   if (parsed && parsed.origin !== "null") {
-    return `${parsed.origin}${parsed.pathname}`;
+    return `${parsed.origin}${redactPath(parsed.pathname)}`;
   }
   return withoutUserInfo(url).replace(/[?#].*$/, "");
 }
