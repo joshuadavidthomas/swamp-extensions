@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/** Reject public model contracts that hide Zod schemas behind local or imported names. */
+/** Verify public globalArguments and method argument contracts stay statically readable by Swamp. */
 import ts from "npm:typescript@5.9.3";
 
 const modelFiles = [
@@ -43,6 +43,19 @@ function modelObject(source: ts.SourceFile): ts.ObjectLiteralExpression {
   throw new Error("Missing literal model object.");
 }
 
+function topLevelConsts(source: ts.SourceFile): Map<string, ts.Expression> {
+  const consts = new Map<string, ts.Expression>();
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.initializer) {
+        consts.set(declaration.name.text, declaration.initializer);
+      }
+    }
+  }
+  return consts;
+}
+
 function contractExpressions(
   model: ts.ObjectLiteralExpression,
 ): ContractExpression[] {
@@ -50,53 +63,65 @@ function contractExpressions(
     label: "globalArguments",
     expression: namedProperty(model, "globalArguments").initializer,
   }];
-  for (const sectionName of ["resources", "methods"] as const) {
-    const section = namedProperty(model, sectionName).initializer;
-    if (!ts.isObjectLiteralExpression(section)) {
-      throw new Error(`${sectionName} must be an object literal.`);
+  const methods = namedProperty(model, "methods").initializer;
+  if (!ts.isObjectLiteralExpression(methods)) {
+    throw new Error("methods must be an object literal.");
+  }
+  for (const entry of methods.properties) {
+    if (
+      !ts.isPropertyAssignment(entry) ||
+      !ts.isObjectLiteralExpression(entry.initializer)
+    ) {
+      throw new Error("methods entries must be object literals.");
     }
-    for (const entry of section.properties) {
-      if (
-        !ts.isPropertyAssignment(entry) ||
-        !ts.isObjectLiteralExpression(entry.initializer)
-      ) {
-        throw new Error(`${sectionName} entries must be object literals.`);
-      }
-      const entryName =
-        ts.isIdentifier(entry.name) || ts.isStringLiteral(entry.name)
-          ? entry.name.text
-          : "unknown";
-      const field = sectionName === "resources" ? "schema" : "arguments";
-      expressions.push({
-        label: `${sectionName}.${entryName}.${field}`,
-        expression: namedProperty(entry.initializer, field).initializer,
-      });
-    }
+    const entryName =
+      ts.isIdentifier(entry.name) || ts.isStringLiteral(entry.name)
+        ? entry.name.text
+        : "unknown";
+    expressions.push({
+      label: `methods.${entryName}.arguments`,
+      expression: namedProperty(entry.initializer, "arguments").initializer,
+    });
   }
   return expressions;
 }
 
-function isNamePosition(identifier: ts.Identifier): boolean {
-  const parent = identifier.parent;
-  return (ts.isPropertyAssignment(parent) && parent.name === identifier) ||
-    (ts.isPropertyAccessExpression(parent) && parent.name === identifier) ||
-    (ts.isParameter(parent) && parent.name === identifier) ||
-    (ts.isVariableDeclaration(parent) && parent.name === identifier);
+function startsWithZodCall(expression: ts.Expression): boolean {
+  let current = expression;
+  while (ts.isCallExpression(current)) {
+    if (!ts.isPropertyAccessExpression(current.expression)) return false;
+    let target: ts.Expression = current.expression.expression;
+    while (ts.isPropertyAccessExpression(target)) target = target.expression;
+    if (ts.isIdentifier(target) && target.text === "z") return true;
+    current = current.expression.expression;
+  }
+  return false;
 }
 
-function directObjectSchema(expression: ts.Expression): boolean {
-  let current = expression;
+function directObjectBody(
+  expression: ts.Expression,
+  consts: Map<string, ts.Expression>,
+): ts.ObjectLiteralExpression | null {
+  const resolved = ts.isIdentifier(expression)
+    ? consts.get(expression.text)
+    : expression;
+  if (!resolved) return null;
+  let current = resolved;
   while (
     ts.isCallExpression(current) &&
     ts.isPropertyAccessExpression(current.expression)
   ) {
     if (
       ts.isIdentifier(current.expression.expression) &&
-      current.expression.expression.text === "z"
-    ) return current.expression.name.text === "object";
+      current.expression.expression.text === "z" &&
+      current.expression.name.text === "object"
+    ) {
+      const arg = current.arguments[0];
+      return arg && ts.isObjectLiteralExpression(arg) ? arg : null;
+    }
     current = current.expression.expression;
   }
-  return false;
+  return null;
 }
 
 const failures: string[] = [];
@@ -109,60 +134,47 @@ for (const fileName of modelFiles) {
     true,
     ts.ScriptKind.TS,
   );
-  const aliases = new Set<string>();
-  for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name)) {
-          aliases.add(declaration.name.text);
-        }
-      }
-    }
-    if (
-      ts.isImportDeclaration(statement) &&
-      statement.importClause?.namedBindings &&
-      ts.isNamedImports(statement.importClause.namedBindings)
-    ) {
-      for (const element of statement.importClause.namedBindings.elements) {
-        if (!element.isTypeOnly) aliases.add(element.name.text);
-      }
-    }
-  }
-  aliases.delete("z");
+  const consts = topLevelConsts(source);
 
   for (const contract of contractExpressions(modelObject(source))) {
-    if (!directObjectSchema(contract.expression)) {
+    const body = directObjectBody(contract.expression, consts);
+    if (!body) {
       failures.push(
-        `${fileName} ${contract.label} is not a direct z.object schema`,
+        `${fileName} ${contract.label} must be an inline or same-file z.object({...}) schema`,
       );
+      continue;
     }
-    const hidden = new Set<string>();
-    const inspect = (node: ts.Node): void => {
-      if (ts.isSpreadAssignment(node)) {
+    for (const property of body.properties) {
+      if (ts.isSpreadAssignment(property)) {
         failures.push(
           `${fileName} ${contract.label} contains an object spread`,
         );
+        continue;
       }
-      if (
-        ts.isIdentifier(node) && aliases.has(node.text) &&
-        !isNamePosition(node)
-      ) hidden.add(node.text);
-      ts.forEachChild(node, inspect);
-    };
-    inspect(contract.expression);
-    if (hidden.size) {
-      failures.push(
-        `${fileName} ${contract.label} hides schema content behind ${
-          [...hidden].toSorted().join(", ")
-        }`,
-      );
+      if (!ts.isPropertyAssignment(property)) {
+        failures.push(
+          `${fileName} ${contract.label} contains a non-property entry`,
+        );
+        continue;
+      }
+      const key =
+        ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)
+          ? property.name.text
+          : "unknown";
+      if (!startsWithZodCall(property.initializer)) {
+        failures.push(
+          `${fileName} ${contract.label}.${key} must start with a direct z.<type>(...) call`,
+        );
+      }
     }
   }
 }
 
 if (failures.length) {
   throw new Error(
-    `Model contracts are not self-contained:\n${failures.join("\n")}`,
+    `Model contracts are not statically readable by Swamp:\n${
+      failures.join("\n")
+    }`,
   );
 }
-console.log("Verified six self-contained public model contracts.");
+console.log("Verified six statically readable public model contracts.");

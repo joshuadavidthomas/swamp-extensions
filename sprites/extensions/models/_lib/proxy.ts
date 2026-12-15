@@ -80,6 +80,47 @@ class RelayCleanupError extends Error {
   }
 }
 
+function decodeRelayControl(bytes: Uint8Array): number | undefined {
+  const control = decodeFrame(
+    bytes,
+    ExecControl,
+    "Sprite exec TCP relay received an invalid JSON control frame.",
+  );
+  if (
+    control.type === "error" ||
+    ("error" in control && control.error !== undefined)
+  ) throw failure("reported an exec protocol error.");
+  return control.type === "exit" ? control.exit_code : undefined;
+}
+
+function appendAck(ack: Uint8Array, chunk: Uint8Array): Uint8Array {
+  const next = concatenate([ack, chunk]);
+  for (let index = 0; index < next.length; index++) {
+    if (index >= ACK.length || next[index] !== ACK[index]) {
+      throw failure("did not receive the connection acknowledgement.");
+    }
+  }
+  return next;
+}
+
+async function closeTunnel(tunnel: Duplex): Promise<void> {
+  const closed = new Promise<void>((resolve, reject) => {
+    if (tunnel.closed) {
+      if (tunnel.errored) reject(tunnel.errored);
+      else resolve();
+      return;
+    }
+    const onError = (error: Error): void => reject(error);
+    tunnel.on("error", onError);
+    tunnel.once("close", () => {
+      tunnel.off("error", onError);
+      resolve();
+    });
+  });
+  tunnel.destroy();
+  await closed;
+}
+
 class ExecProxyDuplex extends Duplex {
   #reading = false;
   #finished = false;
@@ -122,17 +163,9 @@ class ExecProxyDuplex extends Duplex {
         this.budget.check("Sprite exec TCP relay exceeded timeoutMs.");
         if (!message) throw failure("WebSocket closed without an exit frame.");
         if (!message.binary) {
-          const control = decodeFrame(
-            message.bytes,
-            ExecControl,
-            "Sprite exec TCP relay received an invalid JSON control frame.",
-          );
-          if (
-            control.type === "error" ||
-            ("error" in control && control.error !== undefined)
-          ) throw failure("reported an exec protocol error.");
-          if (control.type !== "exit") continue;
-          await this.#complete(control.exit_code);
+          const exitCode = decodeRelayControl(message.bytes);
+          if (exitCode === undefined) continue;
+          await this.#complete(exitCode);
           return;
         }
         const frame = decodeStreamFrame(message.bytes);
@@ -252,18 +285,10 @@ export async function connectExecProxy(
         throw failure("handshake exceeded maxResponseBytes.");
       }
       if (!message.binary) {
-        const control = decodeFrame(
-          message.bytes,
-          ExecControl,
-          "Sprite exec TCP relay received an invalid JSON control frame.",
-        );
-        if (
-          control.type === "error" ||
-          ("error" in control && control.error !== undefined)
-        ) throw failure("reported an exec protocol error.");
-        if (control.type === "exit") {
+        const exitCode = decodeRelayControl(message.bytes);
+        if (exitCode !== undefined) {
           exited = true;
-          throw failure(`process exited with code ${control.exit_code}.`);
+          throw failure(`process exited with code ${exitCode}.`);
         }
         continue;
       }
@@ -276,12 +301,7 @@ export async function connectExecProxy(
         if (frame.data.length) queued.push(Buffer.from(frame.data));
         continue;
       }
-      ack = concatenate([ack, frame.data]);
-      for (let index = 0; index < ack.length; index++) {
-        if (index >= ACK.length || ack[index] !== ACK[index]) {
-          throw failure("did not receive the connection acknowledgement.");
-        }
-      }
+      ack = appendAck(ack, frame.data);
     }
     budget.check("Sprite exec TCP relay handshake exceeded timeoutMs.");
     return new ExecProxyDuplex(channel, budget, queued);
@@ -471,22 +491,7 @@ async function runConnection(
       }
       socket.destroy();
       if (tunnel) {
-        const ownedTunnel = tunnel;
-        const closed = new Promise<void>((resolve, reject) => {
-          if (ownedTunnel.closed) {
-            if (ownedTunnel.errored) reject(ownedTunnel.errored);
-            else resolve();
-            return;
-          }
-          const onError = (error: Error): void => reject(error);
-          ownedTunnel.on("error", onError);
-          ownedTunnel.once("close", () => {
-            ownedTunnel.off("error", onError);
-            resolve();
-          });
-        });
-        ownedTunnel.destroy();
-        await closed.catch((error: unknown) => {
+        await closeTunnel(tunnel).catch((error: unknown) => {
           if (!primaryFailed) throw error;
           // Preserve the primary connection error over a cleanup failure.
         });

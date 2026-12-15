@@ -12,7 +12,12 @@ import {
 } from "./_lib/core.ts";
 import { executeHttp } from "./_lib/exec.ts";
 import { type ManagementExec, send } from "./_lib/local-api.ts";
-import { Service, ServiceEvents, serviceStream } from "./_lib/services.ts";
+import {
+  Service,
+  ServiceEvents,
+  ServiceSpec,
+  serviceStream,
+} from "./_lib/services.ts";
 import {
   bindSprite,
   boundSprite,
@@ -90,286 +95,41 @@ export const model = {
       upgradeAttributes: <T>(old: T): T => old,
     },
   ],
-  globalArguments: z.object({
-    token: z.string().meta({ sensitive: true }).min(1).regex(
-      /^[\x21-\x7e]+$/,
-      "Use a bearer token without spaces or control characters.",
-    ).describe("Organization token; use a vault reference."),
-    baseUrl: z.url({ protocol: /^https$/, error: "Use an HTTPS API endpoint." })
-      .optional().default("https://api.sprites.dev"),
-    timeoutMs: z.number().int().min(1).max(2147483647).optional().default(
-      300000,
-    ),
-    maxResponseBytes: z.number().int().min(1).max(1073741824).optional()
-      .default(67108864),
-    sprite: z.string().min(1).describe("Name of the Sprite this belongs to."),
-    service_name: z.string().min(1).describe("Service name on that Sprite."),
-  }),
+  globalArguments: ServiceArgsSchema,
   resources: {
     state: {
-      schema: z.object({
-        name: z.string(),
-        cmd: z.string(),
-        args: z.array(z.string()).nullable(),
-        env: z.record(z.string(), z.string()).meta({
-          sensitive: true,
-        }).optional(),
-        dir: z.string().optional(),
-        needs: z.array(z.string()).nullable(),
-        http_port: z.number().int().nullable().optional(),
-        state: z.object({
-          name: z.string(),
-          status: z.enum([
-            "stopped",
-            "starting",
-            "running",
-            "stopping",
-            "failed",
-          ]),
-          pid: z.number().int().optional(),
-          started_at: z.string().optional(),
-          error: z.string().optional(),
-          restart_count: z.number().int().nonnegative().optional(),
-          next_restart_at: z.string().optional(),
-        }).nullish(),
-        sprite: z.object({ name: z.string(), id: z.string() }),
-      }),
+      schema: ServiceRecord,
       description:
         "This service's definition, last known status, and the Sprite it belongs to",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     put: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("stdout"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stderr"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("error"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("exit"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({ type: z.literal("started"), timestamp: z.number().int() }),
-          z.object({
-            type: z.literal("stopping"),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stopped"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            timestamp: z.number().int(),
-            log_files: z.record(z.string(), z.string()).optional(),
-          }),
-        ])),
-        truncated: z.boolean().describe(
-          "True for service log reads, which observe a bounded portion of logs; false for completed operation progress, including operations with a duration.",
-        ),
-      }),
+      schema: ServiceEvents,
       description: "Create or update progress",
       lifetime: "7d",
       garbageCollection: 10,
     },
     start: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("stdout"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stderr"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("error"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("exit"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({ type: z.literal("started"), timestamp: z.number().int() }),
-          z.object({
-            type: z.literal("stopping"),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stopped"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            timestamp: z.number().int(),
-            log_files: z.record(z.string(), z.string()).optional(),
-          }),
-        ])),
-        truncated: z.boolean().describe(
-          "True for service log reads, which observe a bounded portion of logs; false for completed operation progress, including operations with a duration.",
-        ),
-      }),
+      schema: ServiceEvents,
       description: "Start progress",
       lifetime: "7d",
       garbageCollection: 10,
     },
     stop: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("stdout"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stderr"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("error"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("exit"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({ type: z.literal("started"), timestamp: z.number().int() }),
-          z.object({
-            type: z.literal("stopping"),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stopped"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            timestamp: z.number().int(),
-            log_files: z.record(z.string(), z.string()).optional(),
-          }),
-        ])),
-        truncated: z.boolean().describe(
-          "True for service log reads, which observe a bounded portion of logs; false for completed operation progress, including operations with a duration.",
-        ),
-      }),
+      schema: ServiceEvents,
       description: "Stop progress",
       lifetime: "7d",
       garbageCollection: 10,
     },
     restart: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("stdout"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stderr"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("error"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("exit"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({ type: z.literal("started"), timestamp: z.number().int() }),
-          z.object({
-            type: z.literal("stopping"),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stopped"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            timestamp: z.number().int(),
-            log_files: z.record(z.string(), z.string()).optional(),
-          }),
-        ])),
-        truncated: z.boolean().describe(
-          "True for service log reads, which observe a bounded portion of logs; false for completed operation progress, including operations with a duration.",
-        ),
-      }),
+      schema: ServiceEvents,
       description: "Restart progress",
       lifetime: "7d",
       garbageCollection: 10,
     },
     logs: {
-      schema: z.object({
-        events: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("stdout"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stderr"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("error"),
-            data: z.string().meta({ sensitive: true }),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("exit"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({ type: z.literal("started"), timestamp: z.number().int() }),
-          z.object({
-            type: z.literal("stopping"),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("stopped"),
-            exit_code: z.number().int(),
-            timestamp: z.number().int(),
-          }),
-          z.object({
-            type: z.literal("complete"),
-            timestamp: z.number().int(),
-            log_files: z.record(z.string(), z.string()).optional(),
-          }),
-        ])),
-        truncated: z.boolean().describe(
-          "True for service log reads, which observe a bounded portion of logs; false for completed operation progress, including operations with a duration.",
-        ),
-      }),
+      schema: ServiceEvents,
       description: "Log stream",
       lifetime: "7d",
       garbageCollection: 10,
@@ -379,28 +139,12 @@ export const model = {
     put: {
       description: "Create or update this service, then save its definition",
       arguments: z.object({
-        service: z.object({
-          cmd: z.string().min(1),
-          args: z.array(z.string()).optional().default([]),
-          env: z.record(z.string(), z.string()).optional().meta({
-            sensitive: true,
-          }),
-          dir: z.string().optional(),
-          needs: z.array(z.string()).optional().default([]),
-          http_port: z.number().int().nullable().optional(),
-        }),
+        service: z.object(ServiceSpec.shape),
         duration: z.string().min(1).optional(),
       }),
       execute: (
         args: {
-          service: {
-            cmd: string;
-            args: string[];
-            env?: Record<string, string>;
-            dir?: string;
-            needs: string[];
-            http_port?: number | null;
-          };
+          service: z.output<typeof ServiceSpec>;
           duration?: string;
         },
         ctx: ServiceContext,

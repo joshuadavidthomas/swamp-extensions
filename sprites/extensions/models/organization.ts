@@ -13,16 +13,21 @@ import {
   ApiError,
   type Context,
   emptyRequest,
+  Input,
   inputBytes,
   jsonRequest,
   runMethod,
   segment,
   withHandles,
 } from "./_lib/core.ts";
-import { Checkpoint, checkpointStream } from "./_lib/checkpoints.ts";
+import {
+  Checkpoint,
+  checkpointStream,
+  newestCheckpoint,
+} from "./_lib/checkpoints.ts";
 import { envPairs, executeHttp } from "./_lib/exec.ts";
 import { type ManagementExec } from "./_lib/local-api.ts";
-import { Service, serviceStream } from "./_lib/services.ts";
+import { Service, ServiceSpec, serviceStream } from "./_lib/services.ts";
 import { ConnectionsResponseSchema } from "./_lib/connectors.ts";
 import {
   NetworkPolicy,
@@ -33,6 +38,7 @@ import { spritePath, SpriteResponse } from "./_lib/sprite.ts";
 import {
   fanOut,
   listAllSprites,
+  recordSchema,
   SpriteSelector,
   summarySchema,
 } from "./_lib/fanout.ts";
@@ -95,6 +101,61 @@ const execExtra = z.object({
 const ExecSummary = summarySchema(execExtra).extend({
   nonzero: z.number().int().nonnegative(),
 });
+
+const SelectArgs = z.object({
+  select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+});
+const ServiceDurationArgs = z.object({
+  select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+  service_name: z.string().min(1),
+  duration: z.string().min(1).optional(),
+});
+
+function runOrganizationServiceAction(
+  args: z.output<typeof ServiceDurationArgs>,
+  context: Context,
+  method: "startService" | "restartService",
+  spec: "spriteStartService" | "spriteRestartService",
+  action: "start" | "restart",
+) {
+  return runMethod(
+    context,
+    methodDescription(method),
+    method,
+    summarySchema(serviceExitExtra),
+    () =>
+      fanOut(
+        context,
+        args.select,
+        spec,
+        method,
+        serviceExitExtra,
+        async (sprite) => {
+          const path = spritePath(
+            sprite.name,
+            `/services/${segment(args.service_name)}`,
+          );
+          const { events } = await serviceStream(
+            context,
+            "POST",
+            `${path}/${action}`,
+            { query: { duration: args.duration } },
+            "progress",
+          );
+          const exited = events.find((event) => event.type === "exit");
+          if (exited) {
+            return {
+              failed: `exited during startup with code ${exited.exit_code}`,
+              exitCode: exited.exit_code,
+            };
+          }
+          await jsonRequest(context, "GET", path, Service);
+          return { exitCode: null };
+        },
+        { serviceName: args.service_name },
+      ),
+  );
+}
 
 /** Run organization exec through an injectable HTTP exec transport. */
 async function executeOrganizationExec(
@@ -180,911 +241,251 @@ export const model = {
   },
   resources: {
     listConnectors: {
-      schema: z.object({
-        connections: z.array(z.object({
-          id: z.string(),
-          provider: z.enum([
-            "slack",
-            "slack_bot",
-            "github",
-            "discourse",
-            "openrouter",
-            "ollama",
-            "anthropic",
-            "s3_object_store",
-            "custom_api",
-            "sprites_admin",
-          ]),
-          provider_account_id: z.string(),
-          provider_account_name: z.string().optional(),
-          scopes: z.string().nullish(),
-          connection_type: z.enum([
-            "oauth",
-            "api_key",
-            "provisioned",
-            "internal",
-          ]).optional(),
-          access_policy: z.object({
-            allow_all: z.boolean().optional().describe(
-              "Grant every Sprite access; this overrides sprite_labels and name_prefix.",
-            ),
-            sprite_labels: z.array(z.string()).optional().describe(
-              "Require every listed Sprite label.",
-            ),
-            name_prefix: z.string().optional().describe(
-              "Require Sprite names to start with this prefix.",
-            ),
-            allowed_endpoints: z.array(z.string()).optional(),
-            blocked_endpoints: z.array(z.string()).optional().describe(
-              "Provider paths denied before allowed_endpoints are evaluated.",
-            ),
-          }).describe(
-            "Complete connector access policy. An empty policy denies every Sprite.",
-          ).optional(),
-          provider_info: z.record(z.string(), z.json()).optional(),
-          user_id: z.string().nullish(),
-          // swamp-quality-ignore credentials-sensitive-field: ISO timestamp of token expiry, not a credential
-          token_expires_at: z.iso.datetime({ offset: true }).meta({
-            sensitive: false,
-          }).nullish(),
-          inserted_at: z.iso.datetime({ offset: true }).optional(),
-          updated_at: z.iso.datetime({ offset: true }).optional(),
-          usage_snippet: z.string().optional(),
-        })),
-      }),
+      schema: ConnectionsResponseSchema,
       description: "Complete organization connector collection",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     setNetworkPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            rules: z.array(
-              z.object({
-                domain: z.string().optional(),
-                action: z.enum(["allow", "deny"]).optional(),
-                include: z.string().optional(),
-              }).refine(
-                (rule) =>
-                  !(rule.domain !== undefined && rule.include !== undefined),
-                {
-                  message:
-                    "A network rule cannot contain both domain and include.",
-                },
-              ),
-            ),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(network),
       description:
         "Last setNetworkPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteSetNetworkPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          rules: z.array(
-            z.object({
-              domain: z.string().optional(),
-              action: z.enum(["allow", "deny"]).optional(),
-              include: z.string().optional(),
-            }).refine(
-              (rule) =>
-                !(rule.domain !== undefined && rule.include !== undefined),
-              {
-                message:
-                  "A network rule cannot contain both domain and include.",
-              },
-            ),
-          ),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(network),
       description:
         "One Sprite's outcome of setNetworkPolicy; instance name setNetworkPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     setPrivilegesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            profile: z.enum(["", "minimal", "standard", "privileged"])
-              .optional(),
-            devices: z.array(z.string()).optional(),
-            noNewPrivileges: z.boolean().optional(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(privileges),
       description:
         "Last setPrivilegesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteSetPrivilegesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          profile: z.enum(["", "minimal", "standard", "privileged"]).optional(),
-          devices: z.array(z.string()).optional(),
-          noNewPrivileges: z.boolean().optional(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(privileges),
       description:
         "One Sprite's outcome of setPrivilegesPolicy; instance name setPrivilegesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     setResourcesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            memory: z.object({
-              limit_mb: z.number().positive(),
-              autoscale: z.boolean().optional(),
-            }).optional(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(resources),
       description:
         "Last setResourcesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteSetResourcesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          memory: z.object({
-            limit_mb: z.number().positive(),
-            autoscale: z.boolean().optional(),
-          }).optional(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(resources),
       description:
         "One Sprite's outcome of setResourcesPolicy; instance name setResourcesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     deletePrivilegesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(emptyExtra),
       description:
         "Last deletePrivilegesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteDeletePrivilegesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(emptyExtra),
       description:
         "One Sprite's outcome of deletePrivilegesPolicy; instance name deletePrivilegesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     deleteResourcesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(emptyExtra),
       description:
         "Last deleteResourcesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteDeleteResourcesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(emptyExtra),
       description:
         "One Sprite's outcome of deleteResourcesPolicy; instance name deleteResourcesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     getNetworkPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            rules: z.array(
-              z.object({
-                domain: z.string().optional(),
-                action: z.enum(["allow", "deny"]).optional(),
-                include: z.string().optional(),
-              }).refine(
-                (rule) =>
-                  !(rule.domain !== undefined && rule.include !== undefined),
-                {
-                  message:
-                    "A network rule cannot contain both domain and include.",
-                },
-              ),
-            ),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(network),
       description:
         "Last getNetworkPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteGetNetworkPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          rules: z.array(
-            z.object({
-              domain: z.string().optional(),
-              action: z.enum(["allow", "deny"]).optional(),
-              include: z.string().optional(),
-            }).refine(
-              (rule) =>
-                !(rule.domain !== undefined && rule.include !== undefined),
-              {
-                message:
-                  "A network rule cannot contain both domain and include.",
-              },
-            ),
-          ),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(network),
       description:
         "One Sprite's outcome of getNetworkPolicy; instance name getNetworkPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     getPrivilegesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            profile: z.enum(["", "minimal", "standard", "privileged"])
-              .optional(),
-            devices: z.array(z.string()).optional(),
-            noNewPrivileges: z.boolean().optional(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(privileges),
       description:
         "Last getPrivilegesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteGetPrivilegesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          profile: z.enum(["", "minimal", "standard", "privileged"]).optional(),
-          devices: z.array(z.string()).optional(),
-          noNewPrivileges: z.boolean().optional(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(privileges),
       description:
         "One Sprite's outcome of getPrivilegesPolicy; instance name getPrivilegesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     getResourcesPolicy: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          policy: z.object({
-            memory: z.object({
-              limit_mb: z.number().positive(),
-              autoscale: z.boolean().optional(),
-            }).optional(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(resources),
       description:
         "Last getResourcesPolicy run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteGetResourcesPolicy: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        policy: z.object({
-          memory: z.object({
-            limit_mb: z.number().positive(),
-            autoscale: z.boolean().optional(),
-          }).optional(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(resources),
       description:
         "One Sprite's outcome of getResourcesPolicy; instance name getResourcesPolicy-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     upgrade: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          version: z.string().nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(upgradeExtra),
       description:
         "Last upgrade run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteUpgrade: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        version: z.string().nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(upgradeExtra),
       description:
         "One Sprite's outcome of upgrade; instance name upgrade-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     restart: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(emptyExtra),
       description:
         "Last restart run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteRestart: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(emptyExtra),
       description:
         "One Sprite's outcome of restart; instance name restart-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     createCheckpoint: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          checkpoint: z.object({
-            id: z.string(),
-            create_time: z.iso.datetime({ offset: true }),
-            comment: z.string().optional(),
-            health: z.string().optional(),
-            source_id: z.string().optional(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(checkpointExtra),
       description:
         "Last createCheckpoint run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteCreateCheckpoint: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        checkpoint: z.object({
-          id: z.string(),
-          create_time: z.iso.datetime({ offset: true }),
-          comment: z.string().optional(),
-          health: z.string().optional(),
-          source_id: z.string().optional(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(checkpointExtra),
       description:
         "One Sprite's outcome of createCheckpoint; instance name createCheckpoint-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     putService: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          serviceName: z.string(),
-          exitCode: z.number().int().nullable().optional(),
-          service: z.object({
-            name: z.string(),
-            cmd: z.string(),
-            args: z.array(z.string()).nullable(),
-            env: z.record(z.string(), z.string()).meta({
-              sensitive: true,
-            }).optional(),
-            dir: z.string().optional(),
-            needs: z.array(z.string()).nullable(),
-            http_port: z.number().int().nullable().optional(),
-            state: z.object({
-              name: z.string(),
-              status: z.enum([
-                "stopped",
-                "starting",
-                "running",
-                "stopping",
-                "failed",
-              ]),
-              pid: z.number().int().optional(),
-              started_at: z.string().optional(),
-              error: z.string().optional(),
-              restart_count: z.number().int().nonnegative().optional(),
-              next_restart_at: z.string().optional(),
-            }).nullish(),
-          }).nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(serviceExtra),
       description:
         "Last putService run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spritePutService: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        serviceName: z.string(),
-        exitCode: z.number().int().nullable().optional(),
-        service: z.object({
-          name: z.string(),
-          cmd: z.string(),
-          args: z.array(z.string()).nullable(),
-          env: z.record(z.string(), z.string()).meta({
-            sensitive: true,
-          }).optional(),
-          dir: z.string().optional(),
-          needs: z.array(z.string()).nullable(),
-          http_port: z.number().int().nullable().optional(),
-          state: z.object({
-            name: z.string(),
-            status: z.enum([
-              "stopped",
-              "starting",
-              "running",
-              "stopping",
-              "failed",
-            ]),
-            pid: z.number().int().optional(),
-            started_at: z.string().optional(),
-            error: z.string().optional(),
-            restart_count: z.number().int().nonnegative().optional(),
-            next_restart_at: z.string().optional(),
-          }).nullish(),
-        }).nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(serviceExtra),
       description:
         "One Sprite's outcome of putService; instance name putService-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     startService: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          serviceName: z.string(),
-          exitCode: z.number().int().nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(serviceExitExtra),
       description:
         "Last startService run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteStartService: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        serviceName: z.string(),
-        exitCode: z.number().int().nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(serviceExitExtra),
       description:
         "One Sprite's outcome of startService; instance name startService-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     stopService: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          serviceName: z.string(),
-          exitCode: z.number().int().nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(serviceExitExtra),
       description:
         "Last stopService run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteStopService: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        serviceName: z.string(),
-        exitCode: z.number().int().nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(serviceExitExtra),
       description:
         "One Sprite's outcome of stopService; instance name stopService-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     restartService: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          serviceName: z.string(),
-          exitCode: z.number().int().nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(serviceExitExtra),
       description:
         "Last restartService run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteRestartService: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        serviceName: z.string(),
-        exitCode: z.number().int().nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(serviceExitExtra),
       description:
         "One Sprite's outcome of restartService; instance name restartService-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     deleteService: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          serviceName: z.string(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: summarySchema(serviceDeleteExtra),
       description:
         "Last deleteService run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteDeleteService: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        serviceName: z.string(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(serviceDeleteExtra),
       description:
         "One Sprite's outcome of deleteService; instance name deleteService-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     exec: {
-      schema: z.object({
-        select: z.object({
-          all: z.literal(true).optional(),
-          prefix: z.string().optional(),
-          labels: z.array(z.string()).optional(),
-        }),
-        matched: z.number().int().nonnegative(),
-        applied: z.number().int().nonnegative(),
-        failed: z.number().int().nonnegative(),
-        results: z.array(z.object({
-          name: z.string(),
-          id: z.string(),
-          status: z.enum(["applied", "failed"]),
-          error: z.string().optional(),
-          exitCode: z.number().int().nullable().optional(),
-          stdoutBytes: z.number().int().nonnegative().nullable().optional(),
-          stderrBytes: z.number().int().nonnegative().nullable().optional(),
-        })),
-        observedAt: z.iso.datetime({ offset: true }),
-        nonzero: z.number().int().nonnegative(),
-      }),
+      schema: ExecSummary,
       description:
         "Last exec run: which Sprites it matched, applied to, and failed on",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     spriteExec: {
-      schema: z.object({
-        name: z.string(),
-        id: z.string(),
-        status: z.enum(["applied", "failed"]),
-        error: z.string().optional(),
-        exitCode: z.number().int().nullable().optional(),
-        stdoutBytes: z.number().int().nonnegative().nullable().optional(),
-        stderrBytes: z.number().int().nonnegative().nullable().optional(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: recordSchema(execExtra),
       description:
         "One Sprite's outcome of exec; instance name exec-<sprite-id>",
       lifetime: "infinite",
       garbageCollection: 10,
     },
     listSprites: {
-      schema: z.object({
-        organization: z.object({
-          name: z.string(),
-          runningLimit: z.number().int().nonnegative().nullable(),
-          warmLimit: z.number().int().nonnegative().nullable(),
-        }),
-        counts: z.object({
-          total: z.number().int().nonnegative(),
-          running: z.number().int().nonnegative(),
-          warm: z.number().int().nonnegative(),
-          cold: z.number().int().nonnegative(),
-        }),
-        sprites: z.array(z.object({
-          id: z.string(),
-          name: z.string(),
-          organization: z.string(),
-          url: z.string(),
-          status: z.enum(["cold", "warm", "running"]),
-          created_at: z.iso.datetime({ offset: true }),
-          updated_at: z.iso.datetime({ offset: true }),
-          url_settings: z.object({
-            auth: z.enum(["sprite", "public"]),
-            private_access: z.enum(["admins", "org_users"]).optional(),
-          }).nullish(),
-          version: z.string().nullish(),
-          environment_version: z.string().nullish(),
-          labels: z.array(z.string()).optional(),
-          last_running_at: z.iso.datetime({ offset: true }).nullish(),
-          last_warming_at: z.iso.datetime({ offset: true }).nullish(),
-        })),
-        prefix: z.string().nullable(),
-        observedAt: z.iso.datetime({ offset: true }),
-      }),
+      schema: InventorySchema,
       description: "Current Sprites and capacity limits for one organization",
       lifetime: "infinite",
       garbageCollection: 10,
@@ -1103,32 +504,10 @@ export const model = {
         env: z.record(z.string(), z.string()).optional().meta({
           sensitive: true,
         }),
-        input: z.discriminatedUnion("kind", [
-          z.object({ kind: z.literal("text"), text: z.string() }),
-          z.object({ kind: z.literal("base64"), base64: z.base64() }),
-        ]).optional().meta({ sensitive: true }),
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
+        input: z.discriminatedUnion("kind", Input.options).optional().meta({
+          sensitive: true,
         }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
       }),
       execute: (
         args: OrganizationExecInput,
@@ -1191,44 +570,8 @@ export const model = {
       description:
         "Replace the network policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setNetworkPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-        policy: z.object({
-          rules: z.array(
-            z.object({
-              domain: z.string().optional(),
-              action: z.enum(["allow", "deny"]).optional(),
-              include: z.string().optional(),
-            }).refine(
-              (rule) =>
-                !(rule.domain !== undefined && rule.include !== undefined),
-              {
-                message:
-                  "A network rule cannot contain both domain and include.",
-              },
-            ),
-          ),
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.object(NetworkPolicy.shape),
       }),
       execute: (
         args: {
@@ -1265,33 +608,8 @@ export const model = {
       description:
         "Set the privileges policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setPrivilegesPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-        policy: z.object({
-          profile: z.enum(["", "minimal", "standard", "privileged"]).optional(),
-          devices: z.array(z.string()).optional(),
-          noNewPrivileges: z.boolean().optional(),
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.object(PrivilegesPolicy.shape),
       }),
       execute: (
         args: {
@@ -1328,34 +646,8 @@ export const model = {
       description:
         "Set the resources policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setResourcesPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-        policy: z.object({
-          memory: z.object({
-            limit_mb: z.number().positive(),
-            autoscale: z.boolean().optional(),
-          }).optional(),
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.object(ResourcesPolicy.shape),
       }),
       execute: (
         args: {
@@ -1391,30 +683,7 @@ export const model = {
     deletePrivilegesPolicy: {
       description:
         "Remove the privileges policy from every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as deletePrivilegesPolicy-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1445,30 +714,7 @@ export const model = {
     deleteResourcesPolicy: {
       description:
         "Remove the resources policy from every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as deleteResourcesPolicy-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1499,30 +745,7 @@ export const model = {
     getNetworkPolicy: {
       description:
         "Read the network policy from every Sprite the selector matches; each Sprite's outcome is also saved as getNetworkPolicy-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1553,30 +776,7 @@ export const model = {
     getPrivilegesPolicy: {
       description:
         "Read the privileges policy from every Sprite the selector matches; each Sprite's outcome is also saved as getPrivilegesPolicy-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1607,30 +807,7 @@ export const model = {
     getResourcesPolicy: {
       description:
         "Read the resources policy from every Sprite the selector matches; each Sprite's outcome is also saved as getResourcesPolicy-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1662,28 +839,7 @@ export const model = {
       description:
         "Request a runtime upgrade on every Sprite the selector matches; success only records provider acceptance; each Sprite's outcome is also saved as upgrade-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
         version: z.string().optional(),
       }),
       execute: (
@@ -1717,30 +873,7 @@ export const model = {
     restart: {
       description:
         "Request a restart on every Sprite the selector matches; success only records provider acceptance; each Sprite's outcome is also saved as restart-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-      }),
+      arguments: SelectArgs,
       execute: (
         args: { select: z.output<typeof SpriteSelector> },
         context: Context,
@@ -1772,28 +905,7 @@ export const model = {
       description:
         "Take a checkpoint on every Sprite the selector matches; each Sprite's outcome is also saved as createCheckpoint-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
         comment: z.string().optional(),
       }),
       execute: (
@@ -1818,29 +930,9 @@ export const model = {
                   spritePath(sprite.name, "/checkpoint"),
                   { comment: args.comment },
                 );
-                const checkpoints = await jsonRequest(
-                  context,
-                  "GET",
-                  spritePath(sprite.name, "/checkpoints"),
-                  z.array(Checkpoint),
-                );
-                const newest = checkpoints.reduce<
-                  z.output<typeof Checkpoint> | undefined
-                >(
-                  (latest, candidate) =>
-                    !latest ||
-                      Date.parse(candidate.create_time) >
-                        Date.parse(latest.create_time)
-                      ? candidate
-                      : latest,
-                  undefined,
-                );
-                if (!newest) {
-                  throw new Error(
-                    "Checkpoint creation completed but no checkpoint was listed.",
-                  );
-                }
-                return { checkpoint: newest };
+                return {
+                  checkpoint: await newestCheckpoint(context, sprite.name),
+                };
               },
             ),
         ),
@@ -1849,53 +941,16 @@ export const model = {
       description:
         "Create or update the named service on every Sprite the selector matches; each Sprite's outcome is also saved as putService-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
-        service: z.object({
-          cmd: z.string().min(1),
-          args: z.array(z.string()).optional().default([]),
-          env: z.record(z.string(), z.string()).optional().meta({
-            sensitive: true,
-          }),
-          dir: z.string().optional(),
-          needs: z.array(z.string()).optional().default([]),
-          http_port: z.number().int().nullable().optional(),
-        }),
+        service: z.object(ServiceSpec.shape),
         duration: z.string().min(1).optional(),
       }),
       execute: (
         args: {
           select: z.output<typeof SpriteSelector>;
           service_name: string;
-          service: {
-            cmd: string;
-            args: string[];
-            env?: Record<string, string>;
-            dir?: string;
-            needs: string[];
-            http_port?: number | null;
-          };
+          service: z.output<typeof ServiceSpec>;
           duration?: string;
         },
         context: Context,
@@ -1942,105 +997,24 @@ export const model = {
     startService: {
       description:
         "Start the named service on every Sprite the selector matches; each Sprite's outcome is also saved as startService-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-        service_name: z.string().min(1),
-        duration: z.string().min(1).optional(),
-      }),
+      arguments: ServiceDurationArgs,
       execute: (
-        args: {
-          select: z.output<typeof SpriteSelector>;
-          service_name: string;
-          duration?: string;
-        },
+        args: z.output<typeof ServiceDurationArgs>,
         context: Context,
       ) =>
-        runMethod(
+        runOrganizationServiceAction(
+          args,
           context,
-          methodDescription("startService"),
           "startService",
-          summarySchema(serviceExitExtra),
-          () =>
-            fanOut(
-              context,
-              args.select,
-              "spriteStartService",
-              "startService",
-              serviceExitExtra,
-              async (sprite) => {
-                const path = spritePath(
-                  sprite.name,
-                  `/services/${segment(args.service_name)}`,
-                );
-                const { events } = await serviceStream(
-                  context,
-                  "POST",
-                  `${path}/start`,
-                  { query: { duration: args.duration } },
-                  "progress",
-                );
-                const exited = events.find((event) => event.type === "exit");
-                if (exited) {
-                  return {
-                    failed:
-                      `exited during startup with code ${exited.exit_code}`,
-                    exitCode: exited.exit_code,
-                  };
-                }
-                await jsonRequest(context, "GET", path, Service);
-                return { exitCode: null };
-              },
-              { serviceName: args.service_name },
-            ),
+          "spriteStartService",
+          "start",
         ),
     },
     stopService: {
       description:
         "Stop the named service on every Sprite the selector matches; each Sprite's outcome is also saved as stopService-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
         timeout: z.string().min(1).optional(),
       }),
@@ -2088,105 +1062,24 @@ export const model = {
     restartService: {
       description:
         "Restart the named service on every Sprite the selector matches; each Sprite's outcome is also saved as restartService-<sprite-id>",
-      arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
-        service_name: z.string().min(1),
-        duration: z.string().min(1).optional(),
-      }),
+      arguments: ServiceDurationArgs,
       execute: (
-        args: {
-          select: z.output<typeof SpriteSelector>;
-          service_name: string;
-          duration?: string;
-        },
+        args: z.output<typeof ServiceDurationArgs>,
         context: Context,
       ) =>
-        runMethod(
+        runOrganizationServiceAction(
+          args,
           context,
-          methodDescription("restartService"),
           "restartService",
-          summarySchema(serviceExitExtra),
-          () =>
-            fanOut(
-              context,
-              args.select,
-              "spriteRestartService",
-              "restartService",
-              serviceExitExtra,
-              async (sprite) => {
-                const path = spritePath(
-                  sprite.name,
-                  `/services/${segment(args.service_name)}`,
-                );
-                const { events } = await serviceStream(
-                  context,
-                  "POST",
-                  `${path}/restart`,
-                  { query: { duration: args.duration } },
-                  "progress",
-                );
-                const exited = events.find((event) => event.type === "exit");
-                if (exited) {
-                  return {
-                    failed:
-                      `exited during startup with code ${exited.exit_code}`,
-                    exitCode: exited.exit_code,
-                  };
-                }
-                await jsonRequest(context, "GET", path, Service);
-                return { exitCode: null };
-              },
-              { serviceName: args.service_name },
-            ),
+          "spriteRestartService",
+          "restart",
         ),
     },
     deleteService: {
       description:
         "Delete the named service on every Sprite the selector matches; each Sprite's outcome is also saved as deleteService-<sprite-id>",
       arguments: z.object({
-        select: z.object({
-          all: z.literal(true).optional().describe(
-            "Every Sprite in the organization.",
-          ),
-          prefix: z.string().min(1).optional().describe(
-            "Sprites whose name starts with this.",
-          ),
-          labels: z.array(z.string().min(1)).min(1).optional().describe(
-            "Sprites carrying every one of these labels.",
-          ),
-        }).refine(
-          (select) =>
-            select.all === true || select.prefix !== undefined ||
-            select.labels !== undefined,
-          {
-            message: "Select Sprites with all, prefix, or labels.",
-          },
-        ).refine((select) =>
-          !(select.all === true &&
-            (select.prefix !== undefined || select.labels !== undefined)), {
-          message: "all cannot be combined with prefix or labels.",
-        }),
+        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
       }),
       execute: (

@@ -57,6 +57,14 @@ const ServiceEvent = z.discriminatedUnion("type", [
     log_files: z.record(z.string(), z.string()).optional(),
   }),
 ]);
+export const ServiceSpec = z.object({
+  cmd: z.string().min(1),
+  args: z.array(z.string()).optional().default([]),
+  env: Environment.optional(),
+  dir: z.string().optional(),
+  needs: z.array(z.string()).optional().default([]),
+  http_port: z.number().int().nullable().optional(),
+});
 export const Services = z.object({ services: z.array(Service) });
 export const ServiceEvents = z.object({
   events: z.array(ServiceEvent),
