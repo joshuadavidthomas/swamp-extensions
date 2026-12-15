@@ -27,9 +27,14 @@ import {
 import { buildReviewSchema, slugify } from "./_lib/prompts.ts";
 import {
   JsonObject,
+  ModelSelectionSchema,
+  PromptVariableSchema,
   ReviewSchema,
   type RunOutcome,
+  RunRecordSchema,
+  RUNTIME_MODES,
   ThreadListResult,
+  WorkspaceStrategySchema,
 } from "./_lib/schemas.ts";
 
 type Args = Record<string, unknown>;
@@ -246,21 +251,7 @@ export const behavior = {
   resources: {
     run: {
       description: "Latest state of one named run",
-      schema: z.object({
-        name: z.string(),
-        threadId: z.string(),
-        runId: z.string().nullable(),
-        link: z.string().nullable(),
-        status: z.string(),
-        waitingForAnswer: z.boolean(),
-        timedOut: z.boolean(),
-        pendingRequestIds: z.array(z.string()),
-        reply: z.string().nullable(),
-        error: z.string().nullable(),
-        output: z.unknown(),
-        transport: z.enum(["mcp", "cli"]),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: z.object({ name: z.string(), ...RunRecordSchema.shape }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -268,60 +259,24 @@ export const behavior = {
       description: "Finished review with its verdict and findings",
       schema: z.object({
         name: z.string(),
-        threadId: z.string(),
-        runId: z.string().nullable(),
-        link: z.string().nullable(),
-        status: z.string(),
-        waitingForAnswer: z.boolean(),
-        timedOut: z.boolean(),
-        pendingRequestIds: z.array(z.string()),
-        reply: z.string().nullable(),
-        error: z.string().nullable(),
-        output: z.unknown(),
-        transport: z.enum(["mcp", "cli"]),
-        updatedAt: z.iso.datetime(),
-        verdict: z.enum(["pass", "fail"]).nullable(),
-        summary: z.string().nullable(),
-        findings: z.array(z.object({
-          severity: z.enum(["critical", "high", "medium", "low", "info"]),
-          area: z.string(),
-          issue: z.string(),
-          suggestion: z.string(),
-        })),
+        ...RunRecordSchema.shape,
+        // Null when a custom review schema leaves these fields out.
+        verdict: ReviewSchema.shape.verdict.nullable(),
+        summary: ReviewSchema.shape.summary.nullable(),
+        findings: ReviewSchema.shape.findings,
       }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     capabilities: {
       description: "Providers, models, and modes available to new threads",
-      schema: z.object({
-        runtimeMode: z.string(),
-        interactionMode: z.string(),
-        providers: z.array(z.record(z.string(), z.unknown())),
-        features: z.record(z.string(), z.unknown()),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: CapabilitiesResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     threads: {
       description: "One page of threads, newest first",
-      schema: z.object({
-        threads: z.array(z.object({
-          threadId: z.string(),
-          projectId: z.string(),
-          title: z.string(),
-          link: z.string().optional(),
-          status: z.string(),
-          latestRunId: z.string().nullable(),
-          providerInstanceId: z.string(),
-          model: z.string(),
-          settled: z.boolean(),
-          waitingForInput: z.boolean().optional(),
-          updatedAt: z.string(),
-        })),
-        nextCursor: z.number().nullable(),
-        total: z.number(),
+      schema: ThreadListResult.omit({ currentThreadId: true }).extend({
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
@@ -332,15 +287,7 @@ export const behavior = {
       description: "Threads matching the latest search",
       schema: z.object({
         query: z.string(),
-        matches: z.array(z.object({
-          threadId: z.string(),
-          projectId: z.string(),
-          title: z.string(),
-          link: z.string().optional(),
-          source: z.enum(["title", "user", "assistant"]),
-          snippet: z.string().optional(),
-          messageCreatedAt: z.string().nullish(),
-        })),
+        matches: SearchResult.shape.matches,
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
@@ -361,7 +308,7 @@ export const behavior = {
         ),
         variables: z.record(
           z.string(),
-          z.union([z.string(), z.number(), z.boolean()]),
+          PromptVariableSchema,
         ).optional().describe("Values for {{name}} placeholders."),
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
@@ -377,38 +324,13 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).optional(),
-        runtimeMode: z.enum([
-          "approval-required",
-          "auto-accept-edits",
-          "auto",
-          "full-access",
-        ]).optional(),
+        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
-        workspaceStrategy: z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("root"),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("existing_worktree"),
-            worktreePath: z.string().min(1),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("worktree"),
-            baseRef: z.string().min(1).optional(),
-            branch: z.string().min(1).optional(),
-            startFromOrigin: z.boolean().optional(),
-            repositories: z.array(z.object({ path: z.string().min(1) }))
-              .optional(),
-          }),
-        ]).optional(),
+        workspaceStrategy: z.discriminatedUnion(
+          "type",
+          WorkspaceStrategySchema.options,
+        ).optional(),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "JSON Schema for data the agent must return.",
         ),
@@ -435,7 +357,7 @@ export const behavior = {
         ),
         variables: z.record(
           z.string(),
-          z.union([z.string(), z.number(), z.boolean()]),
+          PromptVariableSchema,
         ).optional().describe("Values for {{name}} placeholders."),
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
@@ -451,38 +373,13 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).optional(),
-        runtimeMode: z.enum([
-          "approval-required",
-          "auto-accept-edits",
-          "auto",
-          "full-access",
-        ]).optional(),
+        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
-        workspaceStrategy: z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("root"),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("existing_worktree"),
-            worktreePath: z.string().min(1),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("worktree"),
-            baseRef: z.string().min(1).optional(),
-            branch: z.string().min(1).optional(),
-            startFromOrigin: z.boolean().optional(),
-            repositories: z.array(z.object({ path: z.string().min(1) }))
-              .optional(),
-          }),
-        ]).optional(),
+        workspaceStrategy: z.discriminatedUnion(
+          "type",
+          WorkspaceStrategySchema.options,
+        ).optional(),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "Replaces the default review schema.",
         ),
@@ -512,7 +409,7 @@ export const behavior = {
         ),
         variables: z.record(
           z.string(),
-          z.union([z.string(), z.number(), z.boolean()]),
+          PromptVariableSchema,
         ).optional().describe("Values for {{name}} placeholders."),
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",

@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: MIT
-/** Reject public behavior contracts that hide Zod schemas behind local or imported names. */
+/**
+ * Reject argument schemas that Swamp's registry cannot read.
+ *
+ * Swamp lists a behavior's arguments by scanning its source text, not by
+ * running it. It finds an inline `z.object({ ... })`, or one assigned to a
+ * constant in the same file, and lists each `name: z.<type>(...)` property. An
+ * imported object, a spread, or a property that starts with another name would
+ * be missing from the registry. Resource schemas are read at run time only, so
+ * they may be shared freely.
+ */
 import ts from "npm:typescript@5.9.3";
 
 const behaviorFiles = [
@@ -15,96 +24,133 @@ const behaviorFiles = [
   "workflow.ts",
 ];
 
+type Constants = ReadonlyMap<string, ts.VariableDeclaration>;
 type ContractExpression = { label: string; expression: ts.Expression };
 
-function namedProperty(
+/** A property's name, when the source spells it out. */
+function literalName(property: ts.ObjectLiteralElementLike): string {
+  const { name } = property;
+  return name && (ts.isIdentifier(name) || ts.isStringLiteral(name))
+    ? name.text
+    : "unknown";
+}
+
+function objectLiteral(
+  expression: ts.Expression | undefined,
+  label: string,
+): ts.ObjectLiteralExpression {
+  if (expression && ts.isObjectLiteralExpression(expression)) return expression;
+  throw new Error(`${label} must be an object literal.`);
+}
+
+function namedValue(
   object: ts.ObjectLiteralExpression,
   name: string,
-): ts.PropertyAssignment {
-  const property = object.properties.find((
-    item,
-  ): item is ts.PropertyAssignment =>
-    ts.isPropertyAssignment(item) &&
-    (ts.isIdentifier(item.name) || ts.isStringLiteral(item.name)) &&
-    item.name.text === name
-  );
+): ts.Expression {
+  const property = object.properties.filter(ts.isPropertyAssignment)
+    .find((item) => literalName(item) === name);
   if (!property) throw new Error(`Missing literal ${name} property.`);
-  return property;
+  return property.initializer;
 }
 
-function behaviorObject(source: ts.SourceFile): ts.ObjectLiteralExpression {
-  for (const statement of source.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (
-        ts.isIdentifier(declaration.name) &&
-        declaration.name.text === "behavior" &&
-        declaration.initializer &&
-        ts.isObjectLiteralExpression(declaration.initializer)
-      ) return declaration.initializer;
-    }
-  }
-  throw new Error("Missing literal behavior object.");
+/** The file's top-level `const`/`let` bindings Swamp's regex can see. */
+function topLevelConstants(source: ts.SourceFile): Constants {
+  const declarations = source.statements
+    .filter(ts.isVariableStatement)
+    .filter(({ declarationList }) =>
+      Boolean(declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))
+    )
+    .flatMap(({ declarationList }) => declarationList.declarations.slice(0, 1));
+  return new Map(declarations.map((item) => [item.name.getText(), item]));
 }
 
+/** The schemas Swamp reads from source text. */
 function contractExpressions(
   behavior: ts.ObjectLiteralExpression,
 ): ContractExpression[] {
-  const expressions: ContractExpression[] = [{
-    label: "globalArguments",
-    expression: namedProperty(behavior, "globalArguments").initializer,
-  }];
-  for (const sectionName of ["resources", "methods"] as const) {
-    const section = namedProperty(behavior, sectionName).initializer;
-    if (!ts.isObjectLiteralExpression(section)) {
-      throw new Error(`${sectionName} must be an object literal.`);
-    }
-    for (const entry of section.properties) {
-      if (
-        !ts.isPropertyAssignment(entry) ||
-        !ts.isObjectLiteralExpression(entry.initializer)
-      ) {
-        throw new Error(`${sectionName} entries must be object literals.`);
-      }
-      const entryName =
-        ts.isIdentifier(entry.name) || ts.isStringLiteral(entry.name)
-          ? entry.name.text
-          : "unknown";
-      const field = sectionName === "resources" ? "schema" : "arguments";
-      expressions.push({
-        label: `${sectionName}.${entryName}.${field}`,
-        expression: namedProperty(entry.initializer, field).initializer,
-      });
-    }
-  }
-  return expressions;
+  const methods = objectLiteral(namedValue(behavior, "methods"), "methods");
+  return [
+    {
+      label: "globalArguments",
+      expression: namedValue(behavior, "globalArguments"),
+    },
+    ...methods.properties.map((entry) => {
+      const label = `methods.${literalName(entry)}`;
+      const value = ts.isPropertyAssignment(entry)
+        ? entry.initializer
+        : undefined;
+      return {
+        label: `${label}.arguments`,
+        expression: namedValue(objectLiteral(value, label), "arguments"),
+      };
+    }),
+  ];
 }
 
-function isNamePosition(identifier: ts.Identifier): boolean {
-  const parent = identifier.parent;
-  return (ts.isPropertyAssignment(parent) && parent.name === identifier) ||
-    (ts.isPropertyAccessExpression(parent) && parent.name === identifier) ||
-    (ts.isParameter(parent) && parent.name === identifier) ||
-    (ts.isVariableDeclaration(parent) && parent.name === identifier);
+/** The fields of a `z.object({ ... })` call, or undefined for anything else. */
+function objectFields(
+  expression: ts.Expression | undefined,
+): ts.ObjectLiteralExpression | undefined {
+  if (!expression || !ts.isCallExpression(expression)) return undefined;
+  const [fields] = expression.arguments;
+  return expression.expression.getText() === "z.object" &&
+      fields && ts.isObjectLiteralExpression(fields)
+    ? fields
+    : undefined;
 }
 
-function directObjectSchema(expression: ts.Expression): boolean {
+/** Follow a name to its constant; Swamp does not find one with a type. */
+function resolve(
+  expression: ts.Expression,
+  constants: Constants,
+): ts.Expression | undefined {
+  if (!ts.isIdentifier(expression)) return expression;
+  const declaration = constants.get(expression.text);
+  return declaration?.type ? undefined : declaration?.initializer;
+}
+
+/** Whether a call chain starts at `z.<type>(...)` without generic type arguments. */
+function startsAtZod(expression: ts.Expression): boolean {
   let current = expression;
+  let innermostCall: ts.CallExpression | undefined;
   while (
-    ts.isCallExpression(current) &&
-    ts.isPropertyAccessExpression(current.expression)
+    ts.isCallExpression(current) || ts.isPropertyAccessExpression(current)
   ) {
-    if (
-      ts.isIdentifier(current.expression.expression) &&
-      current.expression.expression.text === "z"
-    ) return current.expression.name.text === "object";
-    current = current.expression.expression;
+    if (ts.isCallExpression(current)) innermostCall = current;
+    current = current.expression;
   }
-  return false;
+  return Boolean(
+    ts.isCallExpression(expression) &&
+      innermostCall &&
+      !innermostCall.typeArguments?.length &&
+      current.getText() === "z",
+  );
 }
 
-const failures: string[] = [];
-for (const fileName of behaviorFiles) {
+function isReadable(property: ts.ObjectLiteralElementLike): boolean {
+  return ts.isPropertyAssignment(property) &&
+    !ts.isComputedPropertyName(property.name) &&
+    startsAtZod(property.initializer);
+}
+
+/** Say what Swamp could not read in one schema. */
+function problems(
+  { label, expression }: ContractExpression,
+  constants: Constants,
+): string[] {
+  const fields = objectFields(resolve(expression, constants));
+  if (!fields) {
+    return [`${label} is not a z.object({ ... }) written in this file`];
+  }
+  return fields.properties.filter((property) => !isReadable(property))
+    .map((property) =>
+      `${label} has a property that is not name: z.<type>(...): ${
+        property.getText().split("\n")[0]
+      }`
+    );
+}
+
+async function verify(fileName: string): Promise<string[]> {
   const url = new URL(`../extensions/behaviors/${fileName}`, import.meta.url);
   const source = ts.createSourceFile(
     url.pathname,
@@ -113,62 +159,22 @@ for (const fileName of behaviorFiles) {
     true,
     ts.ScriptKind.TS,
   );
-  const aliases = new Set<string>();
-  for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (ts.isIdentifier(declaration.name)) {
-          aliases.add(declaration.name.text);
-        }
-      }
-    }
-    if (
-      ts.isImportDeclaration(statement) &&
-      statement.importClause?.namedBindings &&
-      ts.isNamedImports(statement.importClause.namedBindings)
-    ) {
-      for (const element of statement.importClause.namedBindings.elements) {
-        if (!element.isTypeOnly) aliases.add(element.name.text);
-      }
-    }
-  }
-  aliases.delete("z");
-
-  for (const contract of contractExpressions(behaviorObject(source))) {
-    if (!directObjectSchema(contract.expression)) {
-      failures.push(
-        `${fileName} ${contract.label} is not a direct z.object schema`,
-      );
-    }
-    const hidden = new Set<string>();
-    const inspect = (node: ts.Node): void => {
-      if (ts.isSpreadAssignment(node)) {
-        failures.push(
-          `${fileName} ${contract.label} contains an object spread`,
-        );
-      }
-      if (
-        ts.isIdentifier(node) && aliases.has(node.text) &&
-        !isNamePosition(node)
-      ) hidden.add(node.text);
-      ts.forEachChild(node, inspect);
-    };
-    inspect(contract.expression);
-    if (hidden.size) {
-      failures.push(
-        `${fileName} ${contract.label} hides schema content behind ${
-          [...hidden].toSorted().join(", ")
-        }`,
-      );
-    }
-  }
+  const constants = topLevelConstants(source);
+  const behavior = objectLiteral(
+    constants.get("behavior")?.initializer,
+    "behavior",
+  );
+  return contractExpressions(behavior)
+    .flatMap((contract) => problems(contract, constants))
+    .map((problem) => `${fileName} ${problem}`);
 }
 
+const failures = (await Promise.all(behaviorFiles.map(verify))).flat();
 if (failures.length) {
   throw new Error(
-    `Behavior contracts are not self-contained:\n${failures.join("\n")}`,
+    `Swamp cannot read these argument schemas:\n${failures.join("\n")}`,
   );
 }
 console.log(
-  `Verified ${behaviorFiles.length} self-contained public behavior contracts.`,
+  `Verified the argument schemas of ${behaviorFiles.length} behaviors.`,
 );

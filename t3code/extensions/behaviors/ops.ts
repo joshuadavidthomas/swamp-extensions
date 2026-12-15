@@ -27,6 +27,22 @@ function schemaOf(spec: string): z.ZodType<Args> {
   return resources[spec].schema;
 }
 
+const Pricing = z.object({
+  status: z.string(),
+  source: z.string(),
+  fetchedAt: z.string().nullable(),
+  knownModels: z.number(),
+});
+const DefinitionProblem = z.object({
+  message: z.string(),
+  file: z.string().optional(),
+  line: z.number().optional(),
+});
+const ModelPattern = z.object({
+  provider: z.string().min(1).optional(),
+  model: z.string().min(1),
+});
+
 /** Read a value T3 Code sends as `{ _tag: "Some", value }` or `{ _tag: "None" }`. */
 const optional = (option?: { value?: unknown }): unknown =>
   option?.value ?? null;
@@ -232,12 +248,7 @@ export const behavior = {
             "True when the numbers predate a scan still running.",
           ),
         })),
-        pricing: z.object({
-          status: z.string(),
-          source: z.string(),
-          fetchedAt: z.string().nullable(),
-          knownModels: z.number(),
-        }),
+        pricing: Pricing,
         accessRequests: z.array(z.object({
           instanceId: z.string(),
           provider: z.string(),
@@ -252,13 +263,7 @@ export const behavior = {
     },
     usageRates: {
       description: "The model price list in use",
-      schema: z.object({
-        status: z.string(),
-        source: z.string(),
-        fetchedAt: z.string().nullable(),
-        knownModels: z.number(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: Pricing.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -435,17 +440,9 @@ export const behavior = {
           name: z.string(),
           source: z.string(),
           workflows: z.array(z.string()),
-          problems: z.array(z.object({
-            message: z.string(),
-            file: z.string().optional(),
-            line: z.number().optional(),
-          })),
+          problems: z.array(DefinitionProblem),
         })),
-        problems: z.array(z.object({
-          message: z.string(),
-          file: z.string().optional(),
-          line: z.number().optional(),
-        })),
+        problems: z.array(DefinitionProblem),
         revision: z.number(),
         problem: z.string().nullable(),
         observedAt: z.iso.datetime(),
@@ -459,11 +456,7 @@ export const behavior = {
         name: z.string(),
         action: z.enum(["save", "delete"]),
         changed: z.boolean(),
-        problems: z.array(z.object({
-          message: z.string(),
-          file: z.string().optional(),
-          line: z.number().optional(),
-        })),
+        problems: z.array(DefinitionProblem),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -528,14 +521,8 @@ export const behavior = {
           "Accept a finished scan up to this old.",
         ),
         modelFilter: z.object({
-          include: z.array(z.object({
-            provider: z.string().min(1).optional(),
-            model: z.string().min(1),
-          })).optional(),
-          exclude: z.array(z.object({
-            provider: z.string().min(1).optional(),
-            model: z.string().min(1),
-          })).optional(),
+          include: z.array(ModelPattern).optional(),
+          exclude: z.array(ModelPattern).optional(),
         }).optional(),
       }),
       execute: rpcMethod(schemaOf, {

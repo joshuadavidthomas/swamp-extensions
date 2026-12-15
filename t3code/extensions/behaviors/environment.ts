@@ -77,6 +77,18 @@ const McpServer = z.object({
     clientSecret: McpValue.optional(),
   }).optional(),
 });
+const McpValueSource = z.enum(["stored", "missing", "variable", "literal"]);
+/** What is stored about a server in place of its values. */
+const McpServerSummary = z.object({
+  enabled: z.boolean(),
+  command: z.string().nullable(),
+  argumentCount: z.number(),
+  env: z.record(z.string(), McpValueSource),
+  origin: z.string().nullable(),
+  headers: z.record(z.string(), McpValueSource),
+  oauthClientId: z.string().nullable(),
+  oauthClientSecret: McpValueSource.nullable(),
+});
 const McpServersResult = z.object({
   servers: z.record(z.string(), McpServer),
 });
@@ -99,6 +111,14 @@ const ThemeChange = z.object({
   appearance: z.string().nullable().default(null),
   published: z.boolean(),
 });
+
+/** A value to save for a server, or a request to keep the saved one. */
+const McpValueInput = z.union([
+  z.string(),
+  z.object({ stored: z.literal(true) }),
+]);
+const HexColor = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+const ThemeColors = z.record(z.string(), z.string().trim().min(1).max(64));
 
 /** Store a result under one fixed name, stamped with when it was read. */
 function storeAs(spec: string) {
@@ -219,48 +239,15 @@ export const behavior = {
   resources: {
     environment: {
       description: "The server's identity, preferences, and current load",
-      schema: z.object({
-        environmentId: z.string(),
-        label: z.string(),
-        serverVersion: z.string(),
-        platform: z.object({ os: z.string(), arch: z.string() }),
-        preferences: z.object({
-          defaultThreadEnvMode: z.string().nullish(),
-          newWorktreesStartFromOrigin: z.boolean(),
-          enableProviderUpdateChecks: z.boolean(),
-          backgroundActivity: z.object({ profile: z.string() }),
-          sourceControlWritingStyle: z.object({
-            mode: z.string(),
-            followChangeRequestTemplates: z.boolean(),
-            customInstructions: z.string(),
-            truncated: z.boolean(),
-          }),
-        }),
-        machine: z.object({
-          pressure: z.record(z.string(), z.string()),
-          cpuCount: z.number(),
-          cpuUsedPercent: z.number().nullable(),
-          memoryAvailableGb: z.number(),
-          memoryTotalGb: z.number(),
-          diskFreeGb: z.number().nullable(),
-        }).optional(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: Environment.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     links: {
       description: "Linked environments and whether each answers",
-      schema: z.object({
+      schema: LinksResult.extend({
+        // The reply's defaults are filled in before it is stored.
         environmentId: z.string().nullable(),
-        links: z.array(z.object({
-          environmentId: z.string(),
-          label: z.string(),
-          status: z.string(),
-          access: z.string(),
-          expiresAt: z.string(),
-          lastError: z.string().nullable(),
-        })),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -268,30 +255,13 @@ export const behavior = {
     },
     unlink: {
       description: "The result of forgetting one linked environment",
-      schema: z.object({
-        environmentId: z.string(),
-        removed: z.boolean(),
-        endedThere: z.boolean(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: UnlinkResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     preferences: {
       description: "Preferences after the latest change",
-      schema: z.object({
-        defaultThreadEnvMode: z.string().nullish(),
-        newWorktreesStartFromOrigin: z.boolean(),
-        enableProviderUpdateChecks: z.boolean(),
-        backgroundActivity: z.object({ profile: z.string() }),
-        sourceControlWritingStyle: z.object({
-          mode: z.string(),
-          followChangeRequestTemplates: z.boolean(),
-          customInstructions: z.string(),
-          truncated: z.boolean(),
-        }),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: Preferences.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -300,30 +270,7 @@ export const behavior = {
         "MCP servers agents get, with the source of each value but not the value",
       schema: z.object({
         projectId: z.string().nullable(),
-        servers: z.record(
-          z.string(),
-          z.object({
-            enabled: z.boolean(),
-            command: z.string().nullable(),
-            argumentCount: z.number(),
-            env: z.record(
-              z.string(),
-              z.enum(["stored", "missing", "variable", "literal"]),
-            ),
-            origin: z.string().nullable(),
-            headers: z.record(
-              z.string(),
-              z.enum(["stored", "missing", "variable", "literal"]),
-            ),
-            oauthClientId: z.string().nullable(),
-            oauthClientSecret: z.enum([
-              "stored",
-              "missing",
-              "variable",
-              "literal",
-            ]).nullable(),
-          }),
-        ),
+        servers: z.record(z.string(), McpServerSummary),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -331,30 +278,16 @@ export const behavior = {
     },
     theme: {
       description: "The current theme, published themes, and the theme guide",
-      schema: z.object({
-        current: z.string(),
-        sidebarRowLayout: z.record(z.string(), z.array(z.string())),
-        builtIn: z.array(z.string()),
-        published: z.array(z.object({
-          id: z.string(),
-          name: z.string(),
-          hasCss: z.boolean(),
-          hasBackground: z.boolean(),
-        })),
-        theme: z.record(z.string(), z.unknown()).optional(),
-        themesDir: z.string(),
-        guide: z.string(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: ThemeResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     themeChange: {
       description: "The latest theme change made here",
-      schema: z.object({
+      schema: ThemeChange.extend({
+        // The reply's defaults are filled in before it is stored.
         themeId: z.string().nullable(),
         appearance: z.string().nullable(),
-        published: z.boolean(),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -434,23 +367,20 @@ export const behavior = {
           args: z.array(z.string()).meta({ sensitive: true }).optional(),
           env: z.record(
             z.string().trim().min(1),
-            z.union([z.string(), z.object({ stored: z.literal(true) })]),
+            McpValueInput,
           ).meta({ sensitive: true }).optional().describe(
             "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
           ),
           url: z.string().trim().min(1).meta({ sensitive: true }).optional(),
           headers: z.record(
             z.string().trim().min(1),
-            z.union([z.string(), z.object({ stored: z.literal(true) })]),
+            McpValueInput,
           ).meta({ sensitive: true }).optional().describe(
             "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
           ),
           oauth: z.object({
             clientId: z.string().trim().min(1),
-            clientSecret: z.union([
-              z.string(),
-              z.object({ stored: z.literal(true) }),
-            ]).meta({ sensitive: true }).optional(),
+            clientSecret: McpValueInput.meta({ sensitive: true }).optional(),
           }).optional(),
         }).nullable().describe("The whole server, or null to remove it."),
       }),
@@ -479,17 +409,12 @@ export const behavior = {
           version: z.literal(1).optional(),
           name: z.string().trim().min(1).max(48),
           appearance: z.enum(["light", "dark"]),
-          canvas: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
-            .optional(),
-          accent: z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
-            .optional(),
-          colors: z.record(z.string(), z.string().trim().min(1).max(64))
-            .optional(),
+          canvas: HexColor.optional(),
+          accent: HexColor.optional(),
+          colors: ThemeColors.optional(),
           variants: z.object({
-            light: z.record(z.string(), z.string().trim().min(1).max(64))
-              .optional(),
-            dark: z.record(z.string(), z.string().trim().min(1).max(64))
-              .optional(),
+            light: ThemeColors.optional(),
+            dark: ThemeColors.optional(),
           }).optional(),
           css: z.string().max(100_000).optional(),
         }).optional().describe("Publish this theme as themeId."),

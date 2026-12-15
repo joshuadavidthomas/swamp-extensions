@@ -28,6 +28,24 @@ function schemaOf(spec: string): z.ZodType<Args> {
   return resources[spec].schema;
 }
 
+/** A browser tab, in the shape stored for it. */
+const PreviewSession = z.object({
+  tabId: z.string(),
+  navStatus: z.object({
+    _tag: z.string(),
+    url: z.string().optional(),
+    title: z.string().optional(),
+    code: z.number().optional(),
+    description: z.string().optional(),
+  }),
+  canGoBack: z.boolean(),
+  canGoForward: z.boolean(),
+  profileId: z.string().optional(),
+  runtime: z.string().optional(),
+  headless: z.boolean().optional(),
+  updatedAt: z.string(),
+});
+
 interface PreviewTab {
   navStatus?: { url?: string };
 }
@@ -162,20 +180,7 @@ export const behavior = {
       description: "A preview browser tab; its URL has no query or fragment",
       schema: z.object({
         threadId: z.string(),
-        tabId: z.string(),
-        navStatus: z.object({
-          _tag: z.string(),
-          url: z.string().optional(),
-          title: z.string().optional(),
-          code: z.number().optional(),
-          description: z.string().optional(),
-        }),
-        canGoBack: z.boolean(),
-        canGoForward: z.boolean(),
-        profileId: z.string().optional(),
-        runtime: z.string().optional(),
-        headless: z.boolean().optional(),
-        updatedAt: z.string(),
+        ...PreviewSession.shape,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -185,22 +190,7 @@ export const behavior = {
       description: "A thread's preview browser tabs",
       schema: z.object({
         threadId: z.string(),
-        sessions: z.array(z.object({
-          tabId: z.string(),
-          navStatus: z.object({
-            _tag: z.string(),
-            url: z.string().optional(),
-            title: z.string().optional(),
-            code: z.number().optional(),
-            description: z.string().optional(),
-          }),
-          canGoBack: z.boolean(),
-          canGoForward: z.boolean(),
-          profileId: z.string().optional(),
-          runtime: z.string().optional(),
-          headless: z.boolean().optional(),
-          updatedAt: z.string(),
-        })),
+        sessions: z.array(PreviewSession),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",

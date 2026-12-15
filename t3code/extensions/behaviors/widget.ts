@@ -30,6 +30,73 @@ const SetResult = z.object({ widget: Widget, placement: z.string() });
 const ListResult = z.object({ widgets: z.array(Widget) });
 const DeleteResult = z.object({ id: z.string() });
 
+const Tone = z.enum([
+  "primary",
+  "secondary",
+  "accent",
+  "success",
+  "warning",
+  "danger",
+]);
+const Label = z.string().trim().min(1).max(200);
+const TextElement = z.object({
+  type: z.literal("text"),
+  text: Label,
+  style: z.enum(["title", "body", "caption", "metric"]).optional(),
+  tone: Tone.optional(),
+});
+const GaugeElement = z.object({
+  type: z.literal("gauge"),
+  label: Label,
+  value: z.number().min(0).max(1),
+  valueText: Label.optional(),
+  tone: Tone.optional(),
+});
+const ButtonElement = z.object({
+  type: z.literal("button"),
+  label: z.string().trim().min(1).max(40),
+  action: z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("url"),
+      url: z.string().regex(/^https:\/\/\S+$/).max(2_000),
+    }),
+    z.object({ type: z.literal("prompt"), text: Label }),
+    z.object({
+      type: z.literal("runTask"),
+      scheduledTaskId: z.string().min(1),
+    }),
+  ]),
+  tone: Tone.optional(),
+});
+/** An element the phone app can draw. */
+const WidgetElement = z.discriminatedUnion("type", [
+  TextElement,
+  GaugeElement,
+  z.object({
+    type: z.literal("list"),
+    items: z.array(z.object({
+      text: Label,
+      detail: Label.optional(),
+      done: z.boolean().optional(),
+    })).max(8),
+    toggleable: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("row"),
+    items: z.array(
+      z.discriminatedUnion("type", [TextElement, GaugeElement, ButtonElement]),
+    ).min(1).max(4),
+  }),
+  ButtonElement,
+  z.object({
+    type: z.literal("counter"),
+    label: Label,
+    value: z.number().int(),
+    step: z.number().int().positive().optional(),
+    tone: Tone.optional(),
+  }),
+]);
+
 const recordName = (id: string): string => `widget-${slugify(id, 128)}`;
 
 /** Call a widget tool and store the record built from its result. */
@@ -91,42 +158,19 @@ export const behavior = {
   resources: {
     widget: {
       description: "One widget as T3 Code stored it",
-      schema: z.object({
-        id: z.string(),
-        title: z.string(),
-        elements: z.array(z.record(z.string(), z.unknown())),
-        threadId: z.string().optional(),
-        createdAt: z.string(),
-        updatedAt: z.string(),
-        placement: z.string(),
-      }),
+      schema: Widget.extend({ placement: SetResult.shape.placement }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     widgets: {
       description: "All widgets in this environment",
-      schema: z.object({
-        widgets: z.array(
-          z.object({
-            id: z.string(),
-            title: z.string(),
-            elements: z.array(z.record(z.string(), z.unknown())),
-            threadId: z.string().optional(),
-            createdAt: z.string(),
-            updatedAt: z.string(),
-          }),
-        ),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: ListResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     deletion: {
       description: "A deleted widget",
-      schema: z.object({
-        id: z.string(),
-        deletedAt: z.iso.datetime(),
-      }),
+      schema: DeleteResult.extend({ deletedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -137,143 +181,7 @@ export const behavior = {
       arguments: z.object({
         id: z.string().min(1).optional(),
         title: z.string().trim().min(1).max(60),
-        elements: z.array(z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("text"),
-            text: z.string().trim().min(1).max(200),
-            style: z.enum(["title", "body", "caption", "metric"]).optional(),
-            tone: z.enum([
-              "primary",
-              "secondary",
-              "accent",
-              "success",
-              "warning",
-              "danger",
-            ]).optional(),
-          }),
-          z.object({
-            type: z.literal("gauge"),
-            label: z.string().trim().min(1).max(200),
-            value: z.number().min(0).max(1),
-            valueText: z.string().trim().min(1).max(200).optional(),
-            tone: z.enum([
-              "primary",
-              "secondary",
-              "accent",
-              "success",
-              "warning",
-              "danger",
-            ]).optional(),
-          }),
-          z.object({
-            type: z.literal("list"),
-            items: z.array(z.object({
-              text: z.string().trim().min(1).max(200),
-              detail: z.string().trim().min(1).max(200).optional(),
-              done: z.boolean().optional(),
-            })).max(8),
-            toggleable: z.boolean().optional(),
-          }),
-          z.object({
-            type: z.literal("row"),
-            items: z.array(z.discriminatedUnion("type", [
-              z.object({
-                type: z.literal("text"),
-                text: z.string().trim().min(1).max(200),
-                style: z.enum(["title", "body", "caption", "metric"])
-                  .optional(),
-                tone: z.enum([
-                  "primary",
-                  "secondary",
-                  "accent",
-                  "success",
-                  "warning",
-                  "danger",
-                ]).optional(),
-              }),
-              z.object({
-                type: z.literal("gauge"),
-                label: z.string().trim().min(1).max(200),
-                value: z.number().min(0).max(1),
-                valueText: z.string().trim().min(1).max(200).optional(),
-                tone: z.enum([
-                  "primary",
-                  "secondary",
-                  "accent",
-                  "success",
-                  "warning",
-                  "danger",
-                ]).optional(),
-              }),
-              z.object({
-                type: z.literal("button"),
-                label: z.string().trim().min(1).max(40),
-                action: z.discriminatedUnion("type", [
-                  z.object({
-                    type: z.literal("url"),
-                    url: z.string().regex(/^https:\/\/\S+$/).max(2_000),
-                  }),
-                  z.object({
-                    type: z.literal("prompt"),
-                    text: z.string().trim().min(1).max(200),
-                  }),
-                  z.object({
-                    type: z.literal("runTask"),
-                    scheduledTaskId: z.string().min(1),
-                  }),
-                ]),
-                tone: z.enum([
-                  "primary",
-                  "secondary",
-                  "accent",
-                  "success",
-                  "warning",
-                  "danger",
-                ]).optional(),
-              }),
-            ])).min(1).max(4),
-          }),
-          z.object({
-            type: z.literal("button"),
-            label: z.string().trim().min(1).max(40),
-            action: z.discriminatedUnion("type", [
-              z.object({
-                type: z.literal("url"),
-                url: z.string().regex(/^https:\/\/\S+$/).max(2_000),
-              }),
-              z.object({
-                type: z.literal("prompt"),
-                text: z.string().trim().min(1).max(200),
-              }),
-              z.object({
-                type: z.literal("runTask"),
-                scheduledTaskId: z.string().min(1),
-              }),
-            ]),
-            tone: z.enum([
-              "primary",
-              "secondary",
-              "accent",
-              "success",
-              "warning",
-              "danger",
-            ]).optional(),
-          }),
-          z.object({
-            type: z.literal("counter"),
-            label: z.string().trim().min(1).max(200),
-            value: z.number().int(),
-            step: z.number().int().positive().optional(),
-            tone: z.enum([
-              "primary",
-              "secondary",
-              "accent",
-              "success",
-              "warning",
-              "danger",
-            ]).optional(),
-          }),
-        ])).min(1).max(12),
+        elements: z.array(WidgetElement).min(1).max(12),
       }),
       execute: perform(
         "t3_widget_set",

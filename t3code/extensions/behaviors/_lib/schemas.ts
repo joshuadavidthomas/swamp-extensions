@@ -62,6 +62,33 @@ export const ModelSelectionSchema = z.object({
 /** A model choice for a thread. */
 export type ModelSelection = z.output<typeof ModelSelectionSchema>;
 
+/** Where a new thread works. */
+export const WorkspaceStrategySchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("root"),
+    branch: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("existing_worktree"),
+    worktreePath: z.string().min(1),
+    branch: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("worktree"),
+    baseRef: z.string().min(1).optional(),
+    branch: z.string().min(1).optional(),
+    startFromOrigin: z.boolean().optional(),
+    repositories: z.array(z.object({ path: z.string().min(1) })).optional(),
+  }),
+]);
+
+/** A value for a `{{name}}` placeholder in a message template. */
+export const PromptVariableSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+]);
+
 /** Result of starting a thread. */
 export const LaunchResult = z.object({
   threadId: z.string(),
@@ -182,6 +209,22 @@ export interface RunOutcome {
   error: string | null;
   output?: unknown;
 }
+
+/** Stored form of a run outcome, shared by every record of one. */
+export const RunRecordSchema = z.object({
+  threadId: z.string(),
+  runId: z.string().nullable(),
+  link: z.string().nullable(),
+  status: z.string(),
+  waitingForAnswer: z.boolean(),
+  timedOut: z.boolean(),
+  pendingRequestIds: z.array(z.string()),
+  reply: z.string().nullable(),
+  error: z.string().nullable(),
+  output: z.unknown(),
+  transport: z.enum(["mcp", "cli"]),
+  updatedAt: z.iso.datetime(),
+});
 
 /** Structured review an agent returns by default. */
 export const ReviewSchema = z.object({

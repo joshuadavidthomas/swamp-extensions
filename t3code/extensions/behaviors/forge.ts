@@ -91,6 +91,26 @@ const GuidesResult = z.object({
   })),
 });
 
+/** The ways to name a pull request. */
+const PullRequestAddress = z.object({
+  url: z.url({ protocol: /^https?$/ }).optional().describe(
+    "The pull request's web address. A custom host also needs repository and number.",
+  ),
+  repository: z.string().trim().min(1).optional(),
+  number: z.number().int().positive().optional(),
+  host: z.string().trim().min(1).optional(),
+});
+/** Arguments of methods about one pull request on one thread. */
+const ThreadPullRequest = z.object({
+  threadId: z.string().min(1),
+  url: z.url({ protocol: /^https?$/ }).optional().describe(
+    "The pull request's web address. A custom host also needs repository and number.",
+  ),
+  repository: z.string().trim().min(1).optional(),
+  number: z.number().int().positive().optional(),
+  host: z.string().trim().min(1).optional(),
+});
+
 function pullRequestName(
   { host, repository, number }: z.output<typeof PullRequest>,
 ): string {
@@ -273,9 +293,7 @@ export const behavior = {
       description: "Whether one pull request is linked to one thread",
       schema: z.object({
         threadId: z.string(),
-        host: z.string(),
-        repository: z.string(),
-        number: z.number(),
+        ...PullRequest.shape,
         url: z.string().nullable(),
         linked: z.boolean(),
         changed: z.boolean(),
@@ -288,17 +306,8 @@ export const behavior = {
       description: "The latest batch of pull requests linked to one thread",
       schema: z.object({
         threadId: z.string(),
-        linked: z.array(z.object({
-          host: z.string(),
-          repository: z.string(),
-          numbers: z.array(z.number()),
-        })),
-        alreadyLinked: z.array(z.object({
-          host: z.string(),
-          repository: z.string(),
-          numbers: z.array(z.number()),
-        })),
-        linkedCount: z.number(),
+        ...LinkManyResult.shape,
+        // The reply's defaults are filled in before it is stored.
         invalidUrls: z.array(z.string()),
         observedAt: z.iso.datetime(),
       }),
@@ -309,14 +318,7 @@ export const behavior = {
       description: "The latest batch of pull requests unlinked from one thread",
       schema: z.object({
         threadId: z.string(),
-        unlinked: z.array(z.object({
-          host: z.string(),
-          repository: z.string(),
-          state: z.string(),
-          numbers: z.array(z.number()),
-        })),
-        unlinkedCount: z.number(),
-        remaining: z.number(),
+        ...UnlinkManyResult.shape,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -326,29 +328,7 @@ export const behavior = {
       description: "One page of a thread's pull requests, as last seen",
       schema: z.object({
         threadId: z.string(),
-        pullRequests: z.array(z.object({
-          host: z.string(),
-          repository: z.string(),
-          number: z.number(),
-          url: z.string(),
-          source: z.string(),
-          watching: z.boolean(),
-          state: z.string().nullable(),
-          title: z.string().nullable(),
-          headBranch: z.string().nullable(),
-          baseBranch: z.string().nullable(),
-          isDraft: z.boolean().nullable(),
-          stack: z.object({
-            kind: z.string(),
-            position: z.number(),
-            size: z.number(),
-          }).nullable(),
-        })),
-        chains: z.array(z.object({
-          kind: z.string(),
-          numbers: z.array(z.number()),
-        })),
-        nextCursor: z.string().nullable(),
+        ...ListResult.shape,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -358,15 +338,7 @@ export const behavior = {
       description: "Whether one thread watches one pull request",
       schema: z.object({
         threadId: z.string(),
-        host: z.string(),
-        repository: z.string(),
-        number: z.number(),
-        url: z.string(),
-        watching: z.boolean(),
-        wasWatching: z.boolean(),
-        state: z.string().optional(),
-        checksState: z.string().optional(),
-        snoozedUntil: z.string().optional(),
+        ...WatchResult.shape,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -374,33 +346,13 @@ export const behavior = {
     },
     guide: {
       description: "One pull request's review guide and its latest run",
-      schema: z.object({
-        host: z.string(),
-        repository: z.string(),
-        number: z.number(),
-        url: z.string(),
-        guide: z.record(z.string(), z.unknown()).nullable(),
-        run: z.record(z.string(), z.unknown()).nullable(),
-        currentHeadSha: z.string().nullable(),
-        stale: z.boolean(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: GuideResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     guideRuns: {
       description: "The latest batch of review guides requested",
-      schema: z.object({
-        guides: z.array(z.object({
-          host: z.string(),
-          repository: z.string(),
-          number: z.number(),
-          url: z.string(),
-          outcome: z.enum(["started", "running", "failed"]),
-          detail: z.string().nullable(),
-        })),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: GuidesResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -408,15 +360,7 @@ export const behavior = {
   methods: {
     linkPr: {
       description: "Show a pull request beside a thread",
-      arguments: z.object({
-        threadId: z.string().min(1),
-        url: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional(),
-        number: z.number().int().positive().optional(),
-        host: z.string().trim().min(1).optional(),
-      }),
+      arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("link_pull_request", LinkResult, storeLink(true)),
       ),
@@ -431,15 +375,7 @@ export const behavior = {
     },
     unlinkPr: {
       description: "Remove a pull request from a thread",
-      arguments: z.object({
-        threadId: z.string().min(1),
-        url: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional(),
-        number: z.number().int().positive().optional(),
-        host: z.string().trim().min(1).optional(),
-      }),
+      arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("unlink_pull_request", UnlinkResult, storeLink(false)),
       ),
@@ -490,42 +426,20 @@ export const behavior = {
     },
     unwatchPr: {
       description: "Stop watching a pull request; it stays linked",
-      arguments: z.object({
-        threadId: z.string().min(1),
-        url: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional(),
-        number: z.number().int().positive().optional(),
-        host: z.string().trim().min(1).optional(),
-      }),
+      arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("unwatch_pull_request", WatchResult, storeWatch),
       ),
     },
     readPrGuide: {
       description: "Record a pull request's review guide, if one exists",
-      arguments: z.object({
-        url: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional(),
-        number: z.number().int().positive().optional(),
-        host: z.string().trim().min(1).optional(),
-      }),
+      arguments: PullRequestAddress,
       execute: readPrGuide,
     },
     writePrGuides: {
       description: "Start review guides for up to 20 pull requests",
       arguments: z.object({
-        pullRequests: z.array(z.object({
-          url: z.url({ protocol: /^https?$/ }).optional().describe(
-            "The pull request's web address. A custom host also needs repository and number.",
-          ),
-          repository: z.string().trim().min(1).optional(),
-          number: z.number().int().positive().optional(),
-          host: z.string().trim().min(1).optional(),
-        })).min(1).max(20),
+        pullRequests: z.array(PullRequestAddress).min(1).max(20),
       }),
       execute: writePrGuides,
     },

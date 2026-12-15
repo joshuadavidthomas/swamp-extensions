@@ -68,6 +68,9 @@ const RunResult = z.object({
   nextRunAt: z.string().nullable(),
 });
 
+/** Which part of a webhook request a filter reads. */
+const FilterPath = z.string().regex(/^(body|headers|query)(\.|$)/);
+
 const recordName = (kind: string, id: string): string =>
   `${kind}-${slugify(id, 128)}`;
 
@@ -204,75 +207,13 @@ export const behavior = {
   resources: {
     task: {
       description: "One scheduled task",
-      schema: z.object({
-        scheduledTaskId: z.string(),
-        title: z.string(),
-        prompt: z.string().optional(),
-        enabled: z.boolean(),
-        projectId: z.string(),
-        boundThreadId: z.string().nullable(),
-        freshSession: z.boolean(),
-        sendMode: z.string().optional(),
-        schedule: z.object({
-          type: z.string(),
-          everyMs: z.number().optional(),
-          timeOfDay: z.string().optional(),
-          weekdays: z.array(z.number()).optional(),
-          runAt: z.string().optional(),
-          signature: z.object({
-            header: z.string(),
-            encoding: z.string(),
-            prefix: z.string(),
-          }).nullish(),
-          maxDeliveryAgeMinutes: z.number().nullish(),
-          dedupe: z.record(z.string(), z.unknown()).optional(),
-          filters: z.array(z.record(z.string(), z.unknown())).optional(),
-        }),
-        nextRunAt: z.string().nullable(),
-        lastRunStatus: z.string(),
-        lastRunQueued: z.boolean().optional(),
-        webhookSignature: z.string().optional(),
-        blockedByPolicy: z.string().optional(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: Task.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     tasks: {
       description: "Scheduled tasks; prompts appear only when one is named",
-      schema: z.object({
-        tasks: z.array(z.object({
-          scheduledTaskId: z.string(),
-          title: z.string(),
-          prompt: z.string().optional(),
-          enabled: z.boolean(),
-          projectId: z.string(),
-          boundThreadId: z.string().nullable(),
-          freshSession: z.boolean(),
-          sendMode: z.string().optional(),
-          schedule: z.object({
-            type: z.string(),
-            everyMs: z.number().optional(),
-            timeOfDay: z.string().optional(),
-            weekdays: z.array(z.number()).optional(),
-            runAt: z.string().optional(),
-            signature: z.object({
-              header: z.string(),
-              encoding: z.string(),
-              prefix: z.string(),
-            }).nullish(),
-            maxDeliveryAgeMinutes: z.number().nullish(),
-            dedupe: z.record(z.string(), z.unknown()).optional(),
-            filters: z.array(z.record(z.string(), z.unknown())).optional(),
-          }),
-          nextRunAt: z.string().nullable(),
-          lastRunStatus: z.string(),
-          lastRunQueued: z.boolean().optional(),
-          webhookSignature: z.string().optional(),
-          blockedByPolicy: z.string().optional(),
-        })),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: ListResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -288,15 +229,10 @@ export const behavior = {
     },
     run: {
       description: "The latest run started by hand",
-      schema: z.object({
-        taskId: z.string(),
-        threadId: z.string().nullable(),
+      schema: RunResult.extend({
+        // The reply's defaults are filled in before it is stored.
         link: z.string().nullable(),
-        lastRunStatus: z.string(),
         lastRunQueued: z.boolean(),
-        lastRunError: z.string().nullable(),
-        runCount: z.number(),
-        nextRunAt: z.string().nullable(),
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -304,11 +240,7 @@ export const behavior = {
     },
     deletion: {
       description: "A deleted scheduled task",
-      schema: z.object({
-        scheduledTaskId: z.string(),
-        deleted: z.boolean(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: DeleteResult.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -364,17 +296,17 @@ export const behavior = {
             filters: z.array(z.discriminatedUnion("op", [
               z.object({
                 op: z.enum(["equals", "notEquals", "startsWith"]),
-                path: z.string().regex(/^(body|headers|query)(\.|$)/),
+                path: FilterPath,
                 value: z.string(),
               }),
               z.object({
                 op: z.literal("in"),
-                path: z.string().regex(/^(body|headers|query)(\.|$)/),
+                path: FilterPath,
                 value: z.array(z.string().min(1)).min(1),
               }),
               z.object({
                 op: z.literal("exists"),
-                path: z.string().regex(/^(body|headers|query)(\.|$)/),
+                path: FilterPath,
               }),
             ])).max(16).optional(),
           }),

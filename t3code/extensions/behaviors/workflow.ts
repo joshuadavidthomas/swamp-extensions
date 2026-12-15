@@ -56,7 +56,7 @@ const HooksResult = z.object({
   hooks: z.array(z.object({
     workflow: z.string(),
     name: z.string(),
-    path: z.string(),
+    path: z.string().meta({ sensitive: true }),
   })),
 });
 const StoreResult = z.object({
@@ -67,6 +67,9 @@ const SignalResult = z.object({
   alreadyDelivered: z.boolean().optional(),
 });
 const HookReply = z.object({ runId: z.string() });
+
+/** Arguments of methods that act on one run. */
+const RunTarget = z.object({ runId: z.string().min(1) });
 
 /** Call one workflow action and store a record built from its result. */
 function perform<S extends z.ZodType>(
@@ -236,20 +239,9 @@ export const behavior = {
   resources: {
     run: {
       description: "One workflow run and its steps",
-      schema: z.object({
-        runId: z.string(),
-        workflow: z.string(),
-        version: z.number(),
-        title: z.string(),
-        status: z.string(),
-        detail: z.string().nullable(),
-        result: z.unknown(),
-        parentRunId: z.string().nullable(),
-        startedAt: z.string(),
-        updatedAt: z.string(),
-        endedAt: z.string().nullable(),
-        steps: z.array(z.record(z.string(), z.unknown())),
-        withdrawal: z.enum(["withdrawn", "not_open"]).optional(),
+      schema: Run.extend({
+        steps: RunResult.shape.steps,
+        withdrawal: RunResult.shape.withdrawal,
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -257,21 +249,7 @@ export const behavior = {
     runs: {
       description: "One page of workflow runs, newest first",
       schema: z.object({
-        runs: z.array(
-          z.object({
-            runId: z.string(),
-            workflow: z.string(),
-            version: z.number(),
-            title: z.string(),
-            status: z.string(),
-            detail: z.string().nullable(),
-            result: z.unknown(),
-            parentRunId: z.string().nullable(),
-            startedAt: z.string(),
-            updatedAt: z.string(),
-            endedAt: z.string().nullable(),
-          }),
-        ),
+        runs: RunsResult.shape.runs,
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
@@ -280,38 +258,19 @@ export const behavior = {
     },
     questions: {
       description: "Questions runs are waiting on a person to answer",
-      schema: z.object({
-        questions: z.array(z.object({
-          runId: z.string(),
-          name: z.string(),
-          request: z.unknown(),
-          kind: z.string().optional(),
-          askedAt: z.string(),
-        })),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: QuestionsResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     hooks: {
       description: "Webhook paths that start runs; each path is a secret",
-      schema: z.object({
-        hooks: z.array(z.object({
-          workflow: z.string(),
-          name: z.string(),
-          path: z.string().meta({ sensitive: true }),
-        })),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: HooksResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     entries: {
       description: "Values workflows keep between runs",
-      schema: z.object({
-        entries: z.array(z.object({ key: z.string(), value: z.unknown() })),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: StoreResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -333,7 +292,7 @@ export const behavior = {
         wait: z.string().nullable(),
         workflow: z.string().nullable(),
         channel: z.string().nullable(),
-        delivery: z.enum(["delivered", "buffered"]),
+        delivery: SignalResult.shape.delivery,
         alreadyDelivered: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
@@ -385,9 +344,7 @@ export const behavior = {
     },
     read: {
       description: "Record a run and its steps",
-      arguments: z.object({
-        runId: z.string().min(1),
-      }),
+      arguments: RunTarget,
       execute: perform("read", RunResult, storeRun),
     },
     questions: {
@@ -424,9 +381,7 @@ export const behavior = {
     },
     resume: {
       description: "Retry the failed step of a paused run",
-      arguments: z.object({
-        runId: z.string().min(1),
-      }),
+      arguments: RunTarget,
       execute: perform("resume", RunResult, storeRun),
     },
     cancel: {

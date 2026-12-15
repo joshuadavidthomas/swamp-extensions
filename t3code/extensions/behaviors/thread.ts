@@ -28,9 +28,14 @@ import {
 import {
   type Connection,
   JsonObject,
+  ModelSelectionSchema,
+  PromptVariableSchema,
   ReadResult,
   type RunOutcome,
+  RunRecordSchema,
+  RUNTIME_MODES,
   ThreadListResult,
+  WorkspaceStrategySchema,
 } from "./_lib/schemas.ts";
 
 type Args = Record<string, unknown>;
@@ -360,18 +365,7 @@ export const behavior = {
       description: "The bound thread and its latest observed run",
       schema: z.object({
         environmentId: z.string().nullable(),
-        threadId: z.string(),
-        runId: z.string().nullable(),
-        link: z.string().nullable(),
-        status: z.string(),
-        waitingForAnswer: z.boolean(),
-        timedOut: z.boolean(),
-        pendingRequestIds: z.array(z.string()),
-        reply: z.string().nullable(),
-        error: z.string().nullable(),
-        output: z.unknown(),
-        transport: z.enum(["mcp", "cli"]),
-        updatedAt: z.iso.datetime(),
+        ...RunRecordSchema.shape,
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -382,16 +376,7 @@ export const behavior = {
         threadId: z.string(),
         title: z.string(),
         status: z.string(),
-        items: z.array(z.object({
-          type: z.string(),
-          status: z.string().optional(),
-          position: z.number(),
-          itemId: z.string(),
-          runId: z.string().nullable(),
-          text: z.string().nullable(),
-          textTruncated: z.boolean(),
-          nextTextOffset: z.number().nullish(),
-        })),
+        items: ReadResult.shape.items,
         earlierPosition: z.number().nullable(),
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
@@ -404,7 +389,7 @@ export const behavior = {
       schema: z.object({
         action: z.string(),
         threadId: z.string(),
-        result: z.record(z.string(), z.unknown()),
+        result: JsonObject,
         updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -421,7 +406,7 @@ export const behavior = {
         ),
         variables: z.record(
           z.string(),
-          z.union([z.string(), z.number(), z.boolean()]),
+          PromptVariableSchema,
         ).optional().describe("Values for {{name}} placeholders."),
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
@@ -437,38 +422,13 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).optional(),
-        runtimeMode: z.enum([
-          "approval-required",
-          "auto-accept-edits",
-          "auto",
-          "full-access",
-        ]).optional(),
+        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
-        workspaceStrategy: z.discriminatedUnion("type", [
-          z.object({
-            type: z.literal("root"),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("existing_worktree"),
-            worktreePath: z.string().min(1),
-            branch: z.string().min(1).optional(),
-          }),
-          z.object({
-            type: z.literal("worktree"),
-            baseRef: z.string().min(1).optional(),
-            branch: z.string().min(1).optional(),
-            startFromOrigin: z.boolean().optional(),
-            repositories: z.array(z.object({ path: z.string().min(1) }))
-              .optional(),
-          }),
-        ]).optional(),
+        workspaceStrategy: z.discriminatedUnion(
+          "type",
+          WorkspaceStrategySchema.options,
+        ).optional(),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "JSON Schema for data the agent must return.",
         ),
@@ -504,7 +464,7 @@ export const behavior = {
         ),
         variables: z.record(
           z.string(),
-          z.union([z.string(), z.number(), z.boolean()]),
+          PromptVariableSchema,
         ).optional().describe("Values for {{name}} placeholders."),
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
@@ -568,12 +528,7 @@ export const behavior = {
     configure: {
       description: "Set the model if given, then record the settings",
       arguments: z.object({
-        modelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).optional(),
+        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
       }),
       execute: configure,
     },

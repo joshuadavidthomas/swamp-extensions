@@ -14,7 +14,7 @@ import {
 } from "./_lib/behavior.ts";
 import { withoutUserInfo } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { JsonObject, ModelSelectionSchema } from "./_lib/schemas.ts";
 
 type Args = Record<string, unknown>;
 
@@ -23,13 +23,12 @@ const Repository = z.object({
   canonicalKey: z.string(),
   displayName: z.string().optional(),
   provider: z.string().optional(),
-  webUrl: z.string().transform(withoutUserInfo).optional(),
+  webUrl: z.string().optional(),
 });
-// The local command reports only the id, title, and sometimes the folder.
-const Project = z.object({
+const StoredProject = z.object({
   id: z.string(),
   title: z.string(),
-  workspaceRoot: z.string().nullable().default(null),
+  workspaceRoot: z.string().nullable(),
   repositoryIdentity: Repository.nullish(),
   defaultModelSelection: JsonObject.nullish(),
   defaultThreadEnvMode: z.string().nullish(),
@@ -48,18 +47,30 @@ const Project = z.object({
   updatedAt: z.string().optional(),
   commitError: z.string().optional(),
 });
+const SafeUrl = z.string().transform(withoutUserInfo);
+// The local command reports only the id, title, and sometimes the folder.
+const Project = StoredProject.extend({
+  workspaceRoot: z.string().nullable().default(null),
+  repositoryIdentity: Repository.extend({ webUrl: SafeUrl.optional() })
+    .nullish(),
+});
 const ListResult = z.object({
   projects: z.array(Project),
   nextCursor: z.number().nullable(),
 });
-const CloneResult = z.object({
+const ClonedRepository = z.object({
+  provider: z.string(),
+  nameWithOwner: z.string(),
+  url: z.string(),
+});
+const StoredClone = z.object({
   cwd: z.string(),
-  remoteUrl: z.string().transform(withoutUserInfo),
-  repository: z.object({
-    provider: z.string(),
-    nameWithOwner: z.string(),
-    url: z.string().transform(withoutUserInfo),
-  }).nullable(),
+  remoteUrl: z.string(),
+  repository: ClonedRepository.nullable(),
+});
+const CloneResult = StoredClone.extend({
+  remoteUrl: SafeUrl,
+  repository: ClonedRepository.extend({ url: SafeUrl }).nullable(),
 });
 const RefsResult = z.object({
   refs: z.array(z.object({
@@ -74,6 +85,25 @@ const RefsResult = z.object({
   hasPrimaryRemote: z.boolean(),
   nextCursor: z.number().nullable(),
   totalCount: z.number(),
+});
+
+/** A command the project offers in its threads. */
+const ProjectScript = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  command: z.string().trim().min(1),
+  icon: z.enum(["play", "test", "lint", "configure", "build", "debug"]),
+  runOnWorktreeCreate: z.boolean(),
+  runOnSettle: z.boolean().optional(),
+  stopOnSettle: z.boolean().optional(),
+  async: z.boolean().optional(),
+  previewUrl: z.string().trim().min(1).optional(),
+  autoOpenPreview: z.boolean().optional(),
+});
+/** Another folder the project's threads can use. */
+const TrackedFolder = z.object({
+  path: z.string().min(1),
+  name: z.string().trim().min(1).max(128),
 });
 
 const recordName = (id: string): string => `project-${slugify(id, 128)}`;
@@ -167,67 +197,15 @@ export const behavior = {
   resources: {
     project: {
       description: "One project; the t3 command reports only its id and title",
-      schema: z.object({
-        id: z.string(),
-        title: z.string(),
-        workspaceRoot: z.string().nullable(),
-        repositoryIdentity: z.object({
-          canonicalKey: z.string(),
-          displayName: z.string().optional(),
-          provider: z.string().optional(),
-          webUrl: z.string().optional(),
-        }).nullish(),
-        defaultModelSelection: z.record(z.string(), z.unknown()).nullish(),
-        defaultThreadEnvMode: z.string().nullish(),
-        autoPull: z.boolean().optional(),
-        faviconPath: z.string().nullish(),
-        projectIcon: z.record(z.string(), z.unknown()).nullish(),
-        scripts: z.array(z.record(z.string(), z.unknown())).optional(),
-        trackedFolders: z.array(z.object({
-          path: z.string(),
-          name: z.string(),
-          discovered: z.boolean().optional(),
-        })).optional(),
-        pinnedAt: z.string().nullish(),
-        archivedAt: z.string().nullish(),
-        createdAt: z.string().optional(),
-        updatedAt: z.string().optional(),
-        commitError: z.string().optional(),
-        observedAt: z.iso.datetime(),
-      }),
+      schema: StoredProject.extend({ observedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     projects: {
       description: "One page of projects",
       schema: z.object({
-        projects: z.array(z.object({
-          id: z.string(),
-          title: z.string(),
-          workspaceRoot: z.string().nullable(),
-          repositoryIdentity: z.object({
-            canonicalKey: z.string(),
-            displayName: z.string().optional(),
-            provider: z.string().optional(),
-            webUrl: z.string().optional(),
-          }).nullish(),
-          defaultModelSelection: z.record(z.string(), z.unknown()).nullish(),
-          defaultThreadEnvMode: z.string().nullish(),
-          autoPull: z.boolean().optional(),
-          faviconPath: z.string().nullish(),
-          projectIcon: z.record(z.string(), z.unknown()).nullish(),
-          scripts: z.array(z.record(z.string(), z.unknown())).optional(),
-          trackedFolders: z.array(z.object({
-            path: z.string(),
-            name: z.string(),
-            discovered: z.boolean().optional(),
-          })).optional(),
-          pinnedAt: z.string().nullish(),
-          archivedAt: z.string().nullish(),
-          createdAt: z.string().optional(),
-          updatedAt: z.string().optional(),
-        })),
-        nextCursor: z.number().nullable(),
+        projects: z.array(StoredProject.omit({ commitError: true })),
+        nextCursor: ListResult.shape.nextCursor,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -245,16 +223,7 @@ export const behavior = {
     },
     clone: {
       description: "A cloned repository, not yet registered as a project",
-      schema: z.object({
-        cwd: z.string(),
-        remoteUrl: z.string(),
-        repository: z.object({
-          provider: z.string(),
-          nameWithOwner: z.string(),
-          url: z.string(),
-        }).nullable(),
-        clonedAt: z.iso.datetime(),
-      }),
+      schema: StoredClone.extend({ clonedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -262,18 +231,7 @@ export const behavior = {
       description: "Branches and checkout paths of one thread's repository",
       schema: z.object({
         threadId: z.string(),
-        refs: z.array(z.object({
-          name: z.string(),
-          isRemote: z.boolean().optional(),
-          remoteName: z.string().optional(),
-          current: z.boolean(),
-          isDefault: z.boolean(),
-          worktreePath: z.string().nullable(),
-        })),
-        isRepo: z.boolean(),
-        hasPrimaryRemote: z.boolean(),
-        nextCursor: z.number().nullable(),
-        totalCount: z.number(),
+        ...RefsResult.shape,
         observedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
@@ -305,28 +263,10 @@ export const behavior = {
           "Folder to register. Without it, T3 Code makes a repository; MCP only.",
         ),
         createWorkspaceRootIfMissing: z.boolean().optional(),
-        defaultModelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).nullable().optional(),
-        scripts: z.array(z.object({
-          id: z.string().trim().min(1),
-          name: z.string().trim().min(1),
-          command: z.string().trim().min(1),
-          icon: z.enum(["play", "test", "lint", "configure", "build", "debug"]),
-          runOnWorktreeCreate: z.boolean(),
-          runOnSettle: z.boolean().optional(),
-          stopOnSettle: z.boolean().optional(),
-          async: z.boolean().optional(),
-          previewUrl: z.string().trim().min(1).optional(),
-          autoOpenPreview: z.boolean().optional(),
-        })).optional(),
-        trackedFolders: z.array(z.object({
-          path: z.string().min(1),
-          name: z.string().trim().min(1).max(128),
-        })).max(128).optional(),
+        defaultModelSelection: z.object(ModelSelectionSchema.shape).nullable()
+          .optional(),
+        scripts: z.array(ProjectScript).optional(),
+        trackedFolders: z.array(TrackedFolder).max(128).optional(),
       }),
       execute: callAndStore("t3_project_create", Project, storeProject),
     },
@@ -336,12 +276,8 @@ export const behavior = {
         projectId: z.string().min(1),
         title: z.string().trim().min(1).optional(),
         workspaceRoot: z.string().trim().min(1).optional(),
-        defaultModelSelection: z.object({
-          instanceId: z.string().min(1),
-          model: z.string().min(1),
-          options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-            .optional(),
-        }).nullable().optional(),
+        defaultModelSelection: z.object(ModelSelectionSchema.shape).nullable()
+          .optional(),
         defaultThreadEnvMode: z.enum(["local", "worktree"]).nullable()
           .optional(),
         autoPull: z.boolean().optional(),
@@ -362,22 +298,12 @@ export const behavior = {
           }),
         ]).nullable().optional(),
         faviconPath: z.string().min(1).nullable().optional(),
-        scripts: z.array(z.object({
-          id: z.string().trim().min(1),
-          name: z.string().trim().min(1),
-          command: z.string().trim().min(1),
-          icon: z.enum(["play", "test", "lint", "configure", "build", "debug"]),
-          runOnWorktreeCreate: z.boolean(),
-          runOnSettle: z.boolean().optional(),
-          stopOnSettle: z.boolean().optional(),
-          async: z.boolean().optional(),
-          previewUrl: z.string().trim().min(1).optional(),
-          autoOpenPreview: z.boolean().optional(),
-        })).optional().describe("Replaces every script."),
-        trackedFolders: z.array(z.object({
-          path: z.string().min(1),
-          name: z.string().trim().min(1).max(128),
-        })).max(128).optional().describe("Replaces every added folder."),
+        scripts: z.array(ProjectScript).optional().describe(
+          "Replaces every script.",
+        ),
+        trackedFolders: z.array(TrackedFolder).max(128).optional().describe(
+          "Replaces every added folder.",
+        ),
         pinned: z.boolean().optional(),
         archived: z.boolean().optional().describe(
           "Archiving keeps threads and files.",
