@@ -9,6 +9,7 @@
  */
 
 import { z } from "npm:zod@4.4.3";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   ApiError,
   type Context,
@@ -20,21 +21,27 @@ import {
   segment,
   withHandles,
 } from "./_lib/core.ts";
-import {
-  Checkpoint,
-  checkpointStream,
-  newestCheckpoint,
-} from "./_lib/checkpoints.ts";
+import { Checkpoint, createCheckpoint } from "./_lib/checkpoints.ts";
 import { envPairs, executeHttp } from "./_lib/exec.ts";
 import { type ManagementExec } from "./_lib/local-api.ts";
-import { Service, ServiceSpec, serviceStream } from "./_lib/services.ts";
+import {
+  Service,
+  ServiceSpec,
+  serviceStream,
+  unappliedChange,
+} from "./_lib/services.ts";
 import { ConnectionsResponseSchema } from "./_lib/connectors.ts";
 import {
   NetworkPolicy,
+  NetworkPolicyInput,
   PrivilegesPolicy,
+  PrivilegesPolicyInput,
   ResourcesPolicy,
+  ResourcesPolicyInput,
 } from "./_lib/policy.ts";
 import { spritePath, SpriteResponse } from "./_lib/sprite.ts";
+import { SpriteStreamOutput, watchSpriteStates } from "./_lib/sprite-stream.ts";
+import { Usage, UsageSprites } from "./_lib/usage.ts";
 import {
   fanOut,
   listAllSprites,
@@ -45,7 +52,7 @@ import {
 
 const InventorySchema = z.object({
   organization: z.object({
-    name: z.string(),
+    name: z.string().nullable(),
     runningLimit: z.number().int().nonnegative().nullable(),
     warmLimit: z.number().int().nonnegative().nullable(),
   }),
@@ -54,6 +61,9 @@ const InventorySchema = z.object({
     running: z.number().int().nonnegative(),
     warm: z.number().int().nonnegative(),
     cold: z.number().int().nonnegative(),
+    suspended: z.number().int().nonnegative(),
+    deleting: z.number().int().nonnegative(),
+    error: z.number().int().nonnegative(),
   }),
   sprites: z.array(SpriteResponse),
   prefix: z.string().nullable(),
@@ -103,12 +113,56 @@ const ExecSummary = summarySchema(execExtra).extend({
 });
 
 const SelectArgs = z.object({
-  select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+  select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
 });
 const ServiceDurationArgs = z.object({
-  select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+  select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
   service_name: z.string().min(1),
   duration: z.string().min(1).optional(),
+});
+const WatchSpritesArgs = z.object({
+  prefix: z.string().min(1).optional().describe(
+    "Only watch Sprite names with this prefix.",
+  ),
+  maxSprites: z.number().int().min(1).max(500).optional().default(500).describe(
+    "Watch at most this many Sprites, newest first.",
+  ),
+  durationMs: z.number().int().positive().max(2_147_483_647),
+  maxEvents: z.number().int().positive().max(100_000).optional().default(1_000)
+    .describe(
+      "Stop after this many Sprite states, including the first one for each Sprite.",
+    ),
+});
+const SpriteUsage = Usage.extend({ sprite: z.string() });
+const UsageArgs = z.object({
+  start: z.iso.datetime({ offset: true }).describe("Inclusive start time."),
+  end: z.iso.datetime({ offset: true }).optional().describe(
+    "Exclusive end time; the API default is now.",
+  ),
+  interval: z.string().min(1).optional().describe(
+    "Bucket duration such as 1h, or auto. Omit for a single total.",
+  ),
+  group_by: z.string().min(1).optional().describe(
+    "Set to sprite for a per-Sprite breakdown. Omit for organization totals.",
+  ),
+});
+const UsageSpritesArgs = z.object({
+  start: z.iso.datetime({ offset: true }).describe("Start time."),
+  end: z.iso.datetime({ offset: true }).optional().describe(
+    "End time; the API default is now.",
+  ),
+});
+const SpriteUsageArgs = z.object({
+  sprite: z.string().min(1).describe(
+    "Sprite to report on, such as a sprite_ref from listUsageSprites. Deleted Sprites are allowed.",
+  ),
+  start: z.iso.datetime({ offset: true }).describe("Inclusive start time."),
+  end: z.iso.datetime({ offset: true }).optional().describe(
+    "Exclusive end time; the API default is now.",
+  ),
+  interval: z.string().min(1).optional().describe(
+    "Bucket duration such as 1h, or auto. Omit for a single total.",
+  ),
 });
 
 function runOrganizationServiceAction(
@@ -145,8 +199,10 @@ function runOrganizationServiceAction(
           const exited = events.find((event) => event.type === "exit");
           if (exited) {
             return {
-              failed: `exited during startup with code ${exited.exit_code}`,
-              exitCode: exited.exit_code,
+              failed: `exited during startup with code ${
+                exited.exit_code ?? "unknown"
+              }`,
+              exitCode: exited.exit_code ?? null,
             };
           }
           await jsonRequest(context, "GET", path, Service);
@@ -490,6 +546,31 @@ export const model = {
       lifetime: "infinite",
       garbageCollection: 10,
     },
+    watchSprites: {
+      schema: SpriteStreamOutput,
+      description:
+        "Bounded Sprite status observation; never an exhaustive history",
+      lifetime: "7d",
+      garbageCollection: 10,
+    },
+    getUsage: {
+      schema: Usage,
+      description: "Recorded organization usage for one period",
+      lifetime: "infinite",
+      garbageCollection: 10,
+    },
+    listUsageSprites: {
+      schema: UsageSprites,
+      description: "Sprites with recorded usage in one period",
+      lifetime: "infinite",
+      garbageCollection: 10,
+    },
+    getSpriteUsage: {
+      schema: SpriteUsage,
+      description: "Recorded usage of one Sprite for one period",
+      lifetime: "infinite",
+      garbageCollection: 10,
+    },
   },
   methods: {
     exec: {
@@ -507,7 +588,7 @@ export const model = {
         input: z.discriminatedUnion("kind", Input.options).optional().meta({
           sensitive: true,
         }),
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
       }),
       execute: (
         args: OrganizationExecInput,
@@ -546,7 +627,14 @@ export const model = {
               args,
               budget,
             );
-            const statusCounts = { running: 0, warm: 0, cold: 0 };
+            const statusCounts = {
+              running: 0,
+              warm: 0,
+              cold: 0,
+              suspended: 0,
+              deleting: 0,
+              error: 0,
+            };
             for (const sprite of sprites) statusCounts[sprite.status] += 1;
             const inventory = {
               organization,
@@ -566,17 +654,30 @@ export const model = {
           },
         ),
     },
+    watchSprites: {
+      description:
+        "Observe Sprite status and version changes across the organization for a bounded duration",
+      arguments: WatchSpritesArgs,
+      execute: (args: z.output<typeof WatchSpritesArgs>, context: Context) =>
+        runMethod(
+          context,
+          methodDescription("watchSprites"),
+          "watchSprites",
+          SpriteStreamOutput,
+          () => watchSpriteStates(context, args),
+        ),
+    },
     setNetworkPolicy: {
       description:
         "Replace the network policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setNetworkPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
-        policy: z.object(NetworkPolicy.shape),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.strictObject(NetworkPolicyInput.shape),
       }),
       execute: (
         args: {
           select: z.output<typeof SpriteSelector>;
-          policy: z.output<typeof NetworkPolicy>;
+          policy: z.output<typeof NetworkPolicyInput>;
         },
         context: Context,
       ) =>
@@ -608,13 +709,13 @@ export const model = {
       description:
         "Set the privileges policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setPrivilegesPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
-        policy: z.object(PrivilegesPolicy.shape),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.strictObject(PrivilegesPolicyInput.shape),
       }),
       execute: (
         args: {
           select: z.output<typeof SpriteSelector>;
-          policy: z.output<typeof PrivilegesPolicy>;
+          policy: z.output<typeof PrivilegesPolicyInput>;
         },
         context: Context,
       ) =>
@@ -646,13 +747,13 @@ export const model = {
       description:
         "Set the resources policy on every Sprite the selector matches; a failed Sprite is recorded and the rest continue; each Sprite's outcome is also saved as setResourcesPolicy-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
-        policy: z.object(ResourcesPolicy.shape),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
+        policy: z.strictObject(ResourcesPolicyInput.shape),
       }),
       execute: (
         args: {
           select: z.output<typeof SpriteSelector>;
-          policy: z.output<typeof ResourcesPolicy>;
+          policy: z.output<typeof ResourcesPolicyInput>;
         },
         context: Context,
       ) =>
@@ -839,8 +940,8 @@ export const model = {
       description:
         "Request a runtime upgrade on every Sprite the selector matches; success only records provider acceptance; each Sprite's outcome is also saved as upgrade-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
-        version: z.string().optional(),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
+        version: z.string().min(1).optional(),
       }),
       execute: (
         args: { select: z.output<typeof SpriteSelector>; version?: string },
@@ -905,7 +1006,7 @@ export const model = {
       description:
         "Take a checkpoint on every Sprite the selector matches; each Sprite's outcome is also saved as createCheckpoint-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
         comment: z.string().optional(),
       }),
       execute: (
@@ -925,14 +1026,12 @@ export const model = {
               "createCheckpoint",
               checkpointExtra,
               async (sprite) => {
-                await checkpointStream(
+                const { checkpoint } = await createCheckpoint(
                   context,
-                  spritePath(sprite.name, "/checkpoint"),
+                  sprite.name,
                   { comment: args.comment },
                 );
-                return {
-                  checkpoint: await newestCheckpoint(context, sprite.name),
-                };
+                return { checkpoint };
               },
             ),
         ),
@@ -941,9 +1040,9 @@ export const model = {
       description:
         "Create or update the named service on every Sprite the selector matches; each Sprite's outcome is also saved as putService-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
-        service: z.object(ServiceSpec.shape),
+        service: z.strictObject(ServiceSpec.shape),
         duration: z.string().min(1).optional(),
       }),
       execute: (
@@ -972,22 +1071,38 @@ export const model = {
                   sprite.name,
                   `/services/${segment(args.service_name)}`,
                 );
-                const { events } = await serviceStream(context, "PUT", path, {
-                  query: { duration: args.duration },
-                  json: args.service,
-                }, "progress");
+                const { events, message } = await serviceStream(
+                  context,
+                  "PUT",
+                  path,
+                  {
+                    query: { duration: args.duration },
+                    json: args.service,
+                  },
+                  "progress",
+                );
                 const exited = events.find((event) => event.type === "exit");
                 if (exited) {
                   return {
-                    failed:
-                      `exited during startup with code ${exited.exit_code}`,
-                    exitCode: exited.exit_code,
+                    failed: `exited during startup with code ${
+                      exited.exit_code ?? "unknown"
+                    }`,
+                    exitCode: exited.exit_code ?? null,
                     service: null,
                   };
                 }
+                const service = await jsonRequest(
+                  context,
+                  "GET",
+                  path,
+                  Service,
+                );
                 return {
+                  failed: message === undefined
+                    ? undefined
+                    : unappliedChange(args.service, service),
                   exitCode: null,
-                  service: await jsonRequest(context, "GET", path, Service),
+                  service,
                 };
               },
               { serviceName: args.service_name },
@@ -1014,7 +1129,7 @@ export const model = {
       description:
         "Stop the named service on every Sprite the selector matches; each Sprite's outcome is also saved as stopService-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
         timeout: z.string().min(1).optional(),
       }),
@@ -1079,7 +1194,7 @@ export const model = {
       description:
         "Delete the named service on every Sprite the selector matches; each Sprite's outcome is also saved as deleteService-<sprite-id>",
       arguments: z.object({
-        select: z.object(SpriteSelector.shape).pipe(SpriteSelector),
+        select: z.strictObject(SpriteSelector.shape).pipe(SpriteSelector),
         service_name: z.string().min(1),
       }),
       execute: (
@@ -1136,5 +1251,65 @@ export const model = {
             ),
         ),
     },
+    getUsage: {
+      description:
+        "Read recorded organization usage for a period, in total or per Sprite",
+      arguments: UsageArgs,
+      execute: (args: z.output<typeof UsageArgs>, context: Context) =>
+        runMethod(
+          context,
+          methodDescription("getUsage"),
+          "getUsage",
+          Usage,
+          () =>
+            jsonRequest(context, "GET", "/v1/usage", Usage, { query: args }),
+        ),
+    },
+    listUsageSprites: {
+      description:
+        "List Sprites with recorded usage in a period, including deleted Sprites",
+      arguments: UsageSpritesArgs,
+      execute: (args: z.output<typeof UsageSpritesArgs>, context: Context) =>
+        runMethod(
+          context,
+          methodDescription("listUsageSprites"),
+          "listUsageSprites",
+          UsageSprites,
+          () =>
+            jsonRequest(
+              context,
+              "GET",
+              "/v1/usage/filters/sprites",
+              UsageSprites,
+              { query: args },
+            ),
+        ),
+    },
+    getSpriteUsage: {
+      description:
+        "Read recorded usage of one Sprite for a period, including a deleted Sprite",
+      arguments: SpriteUsageArgs,
+      execute: (
+        { sprite, ...query }: z.output<typeof SpriteUsageArgs>,
+        context: Context,
+      ) =>
+        runMethod(
+          context,
+          methodDescription("getSpriteUsage"),
+          "getSpriteUsage",
+          SpriteUsage,
+          async () => ({
+            ...await jsonRequest(
+              context,
+              "GET",
+              `/v1/usage/${segment(sprite)}`,
+              Usage,
+              { query },
+            ),
+            sprite,
+          }),
+        ),
+    },
   },
 };
+rejectUnknownArguments(model);

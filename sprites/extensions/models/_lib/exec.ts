@@ -114,14 +114,18 @@ export const Execution = z.object({
 const Session = z.object({
   id: z.union([z.string(), z.number().int()]),
   command: z.string().meta({ sensitive: true }),
-  workdir: z.string(),
+  workdir: z.string().nullable(),
   created: z.string(),
-  bytes_per_second: z.number(),
+  bytes_per_second: z.number().optional(),
   is_active: z.boolean(),
   tty: z.boolean(),
   last_activity: z.string().optional(),
 });
 export const Sessions = z.object({ sessions: z.array(Session) });
+/** A list with an error says nothing about which sessions exist. */
+export const SessionsResponse = Sessions.extend({
+  error: z.string().optional(),
+});
 export const KillEvent = z.object({
   type: z.enum(["signal", "timeout", "exited", "killed", "error", "complete"]),
   message: z.string().optional(),

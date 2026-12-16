@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /** Native filesystem routes and bounded filesystem watch. @module */
 import { z } from "npm:zod@4.4.3";
-import { decodeFrame, sanitize } from "./core.ts";
+import { decodeFrame, responseBytes, sanitize } from "./core.ts";
 import { type SpriteContext, spritePath } from "./sprite.ts";
 import { type ConnectChannel, observeChannel, openChannel } from "./socket.ts";
 
@@ -19,6 +19,51 @@ export const FsList = z.object({
   entries: z.array(FsEntry),
   count: z.number().int().nonnegative(),
 });
+/** The API answers null entries when a glob matches nothing. */
+export const FsListResponse = FsList.extend({
+  entries: FsList.shape.entries.nullable(),
+});
+type ByteRange = { header: string; start: number; end: number | null };
+
+/** Build one HTTP byte range, or nothing when the whole file is wanted. */
+export function byteRange(
+  offset: number | undefined,
+  length: number | undefined,
+): ByteRange | null {
+  if (offset === undefined && length === undefined) return null;
+  const start = offset ?? 0;
+  const end = length === undefined ? null : start + length - 1;
+  return { header: `bytes=${start}-${end ?? ""}`, start, end };
+}
+
+/**
+ * Read the requested range, refusing other bytes so they are never saved as if they were it.
+ * A server may ignore a range it cannot apply, such as any range of an empty file, and answer
+ * 200 with the whole file. That is the requested range only if it starts at 0 and fits.
+ */
+export async function rangeBytes(
+  response: Response,
+  range: ByteRange,
+  limit: number,
+): Promise<Uint8Array> {
+  const served = /^bytes (\d+)-(\d+)\//.exec(
+    response.headers.get("content-range") ?? "",
+  );
+  if (
+    response.status === 206 && served && Number(served[1]) === range.start &&
+    (range.end === null || Number(served[2]) <= range.end)
+  ) return responseBytes(response, limit);
+  if (response.status === 200 && range.start === 0) {
+    const bytes = await responseBytes(response, limit);
+    if (range.end === null || bytes.length <= range.end + 1) return bytes;
+  } else {
+    await response.body?.cancel();
+  }
+  throw new Error(
+    "The Sprites API did not return the requested byte range; no output was saved.",
+  );
+}
+
 export const FsWrite = z.object({
   path: z.string(),
   size: z.number().int().nonnegative(),

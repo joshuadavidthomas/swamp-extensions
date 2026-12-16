@@ -51,7 +51,7 @@ const routeCases: RouteCase[] = [
     },
     httpMethod: "PUT",
     path:
-      "/v1/sprites/demo%20sprite/fs/write?path=a.bin&workingDir=%2Fapp&mode=0640&mkdir=true",
+      "/v1/sprites/demo%20sprite/fs/write?path=a.bin&workingDir=%2Fapp&mode=0640&mkdirParents=true",
     response: json({ path: "/app/a.bin", size: 5, mode: "0640" }),
     verifies: true,
     output: "writeFile",
@@ -132,6 +132,50 @@ const routeCases: RouteCase[] = [
 
 registerRouteCases(routeCases);
 
+Deno.test("writeFile sends mkdirParents and asRoot only when the caller sets them", async () => {
+  for (
+    const [options, expected] of [
+      [{}, ""],
+      [{ mkdir: false, asRoot: true }, "&mkdirParents=false&asRoot=true"],
+    ] as const
+  ) {
+    const context = testContext(globalArgs, {
+      storedResources: { state: sprite },
+    });
+    const { calls } = await withMockedFetch(
+      [json(sprite), json({ path: "/a", size: 0, mode: "0644" })],
+      () =>
+        runnable("writeFile").execute({
+          path: "a",
+          workingDir: "/",
+          content: { kind: "text", text: "" },
+          ...options,
+        }, context),
+    );
+    assertEquals(
+      new URL(calls[1].url).search,
+      `?path=a&workingDir=%2F${expected}`,
+    );
+  }
+});
+
+Deno.test("listFiles saves an empty list when a glob matches nothing", async () => {
+  const context = testContext(globalArgs);
+  await withMockedFetch(
+    [json({ path: "/app", entries: null, count: 0 })],
+    () =>
+      runnable("listFiles").execute(
+        { path: "/app/*.none", workingDir: "/" },
+        context,
+      ),
+  );
+  assertEquals(context.getWrittenResources()[0].data, {
+    path: "/app",
+    entries: [],
+    count: 0,
+  });
+});
+
 Deno.test("filesystem requests preserve binary bytes and DELETE uses a JSON body", async () => {
   const readContext = testContext(globalArgs);
   const readResult = await withMockedFetch(
@@ -167,6 +211,97 @@ Deno.test("filesystem requests preserve binary bytes and DELETE uses a JSON body
     recursive: false,
     asRoot: true,
   });
+});
+
+Deno.test("readFile requests one byte range and saves only those bytes", async () => {
+  const cases = [
+    [{ offset: 2, length: 3 }, "bytes=2-4", "bytes 2-4/10", 3],
+    [{ offset: 8, length: 5 }, "bytes=8-12", "bytes 8-9/10", 2],
+    [{ offset: 8 }, "bytes=8-", "bytes 8-9/10", 2],
+    [{ length: 4 }, "bytes=0-3", "bytes 0-3/10", 4],
+  ] as const;
+  for (const [range, header, served, size] of cases) {
+    const context = testContext(globalArgs);
+    let sent: string | null = null;
+    const { calls } = await withMockedFetch(
+      (request) => {
+        sent = request.headers.get("range");
+        return new Response(new Uint8Array(size), {
+          status: 206,
+          headers: { "content-range": served },
+        });
+      },
+      () =>
+        runnable("readFile").execute(
+          { path: "raw.bin", workingDir: "/data", ...range },
+          context,
+        ),
+    );
+    assertEquals(sent, header);
+    assertEquals(
+      new URL(calls[0].url).search,
+      "?path=raw.bin&workingDir=%2Fdata",
+    );
+    assertEquals(context.getWrittenFiles()[0].content.length, size);
+  }
+});
+
+Deno.test("readFile accepts a whole-file response only when it is the requested range", async () => {
+  const cases = [
+    [{ length: 4 }, 0, true],
+    [{ length: 4 }, 4, true],
+    [{ offset: 0 }, 10, true],
+    [{ length: 4 }, 5, false],
+    [{ offset: 1 }, 0, false],
+  ] as const;
+  for (const [range, size, accepted] of cases) {
+    const context = testContext(globalArgs);
+    const read = () =>
+      runnable("readFile").execute(
+        { path: "raw.bin", workingDir: "/data", ...range },
+        context,
+      );
+    await withMockedFetch(
+      [new Response(new Uint8Array(size))],
+      async () => {
+        if (accepted) await read();
+        else await assertRejects(read, Error, "requested byte range");
+      },
+    );
+    assertEquals(
+      context.getWrittenFiles().map((file) => file.content.length),
+      accepted ? [size] : [],
+    );
+  }
+});
+
+Deno.test("readFile refuses a response that is not the requested range", async () => {
+  const responses = [
+    new Response(new Uint8Array(10)),
+    new Response(new Uint8Array(3), { status: 206 }),
+    new Response(new Uint8Array(3), {
+      status: 206,
+      headers: { "content-range": "bytes 0-2/10" },
+    }),
+    new Response(new Uint8Array(8), {
+      status: 206,
+      headers: { "content-range": "bytes 2-9/10" },
+    }),
+  ];
+  for (const response of responses) {
+    const context = testContext(globalArgs);
+    await withMockedFetch([response], () =>
+      assertRejects(
+        () =>
+          runnable("readFile").execute(
+            { path: "raw.bin", workingDir: "/data", offset: 2, length: 3 },
+            context,
+          ),
+        Error,
+        "requested byte range",
+      ));
+    assertEquals(context.getWrittenFiles().length, 0);
+  }
 });
 
 {

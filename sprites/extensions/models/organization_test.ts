@@ -120,6 +120,9 @@ Deno.test("listSprites reads every page and preserves admins access", async () =
     running: 1,
     warm: 0,
     cold: 1,
+    suspended: 0,
+    deleting: 0,
+    error: 0,
   });
   assertEquals(inventory.prefix, "worker-");
   assert(
@@ -165,7 +168,15 @@ Deno.test("listSprites discovers an empty organization with a null terminal curs
     runningLimit: null,
     warmLimit: null,
   });
-  assertEquals(inventory.counts, { total: 0, running: 0, warm: 0, cold: 0 });
+  assertEquals(inventory.counts, {
+    total: 0,
+    running: 0,
+    warm: 0,
+    cold: 0,
+    suspended: 0,
+    deleting: 0,
+    error: 0,
+  });
   assertEquals(inventory.sprites, []);
 });
 
@@ -1156,7 +1167,7 @@ function progress(...events: unknown[]): Response {
   );
 }
 
-Deno.test("createCheckpoint saves the newest checkpoint and continues after an empty list", async () => {
+Deno.test("createCheckpoint saves the new checkpoint and continues when none appears", async () => {
   for (const empty of [false, true]) {
     const context = testContext(globalArgs);
     const newest = {
@@ -1165,6 +1176,7 @@ Deno.test("createCheckpoint saves the newest checkpoint and continues after an e
       comment: "release",
     };
     const bodies: unknown[] = [];
+    const createdOn = new Set<string>();
     const { result, calls } = await withMockedFetch(
       async (request) => {
         const path = new URL(request.url).pathname;
@@ -1176,6 +1188,7 @@ Deno.test("createCheckpoint saves the newest checkpoint and continues after an e
         }
         if (request.method === "POST") {
           bodies.push(await request.json());
+          createdOn.add(`${path}s`);
           return progress({
             type: "complete",
             data: "done",
@@ -1183,12 +1196,10 @@ Deno.test("createCheckpoint saves the newest checkpoint and continues after an e
           });
         }
         assertEquals(request.body, null);
-        return response(
-          empty && path.includes("worker-2") ? [] : [
-            newest,
-            { id: "old", create_time: "2026-09-11T13:00:00+02:00" },
-          ],
-        );
+        const old = { id: "old", create_time: "2026-09-11T13:00:00+02:00" };
+        const created = createdOn.has(path) &&
+          !(empty && path.includes("worker-2"));
+        return response(created ? [newest, old] : [old]);
       },
       () =>
         model.methods.createCheckpoint.execute({
@@ -1201,6 +1212,7 @@ Deno.test("createCheckpoint saves the newest checkpoint and continues after an e
       [
         ["GET", "/v1/sprites"],
         ...[1, 2, 3].flatMap((i) => [
+          ["GET", `/v1/sprites/worker-${i}/checkpoints`],
           ["POST", `/v1/sprites/worker-${i}/checkpoint`],
           ["GET", `/v1/sprites/worker-${i}/checkpoints`],
         ]),
@@ -1489,6 +1501,45 @@ Deno.test("putService records a startup exit and still runs the third Sprite", a
   assertEquals(summary.results[2].status, "applied");
 });
 
+Deno.test("putService fails a Sprite whose running service did not take the change", async () => {
+  const context = testContext(globalArgs);
+  const notice = response({ name: "web", message: "already running" });
+  const { calls } = await withMockedFetch(
+    [
+      response({
+        ...emptyPageBase,
+        sprites: [1, 2].map((i) => rolloutSprite(i)),
+      }),
+      notice.clone(),
+      response({ ...savedService, http_port: 8080 }),
+      notice,
+      response({ ...savedService, http_port: 9090 }),
+    ],
+    () =>
+      model.methods.putService.execute({
+        select: { all: true },
+        service_name: "web",
+        service: {
+          cmd: savedService.cmd,
+          args: savedService.args ?? [],
+          env: savedService.env,
+          dir: savedService.dir,
+          needs: savedService.needs ?? [],
+          http_port: 9090,
+        },
+      }, context),
+  );
+  assertEquals(calls.length, 5);
+  const summary = model.resources.putService.schema.parse(
+    context.getWrittenResources()[2].data,
+  );
+  assertEquals(summary.results.map((row) => row.status), ["failed", "applied"]);
+  assertStringIncludes(
+    String(summary.results[0].error),
+    "did not apply the change to http_port.",
+  );
+});
+
 Deno.test("exec records nonzero exits, continues after transport failure, and saves output before the summary", async () => {
   const context = testContext({ ...globalArgs, timeoutMs: 90_000 });
   const order: string[] = [];
@@ -1614,4 +1665,322 @@ Deno.test("exec records nonzero exits, continues after transport failure, and sa
     "exec-sprite-3",
     "exec",
   ]);
+});
+
+Deno.test("listSprites counts every status and accepts null organization facts", async () => {
+  const context = testContext(globalArgs);
+  const statuses = ["running", "suspended", "suspended", "deleting", "error"];
+  await withMockedFetch(
+    [
+      response({
+        ...emptyPageBase,
+        name: null,
+        running_limit: null,
+        warm_limit: null,
+        sprites: statuses.map((status, index) => ({
+          ...rolloutSprite(index),
+          status,
+          url: null,
+          backend: "sprites_1",
+        })),
+      }),
+    ],
+    () => model.methods.listSprites.execute({}, context),
+  );
+  const inventory = model.resources.listSprites.schema.parse(
+    context.getWrittenResources()[0].data,
+  );
+  assertEquals(inventory.organization, {
+    name: null,
+    runningLimit: null,
+    warmLimit: null,
+  });
+  assertEquals(inventory.counts, {
+    total: 5,
+    running: 1,
+    warm: 0,
+    cold: 0,
+    suspended: 2,
+    deleting: 1,
+    error: 1,
+  });
+  assertEquals(inventory.sprites[0].backend, "sprites_1");
+});
+
+Deno.test("one suspended Sprite does not stop a fan-out", async () => {
+  const context = testContext(globalArgs);
+  await withMockedFetch(
+    [
+      response({
+        ...emptyPageBase,
+        sprites: [
+          { ...rolloutSprite(1), status: "suspended" },
+          rolloutSprite(2),
+        ],
+      }),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204 }),
+    ],
+    () => model.methods.restart.execute({ select: { all: true } }, context),
+  );
+  const summary = context.getWrittenResources().at(-1)?.data;
+  assertEquals([summary?.matched, summary?.applied], [2, 2]);
+});
+
+Deno.test("listConnectors accepts providers and fields the extension has not seen", async () => {
+  const context = testContext(globalArgs);
+  const listed = {
+    ...connectionBase,
+    provider: "upstash_redis",
+    connection_type: "platform",
+    provider_account_id: null,
+    provider_account_name: null,
+    notes: [{ title: null, body: "Read-only key" }],
+    sprite_count: 3,
+  };
+  await withMockedFetch(
+    [response({ connections: [listed] })],
+    () => model.methods.listConnectors.execute({}, context),
+  );
+  assertEquals(context.getWrittenResources()[0].data, {
+    connections: [listed],
+  });
+});
+
+const usagePeriod = {
+  start: "2026-10-01T00:00:00Z",
+  end: "2026-10-02T00:00:00Z",
+};
+const usageReport = {
+  ...usagePeriod,
+  interval: null,
+  partial: true,
+  usage: [{
+    ...usagePeriod,
+    last_recorded_at: null,
+    sprite_ref: "sprite/1",
+    cpu_time_sec: 1.5,
+    reserved_memory_byte_sec: 2,
+    hot_storage_byte_sec: 3,
+    storage_byte_sec: 4,
+    suspend_storage_byte_sec: null,
+    storage_request_attempts: 5,
+    storage_read_requests: 6,
+    storage_write_requests: 7,
+    storage_delete_requests: 8,
+    network_ingress_bytes: 9,
+    network_egress_bytes: 10,
+    storage_ingress_bytes: 11,
+    storage_egress_bytes: 12,
+  }],
+};
+
+Deno.test("usage methods send their period and save the reported usage", async () => {
+  const sprites = { ...usagePeriod, sprite_refs: ["sprite/1"] };
+  const cases = [
+    {
+      spec: "getUsage",
+      run: (context: ReturnType<typeof testContext<typeof globalArgs>>) =>
+        model.methods.getUsage.execute(
+          { ...usagePeriod, interval: "1h", group_by: "sprite" },
+          context,
+        ),
+      url:
+        "/v1/usage?start=2026-10-01T00%3A00%3A00Z&end=2026-10-02T00%3A00%3A00Z&interval=1h&group_by=sprite",
+      body: usageReport,
+      saved: usageReport,
+    },
+    {
+      spec: "listUsageSprites",
+      run: (context: ReturnType<typeof testContext<typeof globalArgs>>) =>
+        model.methods.listUsageSprites.execute(
+          { start: usagePeriod.start },
+          context,
+        ),
+      url: "/v1/usage/filters/sprites?start=2026-10-01T00%3A00%3A00Z",
+      body: sprites,
+      saved: sprites,
+    },
+    {
+      spec: "getSpriteUsage",
+      run: (context: ReturnType<typeof testContext<typeof globalArgs>>) =>
+        model.methods.getSpriteUsage.execute(
+          { sprite: "sprite/1", start: usagePeriod.start },
+          context,
+        ),
+      url: "/v1/usage/sprite%2F1?start=2026-10-01T00%3A00%3A00Z",
+      body: usageReport,
+      saved: { ...usageReport, sprite: "sprite/1" },
+    },
+  ];
+  for (const { spec, run, url, body, saved } of cases) {
+    const context = testContext(globalArgs);
+    const { calls } = await withMockedFetch(
+      [response(body)],
+      () => run(context),
+    );
+    assertEquals(calls.length, 1);
+    assertEquals(calls[0].method, "GET");
+    assertEquals(calls[0].url, `https://api.sprites.dev${url}`);
+    assertEquals(context.getWrittenResources()[0].specName, spec);
+    assertEquals(context.getWrittenResources()[0].data, saved);
+  }
+});
+
+Deno.test("bulk methods reject a misspelled selector filter instead of matching more Sprites", () => {
+  const shared = { service_name: "web" };
+  const required = {
+    exec: { cmd: ["true"] },
+    setNetworkPolicy: { policy: { rules: [] } },
+    setPrivilegesPolicy: { policy: {} },
+    setResourcesPolicy: { policy: {} },
+    deletePrivilegesPolicy: {},
+    deleteResourcesPolicy: {},
+    getNetworkPolicy: {},
+    getPrivilegesPolicy: {},
+    getResourcesPolicy: {},
+    upgrade: {},
+    restart: {},
+    createCheckpoint: {},
+    putService: { ...shared, service: { cmd: "true" } },
+    startService: shared,
+    stopService: shared,
+    restartService: shared,
+    deleteService: shared,
+  };
+  const bulk = Object.entries(model.methods).filter(([, method]) =>
+    "select" in method.arguments.shape
+  ).map(([name]) => name);
+  assertEquals(bulk.sort(), Object.keys(required).sort());
+  for (const [name, args] of Object.entries(required)) {
+    const parse = (select: JsonValue) =>
+      model.methods[name as keyof typeof required].arguments.safeParse({
+        ...args,
+        select,
+      }).success;
+    assertEquals(parse({ prefix: "web-", labels: ["staging"] }), true, name);
+    assertEquals(parse({ prefix: "web-", label: ["staging"] }), false, name);
+  }
+});
+
+const streamOrg = {
+  name: "acme",
+  running_limit: 10,
+  warm_limit: null,
+  running: 1,
+  warm: 0,
+  cold: 0,
+};
+const ndjsonHeaders = { "content-type": "application/x-ndjson" };
+
+/** A stream that stays open after its chunks, as the provider's does. */
+function openStream(chunks: string[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(new TextEncoder().encode(chunk));
+      }
+    },
+  });
+}
+function stateLine(name: string, status: string): string {
+  return `${JSON.stringify({ name, status, org: streamOrg })}\n`;
+}
+const watchArgs = { maxSprites: 500, durationMs: 20, maxEvents: 1_000 };
+
+Deno.test("watchSprites saves states split across chunks, skips heartbeats, and stops at its duration", async () => {
+  const text = stateLine("one", "running") +
+    `${
+      JSON.stringify({
+        type: "heartbeat",
+        timestamp: "2026-12-15T00:00:00Z",
+        org: { ...streamOrg, running: 0 },
+      })
+    }\n\n` + stateLine("one", "suspended");
+  const context = testContext(globalArgs);
+  let accept: string | null = null;
+  const { calls } = await withMockedFetch(
+    (request) => {
+      accept = request.headers.get("accept");
+      return new Response(
+        openStream([text.slice(0, 25), text.slice(25)]),
+        { headers: ndjsonHeaders },
+      );
+    },
+    () =>
+      model.methods.watchSprites.execute(
+        { ...watchArgs, prefix: "o" },
+        context,
+      ),
+  );
+  assertEquals(accept, "application/x-ndjson");
+  assertEquals(new URL(calls[0].url).search, "?prefix=o&max_results=500");
+  assertEquals(context.getWrittenResources()[0].data, {
+    organization: streamOrg,
+    events: [
+      { name: "one", status: "running" },
+      { name: "one", status: "suspended" },
+    ],
+    truncated: true,
+  });
+});
+
+Deno.test("watchSprites stops at maxEvents and closes the connection", async () => {
+  const context = testContext(globalArgs);
+  let signal: AbortSignal | undefined;
+  await withMockedFetch(
+    (request) => {
+      signal = request.signal;
+      return new Response(
+        openStream([stateLine("one", "cold"), stateLine("two", "cold")]),
+        { headers: ndjsonHeaders },
+      );
+    },
+    () =>
+      model.methods.watchSprites.execute(
+        { ...watchArgs, durationMs: 60_000, maxEvents: 1 },
+        context,
+      ),
+  );
+  assertEquals(
+    z.object({ events: z.array(z.json()) }).parse(
+      context.getWrittenResources()[0].data,
+    ).events.length,
+    1,
+  );
+  assertEquals(signal?.aborted, true);
+});
+
+Deno.test("watchSprites rejects a page, invalid events, early disconnects, and oversized streams without saving", async () => {
+  const closed = (text: string) =>
+    new Response(text, { headers: ndjsonHeaders });
+  const cases = [
+    [
+      new Response(stateLine("one", "cold"), {
+        headers: { "content-type": "application/json" },
+      }),
+      "did not return a status stream",
+    ],
+    [closed(`${JSON.stringify({ org: streamOrg })}\n`), "invalid event"],
+    [closed(stateLine("one", "unheard-of")), "invalid event"],
+    [closed(stateLine("one", "cold")), "disconnected"],
+    [
+      closed("x".repeat(1_001)),
+      "maxResponseBytes",
+    ],
+  ] as const;
+  for (const [reply, message] of cases) {
+    const context = testContext({ ...globalArgs, maxResponseBytes: 1_000 });
+    await withMockedFetch([reply], () =>
+      assertRejects(
+        () =>
+          model.methods.watchSprites.execute(
+            { ...watchArgs, durationMs: 60_000 },
+            context,
+          ),
+        Error,
+        message,
+      ));
+    assertEquals(context.getWrittenResources().length, 0);
+  }
 });

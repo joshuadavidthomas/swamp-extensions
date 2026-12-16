@@ -188,6 +188,70 @@ Deno.test("probeUrl verifies identity then fingerprints only the provider root b
   });
 });
 
+Deno.test("probeUrl explains a null URL without an application request", async () => {
+  const state = { ...sprite, url: null };
+  const test = testContext(globalArgs, { storedResources: { state } });
+  const { calls } = await withMockedFetch(
+    [json(state)],
+    () =>
+      assertRejects(
+        () => runnable("probeUrl").execute({}, test),
+        Error,
+        "has no URL to probe",
+      ),
+  );
+  assertEquals(calls.length, 1);
+  assertEquals(test.getWrittenResources(), []);
+});
+
+Deno.test("lookup accepts every documented status, access, and backend value", async () => {
+  for (
+    const fields of [
+      { status: "suspended", backend: "sprites_1" },
+      { status: "deleting", backend: "sprites_2" },
+      { status: "error", backend: null },
+      { url_settings: { auth: "sprite", private_access: "organization" } },
+      { url_settings: { auth: "sprite", private_access: "org_users" } },
+      { url: null },
+    ]
+  ) {
+    const test = testContext(globalArgs);
+    const response = { ...sprite, ...fields };
+    await withMockedFetch(
+      [json(response)],
+      () => runnable("lookup").execute({}, test),
+    );
+    assertEquals(test.getWrittenResources()[0].data, response);
+  }
+});
+
+Deno.test("identity checks accept a suspended Sprite and state saved before backend existed", async () => {
+  const test = testContext(globalArgs, { storedResources: { state: sprite } });
+  const current = { ...sprite, status: "suspended", backend: "sprites_1" };
+  const { calls } = await withMockedFetch(
+    [json(current), json({ ...current, labels: ["prod"] })],
+    () => runnable("update").execute({ labels: ["prod"] }, test),
+  );
+  assertEquals(calls.map((call) => call.method), ["GET", "PUT"]);
+});
+
+Deno.test("create sends start, the dedicated runtime, and organization access", async () => {
+  const args = {
+    url_settings: { auth: "sprite", private_access: "organization" },
+    runtime: "dedicated",
+    start: false,
+  } as const;
+  assertEquals(runnable("create").arguments.parse(args), args);
+  const { calls } = await withMockedFetch(
+    [json(sprite, 201)],
+    () => runnable("create").execute(args, testContext(globalArgs)),
+  );
+  assertEquals(JSON.parse(calls[0].body ?? "null"), {
+    name: "demo sprite",
+    ...args,
+  });
+});
+
 Deno.test("probeUrl refuses missing and replaced identities before the URL request", async () => {
   const state = {
     ...sprite,

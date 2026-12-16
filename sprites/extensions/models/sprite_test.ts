@@ -57,7 +57,7 @@ Deno.test("Sprite names reject dot segments and uploads reject host filesystem p
   );
 });
 
-Deno.test("sessions use the provider object envelope and ownership requires numeric IDs", async () => {
+Deno.test("sessions use the provider object envelope and ownership accepts IDs or names", async () => {
   const test = testContext(globals);
   await withMockedFetch(
     [new Response('{"sessions":[]}')],
@@ -71,6 +71,11 @@ Deno.test("sessions use the provider object envelope and ownership requires nume
       path: "/tmp/file",
       uid: "sprite",
     }).success,
+    true,
+  );
+  assertEquals(
+    model.methods.chownFile.arguments.safeParse({ path: "/tmp/file", gid: "" })
+      .success,
     false,
   );
   assertEquals(
@@ -100,6 +105,39 @@ Deno.test("nonempty session envelopes preserve the typed session fields", async 
   assertEquals(test.getWrittenResources()[0].data, {
     sessions: [session],
   });
+});
+
+Deno.test("sessions accept spec-legal gaps and refuse an unavailable session manager", async () => {
+  const session = {
+    id: "7",
+    command: "bash",
+    workdir: null,
+    created: "2026-09-10T06:00:00Z",
+    is_active: true,
+    tty: true,
+  };
+  const test = testContext(globals);
+  await withMockedFetch(
+    [new Response(JSON.stringify({ count: 1, sessions: [session] }))],
+    () => model.methods.listSessions.execute({}, test),
+  );
+  assertEquals(test.getWrittenResources()[0].data, { sessions: [session] });
+
+  const unavailable = testContext(globals);
+  await withMockedFetch(
+    [
+      new Response(
+        JSON.stringify({ count: 0, sessions: [], error: "manager offline" }),
+      ),
+    ],
+    () =>
+      assertRejects(
+        () => model.methods.listSessions.execute({}, unavailable),
+        Error,
+        "session manager is unavailable: manager offline",
+      ),
+  );
+  assertEquals(unavailable.getWrittenResources(), []);
 });
 
 Deno.test("mutations require a saved identity before adopting an existing Sprite", async () => {
@@ -502,6 +540,7 @@ Deno.test("Sprite assembly exposes exactly its lifecycle, routes, and collection
       "killSession",
       "listServices",
       "listCheckpoints",
+      "listCheckpointHistory",
       "listTasks",
       "gatewayList",
       "gatewayRequest",

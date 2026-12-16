@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 /** One named slot holding a Sprite checkpoint. @module */
 import { z } from "npm:zod@4.4.3";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
+  ApiError,
   type EmptyArgs,
+  emptyRequest,
   jsonRequest,
   runMethod,
   segment,
@@ -12,7 +15,7 @@ import {
   Checkpoint,
   CheckpointEvents,
   checkpointStream,
-  newestCheckpoint,
+  createCheckpoint,
 } from "./_lib/checkpoints.ts";
 import {
   bindSprite,
@@ -109,21 +112,18 @@ export const model = {
           CheckpointRecord,
           async () => {
             const sprite = await bindSprite(ctx);
-            const events = await checkpointStream(
+            const { events, checkpoint } = await createCheckpoint(
               ctx,
-              spritePath(ctx.globalArgs.sprite, "/checkpoint"),
+              ctx.globalArgs.sprite,
               args,
             );
-            // The complete event carries progress text, not the new id, so take the newest listed
-            // checkpoint. A checkpoint someone else creates at the same moment could win that race.
-            const newest = await newestCheckpoint(ctx, ctx.globalArgs.sprite);
             const progress = await ctx.writeResource(
               "create",
               "create",
               CheckpointEvents.parse(events),
             );
             return withHandles({
-              ...newest,
+              ...checkpoint,
               sprite: { name: sprite.name, id: sprite.id },
             }, [progress]);
           },
@@ -162,6 +162,23 @@ export const model = {
           },
         ),
     },
+    delete: {
+      description:
+        "Delete the checkpoint id saved in this slot; an already absent checkpoint succeeds",
+      arguments: z.object({}),
+      execute: (_args: EmptyArgs, ctx: ChildContext) =>
+        runMethod(ctx, methodDescription("delete"), null, async () => {
+          await boundSprite(ctx);
+          try {
+            await emptyRequest(ctx, "DELETE", path(ctx, await savedId(ctx)));
+          } catch (error) {
+            if (!(error instanceof ApiError && error.status === 404)) {
+              throw error;
+            }
+          }
+          await ctx.deleteResource("state");
+        }),
+    },
     lookup: {
       description: "Adopt an existing checkpoint id into this slot",
       arguments: z.object({ checkpoint_id: z.string().min(1) }),
@@ -176,3 +193,4 @@ export const model = {
     },
   },
 };
+rejectUnknownArguments(model);
