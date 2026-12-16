@@ -5,6 +5,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   type DataHandle,
@@ -37,29 +38,29 @@ const Tone = z.enum([
   "danger",
 ]);
 const Label = z.string().trim().min(1).max(200);
-const TextElement = z.object({
+const TextElement = z.strictObject({
   type: z.literal("text"),
   text: Label,
   style: z.enum(["title", "body", "caption", "metric"]).optional(),
   tone: Tone.optional(),
 });
-const GaugeElement = z.object({
+const GaugeElement = z.strictObject({
   type: z.literal("gauge"),
   label: Label,
   value: z.number().min(0).max(1),
   valueText: Label.optional(),
   tone: Tone.optional(),
 });
-const ButtonElement = z.object({
+const ButtonElement = z.strictObject({
   type: z.literal("button"),
   label: z.string().trim().min(1).max(40),
   action: z.discriminatedUnion("type", [
-    z.object({
+    z.strictObject({
       type: z.literal("url"),
       url: z.string().regex(/^https:\/\/\S+$/).max(2_000),
     }),
-    z.object({ type: z.literal("prompt"), text: Label }),
-    z.object({
+    z.strictObject({ type: z.literal("prompt"), text: Label }),
+    z.strictObject({
       type: z.literal("runTask"),
       scheduledTaskId: z.string().min(1),
     }),
@@ -70,23 +71,23 @@ const ButtonElement = z.object({
 const WidgetElement = z.discriminatedUnion("type", [
   TextElement,
   GaugeElement,
-  z.object({
+  z.strictObject({
     type: z.literal("list"),
-    items: z.array(z.object({
+    items: z.array(z.strictObject({
       text: Label,
       detail: Label.optional(),
       done: z.boolean().optional(),
     })).max(8),
     toggleable: z.boolean().optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("row"),
     items: z.array(
       z.discriminatedUnion("type", [TextElement, GaugeElement, ButtonElement]),
     ).min(1).max(4),
   }),
   ButtonElement,
-  z.object({
+  z.strictObject({
     type: z.literal("counter"),
     label: Label,
     value: z.number().int(),
@@ -219,3 +220,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

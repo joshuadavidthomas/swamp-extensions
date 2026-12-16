@@ -332,6 +332,8 @@ ffmpeg -i note.m4a -ar 16000 -ac 1 -c:a pcm_s16le note.wav
 
 ## Use results in a Swamp workflow
 
+A step fails before anything is sent when it passes an argument the method does not take, or one of the behavior's global arguments, such as `url` or `environmentId`.
+
 T3 Code chooses the ids of new projects, scheduled tasks, widgets, and workflow runs, and each record is named after its id. A later step cannot know that name in advance. Read the id from the step that made it instead:
 
 ```yaml

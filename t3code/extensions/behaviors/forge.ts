@@ -8,6 +8,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -97,7 +98,7 @@ const GuidesResult = z.object({
 });
 
 /** The ways to name a pull request in a list, with the names T3 Code uses. */
-const PullRequestAddress = z.object({
+const PullRequestAddress = z.strictObject({
   url: z.url({ protocol: /^https?$/ }).optional().describe(
     "The pull request's web address. A custom host also needs repository and number.",
   ),
@@ -504,3 +505,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

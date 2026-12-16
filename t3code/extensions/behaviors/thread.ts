@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import { type AttachmentFile, uploadFile } from "./_lib/attachments.ts";
 import {
   assertRun,
@@ -458,7 +459,7 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
         runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
         workspaceStrategy: z.discriminatedUnion(
@@ -528,7 +529,7 @@ export const behavior = {
       description: "Upload local files and send them as a message",
       kind: "action",
       arguments: z.object({
-        files: z.array(z.object({
+        files: z.array(z.strictObject({
           path: z.string().min(1),
           name: z.string().min(1).max(255).optional(),
           mimeType: z.string().min(1).max(100).optional(),
@@ -570,7 +571,7 @@ export const behavior = {
       description: "Set the model if given, then record the settings",
       kind: "update",
       arguments: z.object({
-        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
       }),
       execute: configure,
     },
@@ -662,3 +663,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

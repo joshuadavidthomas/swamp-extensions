@@ -5,6 +5,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   type DataHandle,
@@ -500,3 +501,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

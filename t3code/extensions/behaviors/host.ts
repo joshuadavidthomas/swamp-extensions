@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import type { MethodResult } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
@@ -413,8 +414,8 @@ export const behavior = {
             "Page to open, such as localhost:5173. A blank tab by default.",
           ),
         viewport: z.discriminatedUnion("_tag", [
-          z.object({ _tag: z.literal("fill") }),
-          z.object({
+          z.strictObject({ _tag: z.literal("fill") }),
+          z.strictObject({
             _tag: z.literal("freeform"),
             width: z.number().int().min(240).max(3_840),
             height: z.number().int().min(240).max(3_840),
@@ -533,15 +534,15 @@ export const behavior = {
         hostId: z.string().min(1).max(128).optional(),
         deviceId: z.string().min(1).max(256),
         action: z.discriminatedUnion("type", [
-          z.object({
+          z.strictObject({
             type: z.literal("setAppearance"),
             value: z.enum(["light", "dark"]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setTextSize"),
             value: z.enum(["small", "default", "large", "extra-large"]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setToggle"),
             setting: z.enum([
               "reduceMotion",
@@ -553,11 +554,11 @@ export const behavior = {
             ]),
             value: z.boolean(),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setLiquidGlass"),
             value: z.enum(["clear", "tinted"]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setColorFilter"),
             value: z.enum([
               "none",
@@ -567,7 +568,7 @@ export const behavior = {
               "blue-yellow",
             ]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setOrientation"),
             value: z.enum([
               "portrait",
@@ -576,13 +577,13 @@ export const behavior = {
               "landscape_right",
             ]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("setLocation"),
             latitude: z.number().min(-90).max(90),
             longitude: z.number().min(-180).max(180),
           }),
-          z.object({ type: z.literal("clearLocation") }),
-          z.object({
+          z.strictObject({ type: z.literal("clearLocation") }),
+          z.strictObject({
             type: z.literal("setPermission"),
             appId: z.string().trim().min(1),
             permission: z.enum([
@@ -600,20 +601,20 @@ export const behavior = {
             ]),
             decision: z.enum(["grant", "revoke", "reset"]),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("openUrl"),
             url: z.string().trim().min(1).meta({ sensitive: true }),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("launchApp"),
             appId: z.string().trim().min(1),
           }),
-          z.object({
+          z.strictObject({
             type: z.literal("terminateApp"),
             appId: z.string().trim().min(1),
           }),
-          z.object({ type: z.literal("shake") }),
-          z.object({
+          z.strictObject({ type: z.literal("shake") }),
+          z.strictObject({
             type: z.literal("sendPush"),
             appId: z.string().trim().min(1),
             payload: z.union([
@@ -717,3 +718,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

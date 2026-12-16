@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -86,7 +87,7 @@ const RefsResult = z.object({
 });
 
 /** A command the project offers in its threads. */
-const ProjectScript = z.object({
+const ProjectScript = z.strictObject({
   id: z.string().trim().min(1),
   name: z.string().trim().min(1),
   command: z.string().trim().min(1),
@@ -99,7 +100,7 @@ const ProjectScript = z.object({
   autoOpenPreview: z.boolean().optional(),
 });
 /** Another folder the project's threads can use. */
-const TrackedFolder = z.object({
+const TrackedFolder = z.strictObject({
   path: z.string().min(1),
   name: z.string().trim().min(1).max(128),
 });
@@ -273,7 +274,8 @@ export const behavior = {
           "Folder to register. Without it, T3 Code makes a repository; MCP only.",
         ),
         createWorkspaceRootIfMissing: z.boolean().optional(),
-        defaultModelSelection: z.object(ModelSelectionSchema.shape).nullable()
+        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+          .nullable()
           .optional(),
         scripts: z.array(ProjectScript).optional(),
         trackedFolders: z.array(TrackedFolder).max(128).optional(),
@@ -287,22 +289,23 @@ export const behavior = {
         projectId: z.string().min(1),
         title: z.string().trim().min(1).optional(),
         workspaceRoot: z.string().trim().min(1).optional(),
-        defaultModelSelection: z.object(ModelSelectionSchema.shape).nullable()
+        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+          .nullable()
           .optional(),
         defaultThreadEnvMode: z.enum(["local", "worktree"]).nullable()
           .optional(),
         autoPull: z.boolean().optional(),
         projectIcon: z.discriminatedUnion("kind", [
-          z.object({
+          z.strictObject({
             kind: z.literal("lucide"),
             name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64),
             color: z.string().min(1),
           }),
-          z.object({
+          z.strictObject({
             kind: z.literal("emoji"),
             emoji: z.string().trim().min(1).max(32),
           }),
-          z.object({
+          z.strictObject({
             kind: z.literal("monogram"),
             text: z.string().trim().min(1).max(32),
             color: z.string().min(1),
@@ -366,3 +369,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

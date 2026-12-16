@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -113,7 +114,7 @@ const ThemeChange = z.object({
 /** A value to save for a server, or a request to keep the saved one. */
 const McpValueInput = z.union([
   z.string(),
-  z.object({ stored: z.literal(true) }),
+  z.strictObject({ stored: z.literal(true) }),
 ]);
 const HexColor = z.string().regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 const ThemeColors = z.record(z.string(), z.string().trim().min(1).max(64));
@@ -370,10 +371,10 @@ export const behavior = {
           .optional(),
         newWorktreesStartFromOrigin: z.boolean().optional(),
         enableProviderUpdateChecks: z.boolean().optional(),
-        backgroundActivity: z.object({
+        backgroundActivity: z.strictObject({
           profile: z.enum(["balanced", "performance", "battery-saver"]),
         }).optional(),
-        sourceControlWritingStyle: z.object({
+        sourceControlWritingStyle: z.strictObject({
           mode: z.enum(["repo_conventions", "conventional_commits", "custom"])
             .optional(),
           customInstructions: z.string().optional(),
@@ -404,7 +405,7 @@ export const behavior = {
         projectId: z.string().min(1).optional().describe(
           "Change only this project's entry.",
         ),
-        server: z.object({
+        server: z.strictObject({
           enabled: z.boolean().optional(),
           command: z.string().trim().min(1).optional(),
           args: z.array(z.string()).meta({ sensitive: true }).optional(),
@@ -421,7 +422,7 @@ export const behavior = {
           ).meta({ sensitive: true }).optional().describe(
             "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
           ),
-          oauth: z.object({
+          oauth: z.strictObject({
             clientId: z.string().trim().min(1),
             clientSecret: McpValueInput.meta({ sensitive: true }).optional(),
           }).optional(),
@@ -450,14 +451,14 @@ export const behavior = {
         themeId: z.string()
           .regex(/^(?!(?:system|light|dark)$)[a-z0-9][a-z0-9-]{0,47}$/)
           .optional(),
-        theme: z.object({
+        theme: z.strictObject({
           version: z.literal(1).optional(),
           name: z.string().trim().min(1).max(48),
           appearance: z.enum(["light", "dark"]),
           canvas: HexColor.optional(),
           accent: HexColor.optional(),
           colors: ThemeColors.optional(),
-          variants: z.object({
+          variants: z.strictObject({
             light: ThemeColors.optional(),
             dark: ThemeColors.optional(),
           }).optional(),
@@ -470,3 +471,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   assertRun,
   type BehaviorContext,
@@ -368,7 +369,7 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
         runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
         workspaceStrategy: z.discriminatedUnion(
@@ -418,7 +419,7 @@ export const behavior = {
           "Thread title. Defaults to the first line of the message.",
         ),
         generateTitle: z.boolean().optional(),
-        modelSelection: z.object(ModelSelectionSchema.shape).optional(),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
         runtimeMode: z.enum(RUNTIME_MODES).optional(),
         interactionMode: z.enum(["default", "plan"]).optional(),
         workspaceStrategy: z.discriminatedUnion(
@@ -526,3 +527,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

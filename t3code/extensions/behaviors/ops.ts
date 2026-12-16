@@ -6,6 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import { type DataHandle, type MethodResult, now } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { resolvePath, taggedSlug } from "./_lib/prompts.ts";
@@ -41,7 +42,7 @@ const DefinitionProblem = z.object({
   file: z.string().optional(),
   line: z.number().optional(),
 });
-const ModelPattern = z.object({
+const ModelPattern = z.strictObject({
   provider: z.string().min(1).optional(),
   model: z.string().min(1),
 });
@@ -687,7 +688,7 @@ export const behavior = {
         maxStaleMs: z.number().int().min(0).optional().describe(
           "Accept a finished scan up to this old.",
         ),
-        modelFilter: z.object({
+        modelFilter: z.strictObject({
           include: z.array(ModelPattern).optional(),
           exclude: z.array(ModelPattern).optional(),
         }).optional(),
@@ -848,3 +849,4 @@ export const behavior = {
     },
   },
 };
+rejectUnknownArguments(behavior);

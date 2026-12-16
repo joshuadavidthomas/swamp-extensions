@@ -54,7 +54,7 @@ export const ConnectionSchema = z.object({
 export type Connection = z.output<typeof ConnectionSchema>;
 
 /** Provider instance, model, and model options. */
-export const ModelSelectionSchema = z.object({
+export const ModelSelectionSchema = z.strictObject({
   instanceId: z.string().min(1),
   model: z.string().min(1),
   options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
@@ -64,21 +64,22 @@ export type ModelSelection = z.output<typeof ModelSelectionSchema>;
 
 /** Where a new thread works. */
 export const WorkspaceStrategySchema = z.discriminatedUnion("type", [
-  z.object({
+  z.strictObject({
     type: z.literal("root"),
     branch: z.string().min(1).optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("existing_worktree"),
     worktreePath: z.string().min(1),
     branch: z.string().min(1).optional(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("worktree"),
     baseRef: z.string().min(1).optional(),
     branch: z.string().min(1).optional(),
     startFromOrigin: z.boolean().optional(),
-    repositories: z.array(z.object({ path: z.string().min(1) })).optional(),
+    repositories: z.array(z.strictObject({ path: z.string().min(1) }))
+      .optional(),
   }),
 ]);
 

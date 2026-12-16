@@ -157,11 +157,24 @@ Deno.test("the server's address is never sent as a pull request's", async (t) =>
       // deno-lint-ignore no-explicit-any
       const { arguments: schema, execute } = methods[method] as any;
       await execute(schema.parse({ ...globals, ...args }), ctx);
+      const {
+        host: _host,
+        repository: _repository,
+        number: _number,
+        ...unnamed
+      } = args;
       await assertRejects(
         async () =>
-          await execute(schema.parse({ ...globals, threadId: "t-1" }), ctx),
+          await execute(schema.parse({ ...globals, ...unnamed }), ctx),
         T3CodeError,
         "prUrl, or",
+      );
+      // A step still passing the old url is refused, not run without it.
+      const stale = schema.parse({ ...globals, ...args, url });
+      await assertRejects(
+        async () => await execute(stale, ctx),
+        T3CodeError,
+        'Unrecognized arguments: "url"',
       );
       assertEquals(backend.calls, [{ tool, args }]);
     });
