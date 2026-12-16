@@ -51,7 +51,9 @@ From `sprites/`, run `deno task spec:report` to print the differences (exit stat
 
 From `t3code/`, run `deno task spec:report` to print the differences (exit status 10) and `deno task spec:update` to refresh the snapshot; add a version such as `0.1.15` to use that release. Both need `git`, `node`, and `npm`, and take about a minute. They use their own home, data folder, and port, so they leave a T3 Code installation on the same machine alone.
 
-The contract tests run every method against the snapshot, so `deno task test` shows what a refreshed snapshot breaks. Features that the extension offers ahead of the recorded release are listed in `NEWER_THAN_RELEASE` in `contract_test.ts`.
+The contract tests run every method against the snapshot, so `deno task test` shows what a refreshed snapshot breaks. Features that the extension offers ahead of the recorded release are listed in `NEWER_THAN_RELEASE` in `contract_test.ts` and in the extension's README, which also names the recorded release as the one tested.
+
+The extension supports only the latest stable release. Add a T3 Code feature once a stable release has it.
 
 ## License
 

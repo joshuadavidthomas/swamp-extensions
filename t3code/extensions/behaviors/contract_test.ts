@@ -74,7 +74,8 @@ const errorText = ({ method, error }: Outcome) =>
 
 /**
  * What methods offer that the recorded release does not have. T3 Code answers
- * each with an error that names it. Take a line out once a release has it.
+ * each with an error that names it. Take a line out once a release has it, here
+ * and in the README's list under Installation.
  */
 const NEWER_THAN_RELEASE = [
   "orchestrator_capabilities refresh: is not a known field",
@@ -539,6 +540,14 @@ Deno.test("records never use the old name for when they were stored", () => {
       assertEquals("observedAt" in schema.shape, false, `${name} ${spec}`);
     }
   }
+});
+
+Deno.test("the README names the recorded release as the one tested", async () => {
+  const readme = await Deno.readTextFile(
+    new URL("../../README.md", import.meta.url),
+  );
+  const [, tested] = readme.match(/last tested with ([\d.]+\d)\./) ?? [];
+  assertEquals(tested, snapshot.release.version);
 });
 
 Deno.test("versions and entry points match the manifest", async () => {
