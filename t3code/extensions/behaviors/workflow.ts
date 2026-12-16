@@ -18,7 +18,14 @@ import { slugify, taggedSlug } from "./_lib/prompts.ts";
 import { JsonObject } from "./_lib/schemas.ts";
 import { storeSecret } from "./_lib/server.ts";
 
-type Args = Record<string, unknown>;
+/** A value, and where it goes: a run's wait, or a workflow's channel. */
+interface SignalArgs {
+  value?: unknown;
+  runId?: string;
+  wait?: string;
+  workflow?: string;
+  channel?: string;
+}
 
 const TOOL = "t3_workflow";
 
@@ -73,16 +80,16 @@ const HookReply = z.object({ runId: z.string() });
 const RunTarget = z.object({ runId: z.string().min(1) });
 
 /** Call one workflow action and store a record built from its result. */
-function perform<S extends z.ZodType>(
+function perform<S extends z.ZodType, A extends object>(
   action: string,
   schema: S,
   store: (
     ctx: BehaviorContext,
     result: z.output<S>,
-    args: Args,
+    args: A,
   ) => Promise<DataHandle | DataHandle[]>,
 ) {
-  return (args: Args, ctx: BehaviorContext): Promise<MethodResult> =>
+  return (args: A, ctx: BehaviorContext): Promise<MethodResult> =>
     withClient(ctx, `workflow ${action}`, async (client) => {
       const result = await client.call(TOOL, { action, ...args }, schema);
       return await store(ctx, result, args);
@@ -103,7 +110,7 @@ function storeRun(
 
 /** Store a listing under one name, stamped with when it was read. */
 function storeListing(name: string) {
-  return (ctx: BehaviorContext, result: Args): Promise<DataHandle> =>
+  return (ctx: BehaviorContext, result: object): Promise<DataHandle> =>
     ctx.writeResource(name, name, { ...result, updatedAt: now() });
 }
 
@@ -123,7 +130,7 @@ async function storeHooks(
   { hooks }: z.output<typeof HooksResult>,
 ): Promise<DataHandle[]> {
   const handles: DataHandle[] = [];
-  const listed: Args[] = [];
+  const listed: object[] = [];
   for (const { workflow, name, path } of hooks) {
     const record = `hook-${hookTarget(workflow, name)}`;
     handles.push(
@@ -143,14 +150,14 @@ async function storeHooks(
 function storeSignal(
   ctx: BehaviorContext,
   { delivery, alreadyDelivered = false }: z.output<typeof SignalResult>,
-  { runId = null, wait = null, workflow = null, channel = null }: Args,
+  { runId, wait, workflow, channel }: SignalArgs,
 ): Promise<DataHandle> {
   const target = `${runId ?? workflow}-${wait ?? channel}`;
   return ctx.writeResource("signal", `signal-${slugify(target)}`, {
-    runId,
-    wait,
-    workflow,
-    channel,
+    runId: runId ?? null,
+    wait: wait ?? null,
+    workflow: workflow ?? null,
+    channel: channel ?? null,
     delivery,
     alreadyDelivered,
     updatedAt: now(),
@@ -160,10 +167,10 @@ function storeSignal(
 function storeChange(deleted: boolean) {
   return (
     ctx: BehaviorContext,
-    _result: Args,
-    { key, value = null }: Args,
+    _result: object,
+    { key, value = null }: { key: string; value?: unknown },
   ): Promise<DataHandle> =>
-    ctx.writeResource("entry", `entry-${slugify(String(key))}`, {
+    ctx.writeResource("entry", `entry-${slugify(key)}`, {
       key,
       value,
       deleted,
@@ -172,7 +179,7 @@ function storeChange(deleted: boolean) {
 }
 
 async function signal(
-  args: Args,
+  args: SignalArgs,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   const byRun = Boolean(args.runId && args.wait);

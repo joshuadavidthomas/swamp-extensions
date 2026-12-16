@@ -10,8 +10,6 @@
 import { z } from "npm:zod@4";
 import { summarize } from "../behaviors/_lib/redact.ts";
 
-type Json = Record<string, unknown>;
-
 const SIGNATURE = "webhook-signature";
 const ID = "webhook-id";
 const TIMESTAMP = "webhook-timestamp";
@@ -82,18 +80,67 @@ interface Reply {
   enqueue: boolean;
 }
 
-const isObject = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+// A delivery is signed, so a field of the wrong type is read as absent rather
+// than refused: T3 Code would retry a refused delivery without changing it.
+const Text = z.string().min(1).nullable().catch(null);
+const Prose = Text.transform((found) =>
+  found && summarize(found, SUMMARY_LENGTH)
+);
+const Flag = z.boolean().catch(false);
 
-const object = (value: unknown): Json => isObject(value) ? value : {};
+/** What a milestone says happened. Each type sets only some of these. */
+const Milestone = z.object({
+  projectId: Text,
+  threadId: Text,
+  parentThreadId: Text,
+  runId: Text,
+  workflowRunId: Text,
+  workflow: Text,
+  outcome: Text,
+  resolution: Text,
+  actor: z.object({ type: Text }).catch({ type: null }),
+  isSubagentChild: Flag,
+  kind: Text,
+  requestId: Text,
+  guestMessageId: Text,
+  step: Text,
+  pullRequests: z.array(
+    z.object({
+      host: z.unknown().optional(),
+      repository: z.unknown().optional(),
+      number: z.unknown().optional(),
+    }).catch({}),
+  ).catch([]),
+  watchEnded: Flag,
+  runTitle: Prose,
+  question: Prose,
+  summary: Prose,
+  reason: Prose,
+  detail: Prose,
+});
+type Milestone = z.output<typeof Milestone>;
 
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value !== "" ? value : null;
+/** A delivery: a named milestone, or a control message with a type. */
+const Envelope = z.object({
+  type: Text,
+  name: Text,
+  eventId: Text,
+  timestamp: Text,
+  cursor: Text,
+  challenge: z.unknown().optional(),
+  error: z.object({ message: z.unknown().optional() }).catch({}),
+  data: z.unknown().optional(),
+});
+type Envelope = z.output<typeof Envelope>;
 
-const prose = (value: unknown): string | null => {
-  const found = text(value);
-  return found && summarize(found, SUMMARY_LENGTH);
-};
+/** The fields of a normalized body that decide the reply. */
+const Normalized = z.object({
+  event: z.string().optional().catch(undefined),
+  challenge: z.unknown().optional(),
+}).catch({});
+
+const milestoneOf = (data: unknown): Milestone =>
+  Milestone.safeParse(data).data ?? Milestone.parse({});
 
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> | null {
   try {
@@ -189,59 +236,57 @@ function linkTo(
   return new URL(path, appUrl).href;
 }
 
-function pullRequestsOf(value: unknown): T3CodeEvent["pullRequests"] {
-  if (!Array.isArray(value)) return [];
-  return value.map(object).map(({ host, repository, number }) => ({
+function pullRequestsOf(
+  { pullRequests }: Milestone,
+): T3CodeEvent["pullRequests"] {
+  return pullRequests.map(({ host, repository, number }) => ({
     host: String(host),
     repository: String(repository),
     number: Number(number),
   }));
 }
 
-function statusOf(event: string, data: Json): string | null {
-  return text(data.outcome) ?? text(data.resolution) ??
-    IMPLIED_STATUS[event] ?? null;
+function statusOf(event: string, data: Milestone): string | null {
+  return data.outcome ?? data.resolution ?? IMPLIED_STATUS[event] ?? null;
 }
 
-const summaryOf = (data: Json): string | null =>
-  prose(data.question) ?? prose(data.summary) ?? prose(data.reason) ??
-    prose(data.detail);
+const summaryOf = (data: Milestone): string | null =>
+  data.question ?? data.summary ?? data.reason ?? data.detail;
 
 /** Fields every delivery has, whatever it reports. */
 function describe(
   event: string,
-  body: Json,
-  data: Json,
+  { eventId, timestamp, cursor }: Envelope,
+  data: Milestone,
   headers: Record<string, string>,
   settings: Settings,
 ): T3CodeEvent {
-  const cursor = text(body.cursor);
-  const threadId = text(data.threadId);
+  const { threadId } = data;
   return {
     event,
-    eventId: text(headers[ID]) ?? text(body.eventId),
-    subscriptionId: text(headers[SUBSCRIPTION]),
-    timestamp: text(body.timestamp),
+    eventId: headers[ID] || eventId,
+    subscriptionId: headers[SUBSCRIPTION] || null,
+    timestamp,
     cursor,
     sequence: sequenceOf(cursor),
     environmentId: settings.environmentId ?? null,
-    projectId: text(data.projectId),
+    projectId: data.projectId,
     threadId,
-    parentThreadId: text(data.parentThreadId),
-    runId: text(data.runId),
-    workflowRunId: text(data.workflowRunId),
-    workflow: text(data.workflow),
+    parentThreadId: data.parentThreadId,
+    runId: data.runId,
+    workflowRunId: data.workflowRunId,
+    workflow: data.workflow,
     status: statusOf(event, data),
     link: linkTo(threadId, settings),
-    actor: text(object(data.actor).type),
-    isSubagentChild: data.isSubagentChild === true,
-    inputKind: text(data.kind),
-    requestId: text(data.requestId),
-    guestMessageId: text(data.guestMessageId),
-    step: text(data.step),
-    pullRequests: pullRequestsOf(data.pullRequests),
-    watchEnded: data.watchEnded === true,
-    title: prose(data.runTitle),
+    actor: data.actor.type,
+    isSubagentChild: data.isSubagentChild,
+    inputKind: data.kind,
+    requestId: data.requestId,
+    guestMessageId: data.guestMessageId,
+    step: data.step,
+    pullRequests: pullRequestsOf(data),
+    watchEnded: data.watchEnded,
+    title: data.runTitle,
     summary: summaryOf(data),
   };
 }
@@ -252,22 +297,29 @@ function normalize(
   headers: Record<string, string>,
   settings: Settings,
 ): T3CodeEvent | Verification | null {
-  const envelope = object(body);
-  const control = text(envelope.type);
+  const envelope = Envelope.safeParse(body).data;
+  if (!envelope) return null;
+  const control = envelope.type;
   if (control === "verification") {
     return { event: control, challenge: String(envelope.challenge) };
   }
   if (control === "gap") {
-    return describe(control, envelope, {}, headers, settings);
+    return describe(control, envelope, milestoneOf({}), headers, settings);
   }
   if (control === "terminated") {
-    const reason = object(envelope.error).message;
-    const data = { outcome: control, reason };
+    const reason = envelope.error.message;
+    const data = milestoneOf({ outcome: control, reason });
     return describe(control, envelope, data, headers, settings);
   }
-  const name = control ? null : text(envelope.name);
-  if (!name) return null;
-  return describe(name, envelope, object(envelope.data), headers, settings);
+  const { name } = envelope;
+  if (control || !name) return null;
+  return describe(
+    name,
+    envelope,
+    milestoneOf(envelope.data),
+    headers,
+    settings,
+  );
 }
 
 /**
@@ -275,11 +327,11 @@ function normalize(
  * does not retry them. Returning undefined starts the workflow.
  */
 function respond(body: unknown, { eventTypes }: Settings): Reply | undefined {
-  const { event, challenge } = object(body);
+  const { event, challenge } = Normalized.parse(body);
   if (event === "verification") {
     return { status: 200, body: { challenge }, enqueue: false };
   }
-  const wanted = typeof event === "string" &&
+  const wanted = event !== undefined &&
     (!eventTypes || eventTypes.includes(event));
   return wanted
     ? undefined
@@ -317,8 +369,7 @@ export const webhook = {
     appUrl: z.url({ protocol: /^https?$/ }).default("https://app.t3.codes")
       .describe("T3 Code web app that links open."),
   }),
-  createHandler: (config: Record<string, unknown>) => {
-    const settings = config as Settings;
+  createHandler: (settings: Settings) => {
     return {
       signatureHeader: SIGNATURE,
       requiredHeaders: [SIGNATURE, ID, TIMESTAMP],

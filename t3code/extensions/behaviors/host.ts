@@ -19,11 +19,20 @@ import {
 } from "./_lib/server.ts";
 import { encodeRecording, type RecordingType } from "./_lib/voice.ts";
 
-type Args = Record<string, unknown>;
+interface ThreadTarget {
+  threadId: string;
+}
+interface DeviceTarget {
+  hostId?: string;
+  deviceId: string;
+}
+interface TerminalTarget extends ThreadTarget {
+  terminalId: string;
+}
 
 // Named by a function so that the behavior below can refer to its own schemas.
-function schemaOf(spec: string): z.ZodType<Args> {
-  const resources: Record<string, { schema: z.ZodType<Args> }> =
+function schemaOf(spec: string): z.ZodType<object> {
+  const resources: Record<string, { schema: z.ZodType<object> }> =
     behavior.resources;
   return resources[spec].schema;
 }
@@ -51,8 +60,8 @@ interface PreviewTab {
 }
 
 /** Keep the server's own change time apart from when the record was stored. */
-const withSourceTime = (reply: unknown): Args => {
-  const record = (reply ?? {}) as Args;
+const withSourceTime = (reply: unknown): object => {
+  const record = (reply ?? {}) as { updatedAt?: string };
   return { ...record, sourceUpdatedAt: record.updatedAt };
 };
 
@@ -65,8 +74,8 @@ function shapeTab(tab: PreviewTab): unknown {
 }
 
 /** Build a method for an RPC that replies with nothing; `keys` name its target. */
-function act(tag: string, keys: string[]) {
-  const pick = (args: Args) =>
+function act<K extends string>(tag: string, keys: K[]) {
+  const pick = (args: { [key in K]?: string }) =>
     Object.fromEntries(
       keys.filter((key) => args[key] !== undefined)
         .map((key) => [key, args[key]]),
@@ -74,7 +83,7 @@ function act(tag: string, keys: string[]) {
   return rpcMethod(schemaOf, {
     tag,
     spec: "action",
-    name: (args) =>
+    name: (args: { [key in K]?: string }) =>
       recordName(tag.replace(".", "-"), Object.values(pick(args)).join("-")),
     shape: (_reply, args) => ({ action: tag, target: pick(args) }),
   });
@@ -86,14 +95,32 @@ function shapeDevices(reply: Record<string, unknown[] | undefined>): unknown {
   return { ...reply, hosts: [...hosts, ...easHosts, ...simlockHosts] };
 }
 
-const deviceName = ({ hostId = "local", deviceId }: Args): string =>
+const deviceName = ({ hostId = "local", deviceId }: DeviceTarget): string =>
   recordName("device", `${hostId}-${deviceId}`);
 
-const terminalName = (kind: string, { threadId, terminalId }: Args): string =>
-  recordName(kind, `${threadId}-${terminalId}`);
+const terminalName = (
+  kind: string,
+  { threadId, terminalId }: TerminalTarget,
+): string => recordName(kind, `${threadId}-${terminalId}`);
+
+/** A terminal's state, in the shape stored for it. */
+const TerminalState = z.object({
+  threadId: z.string(),
+  terminalId: z.string(),
+  cwd: z.string(),
+  worktreePath: z.string().nullable(),
+  status: z.string(),
+  pid: z.number().nullable(),
+  exitCode: z.number().nullable(),
+  exitSignal: z.number().nullable(),
+  label: z.string(),
+  error: z.string().optional(),
+  sourceUpdatedAt: z.string(),
+  updatedAt: z.iso.datetime(),
+});
 
 function terminalOpen(
-  { includeHistory, ...args }: Args,
+  { includeHistory, ...args }: TerminalTarget & { includeHistory?: boolean },
   ctx: ServerContext,
 ): Promise<MethodResult> {
   const tag = "terminal.open";
@@ -101,7 +128,7 @@ function terminalOpen(
     const reply = await server.call(tag, args);
     const record = keepDeclared(
       tag,
-      schemaOf("terminal"),
+      TerminalState,
       withSourceTime(reply),
     );
     const name = terminalName("terminal", args);
@@ -129,13 +156,17 @@ function terminalOpen(
 const write = act("terminal.write", ["threadId", "terminalId"]);
 
 function terminalWrite(
-  { enter, data, ...args }: Args,
+  { enter, data, ...args }: TerminalTarget & {
+    enter?: boolean;
+    data: string;
+  },
   ctx: ServerContext,
 ): Promise<MethodResult> {
-  return write({ ...args, data: enter ? `${data}\r` : data }, ctx);
+  const typed = { ...args, data: enter ? `${data}\r` : data };
+  return write(typed, ctx);
 }
 
-function voiceStatus(_args: Args, ctx: ServerContext): Promise<MethodResult> {
+function voiceStatus(_args: object, ctx: ServerContext): Promise<MethodResult> {
   const path = "/api/voice/status";
   return withServer(ctx, "voiceStatus", async (server) => {
     const reply = await server.httpJson(path);
@@ -284,20 +315,7 @@ export const behavior = {
     },
     terminal: {
       description: "A terminal's state, without its output",
-      schema: z.object({
-        threadId: z.string(),
-        terminalId: z.string(),
-        cwd: z.string(),
-        worktreePath: z.string().nullable(),
-        status: z.string(),
-        pid: z.number().nullable(),
-        exitCode: z.number().nullable(),
-        exitSignal: z.number().nullable(),
-        label: z.string(),
-        error: z.string().optional(),
-        sourceUpdatedAt: z.string(),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: TerminalState,
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -360,7 +378,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "preview.list",
         spec: "previews",
-        name: ({ threadId }) => recordName("previews", threadId),
+        name: ({ threadId }: ThreadTarget) => recordName("previews", threadId),
         shape: (reply, { threadId }) => ({
           threadId,
           sessions: reply?.sessions?.map(shapeTab),
@@ -396,7 +414,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "preview.open",
         spec: "preview",
-        payload: ({ pageUrl, ...rest }) =>
+        payload: ({ pageUrl, ...rest }: ThreadTarget & { pageUrl?: string }) =>
           pageUrl === undefined ? rest : { ...rest, url: pageUrl },
         name: ({ threadId }) => recordName("preview", threadId),
         shape: (reply) => withSourceTime(shapeTab(reply)),
@@ -460,7 +478,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "device.open",
         spec: "deviceSession",
-        name: ({ threadId, deviceId }) =>
+        name: ({ threadId, deviceId }: ThreadTarget & DeviceTarget) =>
           recordName("device-session", `${threadId}-${deviceId}`),
       }),
     },
@@ -591,9 +609,11 @@ export const behavior = {
         tag: "device.action",
         spec: "device",
         name: deviceName,
-        payload: ({ action, ...target }) => ({
+        payload: (
+          { action, ...target }: DeviceTarget & { action: object },
+        ) => ({
           ...target,
-          ...action as Args,
+          ...action,
         }),
       }),
     },

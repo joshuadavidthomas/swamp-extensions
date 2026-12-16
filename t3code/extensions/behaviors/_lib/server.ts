@@ -7,8 +7,6 @@ import { T3CodeError, T3TransportError } from "./errors.ts";
 import { slugify } from "./prompts.ts";
 import { RpcClient, type ServerBackend } from "./rpc.ts";
 
-type Args = Record<string, unknown>;
-
 /**
  * Global arguments of the behaviors that need a scoped token. They repeat
  * these as literals; the contract test keeps them equal.
@@ -37,7 +35,9 @@ export interface ServerContext
 }
 
 /** Looks up a resource's schema, which also lists the fields to keep. */
-export type SchemaOf = (spec: string) => z.ZodType<Args>;
+export type SchemaOf<R extends object = object> = (
+  spec: string,
+) => z.ZodType<R>;
 
 /** Build a stored record's name from its kind and an id. */
 export const recordName = (kind: string, id: unknown): string =>
@@ -58,7 +58,7 @@ export async function withServer(
 }
 
 /** Validate a reply, keeping only the fields its resource declares. */
-export function keepDeclared<T extends Args>(
+export function keepDeclared<T extends object>(
   source: string,
   schema: z.ZodType<T>,
   reply: unknown,
@@ -76,7 +76,7 @@ export async function storeSecret(
   ctx: Pick<BehaviorContext, "writeResource">,
   spec: string,
   name: string,
-  record: Args,
+  record: object,
   failure: string,
 ): Promise<DataHandle> {
   try {
@@ -88,24 +88,27 @@ export async function storeSecret(
 }
 
 /** How to call one RPC and store its reply. */
-export interface RpcMethod {
+export interface RpcMethod<A extends object, R extends object> {
   tag: string;
   spec: string;
   /** Stored name; the spec by default. */
-  name?: (args: Args) => string;
+  name?: (args: A) => string;
   /** Build the request from the method's arguments. */
-  payload?: (args: Args) => Args;
+  payload?: (args: A) => object;
   /** Reshape the reply before undeclared fields are dropped. */
   // deno-lint-ignore no-explicit-any
-  shape?: (reply: any, args: Args) => unknown;
+  shape?: (reply: any, args: A) => unknown;
   /** Read one value of a streaming RPC. */
   stream?: boolean;
   /** Fail the method after its record is stored. */
-  check?: (record: Args) => void;
+  check?: (record: R) => void;
 }
 
 /** Build a method that calls one RPC and stores what it returns. */
-export function rpcMethod(schemaOf: SchemaOf, method: RpcMethod) {
+export function rpcMethod<A extends object, R extends object>(
+  schemaOf: SchemaOf<R>,
+  method: RpcMethod<A, R>,
+) {
   const {
     tag,
     spec,
@@ -113,7 +116,7 @@ export function rpcMethod(schemaOf: SchemaOf, method: RpcMethod) {
     payload = (args) => args,
     shape = (reply) => reply,
   } = method;
-  return (args: Args, ctx: ServerContext): Promise<MethodResult> =>
+  return (args: A, ctx: ServerContext): Promise<MethodResult> =>
     withServer(ctx, tag, async (server) => {
       const reply = await server[method.stream ? "first" : "call"](
         tag,

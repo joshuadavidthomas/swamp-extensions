@@ -82,6 +82,9 @@ export const WorkspaceStrategySchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+/** A choice of where a new thread works. */
+export type WorkspaceStrategy = z.output<typeof WorkspaceStrategySchema>;
+
 /** A value for a `{{name}}` placeholder in a message template. */
 export const PromptVariableSchema = z.union([
   z.string(),

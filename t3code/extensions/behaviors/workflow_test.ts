@@ -96,7 +96,7 @@ Deno.test("hooks keeps each path in its own secret record", async () => {
 Deno.test("hooks without a vault fails without quoting a path", async () => {
   const { ctx, written } = setup({ t3_workflow: [{ hooks: [hook("push")] }] });
   ctx.writeResource = (_spec, _name, data) =>
-    Promise.reject(new Error(`No vault for ${data.path}`));
+    Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`));
   const error = await assertRejects(
     () => methods.hooks.execute({}, ctx),
     T3CodeError,

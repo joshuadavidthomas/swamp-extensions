@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { T3CodeError } from "./_lib/errors.ts";
-import { launched, page, reply, setup, waited } from "./_lib/test_support.ts";
+import {
+  launched,
+  page,
+  reply,
+  setup,
+  type ToolCall,
+  waited,
+} from "./_lib/test_support.ts";
 import { behavior } from "./thread.ts";
 
 const { methods, resources } = behavior;
@@ -248,7 +255,7 @@ Deno.test("handoff moves only the thread that owns the token", async () => {
 Deno.test("answerPending reads the only question, or answers it", async () => {
   const replies = {
     t3_pending_request: [
-      ({ action }: Record<string, unknown>) =>
+      ({ action }: ToolCall["args"]) =>
         action === "list"
           ? { requestIds: ["q-1"] }
           : action === "read"
@@ -264,7 +271,7 @@ Deno.test("answerPending reads the only question, or answers it", async () => {
     ["list", "read", "list", "respond"],
   );
   assertEquals(
-    written().map(({ data }) => (data.result as Record<string, unknown>)),
+    written().map(({ data }) => data.result),
     [
       { requestId: "q-1", questions: [{ id: "color" }], answered: false },
       { sequence: 1, requestId: "q-1", answered: true },

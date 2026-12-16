@@ -16,8 +16,6 @@ import { T3CodeError } from "./_lib/errors.ts";
 import { slugify } from "./_lib/prompts.ts";
 import { JsonObject } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
-
 // Fields are listed so that nothing T3 Code adds, such as a signing secret, is
 // stored by accident.
 const Schedule = z.object({
@@ -110,17 +108,26 @@ async function storeTask(
 
 const saveTask = callAndStore("schedule_task", SaveResult, storeTask);
 
+/** The task settings whose presence decides whether T3 Code accepts a save. */
+interface TaskSettings {
+  scheduledTaskId?: string;
+  projectId?: string;
+  clientRequestId?: string;
+  prompt?: string;
+  schedule?: object;
+}
+
 /** Refuse settings T3 Code would reject, or would ignore on an update. */
-function assertSave(args: Args): void {
-  const given = (name: string) => args[name] !== undefined;
+function assertSave(args: TaskSettings): void {
+  const given = (name: keyof TaskSettings) => args[name] !== undefined;
   if (given("scheduledTaskId")) {
-    const ignored = ["projectId", "clientRequestId"].filter(given);
+    const ignored = (["projectId", "clientRequestId"] as const).filter(given);
     if (!ignored.length) return;
     throw new T3CodeError(
       `An update cannot change ${ignored.join(" or ")}. Remove it.`,
     );
   }
-  const missing = ["projectId", "prompt", "schedule"]
+  const missing = (["projectId", "prompt", "schedule"] as const)
     .filter((name) => !given(name));
   if (missing.length) {
     throw new T3CodeError(
@@ -129,7 +136,10 @@ function assertSave(args: Args): void {
   }
 }
 
-async function create(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
+async function create(
+  args: TaskSettings,
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
   assertSave(args);
   return await saveTask(args, ctx);
 }

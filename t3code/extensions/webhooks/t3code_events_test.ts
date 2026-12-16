@@ -3,8 +3,6 @@ import { assertWebhookExportConformance } from "jsr:@swamp-club/swamp-testing@0.
 import { assertEquals } from "jsr:@std/assert@1.0.14";
 import { type T3CodeEvent, webhook } from "./t3code_events.ts";
 
-type Json = Record<string, unknown>;
-
 const secretOf = (bytes: Uint8Array): string =>
   `whsec_${btoa(String.fromCharCode(...bytes))}`;
 const SECRET = secretOf(new Uint8Array(32).fill(7));
@@ -63,7 +61,7 @@ const verify = (
   );
 
 /** Deliver a body the way `swamp serve` does once its signature is verified. */
-function deliver(body: unknown, config: Json = {}) {
+function deliver(body: unknown, config: object = {}) {
   const handler = webhook.createHandler(webhook.configSchema.parse(config));
   const transformed = handler.transform(body, {
     "webhook-id": "evt_header",
@@ -78,7 +76,7 @@ function deliver(body: unknown, config: Json = {}) {
   };
 }
 
-const milestone = (type: string, fields: Json = {}) => ({
+const milestone = (type: string, fields: object = {}) => ({
   eventId: "evt_header",
   name: type,
   timestamp: "2026-12-15T10:00:00.000Z",
@@ -263,7 +261,7 @@ Deno.test("a finished turn is normalized", () => {
 });
 
 Deno.test("each milestone type has a status", () => {
-  const cases: [string, Json, string][] = [
+  const cases: [string, object, string][] = [
     ["thread.needs_input", { kind: "approval", requestId: "r" }, "waiting"],
     ["thread.input_resolved", { resolution: "expired" }, "expired"],
     ["thread.guest_request", { guestMessageId: "g" }, "waiting"],

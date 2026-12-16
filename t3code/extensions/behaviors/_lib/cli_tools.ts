@@ -11,14 +11,51 @@ import {
 } from "./cli.ts";
 import { pause } from "./deadline.ts";
 import { T3CodeError, T3TransportError } from "./errors.ts";
-import { isObject } from "./mcp.ts";
 import {
   type ModelSelection,
   TERMINAL_STATUSES,
   ThreadShow,
+  type WorkspaceStrategy,
 } from "./schemas.ts";
 
-type Args = Record<string, unknown>;
+/** Tool arguments the command line can express; each tool takes a few. */
+interface Args {
+  action?: string;
+  before?: string;
+  channel?: string;
+  cursor?: number;
+  environmentId?: string;
+  force?: boolean;
+  generateTitle?: boolean;
+  idempotencyKey?: string;
+  input?: unknown;
+  key?: string;
+  kind?: string;
+  limit?: number;
+  maxCharsPerItem?: number;
+  message?: string;
+  mode?: string;
+  modelSelection?: ModelSelection;
+  outputSchema?: object;
+  projectId?: string;
+  reason?: string;
+  runId?: string | null;
+  runLimit?: number;
+  signalId?: string;
+  status?: string;
+  subject?: string;
+  tag?: string;
+  themeId?: string;
+  threadId?: string;
+  timeoutMs?: number;
+  title?: string;
+  value?: unknown;
+  view?: string;
+  wait?: string;
+  workflow?: string;
+  workspaceRoot?: string;
+  workspaceStrategy?: WorkspaceStrategy;
+}
 type FlagValue = string | number | boolean | undefined;
 
 /** How one tool call maps onto the command line. */
@@ -41,10 +78,10 @@ function text(value: unknown): string | undefined {
 }
 
 /** Refuse arguments the command line cannot express instead of dropping them. */
-function allowOnly(tool: string, args: Args, allowed: string[]): void {
-  const refused = Object.keys(args).filter((name) =>
-    args[name] !== undefined && !allowed.includes(name)
-  );
+function allowOnly(tool: string, args: object, allowed: string[]): void {
+  const refused = Object.entries(args)
+    .filter(([name, value]) => value !== undefined && !allowed.includes(name))
+    .map(([name]) => name);
   if (refused.length) {
     throw new T3CodeError(
       `The local t3 command cannot apply ${
@@ -54,17 +91,17 @@ function allowOnly(tool: string, args: Args, allowed: string[]): void {
   }
 }
 
-function modelFlags(selection: unknown): string[] {
+function modelFlags(selection?: ModelSelection): string[] {
   if (!selection) return [];
-  const { instanceId, model, options = {} } = selection as ModelSelection;
+  const { instanceId, model, options = {} } = selection;
   return [
     ...flags({ provider: instanceId, model }),
     ...Object.entries(options).map(([id, value]) => `--option=${id}=${value}`),
   ];
 }
 
-function worktreeFlags(strategy: unknown): string[] {
-  if (!isObject(strategy)) return [];
+function worktreeFlags(strategy?: WorkspaceStrategy): string[] {
+  if (!strategy) return [];
   if (strategy.type === "root" && strategy.branch === undefined) return [];
   allowOnly("t3_thread_launch", strategy, ["type", "baseRef", "branch"]);
   if (strategy.type !== "worktree" || !strategy.baseRef) {
@@ -279,7 +316,7 @@ const workflowActions: Record<string, (args: Args) => Translation> = {
     command: ["workflow", "withdraw", "--json"],
     flags: flags({ run: text(runId), wait: text(wait), reason: text(reason) }),
     parse: (result) => ({
-      ...parseOutput("t3 workflow withdraw", result) as Args,
+      ...parseOutput("t3 workflow withdraw", result) as object,
       withdrawal: result.stderr.includes("no open question")
         ? "not_open"
         : "withdrawn",

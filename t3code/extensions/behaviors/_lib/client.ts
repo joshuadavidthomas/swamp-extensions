@@ -4,6 +4,7 @@ import type { z } from "npm:zod@4";
 import type { CliRunner } from "./cli.ts";
 import { CliBackend } from "./cli_tools.ts";
 import { T3AuthError, T3CodeError, T3TransportError } from "./errors.ts";
+import type { LaunchRequest, SendRequest } from "./launch.ts";
 import {
   type Fetch,
   type HttpOptions,
@@ -19,8 +20,6 @@ import {
   SendResult,
   WaitResult,
 } from "./schemas.ts";
-
-type Args = Record<string, unknown>;
 
 /** Status recorded while a run needs a person. */
 export const WAITING_FOR_ANSWER = "waiting_for_answer";
@@ -72,9 +71,9 @@ export const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set([
 /** Executes tool calls for the client. */
 export interface ToolBackend {
   kind: "mcp" | "cli";
-  callTool(tool: string, args: Args): Promise<unknown>;
+  callTool(tool: string, args: object): Promise<unknown>;
   /** Set when results with an `outputSchema` need one blocking command. */
-  callAndWait?(tool: string, args: Args, timeoutMs: number): Promise<unknown>;
+  callAndWait?(tool: string, args: object, timeoutMs: number): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -137,7 +136,7 @@ export class T3Client {
   /** Call a tool and validate the fields this extension uses. */
   async call<S extends z.ZodType>(
     tool: string,
-    args: Args,
+    args: object,
     schema: S,
   ): Promise<z.output<S>> {
     const raw = await this.backend.callTool(tool, this.#target(tool, args));
@@ -158,7 +157,7 @@ export class T3Client {
   }
 
   /** Start a thread. */
-  async launch(args: Args): Promise<RunOutcome> {
+  async launch(args: object): Promise<RunOutcome> {
     const { threadId, runId, link = null, status } = await this.call(
       "t3_thread_launch",
       args,
@@ -168,7 +167,7 @@ export class T3Client {
   }
 
   /** Send a message to a thread. */
-  async send(args: Args): Promise<RunOutcome> {
+  async send(args: object): Promise<RunOutcome> {
     const { threadId, runId = null, link = null, status, delivery } = await this
       .call("t3_thread_send", args, SendResult);
     return outcome({
@@ -185,7 +184,7 @@ export class T3Client {
    */
   async sendBlocking(
     tool: "t3_thread_launch" | "t3_thread_send",
-    args: Args,
+    args: LaunchRequest | SendRequest,
     { timeoutMs }: WaitOptions,
   ): Promise<RunOutcome | undefined> {
     if (!args.outputSchema || !this.backend.callAndWait) return undefined;
@@ -323,7 +322,7 @@ export class T3Client {
   }
 
   /** Address the configured environment, or refuse rather than act here. */
-  #target(tool: string, args: Args): Args {
+  #target(tool: string, args: object): object {
     const defined = Object.fromEntries(
       Object.entries(args).filter(([, value]) => value !== undefined),
     );

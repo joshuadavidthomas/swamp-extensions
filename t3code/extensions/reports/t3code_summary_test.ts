@@ -3,8 +3,6 @@ import { createReportTestContext } from "jsr:@swamp-club/swamp-testing@0.2026121
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.14";
 import { type MethodReportContext, report } from "./t3code_summary.ts";
 
-type Json = Record<string, unknown>;
-
 interface Options {
   type?: string;
   method?: string;
@@ -16,7 +14,7 @@ const LINK = "https://app.t3.codes/threads/env/thread-1";
 
 /** Run the report over stored records; a string is stored as it is. */
 function summarizeRecords(
-  records: Record<string, unknown>,
+  records: { [name: string]: object | string },
   { type = "runner", method = "run", error, contentType = "application/json" }:
     Options = {},
 ) {
@@ -65,7 +63,7 @@ function summarizeRecords(
   return report.execute(context as unknown as MethodReportContext);
 }
 
-const run = (extra: Json = {}): Json => ({
+const run = (extra: object = {}): object => ({
   name: "slow-tests",
   threadId: "thread-1",
   runId: "run-1",
@@ -145,11 +143,11 @@ Deno.test("links are read from both forms T3 Code sends", async () => {
   ];
   for (const [link, expected] of cases) {
     const { json } = await summarizeRecords({ run: run({ link }) });
-    assertEquals((json.threads as Json[])[0].link, expected);
+    assertEquals(json.threads![0].link, expected);
   }
 });
 
-const review = (extra: Json = {}): Json =>
+const review = (extra: object = {}): object =>
   run({
     name: "billing",
     verdict: "pass",
@@ -166,7 +164,7 @@ Deno.test("a passing review shows its verdict and one thread", async () => {
   assertStringIncludes(markdown, "## Review: PASS — billing");
   assertStringIncludes(markdown, "Looks right.");
   assertStringIncludes(markdown, "No findings.");
-  assertEquals((json.threads as Json[]).length, 1);
+  assertEquals(json.threads!.length, 1);
 });
 
 Deno.test("a rejected review lists its findings in a table", async () => {
@@ -186,7 +184,7 @@ Deno.test("a rejected review lists its findings in a table", async () => {
     "| high | auth \\| login | Checks \\`a \\|\\| b\\` in the wrong order | Swap &lt;them> |",
   );
   assertStringIncludes(markdown, "**FAILED**");
-  const [stored] = json.reviews as Json[];
+  const [stored] = json.reviews!;
   assertEquals([stored.verdict, stored.findings], ["fail", [finding]]);
 });
 
@@ -197,7 +195,7 @@ Deno.test("a review without a verdict says so", async () => {
   assertStringIncludes(markdown, "## Review: NO VERDICT");
 });
 
-const workflowRun = (extra: Json = {}): Json => ({
+const workflowRun = (extra: object = {}): object => ({
   runId: "wf-1",
   workflow: "triage",
   status: "waiting",
@@ -221,7 +219,7 @@ Deno.test("a workflow run counts its steps and open questions", async () => {
     "| triage | wf-1 | waiting | 2 completed, 1 running | — |",
   );
   assertStringIncludes(markdown, "Pending questions: 1");
-  assertEquals((json.workflows as Json).pendingQuestions, 1);
+  assertEquals(json.workflows?.pendingQuestions, 1);
 });
 
 Deno.test("workflow listings do not guess at questions", async () => {
@@ -229,7 +227,7 @@ Deno.test("workflow listings do not guess at questions", async () => {
     runs: { runs: [workflowRun(), workflowRun({ runId: "wf-2" })] },
   }, { type: "workflow", method: "list" });
   assertStringIncludes(runs.markdown, "wf-2");
-  assertEquals((runs.json.workflows as Json).pendingQuestions, null);
+  assertEquals(runs.json.workflows?.pendingQuestions, null);
 
   const questions = await summarizeRecords({
     questions: { questions: [{ runId: "wf-1", request: "PRIVATE" }] },
@@ -238,7 +236,11 @@ Deno.test("workflow listings do not guess at questions", async () => {
   assertEquals(questions.markdown.includes("PRIVATE"), false);
 });
 
-const bucket = (model: string, costUsd: number, unpricedRecords = 0): Json => ({
+const bucket = (
+  model: string,
+  costUsd: number,
+  unpricedRecords = 0,
+): object => ({
   model,
   costUsd,
   unpricedRecords,
@@ -271,7 +273,7 @@ Deno.test("usage is totalled and ranked by cost", async () => {
   assertStringIncludes(markdown, "2 records have no price");
   assertStringIncludes(markdown, "scan was still running");
   assertEquals(markdown.includes("PRIVATE"), false);
-  assertEquals((json.usage as Json).costUsd, 4.5);
+  assertEquals(json.usage?.costUsd, 4.5);
 });
 
 Deno.test("host resources are shown in readable units", async () => {
@@ -380,5 +382,5 @@ Deno.test("missing content and malformed fields do not fail the report", async (
     usage: { buckets: [null, { costUsd: "1", totals: null }], sources: 1 },
     workflow: { workflow: "w", status: "running", steps: [null, {}] },
   });
-  assertEquals((json.usage as Json).costUsd, 0);
+  assertEquals(json.usage?.costUsd, 0);
 });

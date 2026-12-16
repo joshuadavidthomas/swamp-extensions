@@ -91,8 +91,9 @@ Deno.test("each method stores what its tool returns", async (t) => {
   for (const [method, tool, spec, args, reply] of cases) {
     await t.step(method, async () => {
       const { ctx, backend, written } = setup({ [tool]: [reply] });
-      const parsed = methods[method].arguments.parse(args);
-      await methods[method].execute(parsed, ctx);
+      // deno-lint-ignore no-explicit-any
+      const { arguments: schema, execute } = methods[method] as any;
+      await execute(schema.parse(args), ctx);
       assertEquals(backend.calls, [{ tool, args }]);
       const [{ specName, data }] = written();
       assertEquals(specName, spec);
@@ -140,10 +141,10 @@ Deno.test("links T3 Code could not make fail after the rest are stored", async (
   const error = await assertRejects(
     () =>
       methods.linkPrs.execute(
-        {
+        methods.linkPrs.arguments.parse({
           threadId: "t-1",
           urls: [url, "https://user:secret@example.com/bad?token=xyz#frag"],
-        },
+        }),
         ctx,
       ),
     T3CodeError,

@@ -9,9 +9,9 @@ import { launched, page, reply, setup, waited } from "./_lib/test_support.ts";
 import { behavior } from "./runner.ts";
 
 const { run, review, send, capabilities, list, search } = behavior.methods;
-const runArgs = (extra: Record<string, unknown> = {}) =>
+const runArgs = (extra: object = {}) =>
   run.arguments.parse({ projectId: "project-1", prompt: "Fix it.", ...extra });
-const reviewArgs = (extra: Record<string, unknown> = {}) =>
+const reviewArgs = (extra: object = {}) =>
   review.arguments.parse({
     name: "Check",
     projectId: "project-1",
