@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+/** Test doubles shared by the behavior tests. @module */
+import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
+import type { BehaviorContext } from "./behavior.ts";
+import { T3Client, type ToolBackend } from "./client.ts";
+import type { HttpRequest, ServerBackend } from "./rpc.ts";
+import { type Connection, ConnectionSchema } from "./schemas.ts";
+import type { ServerContext } from "./server.ts";
+
+type Args = Record<string, unknown>;
+
+/** One recorded tool call. */
+export interface ToolCall {
+  tool: string;
+  args: Args;
+}
+
+/** A reply, or a function of the call's arguments. */
+export type Reply = unknown | ((args: Args) => unknown);
+
+/** MCP backend that replays replies; the last one for a tool repeats. */
+export class FakeBackend implements ToolBackend {
+  readonly kind = "mcp";
+  readonly calls: ToolCall[] = [];
+  closed = 0;
+
+  constructor(private readonly replies: Record<string, Reply[]>) {}
+
+  callTool(tool: string, args: Args): Promise<unknown> {
+    this.calls.push({ tool, args });
+    const queue = this.replies[tool];
+    if (!queue?.length) throw new Error(`Unexpected call to ${tool}.`);
+    const reply = queue.length > 1 ? queue.shift() : queue[0];
+    return Promise.resolve(typeof reply === "function" ? reply(args) : reply);
+  }
+
+  close(): Promise<void> {
+    this.closed++;
+    return Promise.resolve();
+  }
+
+  /** Arguments of every call to one tool. */
+  argsOf(tool: string): Args[] {
+    return this.calls.filter((call) => call.tool === tool)
+      .map((call) => call.args);
+  }
+}
+
+/** Build a method context around a fake backend. */
+export function setup(
+  replies: Record<string, Reply[]>,
+  options: {
+    globals?: Args;
+    stored?: Record<string, Args>;
+    fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  } = {},
+) {
+  const { globals = {}, stored, fetch } = options;
+  const globalArgs: Connection = {
+    ...ConnectionSchema.parse(globals),
+    ...globals,
+  };
+  const { context, getWrittenResources } = createModelTestContext({
+    globalArgs,
+    storedResources: stored,
+  });
+  const backend = new FakeBackend(replies);
+  const http = {
+    url: "https://t3.example.com/mcp",
+    timeoutMs: 1_000,
+    maxResponseBytes: 65_536,
+    fetch,
+  };
+  const ctx = {
+    ...context,
+    globalArgs,
+    deleteResource: () => Promise.resolve(),
+    t3Client: new T3Client(backend, globalArgs.environmentId, http),
+  } as unknown as BehaviorContext;
+  return {
+    ctx,
+    backend,
+    written: () =>
+      getWrittenResources().map(({ specName, name, data }) => ({
+        specName,
+        name,
+        data,
+      })),
+  };
+}
+
+/** One recorded request to the environment API. */
+export interface ServerCall {
+  kind: "call" | "first" | "http";
+  target: string;
+  payload: unknown;
+}
+
+/** Build a method context around an environment API that replays replies. */
+export function setupServer(
+  replies: Record<string, unknown>,
+  // Set to act as a repository without a vault for this resource.
+  withoutVaultFor?: string,
+) {
+  const { context, getWrittenResources, getWrittenFiles } =
+    createModelTestContext({ globalArgs: {} });
+  const calls: ServerCall[] = [];
+  const answer = (
+    kind: ServerCall["kind"],
+    target: string,
+    payload: unknown,
+  ): Promise<unknown> => {
+    calls.push({ kind, target, payload });
+    if (!(target in replies)) throw new Error(`Unexpected call to ${target}.`);
+    const reply = replies[target];
+    return reply instanceof Error
+      ? Promise.reject(reply)
+      : Promise.resolve(reply);
+  };
+  const t3Server: ServerBackend = {
+    call: (tag, payload) => answer("call", tag, payload),
+    first: (tag, payload) => answer("first", tag, payload),
+    httpJson: (path, request?: HttpRequest) => answer("http", path, request),
+  };
+  const write = context.writeResource as ServerContext["writeResource"];
+  const ctx = {
+    ...context,
+    t3Server,
+    writeResource: (spec: string, name: string, data: Args) =>
+      spec === withoutVaultFor
+        ? Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`))
+        : write(spec, name, data),
+  } as unknown as ServerContext;
+  return {
+    ctx,
+    calls,
+    /** Text of every stored file, by name. */
+    files: () =>
+      Object.fromEntries(
+        getWrittenFiles().map(({ name, text }) => [name, text]),
+      ),
+    written: () =>
+      getWrittenResources().map(({ specName, name, data }) => ({
+        specName,
+        name,
+        data,
+      })),
+  };
+}
+
+/** A launch reply. */
+export const launched = {
+  threadId: "thread-1",
+  link: "https://app.example.com/thread-1",
+  projectId: "project-1",
+  runId: "run-1",
+  status: "queued",
+};
+
+/** A finished wait slice, with overrides. */
+export const waited = (extra: Args = {}): Args => ({
+  threadId: "thread-1",
+  runId: "run-1",
+  status: "completed",
+  timedOut: false,
+  ...extra,
+});
+
+/** An agent's reply in a thread's timeline. */
+export const reply = {
+  type: "assistant_message",
+  position: 1,
+  itemId: "item-1",
+  runId: "run-1",
+  text: "Done.",
+  textTruncated: false,
+};
+
+/** A page holding one reply, with thread overrides. */
+export const page = (thread: Args = {}, items: Args[] = [reply]): Args => ({
+  thread: {
+    threadId: "thread-1",
+    projectId: "project-1",
+    title: "Thread",
+    status: "running",
+    latestRunId: "run-1",
+    pendingRequestCount: 0,
+    itemCount: 2,
+    ...thread,
+  },
+  items,
+  hasMore: false,
+  earlierPosition: null,
+});

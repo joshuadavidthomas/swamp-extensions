@@ -1,0 +1,139 @@
+manifestVersion: 1
+name: "@josh/t3code"
+version: "2026.12.15.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding
+  agents in T3 Code threads, get structured reviews, steer durable workflow
+  runs, schedule tasks, manage projects and environment settings, track pull
+  requests, and publish phone Home Screen widgets. Read server usage and health,
+  and drive its preview browser, devices, terminals, and speech recognition.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/t3code
+  ```
+
+  ## Usage
+
+  On the machine that runs T3 Code, the behaviors use the local `t3` command and
+  need no credentials:
+
+  ```sh
+  swamp behavior create @josh/t3code/runner agents
+  swamp behavior run agents run \
+    --input name=slow-tests \
+    --input projectId=/path/to/project \
+    --input 'prompt=Find why the tests are slow.'
+  ```
+
+  To reach another machine, or to use the features `t3` does not offer, store an
+  MCP token in a vault and set the server's MCP endpoint:
+
+  ```sh
+  swamp vault put t3code-secrets MCP_TOKEN
+  swamp behavior create @josh/t3code/runner remote-agents \
+    --global-arg url=https://t3.example.com/mcp \
+    --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
+  ```
+
+  `@josh/t3code/ops` and `@josh/t3code/host` need a different, scoped token. Issue
+  it on the server's machine; the second command prompts for it:
+
+  ```sh
+  t3 auth session issue --scope orchestration:read --scope diagnostics:read \
+    --ttl 30d --token-only
+  swamp vault put t3code-secrets OPS_TOKEN
+  swamp behavior create @josh/t3code/ops server \
+    --global-arg url=https://t3.example.com \
+    --global-arg 'token=${{ vault.get("t3code-secrets", "OPS_TOKEN") }}'
+  swamp behavior run server hostResources
+  ```
+
+  ## Behaviors
+
+  | Type | Manages |
+  | --- | --- |
+  | `@josh/t3code/runner` | Agent runs, reviews, and messages across many threads. |
+  | `@josh/t3code/thread` | One thread, from start to archive. |
+  | `@josh/t3code/workflow` | Durable T3 Code workflow runs, questions, stored values, and webhooks. |
+  | `@josh/t3code/schedule` | Scheduled and webhook-started agent tasks. |
+  | `@josh/t3code/project` | Projects, clones, and worktree listings. |
+  | `@josh/t3code/environment` | Preferences, linked environments, agents' MCP servers, and the theme. |
+  | `@josh/t3code/forge` | Pull requests linked to threads, watches, and review guides. |
+  | `@josh/t3code/ops` | Server usage, health, diffs, guest links, workflow definitions, and webhook tokens. |
+  | `@josh/t3code/host` | Preview browser, mobile devices, terminals, and speech recognition. |
+  | `@josh/t3code/widget` | Phone Home Screen widgets. |
+
+  Methods of `workflow`, `schedule`, `ops`, and `host` that change something,
+  and `workflow` `hooks`, need a vault in the repository, because those behaviors
+  can store secrets. Swamp refuses them before anything is sent. `swamp repo init`
+  creates a vault.
+
+  A run that asks a question is recorded with `waitingForAnswer: true` and a link
+  to the thread, so a Swamp workflow can stop for a person. See the README for
+  transport differences and operational limits.
+
+  ## Webhook and report
+
+  `@josh/t3code-events` lets `swamp serve` start a workflow when T3 Code sends a
+  signed event, such as a finished turn or an agent's question. Trust this
+  extension's collective so that `swamp serve` loads the webhook:
+
+  ```sh
+  swamp extension trust add josh
+  ```
+
+  Then add a route:
+
+  ```yaml
+  # .swamp/serve.yaml
+  version: 2
+  webhooks:
+    - route: /hooks/t3code
+      workflow: handle-t3code-event
+      secret: "@env=T3CODE_WEBHOOK_SECRET"
+      scheme: "@josh/t3code-events"
+  ```
+
+  `@josh/t3code-summary` runs after every `runner`, `thread`, `workflow`, and
+  `ops` method. It shows thread links, open questions, review findings, workflow
+  runs, and usage:
+
+  ```sh
+  swamp report get @josh/t3code-summary --model agents --markdown
+  ```
+
+behaviors:
+  - extensions/behaviors/environment.ts
+  - extensions/behaviors/forge.ts
+  - extensions/behaviors/host.ts
+  - extensions/behaviors/ops.ts
+  - extensions/behaviors/project.ts
+  - extensions/behaviors/runner.ts
+  - extensions/behaviors/schedule.ts
+  - extensions/behaviors/thread.ts
+  - extensions/behaviors/widget.ts
+  - extensions/behaviors/workflow.ts
+
+webhooks:
+  - extensions/webhooks/t3code_events.ts
+
+reports:
+  - extensions/reports/t3code_summary.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms: []
+labels:
+  - agents
+  - mcp
+  - t3code

@@ -7,6 +7,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 | Extension | Description |
 | --- | --- |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
+| [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 
 See each extension's README for installation, usage, and requirements.
 
@@ -36,7 +37,7 @@ swamp extension fmt manifest.yaml --check --json
 swamp extension quality manifest.yaml --json
 ```
 
-Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. Neither test task calls the Sprites API.
+Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API or a T3 Code server.
 
 ## License
 
