@@ -4,7 +4,7 @@ import type { z } from "npm:zod@4";
 import { createClient, type T3Client, type WaitOptions } from "./client.ts";
 import { T3CodeError, T3WaitingForInputError } from "./errors.ts";
 import type { LaunchRequest, SendRequest } from "./launch.ts";
-import type { Connection, RunOutcome } from "./schemas.ts";
+import type { Connection, JsonRecord, RunOutcome } from "./schemas.ts";
 
 /** Reference to stored data. */
 export interface DataHandle {
@@ -23,18 +23,18 @@ export interface BehaviorContext<G extends Connection = Connection> {
   repoDir: string;
   signal: AbortSignal;
   logger: {
-    info(message: string, properties?: object): void;
+    info(message: string, properties?: Record<string, string>): void;
   };
   writeResource(
     spec: string,
     name: string,
-    data: object,
+    data: JsonRecord,
   ): Promise<DataHandle>;
   createFileWriter(
     spec: string,
     name: string,
   ): { writeText(text: string): Promise<DataHandle> };
-  readResource?(name: string): Promise<object | null>;
+  readResource?(name: string): Promise<JsonRecord | null>;
   deleteResource?(name: string): Promise<void>;
   /** Test seam that replaces the configured connection. */
   t3Client?: T3Client;
@@ -91,6 +91,20 @@ export function callAndStore<S extends z.ZodType, A extends object>(
 }
 
 /** Start a run and, if asked, follow it; every known state is saved first. */
+export function followRun(
+  client: T3Client,
+  tool: "t3_thread_launch",
+  args: LaunchRequest,
+  policy: RunPolicy,
+  save: (run: RunOutcome) => Promise<DataHandle>,
+): Promise<{ run: RunOutcome; handle: DataHandle }>;
+export function followRun(
+  client: T3Client,
+  tool: "t3_thread_send",
+  args: SendRequest,
+  policy: RunPolicy,
+  save: (run: RunOutcome) => Promise<DataHandle>,
+): Promise<{ run: RunOutcome; handle: DataHandle }>;
 export async function followRun(
   client: T3Client,
   tool: "t3_thread_launch" | "t3_thread_send",
@@ -98,17 +112,15 @@ export async function followRun(
   policy: RunPolicy,
   save: (run: RunOutcome) => Promise<DataHandle>,
 ): Promise<{ run: RunOutcome; handle: DataHandle }> {
-  const wait: WaitOptions = {
-    timeoutMs: policy.waitTimeoutMs,
-    ...(args.outputSchema !== undefined ? { untilOutput: true } : {}),
-  };
+  const wait: WaitOptions = { timeoutMs: policy.waitTimeoutMs };
+  if (args.outputSchema !== undefined) wait.untilOutput = true;
   const blocking = policy.wait
     ? await client.sendBlocking(tool, args, wait)
     : undefined;
   if (blocking) return { run: blocking, handle: await save(blocking) };
-  const started = tool === "t3_thread_launch"
-    ? await client.launch(args)
-    : await client.send(args);
+  const started = "threadId" in args
+    ? await client.send(args)
+    : await client.launch(args);
   // Saved before waiting, so a failed wait never loses the thread.
   const handle = await save(started);
   if (!policy.wait) return { run: started, handle };

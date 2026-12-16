@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
+import type { z } from "npm:zod@4";
 import {
   T3CodeError,
   T3ToolError,
   T3WaitingForInputError,
 } from "./_lib/errors.ts";
+import type { JsonValue } from "./_lib/schemas.ts";
 import { launched, page, reply, setup, waited } from "./_lib/test_support.ts";
 import { behavior } from "./runner.ts";
 
 const { run, review, send, capabilities, list, search } = behavior.methods;
-const runArgs = (extra: object = {}) =>
+const runArgs = (extra: Partial<z.input<typeof run.arguments>> = {}) =>
   run.arguments.parse({ projectId: "project-1", prompt: "Fix it.", ...extra });
-const reviewArgs = (extra: object = {}) =>
+const reviewArgs = (extra: Partial<z.input<typeof review.arguments>> = {}) =>
   review.arguments.parse({
     name: "Check",
     projectId: "project-1",
@@ -155,7 +157,7 @@ Deno.test("long replies are read in full", async () => {
   assertEquals(written().at(-1)!.data.reply, "abc");
 });
 
-const reviewed = (output: unknown) => ({
+const reviewed = (output: JsonValue | undefined) => ({
   t3_thread_launch: [launched],
   t3_thread_wait: [waited({ output })],
   t3_thread_read: [page()],

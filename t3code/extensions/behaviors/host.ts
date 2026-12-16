@@ -9,6 +9,7 @@ import { z } from "npm:zod@4";
 import type { MethodResult } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
+import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import {
   keepDeclared,
   recordName,
@@ -31,8 +32,8 @@ interface TerminalTarget extends ThreadTarget {
 }
 
 // Named by a function so that the behavior below can refer to its own schemas.
-function schemaOf(spec: string): z.ZodType<object> {
-  const resources: Record<string, { schema: z.ZodType<object> }> =
+function schemaOf(spec: string): z.ZodType<JsonRecord> {
+  const resources: Record<string, { schema: z.ZodType<JsonRecord> }> =
     behavior.resources;
   return resources[spec].schema;
 }
@@ -55,22 +56,31 @@ const PreviewSession = z.object({
   updatedAt: z.string(),
 });
 
-interface PreviewTab {
-  navStatus?: { url?: string };
-}
+const NavStatusWithUrl = z.looseObject({ url: z.string().min(1) });
+const PreviewListReply = z.object({
+  sessions: z.array(JsonObject).optional(),
+});
+const DeviceHostsReply = z.looseObject({
+  hosts: z.array(z.unknown()).default([]),
+  easHosts: z.array(z.unknown()).default([]),
+  simlockHosts: z.array(z.unknown()).default([]),
+});
 
 /** Keep the server's own change time apart from when the record was stored. */
-const withSourceTime = (reply: unknown): object => {
-  const record = (reply ?? {}) as { updatedAt?: string };
+const withSourceTime = (reply: JsonRecord | null) => {
+  const record = reply ?? {};
   return { ...record, sourceUpdatedAt: record.updatedAt };
 };
 
 /** Drop a page URL's query and fragment, which often hold tokens. */
-function shapeTab(tab: PreviewTab): unknown {
-  const { navStatus } = tab ?? {};
-  if (!navStatus?.url) return tab;
-  const url = stripUrlCredentials(navStatus.url);
-  return { ...tab, navStatus: { ...navStatus, url } };
+function redactTab(tab: JsonRecord | null) {
+  if (!tab) return {};
+  const nav = NavStatusWithUrl.safeParse(tab.navStatus);
+  if (!nav.success) return tab;
+  return {
+    ...tab,
+    navStatus: { ...nav.data, url: stripUrlCredentials(nav.data.url) },
+  };
 }
 
 /** Build a method for an RPC that replies with nothing; `keys` name its target. */
@@ -85,14 +95,16 @@ function act<K extends string>(tag: string, keys: K[]) {
     spec: "action",
     name: (args: { [key in K]?: string }) =>
       recordName(tag.replace(".", "-"), Object.values(pick(args)).join("-")),
-    shape: (_reply, args) => ({ action: tag, target: pick(args) }),
+    prepare: (_reply, args) => ({ action: tag, target: pick(args) }),
   });
 }
 
 /** Gather hosts, which T3 Code splits by kind for the sake of older clients. */
-function shapeDevices(reply: Record<string, unknown[] | undefined>): unknown {
-  const { hosts = [], easHosts = [], simlockHosts = [] } = reply ?? {};
-  return { ...reply, hosts: [...hosts, ...easHosts, ...simlockHosts] };
+function mergeDeviceHosts(reply: JsonRecord | null) {
+  const parsed = DeviceHostsReply.safeParse(reply);
+  if (!parsed.success) return reply ?? {};
+  const { hosts, easHosts, simlockHosts, ...rest } = parsed.data;
+  return { ...rest, hosts: [...hosts, ...easHosts, ...simlockHosts] };
 }
 
 const deviceName = ({ hostId = "local", deviceId }: DeviceTarget): string =>
@@ -126,10 +138,11 @@ function terminalOpen(
   const tag = "terminal.open";
   return withServer(ctx, tag, async (server) => {
     const reply = await server.call(tag, args);
+    const parsedReply = JsonObject.safeParse(reply);
     const record = keepDeclared(
       tag,
       TerminalState,
-      withSourceTime(reply),
+      withSourceTime(parsedReply.success ? parsedReply.data : null),
     );
     const name = terminalName("terminal", args);
     const handles = [await ctx.writeResource("terminal", name, record)];
@@ -166,7 +179,10 @@ function terminalWrite(
   return write(typed, ctx);
 }
 
-function voiceStatus(_args: object, ctx: ServerContext): Promise<MethodResult> {
+function voiceStatus(
+  _args: Record<string, never>,
+  ctx: ServerContext,
+): Promise<MethodResult> {
   const path = "/api/voice/status";
   return withServer(ctx, "voiceStatus", async (server) => {
     const reply = await server.httpJson(path);
@@ -379,9 +395,11 @@ export const behavior = {
         tag: "preview.list",
         spec: "previews",
         name: ({ threadId }: ThreadTarget) => recordName("previews", threadId),
-        shape: (reply, { threadId }) => ({
+        prepare: (reply, { threadId }) => ({
           threadId,
-          sessions: reply?.sessions?.map(shapeTab),
+          sessions: PreviewListReply.safeParse(reply).data?.sessions?.map(
+            redactTab,
+          ),
         }),
       }),
     },
@@ -417,7 +435,7 @@ export const behavior = {
         payload: ({ pageUrl, ...rest }: ThreadTarget & { pageUrl?: string }) =>
           pageUrl === undefined ? rest : { ...rest, url: pageUrl },
         name: ({ threadId }) => recordName("preview", threadId),
-        shape: (reply) => withSourceTime(shapeTab(reply)),
+        prepare: (reply) => withSourceTime(redactTab(reply)),
       }),
     },
     previewClose: {
@@ -447,7 +465,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "device.list",
         spec: "devices",
-        shape: shapeDevices,
+        prepare: mergeDeviceHosts,
       }),
     },
     deviceDetail: {

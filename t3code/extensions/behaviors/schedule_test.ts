@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
+import type { JsonRecord } from "./_lib/schemas.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { setup } from "./_lib/test_support.ts";
 import { behavior } from "./schedule.ts";
@@ -33,7 +34,7 @@ const webhookTask = {
   webhookSignature: "set",
   webhookUrl: SECRET_URL,
 };
-const create = (args: unknown) => methods.create.arguments.parse(args);
+const create = (args: JsonRecord) => methods.create.arguments.parse(args);
 const fresh = {
   projectId: "project-1",
   prompt: "Go.",

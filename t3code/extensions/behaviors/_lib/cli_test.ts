@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
+import { z } from "npm:zod@4";
 import {
   type CliHost,
   type CliRequest,
@@ -16,19 +17,30 @@ import {
   T3TransportError,
   T3WaitingForInputError,
 } from "./errors.ts";
-import { ConnectionSchema } from "./schemas.ts";
+import {
+  ConnectionSchema,
+  type JsonRecord,
+  type JsonValue,
+  type ThreadDetail,
+} from "./schemas.ts";
 
 const host = (env: Record<string, string>, installed = false): CliHost => ({
   env: (name) => env[name],
   exists: () => Promise.resolve(installed),
 });
 
-const ok = (value: unknown, extra: Partial<CliResult> = {}): CliResult => ({
-  code: 0,
-  stdout: typeof value === "string" ? value : JSON.stringify(value),
-  stderr: "",
-  ...extra,
-});
+const ok = (
+  value: JsonValue,
+  extra: Partial<CliResult> = {},
+): CliResult => {
+  const text = z.string().safeParse(value);
+  return {
+    code: 0,
+    stdout: text.success ? text.data : JSON.stringify(value),
+    stderr: "",
+    ...extra,
+  };
+};
 
 function fake(...results: CliResult[]) {
   const requests: CliRequest[] = [];
@@ -147,7 +159,7 @@ Deno.test("launch maps to thread start with the prompt on stdin", async () => {
 Deno.test("settings the command cannot apply are refused", async (t) => {
   const { backend, requests } = fake(ok({}));
   const base = { projectId: "p", title: "t", message: "m" };
-  const cases: [string, object, string][] = [
+  const cases: [string, JsonRecord, string][] = [
     ["t3_thread_launch", { ...base, runtimeMode: "auto" }, "runtimeMode"],
     ["t3_thread_launch", { title: "t" }, "projectId"],
     ["t3_thread_launch", {
@@ -245,7 +257,10 @@ Deno.test("the output schema file lasts as long as the command", async () => {
   await assertRejects(() => Deno.stat(path), Deno.errors.NotFound);
 });
 
-const show = (thread: object, error: string | null = null) =>
+const show = (
+  thread: Partial<z.input<typeof ThreadDetail>>,
+  error: string | null = null,
+) =>
   ok({
     thread: {
       threadId: "t",
@@ -269,7 +284,11 @@ async function followed(...results: CliResult[]) {
   const client = createClient(ConnectionSchema.parse({ t3Bin: "t3" }), {
     runCli: run,
   });
-  const started = await client.launch({ projectId: "p", message: "m" });
+  const started = await client.launch({
+    projectId: "p",
+    title: "T",
+    message: "m",
+  });
   return await client.waitForRun(started, { timeoutMs: 20 });
 }
 
@@ -293,18 +312,18 @@ Deno.test("a newer run is never mistaken for the awaited one", async () => {
   );
 });
 
-interface WorkflowArgs {
+type WorkflowArgs = {
   action: string;
   channel?: string;
   idempotencyKey?: string;
-  input?: object;
+  input?: JsonRecord;
   key?: string;
   limit?: number;
   runId?: string;
-  value?: unknown;
+  value?: JsonValue;
   wait?: string;
   workflow?: string;
-}
+};
 
 Deno.test("workflow actions map to t3 workflow commands", async (t) => {
   const cases: [WorkflowArgs, CliResult, string[], unknown][] = [
@@ -371,7 +390,7 @@ Deno.test("project, environment, and theme tools map to t3 commands", async (t) 
     removed,
     endedThere,
   });
-  const cases: [string, object, string, string[], unknown][] = [
+  const cases: [string, JsonRecord, string, string[], unknown][] = [
     [
       "t3_project_create",
       create,
@@ -496,7 +515,7 @@ Deno.test("cli thread read refuses activity view", async () => {
 });
 
 Deno.test("the transport follows url unless it is set", () => {
-  const client = (args: object) => () =>
+  const client = (args: z.input<typeof ConnectionSchema>) => () =>
     createClient(ConnectionSchema.parse(args)).transport;
   const url = "https://t3.example.com/mcp";
   assertEquals(client({ url, token: "x" })(), "mcp");

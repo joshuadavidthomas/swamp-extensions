@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /** Translates T3 Code tool calls into local `t3` commands. @module */
+import { z } from "npm:zod@4";
 import {
   assertSuccess,
   type CliCommand,
@@ -12,50 +13,55 @@ import {
 import { pause } from "./deadline.ts";
 import { T3CodeError, T3TransportError } from "./errors.ts";
 import {
+  JsonObject,
+  type JsonRecord,
   type ModelSelection,
+  ModelSelectionSchema,
   TERMINAL_STATUSES,
   ThreadShow,
   type WorkspaceStrategy,
+  WorkspaceStrategySchema,
 } from "./schemas.ts";
 
 /** Tool arguments the command line can express; each tool takes a few. */
-interface Args {
-  action?: string;
-  before?: string;
-  channel?: string;
-  cursor?: number;
-  environmentId?: string;
-  force?: boolean;
-  generateTitle?: boolean;
-  idempotencyKey?: string;
-  input?: unknown;
-  key?: string;
-  kind?: string;
-  limit?: number;
-  maxCharsPerItem?: number;
-  message?: string;
-  mode?: string;
-  modelSelection?: ModelSelection;
-  outputSchema?: object;
-  projectId?: string;
-  reason?: string;
-  runId?: string | null;
-  runLimit?: number;
-  signalId?: string;
-  status?: string;
-  subject?: string;
-  tag?: string;
-  themeId?: string;
-  threadId?: string;
-  timeoutMs?: number;
-  title?: string;
-  value?: unknown;
-  view?: string;
-  wait?: string;
-  workflow?: string;
-  workspaceRoot?: string;
-  workspaceStrategy?: WorkspaceStrategy;
-}
+const CliArgsSchema = z.looseObject({
+  action: z.string().optional(),
+  before: z.string().optional(),
+  channel: z.string().optional(),
+  cursor: z.number().optional(),
+  environmentId: z.string().optional(),
+  force: z.boolean().optional(),
+  generateTitle: z.boolean().optional(),
+  idempotencyKey: z.string().optional(),
+  input: z.unknown().optional(),
+  key: z.string().optional(),
+  kind: z.string().optional(),
+  limit: z.number().optional(),
+  maxCharsPerItem: z.number().optional(),
+  message: z.string().optional(),
+  mode: z.string().optional(),
+  modelSelection: ModelSelectionSchema.optional(),
+  outputSchema: JsonObject.optional(),
+  projectId: z.string().optional(),
+  reason: z.string().optional(),
+  runId: z.string().nullish(),
+  runLimit: z.number().optional(),
+  signalId: z.string().optional(),
+  status: z.string().optional(),
+  subject: z.string().optional(),
+  tag: z.string().optional(),
+  themeId: z.string().optional(),
+  threadId: z.string().optional(),
+  timeoutMs: z.number().optional(),
+  title: z.string().optional(),
+  value: z.unknown().optional(),
+  view: z.string().optional(),
+  wait: z.string().optional(),
+  workflow: z.string().optional(),
+  workspaceRoot: z.string().optional(),
+  workspaceStrategy: WorkspaceStrategySchema.optional(),
+});
+type Args = z.output<typeof CliArgsSchema>;
 type FlagValue = string | number | boolean | undefined;
 
 /** How one tool call maps onto the command line. */
@@ -73,12 +79,16 @@ function flags(values: Record<string, FlagValue>): string[] {
   });
 }
 
-function text(value: unknown): string | undefined {
+function text(value: string | number | null | undefined): string | undefined {
   return value === undefined ? undefined : String(value);
 }
 
 /** Refuse arguments the command line cannot express instead of dropping them. */
-function allowOnly(tool: string, args: object, allowed: string[]): void {
+function allowOnly<A extends object>(
+  tool: string,
+  args: A,
+  allowed: string[],
+): void {
   const refused = Object.entries(args)
     .filter(([name, value]) => value !== undefined && !allowed.includes(name))
     .map(([name]) => name);
@@ -180,7 +190,7 @@ function list(args: Args): Translation {
 }
 
 /** Present `thread show` output the way `t3_thread_read` does. */
-function readResult(result: CliResult): unknown {
+function readResult(result: CliResult) {
   const shown = ThreadShow.parse(parseOutput("t3 thread show", result));
   const { thread, messages, error } = shown;
   const items = messages.map(({ role, runId, text }, position) => ({
@@ -236,13 +246,17 @@ function configure(args: Args): Translation {
   };
 }
 
-function signalResult({ stdout }: CliResult): unknown {
-  const alreadyDelivered = stdout.includes("Already delivered");
-  const buffered = stdout.includes("Kept until");
-  return {
-    delivery: buffered ? "buffered" : "delivered",
-    ...(alreadyDelivered ? { alreadyDelivered } : {}),
+interface SignalDelivery {
+  delivery: "buffered" | "delivered";
+  alreadyDelivered?: boolean;
+}
+
+function signalResult({ stdout }: CliResult): SignalDelivery {
+  const result: SignalDelivery = {
+    delivery: stdout.includes("Kept until") ? "buffered" : "delivered",
   };
+  if (stdout.includes("Already delivered")) result.alreadyDelivered = true;
+  return result;
 }
 
 /** Wrap a command that prints a bare array under the key the tool uses. */
@@ -264,43 +278,53 @@ function listing(
   };
 }
 
-const workflowActions: Record<string, (args: Args) => Translation> = {
-  start: ({ workflow, input, idempotencyKey }) => ({
+type Translator = (args: Args) => Translation;
+
+const workflowActions = new Map<string, Translator>([
+  ["start", ({ workflow, input, idempotencyKey }) => ({
     command: ["workflow", "start", "--json"],
     flags: flags({
       input: JSON.stringify(input ?? {}),
       key: text(idempotencyKey),
     }),
     positional: [String(workflow)],
-  }),
-  list: ({ status, tag, subject, limit, before }) =>
-    listing("runs", ["list"], {
-      status: text(status),
-      tag: text(tag),
-      subject: text(subject),
-      limit: text(limit),
-      before: text(before),
-    }),
-  read: ({ runId }) => ({
+  })],
+  [
+    "list",
+    ({ status, tag, subject, limit, before }) =>
+      listing("runs", ["list"], {
+        status: text(status),
+        tag: text(tag),
+        subject: text(subject),
+        limit: text(limit),
+        before: text(before),
+      }),
+  ],
+  ["read", ({ runId }) => ({
     command: ["workflow", "show", "--json"],
     positional: [String(runId)],
-  }),
-  questions: ({ kind }) =>
-    listing("questions", ["questions"], { kind: text(kind) }),
-  hooks: () => listing("hooks", ["hooks"]),
-  store: ({ key }) =>
-    listing("entries", ["store", "list"], {}, key ? [String(key)] : []),
-  store_set: ({ key, value }) => ({
+  })],
+  [
+    "questions",
+    ({ kind }) => listing("questions", ["questions"], { kind: text(kind) }),
+  ],
+  ["hooks", () => listing("hooks", ["hooks"])],
+  [
+    "store",
+    ({ key }) =>
+      listing("entries", ["store", "list"], {}, key ? [String(key)] : []),
+  ],
+  ["store_set", ({ key, value }) => ({
     command: ["workflow", "store", "set"],
     positional: [String(key), JSON.stringify(value)],
     parse: () => ({}),
-  }),
-  store_delete: ({ key }) => ({
+  })],
+  ["store_delete", ({ key }) => ({
     command: ["workflow", "store", "delete"],
     positional: [String(key)],
     parse: () => ({}),
-  }),
-  signal: ({ value, runId, wait, workflow, channel, signalId }) => ({
+  })],
+  ["signal", ({ value, runId, wait, workflow, channel, signalId }) => ({
     command: ["workflow", "signal"],
     flags: flags({
       run: text(runId),
@@ -311,8 +335,8 @@ const workflowActions: Record<string, (args: Args) => Translation> = {
     }),
     positional: [JSON.stringify(value)],
     parse: signalResult,
-  }),
-  withdraw: ({ runId, wait, reason }) => ({
+  })],
+  ["withdraw", ({ runId, wait, reason }) => ({
     command: ["workflow", "withdraw", "--json"],
     flags: flags({ run: text(runId), wait: text(wait), reason: text(reason) }),
     parse: (result) => ({
@@ -321,17 +345,17 @@ const workflowActions: Record<string, (args: Args) => Translation> = {
         ? "not_open"
         : "withdrawn",
     }),
-  }),
-  resume: ({ runId }) => ({
+  })],
+  ["resume", ({ runId }) => ({
     command: ["workflow", "resume", "--json"],
     positional: [String(runId)],
-  }),
-  cancel: ({ runId, reason }) => ({
+  })],
+  ["cancel", ({ runId, reason }) => ({
     command: ["workflow", "cancel", "--json"],
     flags: flags({ reason: text(reason) }),
     positional: [String(runId)],
-  }),
-};
+  })],
+]);
 
 /** Read what a command without JSON output said it did. */
 function parseText(
@@ -436,29 +460,37 @@ function setTheme(args: Args): Translation {
   };
 }
 
-const translations: Record<string, (args: Args) => Translation> = {
-  t3_thread_launch: launch,
-  t3_thread_send: send,
-  t3_thread_list: list,
-  t3_thread_read: read,
-  t3_thread_configure: configure,
-  t3_project_create: createProject,
-  t3_project_update: updateProject,
-  t3_project_delete: deleteProject,
-  t3_environment_links: () => ({
+const translations = new Map<string, Translator>([
+  ["t3_thread_launch", launch],
+  ["t3_thread_send", send],
+  ["t3_thread_list", list],
+  ["t3_thread_read", read],
+  ["t3_thread_configure", configure],
+  ["t3_project_create", createProject],
+  ["t3_project_update", updateProject],
+  ["t3_project_delete", deleteProject],
+  ["t3_environment_links", () => ({
     command: ["environment", "list", "--json"],
     parse: (result) => ({
       links: parseOutput("t3 environment list", result),
     }),
-  }),
-  t3_environment_unlink: unlinkEnvironment,
-  t3_theme_set: setTheme,
-  t3_workflow: ({ action, ...args }) => workflowActions[String(action)](args),
-};
+  })],
+  ["t3_environment_unlink", unlinkEnvironment],
+  ["t3_theme_set", setTheme],
+  ["t3_workflow", ({ action, ...args }) => {
+    const translate = workflowActions.get(String(action));
+    if (!translate) {
+      throw new T3CodeError(
+        `The local t3 command has no workflow action ${String(action)}.`,
+      );
+    }
+    return translate(args);
+  }],
+]);
 
 /** Write a JSON Schema to a temporary file for the length of one command. */
 async function withSchemaFile<T>(
-  schema: unknown,
+  schema: JsonRecord | undefined,
   run: (flags: string[]) => Promise<T>,
 ): Promise<T> {
   if (schema === undefined) return await run([]);
@@ -478,7 +510,8 @@ export class CliBackend {
   constructor(private readonly options: CliOptions) {}
 
   /** Run the command equivalent to a tool call. */
-  async callTool(tool: string, args: Args): Promise<unknown> {
+  async callTool(tool: string, rawArgs: JsonRecord): Promise<unknown> {
+    const args = CliArgsSchema.parse(rawArgs);
     if (tool === "t3_thread_wait") return await this.#poll(args);
     const command = this.#translate(tool, args);
     const label = `t3 ${command.command.slice(0, 2).join(" ")}`;
@@ -490,9 +523,10 @@ export class CliBackend {
   /** Start or message a thread and block until its run settles. */
   async callAndWait(
     tool: string,
-    args: Args,
+    rawArgs: JsonRecord,
     timeoutMs: number,
   ): Promise<unknown> {
+    const args = CliArgsSchema.parse(rawArgs);
     const command = this.#translate(tool, args);
     const result = await this.#execute({
       ...command,
@@ -508,14 +542,17 @@ export class CliBackend {
   }
 
   #translate(tool: string, args: Args): Translation {
-    const translate = translations[tool];
+    const translate = translations.get(tool);
     if (translate) return translate(args);
     throw new T3CodeError(
       `The local t3 command has no equivalent of ${tool}. Set url and token to use MCP.`,
     );
   }
 
-  #execute(command: CliCommand, outputSchema: unknown): Promise<CliResult> {
+  #execute(
+    command: CliCommand,
+    outputSchema: JsonRecord | undefined,
+  ): Promise<CliResult> {
     return withSchemaFile(
       outputSchema,
       (schemaFlags) =>

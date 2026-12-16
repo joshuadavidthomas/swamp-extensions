@@ -6,7 +6,7 @@ import {
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.14";
 import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
-import { testContext } from "./_lib/test_support.ts";
+import { type JsonValue, testContext } from "./_lib/test_support.ts";
 import { AccessPolicySchema } from "./_lib/connectors.ts";
 import { model } from "./connector.ts";
 
@@ -50,7 +50,7 @@ function connection(overrides: Partial<typeof connectionBase> = {}) {
   return { ...connectionBase, ...overrides };
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: JsonValue, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
   });

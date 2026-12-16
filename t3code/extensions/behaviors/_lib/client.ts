@@ -14,6 +14,7 @@ import {
 import {
   CliWaitResult,
   type Connection,
+  type JsonRecord,
   LaunchResult,
   ReadResult,
   type RunOutcome,
@@ -71,9 +72,13 @@ export const ENVIRONMENT_TOOLS: ReadonlySet<string> = new Set([
 /** Executes tool calls for the client. */
 export interface ToolBackend {
   kind: "mcp" | "cli";
-  callTool(tool: string, args: object): Promise<unknown>;
+  callTool(tool: string, args: JsonRecord): Promise<unknown>;
   /** Set when results with an `outputSchema` need one blocking command. */
-  callAndWait?(tool: string, args: object, timeoutMs: number): Promise<unknown>;
+  callAndWait?(
+    tool: string,
+    args: JsonRecord,
+    timeoutMs: number,
+  ): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -134,9 +139,9 @@ export class T3Client {
   }
 
   /** Call a tool and validate the fields this extension uses. */
-  async call<S extends z.ZodType>(
+  async call<S extends z.ZodType, A extends object>(
     tool: string,
-    args: object,
+    args: A,
     schema: S,
   ): Promise<z.output<S>> {
     const raw = await this.backend.callTool(tool, this.#target(tool, args));
@@ -157,7 +162,7 @@ export class T3Client {
   }
 
   /** Start a thread. */
-  async launch(args: object): Promise<RunOutcome> {
+  async launch(args: LaunchRequest): Promise<RunOutcome> {
     const { threadId, runId, link = null, status } = await this.call(
       "t3_thread_launch",
       args,
@@ -167,7 +172,7 @@ export class T3Client {
   }
 
   /** Send a message to a thread. */
-  async send(args: object): Promise<RunOutcome> {
+  async send(args: SendRequest): Promise<RunOutcome> {
     const { threadId, runId = null, link = null, status, delivery } = await this
       .call("t3_thread_send", args, SendResult);
     return outcome({
@@ -253,11 +258,13 @@ export class T3Client {
         limit: 100,
         runLimit: 1,
         maxCharsPerItem: MAX_TEXT_CHARS,
-        ...(beforePosition !== undefined ? { beforePosition } : {}),
+        beforePosition,
       }, ReadResult);
       const match = pickRunItem(read.items, runId, type);
       if (match) return match;
-      if (typeof read.earlierPosition !== "number") return undefined;
+      if (read.earlierPosition === null || read.earlierPosition === undefined) {
+        return undefined;
+      }
       beforePosition = read.earlierPosition;
     }
     return undefined;
@@ -282,7 +289,7 @@ export class T3Client {
     const requestLimit = (this.http?.timeoutMs ?? Infinity) / 2;
     return this.call("t3_thread_wait", {
       threadId,
-      ...(runId ? { runId } : {}),
+      runId: runId || undefined,
       ...until,
       timeoutMs: Math.ceil(Math.min(remaining, MAX_SLICE_MS, requestLimit)),
     }, WaitResult);
@@ -322,17 +329,19 @@ export class T3Client {
   }
 
   /** Address the configured environment, or refuse rather than act here. */
-  #target(tool: string, args: object): object {
-    const defined = Object.fromEntries(
-      Object.entries(args).filter(([, value]) => value !== undefined),
-    );
+  #target<A extends object>(tool: string, args: A): JsonRecord {
+    const defined: JsonRecord = {};
+    for (const [key, value] of Object.entries(args)) {
+      if (value !== undefined) defined[key] = value;
+    }
     if (!this.environmentId) return defined;
     if (!ENVIRONMENT_TOOLS.has(tool)) {
       throw new T3CodeError(
         `${tool} cannot act in a linked environment. Connect to that environment directly.`,
       );
     }
-    return { ...defined, environmentId: this.environmentId };
+    defined.environmentId = this.environmentId;
+    return defined;
   }
 }
 

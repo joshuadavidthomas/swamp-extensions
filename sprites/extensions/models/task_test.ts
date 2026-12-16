@@ -6,14 +6,27 @@ import { model } from "./task.ts";
 import { TaskExpiry } from "./_lib/tasks.ts";
 import { testContext } from "./_lib/test_support.ts";
 
-function runnable(name: keyof typeof model.methods) {
-  return model.methods[name] as unknown as {
-    arguments: { parse(value: unknown): unknown };
-    execute(
-      args: unknown,
-      ctx: ReturnType<typeof setup>,
-    ): Promise<{ dataHandles: unknown[] }>;
-  };
+function runTaskMethod(
+  method: keyof typeof model.methods,
+  input: { expire?: number | string },
+  ctx: ReturnType<typeof setup>,
+) {
+  switch (method) {
+    case "create":
+      return model.methods.create.execute(
+        model.methods.create.arguments.parse(input),
+        ctx,
+      );
+    case "refresh":
+      return model.methods.refresh.execute(
+        model.methods.refresh.arguments.parse(input),
+        ctx,
+      );
+    case "get":
+      return model.methods.get.execute({}, ctx);
+    case "delete":
+      return model.methods.delete.execute({}, ctx);
+  }
 }
 
 const globalArgs = {
@@ -148,7 +161,7 @@ Deno.test("management methods use fixed local routes, stdin JSON and typed outpu
     test.managementExec = execute;
     const { calls } = await withMockedFetch(
       [identity()],
-      () => runnable(c.method).execute(c.input, test),
+      () => runTaskMethod(c.method, c.input, test),
     );
     assertEquals(calls.length, 1);
     assertEquals(
@@ -294,11 +307,7 @@ Deno.test("task create and get bind and save their Sprite identity", async () =>
     };
     await withMockedFetch(
       [identity()],
-      () =>
-        runnable(method).execute(
-          runnable(method).arguments.parse({ expire: 60 }),
-          test,
-        ),
+      () => runTaskMethod(method, { expire: 60 }, test),
     );
     assertEquals(test.getWrittenResources()[0].data, {
       ...task,

@@ -5,21 +5,21 @@ import { executeHttp } from "./exec.ts";
 import { type ManagementExec, read } from "./local-api.ts";
 import { type SpriteContext, verifySprite } from "./sprite.ts";
 
-const units: Record<string, number> = {
-  ns: 1e-9,
-  us: 1e-6,
-  "µs": 1e-6,
-  ms: 1e-3,
-  s: 1,
-  m: 60,
-  h: 3600,
-};
+const units = new Map<string, number>([
+  ["ns", 1e-9],
+  ["us", 1e-6],
+  ["µs", 1e-6],
+  ["ms", 1e-3],
+  ["s", 1],
+  ["m", 60],
+  ["h", 3600],
+]);
 export const TaskExpiry = z.union([
   z.number().int().positive().max(3600),
   z.string().min(1).max(128).refine((text) => {
     const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g)];
     const seconds = parts.reduce(
-      (sum, part) => sum + Number(part[1]) * units[part[2]],
+      (sum, part) => sum + Number(part[1]) * (units.get(part[2]) ?? 0),
       0,
     );
     return parts.map((part) => part[0]).join("") === text && seconds > 0 &&

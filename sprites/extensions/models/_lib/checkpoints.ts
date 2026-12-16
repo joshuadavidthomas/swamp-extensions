@@ -35,10 +35,12 @@ export const Checkpoints = z.object({
   checkpoints: z.array(Checkpoint),
 });
 
+export type CheckpointCreatePayload = { comment?: string };
+
 export async function checkpointStream(
   ctx: Context,
   path: string,
-  json?: unknown,
+  json?: CheckpointCreatePayload,
 ): Promise<z.input<typeof CheckpointEvents>> {
   const events = await ndjson(
     ctx,

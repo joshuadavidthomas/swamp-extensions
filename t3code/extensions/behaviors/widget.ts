@@ -103,7 +103,10 @@ function perform<S extends z.ZodType>(
   schema: S,
   store: (ctx: BehaviorContext, result: z.output<S>) => Promise<DataHandle>,
 ) {
-  return (args: object, ctx: BehaviorContext): Promise<MethodResult> =>
+  return <A extends object>(
+    args: A,
+    ctx: BehaviorContext,
+  ): Promise<MethodResult> =>
     withClient(
       ctx,
       tool,

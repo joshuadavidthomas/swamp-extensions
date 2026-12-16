@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /** Keeps credentials out of stored records. @module */
+import { z } from "npm:zod@4";
 
 /**
  * Remove credentials from a clone or web URL. An SSH URL keeps its username,
@@ -39,19 +40,33 @@ export function stripUrlCredentials(url: string): string {
 /** Where a setting's value comes from, named without the value itself. */
 export type ValueSource = "stored" | "missing" | "variable" | "literal";
 
+const StoredSetting = z.object({ stored: z.boolean() });
+const TextSetting = z.string();
+
+/** A setting value as T3 Code reports it: text, or whether a secret is stored. */
+export type SettingValue = string | z.output<typeof StoredSetting>;
+
+/** Named settings mapped to where each value comes from. */
+export type ValueSources = Record<string, ValueSource>;
+
 /** Say where a setting's value comes from. */
-export function sourceOf(value: string | { stored: boolean }): ValueSource {
-  if (typeof value !== "string") return value.stored ? "stored" : "missing";
-  return /\$\{[^}]+\}/.test(value) ? "variable" : "literal";
+export function sourceOf(value: SettingValue): ValueSource {
+  const text = TextSetting.safeParse(value);
+  if (text.success) {
+    return /\$\{[^}]+\}/.test(text.data) ? "variable" : "literal";
+  }
+  return StoredSetting.parse(value).stored ? "stored" : "missing";
 }
 
 /** Describe each named setting by where its value comes from. */
 export function sourcesOf(
-  values: Record<string, string | { stored: boolean }> = {},
-): Record<string, ValueSource> {
-  return Object.fromEntries(
-    Object.entries(values).map(([name, value]) => [name, sourceOf(value)]),
-  );
+  values: Record<string, SettingValue> = {},
+): ValueSources {
+  const sources: ValueSources = {};
+  for (const [name, value] of Object.entries(values)) {
+    sources[name] = sourceOf(value);
+  }
+  return sources;
 }
 
 const WEB_URL =

@@ -6,6 +6,7 @@ import {
 } from "jsr:@std/assert@1.0.14";
 import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { testContext } from "./_lib/test_support.ts";
+import { type executeSocket } from "./_lib/exec.ts";
 import { model } from "./sprite.ts";
 import { type SpriteContext, spritePath } from "./_lib/sprite.ts";
 
@@ -118,32 +119,57 @@ Deno.test("mutations require a saved identity before adopting an existing Sprite
 
 Deno.test("execution, attachment, and gateway methods refuse a replaced Sprite", async () => {
   const cases = [
-    { name: "exec", args: { cmd: ["echo", "hello"] } },
-    { name: "execHttp", args: { cmd: ["echo", "hello"] } },
-    { name: "attach", args: { session_id: "7" } },
-    { name: "gatewayList", args: {} },
+    {
+      name: "exec",
+      run: (ctx: SpriteContext) =>
+        model.methods.exec.execute(
+          model.methods.exec.arguments.parse({ cmd: ["echo", "hello"] }),
+          ctx,
+        ),
+    },
+    {
+      name: "execHttp",
+      run: (ctx: SpriteContext) =>
+        model.methods.execHttp.execute(
+          model.methods.execHttp.arguments.parse({ cmd: ["echo", "hello"] }),
+          ctx,
+        ),
+    },
+    {
+      name: "attach",
+      run: (ctx: SpriteContext) =>
+        model.methods.attach.execute(
+          model.methods.attach.arguments.parse({ session_id: "7" }),
+          ctx,
+        ),
+    },
+    {
+      name: "gatewayList",
+      run: (ctx: SpriteContext) => model.methods.gatewayList.execute({}, ctx),
+    },
     {
       name: "gatewayRequest",
-      args: {
-        provider: "github",
-        connection_id: "conn1",
-        providerPath: "/user",
-        method: "POST",
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.gatewayRequest.execute(
+          model.methods.gatewayRequest.arguments.parse({
+            provider: "github",
+            connection_id: "conn1",
+            providerPath: "/user",
+            method: "POST",
+          }),
+          ctx,
+        ),
     },
   ] as const;
   for (const item of cases) {
     const test = testContext(globals, {
       storedResources: { state: { ...replacement, id: "old-id" } },
     });
-    const selected = model.methods[item.name] as unknown as {
-      execute(args: unknown, ctx: SpriteContext): Promise<unknown>;
-    };
     const { calls } = await withMockedFetch(
       [new Response(JSON.stringify(replacement))],
       () =>
         assertRejects(
-          () => selected.execute(item.args, test),
+          () => item.run(test),
           Error,
           "replaced",
         ),
@@ -168,82 +194,94 @@ Deno.test("public control and exec methods dispatch collaborators and order file
   const cases = [
     {
       name: "controlExec",
-      args: { operations: [{ cmd: ["true"] }] },
-      dependencies: {
-        controlExec: () => {
-          calls.push("controlExec");
-          return Promise.resolve({
-            stdout: new Uint8Array([1]),
-            stderr: new Uint8Array([2]),
-            exitCode: 0,
-            operations: [{
-              operation: 1,
-              exitCode: 0,
-              tty: false,
-              stdoutOffset: 0,
-              stdoutLength: 1,
-              stderrOffset: 0,
-              stderrLength: 1,
-            }],
-          });
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.controlExec.execute(
+          model.methods.controlExec.arguments.parse({
+            operations: [{ cmd: ["true"] }],
+          }),
+          Object.assign(ctx, {
+            controlExec: () => {
+              calls.push("controlExec");
+              return Promise.resolve({
+                stdout: new Uint8Array([1]),
+                stderr: new Uint8Array([2]),
+                exitCode: 0,
+                operations: [{
+                  operation: 1,
+                  exitCode: 0,
+                  tty: false,
+                  stdoutOffset: 0,
+                  stdoutLength: 1,
+                  stderrOffset: 0,
+                  stderrLength: 1,
+                }],
+              });
+            },
+          }),
+        ),
       handles: ["controlExecStdout", "controlExecStderr", "controlExec"],
     },
     {
       name: "exec",
-      args: { cmd: ["printf", "test"] },
-      dependencies: {
-        socketExec: (_ctx: unknown, args: object) => {
-          calls.push("session_id" in args ? "attach" : "exec");
-          return Promise.resolve(socketResult);
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.exec.execute(
+          model.methods.exec.arguments.parse({ cmd: ["printf", "test"] }),
+          Object.assign(ctx, {
+            socketExec: (
+              _ctx: SpriteContext,
+              args: Parameters<typeof executeSocket>[1],
+            ) => {
+              calls.push("session_id" in args ? "attach" : "exec");
+              return Promise.resolve(socketResult);
+            },
+          }),
+        ),
       handles: ["execStdout", "execStderr", "exec"],
     },
     {
       name: "attach",
-      args: { session_id: "session-1" },
-      dependencies: {
-        socketExec: (_ctx: unknown, args: object) => {
-          calls.push("session_id" in args ? "attach" : "exec");
-          return Promise.resolve(socketResult);
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.attach.execute(
+          model.methods.attach.arguments.parse({ session_id: "session-1" }),
+          Object.assign(ctx, {
+            socketExec: (
+              _ctx: SpriteContext,
+              args: Parameters<typeof executeSocket>[1],
+            ) => {
+              calls.push("session_id" in args ? "attach" : "exec");
+              return Promise.resolve(socketResult);
+            },
+          }),
+        ),
       handles: ["attachStdout", "attachStderr", "attach"],
     },
     {
       name: "execHttp",
-      args: { cmd: ["printf", "test"] },
-      dependencies: {
-        managementExec: () => {
-          calls.push("execHttp");
-          return Promise.resolve({
-            stdout: socketResult.stdout,
-            stderr: socketResult.stderr,
-            exitCode: 0,
-          });
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.execHttp.execute(
+          model.methods.execHttp.arguments.parse({ cmd: ["printf", "test"] }),
+          Object.assign(ctx, {
+            managementExec: () => {
+              calls.push("execHttp");
+              return Promise.resolve({
+                stdout: socketResult.stdout,
+                stderr: socketResult.stderr,
+                exitCode: 0,
+              });
+            },
+          }),
+        ),
       handles: ["execHttpStdout", "execHttpStderr", "execHttp"],
     },
   ] as const;
 
   for (const item of cases) {
-    const context = Object.assign(
-      testContext(globals, { storedResources: { state: replacement } }),
-      item.dependencies,
-    );
-    const method = model.methods[item.name] as unknown as {
-      arguments: { parse(value: unknown): unknown };
-      execute(
-        args: unknown,
-        ctx: SpriteContext,
-      ): Promise<{ dataHandles: Array<{ name: string }> }>;
-    };
+    const context = testContext(globals, {
+      storedResources: { state: replacement },
+    });
     const { result } = await withMockedFetch(
       [new Response(JSON.stringify(replacement))],
-      () => method.execute(method.arguments.parse(item.args), context),
+      () => item.run(context),
     );
     assertEquals(calls.at(-1), item.name, item.name);
     assertEquals(
@@ -264,67 +302,75 @@ Deno.test("public watch, port-watch, and proxy methods dispatch and save their r
   const cases = [
     {
       name: "watch",
-      args: { paths: ["/tmp"], durationMs: 1 },
-      dependencies: {
-        watch: () => {
-          calls.push("watch");
-          return Promise.resolve({
-            events: [{ type: "event" as const, path: "/tmp/file" }],
-            truncated: true as const,
-          });
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.watch.execute(
+          model.methods.watch.arguments.parse({
+            paths: ["/tmp"],
+            durationMs: 1,
+          }),
+          Object.assign(ctx, {
+            watch: () => {
+              calls.push("watch");
+              return Promise.resolve({
+                events: [{ type: "event" as const, path: "/tmp/file" }],
+                truncated: true as const,
+              });
+            },
+          }),
+        ),
     },
     {
       name: "watchPorts",
-      args: { durationMs: 1 },
-      dependencies: {
-        portWatch: () => {
-          calls.push("watchPorts");
-          return Promise.resolve({
-            initialPorts: [],
-            notifications: [],
-            truncated: true as const,
-          });
-        },
-      },
+      run: (ctx: SpriteContext) =>
+        model.methods.watchPorts.execute(
+          model.methods.watchPorts.arguments.parse({ durationMs: 1 }),
+          Object.assign(ctx, {
+            portWatch: () => {
+              calls.push("watchPorts");
+              return Promise.resolve({
+                initialPorts: [],
+                notifications: [],
+                truncated: true as const,
+              });
+            },
+          }),
+        ),
     },
     {
       name: "proxy",
-      args: {
-        localPort: 3000,
-        host: "db.internal",
-        port: 5432,
-        durationMs: 1,
-      },
-      dependencies: {
-        proxy: () => {
-          calls.push("proxy");
-          return Promise.resolve({
-            localAddress: "127.0.0.1" as const,
+      run: (ctx: SpriteContext) =>
+        model.methods.proxy.execute(
+          model.methods.proxy.arguments.parse({
             localPort: 3000,
-            remoteHost: "db.internal",
-            remotePort: 5432,
-            acceptedConnections: 1,
-            completedConnections: 1,
-            rejectedConnections: 0,
-            bytesFromClients: 4,
-            bytesFromRemote: 5,
+            host: "db.internal",
+            port: 5432,
             durationMs: 1,
-            closed: true as const,
-          });
-        },
-      },
+          }),
+          Object.assign(ctx, {
+            proxy: () => {
+              calls.push("proxy");
+              return Promise.resolve({
+                localAddress: "127.0.0.1" as const,
+                localPort: 3000,
+                remoteHost: "db.internal",
+                remotePort: 5432,
+                acceptedConnections: 1,
+                completedConnections: 1,
+                rejectedConnections: 0,
+                bytesFromClients: 4,
+                bytesFromRemote: 5,
+                durationMs: 1,
+                closed: true as const,
+              });
+            },
+          }),
+        ),
     },
-  ] as const;
+  ];
 
   for (const item of cases) {
-    const context = Object.assign(testContext(globals), item.dependencies);
-    const method = model.methods[item.name] as unknown as {
-      arguments: { parse(value: unknown): unknown };
-      execute(args: unknown, ctx: SpriteContext): Promise<unknown>;
-    };
-    await method.execute(method.arguments.parse(item.args), context);
+    const context = testContext(globals);
+    await item.run(context);
     assertEquals(calls.at(-1), item.name, item.name);
     assertEquals(
       context.getWrittenResources()[0].specName,
@@ -378,7 +424,7 @@ Deno.test("public kill and gateway methods dispatch and preserve output handle o
   const gatewayRequest = Object.assign(
     testContext(globals, { storedResources: { state: replacement } }),
     {
-      gatewayRelay: (_ctx: unknown, args: { providerPath: string }) => {
+      gatewayRelay: (_ctx: SpriteContext, args: { providerPath: string }) => {
         calls.push(`gatewayRequest:${args.providerPath}`);
         return Promise.resolve({
           status: 200,

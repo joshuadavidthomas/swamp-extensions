@@ -5,7 +5,8 @@ import type { BehaviorContext, DataHandle, MethodResult } from "./behavior.ts";
 import { now } from "./behavior.ts";
 import { T3CodeError, T3TransportError } from "./errors.ts";
 import { slugify } from "./prompts.ts";
-import { RpcClient, type ServerBackend } from "./rpc.ts";
+import { RpcClient, type RpcReply, type ServerBackend } from "./rpc.ts";
+import { JsonObject, type JsonRecord } from "./schemas.ts";
 
 /**
  * Global arguments of the behaviors that need a scoped token. They repeat
@@ -35,13 +36,13 @@ export interface ServerContext
 }
 
 /** Looks up a resource's schema, which also lists the fields to keep. */
-export type SchemaOf<R extends object = object> = (
+export type SchemaOf<R extends JsonRecord = JsonRecord> = (
   spec: string,
 ) => z.ZodType<R>;
 
 /** Build a stored record's name from its kind and an id. */
-export const recordName = (kind: string, id: unknown): string =>
-  `${kind}-${slugify(String(id), 128)}`;
+export const recordName = (kind: string, id: string): string =>
+  `${kind}-${slugify(id, 128)}`;
 
 /** Run one method against the server and report the records it stores. */
 export async function withServer(
@@ -58,12 +59,13 @@ export async function withServer(
 }
 
 /** Validate a reply, keeping only the fields its resource declares. */
-export function keepDeclared<T extends object>(
+export function keepDeclared<T extends JsonRecord>(
   source: string,
   schema: z.ZodType<T>,
-  reply: unknown,
+  reply: RpcReply,
 ): T {
-  const record = typeof reply === "object" ? { ...reply } : {};
+  const parsedReply = JsonObject.safeParse(reply);
+  const record = parsedReply.success ? parsedReply.data : {};
   const parsed = schema.safeParse({ ...record, updatedAt: now() });
   if (parsed.success) return parsed.data;
   throw new T3TransportError(
@@ -76,7 +78,7 @@ export async function storeSecret(
   ctx: Pick<BehaviorContext, "writeResource">,
   spec: string,
   name: string,
-  record: object,
+  record: JsonRecord,
   failure: string,
 ): Promise<DataHandle> {
   try {
@@ -88,16 +90,15 @@ export async function storeSecret(
 }
 
 /** How to call one RPC and store its reply. */
-export interface RpcMethod<A extends object, R extends object> {
+export interface RpcMethod<A extends object, R extends JsonRecord> {
   tag: string;
   spec: string;
   /** Stored name; the spec by default. */
   name?: (args: A) => string;
   /** Build the request from the method's arguments. */
   payload?: (args: A) => object;
-  /** Reshape the reply before undeclared fields are dropped. */
-  // deno-lint-ignore no-explicit-any
-  shape?: (reply: any, args: A) => unknown;
+  /** Transform the reply before undeclared fields are dropped. */
+  prepare?: (reply: JsonRecord | null, args: A) => RpcReply;
   /** Read one value of a streaming RPC. */
   stream?: boolean;
   /** Fail the method after its record is stored. */
@@ -105,7 +106,7 @@ export interface RpcMethod<A extends object, R extends object> {
 }
 
 /** Build a method that calls one RPC and stores what it returns. */
-export function rpcMethod<A extends object, R extends object>(
+export function rpcMethod<A extends object, R extends JsonRecord>(
   schemaOf: SchemaOf<R>,
   method: RpcMethod<A, R>,
 ) {
@@ -114,7 +115,7 @@ export function rpcMethod<A extends object, R extends object>(
     spec,
     name = () => spec,
     payload = (args) => args,
-    shape = (reply) => reply,
+    prepare = (reply) => reply,
   } = method;
   return (args: A, ctx: ServerContext): Promise<MethodResult> =>
     withServer(ctx, tag, async (server) => {
@@ -122,7 +123,12 @@ export function rpcMethod<A extends object, R extends object>(
         tag,
         payload(args),
       );
-      const record = keepDeclared(tag, schemaOf(spec), shape(reply, args));
+      const parsedReply = JsonObject.safeParse(reply);
+      const record = keepDeclared(
+        tag,
+        schemaOf(spec),
+        prepare(parsedReply.success ? parsedReply.data : null, args),
+      );
       const handle = await ctx.writeResource(spec, name(args), record);
       method.check?.(record);
       return handle;

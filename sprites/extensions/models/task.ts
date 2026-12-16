@@ -2,7 +2,12 @@
 /** The Sprite's local management API at /.sprite/api.sock, reached with curl through authenticated exec.
  * None of these routes appear in sprites.dev/api or docs.sprites.dev; they were verified live. @module */
 import { z } from "npm:zod@4.4.3";
-import { type Context, runMethod, segment } from "./_lib/core.ts";
+import {
+  type Context,
+  type EmptyArgs,
+  runMethod,
+  segment,
+} from "./_lib/core.ts";
 import { executeHttp } from "./_lib/exec.ts";
 import { type ManagementExec, read, send } from "./_lib/local-api.ts";
 import { Task, TaskExpiry } from "./_lib/tasks.ts";
@@ -103,7 +108,7 @@ export const model = {
     get: {
       description: "Read an active task hold and save it",
       arguments: z.object({}),
-      execute: (_args: object, ctx: TaskContext) =>
+      execute: (_args: EmptyArgs, ctx: TaskContext) =>
         runMethod(
           ctx,
           methodDescription("get"),
@@ -145,7 +150,7 @@ export const model = {
     delete: {
       description: "Release this task hold; an already absent task succeeds",
       arguments: z.object({}),
-      execute: (_args: object, ctx: TaskContext) =>
+      execute: (_args: EmptyArgs, ctx: TaskContext) =>
         runMethod(
           ctx,
           methodDescription("delete"),

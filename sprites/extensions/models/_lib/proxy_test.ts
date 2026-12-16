@@ -16,7 +16,7 @@ import {
   textFrame,
 } from "./test_support.ts";
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { type Duplex, PassThrough } from "node:stream";
 import type * as net from "node:net";
 const encoder = new TextEncoder();
 const globalArgs = {
@@ -351,7 +351,7 @@ Deno.test("proxy global timeout closes a zero-client listener", () =>
             durationMs: 1_000,
           }),
           {
-            createServer: (() => server) as unknown as typeof net.createServer,
+            createServer: () => server,
           },
         ),
       Error,
@@ -376,11 +376,11 @@ Deno.test("proxy rejects a handshake still pending when duration cleanup aborts 
       },
     };
     const socket = new PassThrough();
-    let accept: (socket: net.Socket) => void = () => {};
+    let accept: (socket: Duplex) => void = () => {};
     let listenerClosed = false;
     const server = fakeServer((_options, callback) => {
       callback();
-      accept(socket as unknown as net.Socket);
+      accept(socket);
     }, () => {
       listenerClosed = true;
     });
@@ -398,10 +398,10 @@ Deno.test("proxy rejects a handshake still pending when duration cleanup aborts 
           }),
           {
             connect: () => Promise.resolve(channel),
-            createServer: ((_options: unknown, onConnection: typeof accept) => {
+            createServer: (_options, onConnection) => {
               accept = onConnection;
               return server;
-            }) as unknown as typeof net.createServer,
+            },
           },
         ),
       Error,
@@ -416,10 +416,10 @@ Deno.test("proxy cancels its owned handshake when the local client closes", () =
   verified(async () => {
     const channel = new FakeChannel([]);
     const socket = new PassThrough();
-    let accept: (socket: net.Socket) => void = () => {};
+    let accept: (socket: Duplex) => void = () => {};
     const server = fakeServer((_options, callback) => {
       callback();
-      accept(socket as unknown as net.Socket);
+      accept(socket);
       queueMicrotask(() => socket.destroy());
     });
     const output = await runProxy(
@@ -434,10 +434,10 @@ Deno.test("proxy cancels its owned handshake when the local client closes", () =
       }),
       {
         connect: () => Promise.resolve(channel),
-        createServer: ((_options: unknown, onConnection: typeof accept) => {
+        createServer: (_options, onConnection) => {
           accept = onConnection;
           return server;
-        }) as unknown as typeof net.createServer,
+        },
       },
     );
     assertEquals(output.acceptedConnections, 1);
@@ -468,10 +468,10 @@ Deno.test("proxy duration treats active-channel abort of an established tunnel a
       },
     };
     const socket = new PassThrough();
-    let accept: (socket: net.Socket) => void = () => {};
+    let accept: (socket: Duplex) => void = () => {};
     const server = fakeServer((_options, callback) => {
       callback();
-      accept(socket as unknown as net.Socket);
+      accept(socket);
     });
     const output = await runProxy(
       testContext(globalArgs, {
@@ -490,10 +490,10 @@ Deno.test("proxy duration treats active-channel abort of an established tunnel a
           });
           return Promise.resolve(channel);
         },
-        createServer: ((_options: unknown, onConnection: typeof accept) => {
+        createServer: (_options, onConnection) => {
           accept = onConnection;
           return server;
-        }) as unknown as typeof net.createServer,
+        },
       },
     );
     assertEquals(output.acceptedConnections, 1);
@@ -506,11 +506,11 @@ Deno.test("proxy global timeout expires a pending handshake and closes every own
   verified(async () => {
     const channel = new FakeChannel([]);
     const socket = new PassThrough();
-    let accept: (socket: net.Socket) => void = () => {};
+    let accept: (socket: Duplex) => void = () => {};
     let listenerClosed = false;
     const server = fakeServer((_options, callback) => {
       callback();
-      accept(socket as unknown as net.Socket);
+      accept(socket);
     }, () => {
       listenerClosed = true;
     });
@@ -528,10 +528,10 @@ Deno.test("proxy global timeout expires a pending handshake and closes every own
           }),
           {
             connect: () => Promise.resolve(channel),
-            createServer: ((_options: unknown, onConnection: typeof accept) => {
+            createServer: (_options, onConnection) => {
               accept = onConnection;
               return server;
-            }) as unknown as typeof net.createServer,
+            },
           },
         ),
       Error,
@@ -548,12 +548,12 @@ Deno.test("proxy gives late connections the remaining deadline and aggregate que
     const channel = new FakeChannel([
       binary(2, [...encoder.encode("connected\n")]),
     ]);
-    let accept: (socket: net.Socket) => void = () => {};
+    let accept: (socket: Duplex) => void = () => {};
     let connectionTimeoutMs = 0;
     let connectionMaxResponseBytes = 0;
     const server = fakeServer((_options, callback) => {
       callback();
-      setTimeout(() => accept(socket as unknown as net.Socket), 10);
+      setTimeout(() => accept(socket), 10);
     });
     const ctx = testContext({
       ...globalArgs,
@@ -576,10 +576,10 @@ Deno.test("proxy gives late connections the remaining deadline and aggregate que
             connectionContext.globalArgs.maxResponseBytes;
           return Promise.resolve(channel);
         },
-        createServer: ((_options: unknown, onConnection: typeof accept) => {
+        createServer: (_options, onConnection) => {
           accept = onConnection;
           return server;
-        }) as unknown as typeof net.createServer,
+        },
       },
     );
     assertEquals(output.acceptedConnections, 1);
@@ -612,7 +612,7 @@ Deno.test("proxy binds only loopback and reports closed listener counters", () =
         durationMs: 1,
       }),
       {
-        createServer: (() => server) as unknown as typeof net.createServer,
+        createServer: () => server,
       },
     );
     assertEquals(listenOptions, {
@@ -646,13 +646,13 @@ for (const finish of ["duration", "cancel", "failure"] as const) {
       const sockets = [new PassThrough(), new PassThrough()];
       let connections = 0;
       let connectedPath: string | undefined;
-      let accept: (socket: net.Socket) => void;
+      let accept: (socket: Duplex) => void;
       const server = fakeServer((_options, callback) => {
         queueMicrotask(() => {
           callback();
           queueMicrotask(() => {
             for (const socket of sockets) {
-              accept(socket as unknown as net.Socket);
+              accept(socket);
             }
           });
         });
@@ -675,10 +675,10 @@ for (const finish of ["duration", "cancel", "failure"] as const) {
             connectedPath = path;
             return Promise.resolve(channel);
           },
-          createServer: ((_options: unknown, onConnection: typeof accept) => {
+          createServer: (_options, onConnection) => {
             accept = onConnection;
             return server;
-          }) as unknown as typeof net.createServer,
+          },
         },
       );
       const timer = setTimeout(() => {
@@ -726,10 +726,10 @@ for (const rejectClose of [false, true]) {
         },
       );
       const socket = new PassThrough();
-      let accept: (socket: net.Socket) => void = () => {};
+      let accept: (socket: Duplex) => void = () => {};
       const server = fakeServer((_options, callback) => {
         callback();
-        accept(socket as unknown as net.Socket);
+        accept(socket);
       });
       let settled = false;
       const pending = runProxy(
@@ -744,10 +744,10 @@ for (const rejectClose of [false, true]) {
         }),
         {
           connect: () => Promise.resolve(channel),
-          createServer: ((_options: unknown, onConnection: typeof accept) => {
+          createServer: (_options, onConnection) => {
             accept = onConnection;
             return server;
-          }) as unknown as typeof net.createServer,
+          },
         },
       );
       void pending.then(() => {
@@ -784,10 +784,10 @@ Deno.test("proxy verifies identity once before accepting multiple connections", 
   ];
   const sockets = [new PassThrough(), new PassThrough()];
   let connections = 0;
-  let accept: (socket: net.Socket) => void;
+  let accept: (socket: Duplex) => void;
   const server = fakeServer((_options, bound) => {
     bound();
-    for (const socket of sockets) accept(socket as unknown as net.Socket);
+    for (const socket of sockets) accept(socket);
   });
   const { calls, result } = await withMockedFetch([
     new Response(JSON.stringify(sprite), {
@@ -806,10 +806,10 @@ Deno.test("proxy verifies identity once before accepting multiple connections", 
       }),
       {
         connect: () => Promise.resolve(channels[connections++]),
-        createServer: ((_options: unknown, onConnection: typeof accept) => {
+        createServer: (_options, onConnection) => {
           accept = onConnection;
           return server;
-        }) as unknown as typeof net.createServer,
+        },
       },
     ));
   assertEquals(calls.length, 1);

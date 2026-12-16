@@ -14,7 +14,11 @@ import {
 } from "./core.ts";
 import { type ConnectChannel, openChannel } from "./socket.ts";
 import { type SpriteContext, spritePath, verifySprite } from "./sprite.ts";
-import { connect as connectTls } from "node:tls";
+import {
+  connect as connectTls,
+  type ConnectionOptions,
+  type TLSSocket,
+} from "node:tls";
 import { Readable } from "node:stream";
 
 /** A terminal dimension that fits the kernel's unsigned 16-bit winsize field. */
@@ -336,12 +340,14 @@ export async function decodeHttpExec(
 }
 
 /** Execute over TLS with HTTP/1.1 framing intact; never replay a command on failure. */
+export type ConnectTls = (options: ConnectionOptions) => TLSSocket;
+
 export async function executeHttp(
   ctx: Context,
   sprite: string,
   query: Query,
   input = new Uint8Array(),
-  connect: typeof connectTls = connectTls,
+  connect: ConnectTls = connectTls,
 ): Promise<CommandResult> {
   const url = apiUrl(ctx.globalArgs, spritePath(sprite, "/exec"), query);
   const signal = AbortSignal.any([
@@ -466,10 +472,13 @@ export function encodeActionFrame(
       return JSON.stringify({ type: "signal", signal: action.signal });
   }
 }
+type SocketRequest = { path: string; query: Query };
+type SessionInfo = { sessionId: string; tty: boolean };
+
 function buildSocketRequest(
   spriteName: string,
   args: z.output<typeof ExecArgs> | z.output<typeof AttachArgs>,
-): { path: string; query: Query } {
+): SocketRequest {
   const shared: Query = {
     stdin: true,
     tty: args.tty,
@@ -503,7 +512,7 @@ function buildSocketRequest(
 function validateSessionInfo(
   value: z.output<typeof ExecControl>,
   expectedSessionId: string | null,
-): { sessionId: string; tty: boolean } {
+): SessionInfo {
   if (
     value.type !== "session_info" ||
     value.session_id === undefined ||

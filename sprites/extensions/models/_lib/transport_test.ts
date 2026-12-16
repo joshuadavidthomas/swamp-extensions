@@ -12,6 +12,7 @@ import * as tls from "node:tls";
 import { Buffer } from "node:buffer";
 // @deno-types="npm:@types/ws@8.18.1"
 import WebSocket, { WebSocketServer } from "npm:ws@8.23.2";
+import { z } from "npm:zod@4.4.3";
 import { executeHttp } from "./exec.ts";
 import { requestGateway } from "./gateway.ts";
 import { openChannel, type SocketFactory } from "./socket.ts";
@@ -68,15 +69,17 @@ addEventListener("unload", () => {
   fixture.cleanup();
 });
 
+const TcpAddress = z.object({ port: z.number().int().positive() });
+
 function listen(server: https.Server): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       server.off("error", reject);
-      const address = server.address();
-      if (!address || typeof address === "string") {
+      const address = TcpAddress.safeParse(server.address());
+      if (!address.success) {
         reject(new Error("HTTPS fixture did not bind a TCP port."));
-      } else resolve(address.port);
+      } else resolve(address.data.port);
     });
   });
 }
@@ -94,10 +97,10 @@ async function reserveTcpPort(): Promise<number> {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       server.off("error", reject);
-      const address = server.address();
-      if (!address || typeof address === "string") {
+      const address = TcpAddress.safeParse(server.address());
+      if (!address.success) {
         reject(new Error("TCP fixture did not bind a port."));
-      } else resolve(address.port);
+      } else resolve(address.data.port);
     });
   });
   await new Promise<void>((resolve, reject) =>
@@ -515,7 +518,7 @@ Deno.test("executeHttp uses real hostname-checked TLS and decodes exact HTTP chu
       ctx.globalArgs.name,
       { cmd: ["true"] },
       new Uint8Array(),
-      ((options: tls.ConnectionOptions) => {
+      (options) => {
         const socket = tls.connect({
           ...options,
           host: "127.0.0.1",
@@ -524,13 +527,13 @@ Deno.test("executeHttp uses real hostname-checked TLS and decodes exact HTTP chu
         const write = socket.write.bind(socket);
         socket.write = ((...args: Parameters<typeof socket.write>) => {
           assert(
-            (args[0] as Uint8Array).length > 0,
+            args[0].length > 0,
             "Do not write an empty stdin chunk after request headers.",
           );
           return write(...args);
         }) as typeof socket.write;
         return socket;
-      }) as typeof tls.connect,
+      },
     );
     assertEquals(requestBody.length, 0);
     assertEquals(empty.exitCode, 3);

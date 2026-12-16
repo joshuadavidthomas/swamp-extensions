@@ -2,7 +2,6 @@
 /** Connector gateway discovery and provider relay originating inside one Sprite. @module */
 import { Buffer } from "node:buffer";
 import * as https from "node:https";
-import type { IncomingMessage } from "node:http";
 import { Duplex } from "node:stream";
 import * as tls from "node:tls";
 import { z } from "npm:zod@4.4.3";
@@ -81,11 +80,27 @@ type GatewayHttpRequest = {
 export type GatewayHttpResponse = z.output<typeof GatewayResponse> & {
   body: Uint8Array;
 };
+/** Minimal incoming HTTP response contract consumed by requestGateway. */
+export type GatewayIncoming = AsyncIterable<Uint8Array> & {
+  statusCode?: number;
+  statusMessage?: string;
+  headersDistinct: Record<string, string[] | undefined>;
+  destroy(): void;
+};
+/** Minimal outgoing HTTP request contract driven by requestGateway. */
+export type GatewayOutgoing = {
+  once(event: "error", listener: () => void): unknown;
+  end(data: Uint8Array): unknown;
+  destroy(error?: Error): unknown;
+};
 /** Injectable TCP, TLS, and HTTPS boundaries used by gateway protocol tests. */
 export type GatewayDependencies = {
   connect?: typeof connectExecProxy;
-  connectTls?: typeof tls.connect;
-  request?: typeof https.request;
+  connectTls?: (options: tls.ConnectionOptions) => Duplex;
+  request?: (
+    options: https.RequestOptions,
+    callback: (message: GatewayIncoming) => void,
+  ) => GatewayOutgoing;
 };
 
 const BLOCKED_HEADERS = new Set([
@@ -123,13 +138,13 @@ function checkedHeaders(
 async function secureTunnel(
   ctx: SpriteContext,
   dependencies: GatewayDependencies,
-): Promise<{ raw: Duplex; socket: tls.TLSSocket }> {
+): Promise<{ raw: Duplex; socket: Duplex }> {
   const raw = await (dependencies.connect ?? connectExecProxy)(
     ctx,
     GATEWAY_HOST,
     GATEWAY_PORT,
   );
-  let socket: tls.TLSSocket;
+  let socket: Duplex;
   try {
     socket = (dependencies.connectTls ?? tls.connect)({
       socket: raw,
@@ -174,7 +189,7 @@ async function secureTunnel(
 }
 
 class TunnelAgent extends https.Agent {
-  constructor(private readonly tunnel: tls.TLSSocket) {
+  constructor(private readonly tunnel: Duplex) {
     super({ keepAlive: false, maxSockets: 1 });
   }
 
@@ -199,13 +214,13 @@ export async function requestGateway(
       dependencies,
     );
     const agent = new TunnelAgent(socket);
-    let outgoing: ReturnType<typeof https.request> | undefined;
+    let outgoing: GatewayOutgoing | undefined;
     const onAbort = (): void => {
       outgoing?.destroy(signal.reason);
     };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
-      const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
+      const incoming = await new Promise<GatewayIncoming>((resolve, reject) => {
         outgoing = (dependencies.request ?? https.request)({
           protocol: "https:",
           hostname: GATEWAY_HOST,

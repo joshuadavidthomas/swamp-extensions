@@ -348,8 +348,20 @@ export const ProxyOutput = z.object({
 const MAX_PROXY_QUEUE_BYTES = 1024 * 1024;
 const MAX_PROXY_AGGREGATE_QUEUE_BYTES = 128 * 1024 * 1024;
 
+async function closeTunnelForCleanup(
+  tunnel: Duplex,
+  primaryFailed: boolean,
+): Promise<void> {
+  try {
+    await closeTunnel(tunnel);
+  } catch (error) {
+    if (!primaryFailed) throw error;
+    // Preserve the primary connection error over a cleanup failure.
+  }
+}
+
 async function runConnection(
-  socket: net.Socket,
+  socket: Duplex,
   ctx: SpriteContext,
   args: z.output<typeof ProxyArgs>,
   connect: ConnectChannel,
@@ -491,10 +503,7 @@ async function runConnection(
       }
       socket.destroy();
       if (tunnel) {
-        await closeTunnel(tunnel).catch((error: unknown) => {
-          if (!primaryFailed) throw error;
-          // Preserve the primary connection error over a cleanup failure.
-        });
+        await closeTunnelForCleanup(tunnel, primaryFailed);
       }
     }
   } catch (error) {
@@ -506,13 +515,27 @@ async function runConnection(
   return { bytesFromClients, bytesFromRemote };
 }
 
+/** Minimal loopback server contract driven by runProxy. */
+export type ProxyServer = {
+  once(event: "error", listener: () => void): unknown;
+  on(event: "error", listener: () => void): unknown;
+  off(event: "error", listener: () => void): unknown;
+  listen(options: net.ListenOptions, listeningListener?: () => void): unknown;
+  close(callback?: (err?: Error) => void): unknown;
+};
+/** Injectable loopback server constructor used by proxy lifecycle tests. */
+export type CreateProxyServer = (
+  options: net.ServerOpts,
+  connectionListener: (socket: Duplex) => void,
+) => ProxyServer;
+
 /** Own a loopback listener and every accepted socket within one global timeout budget. */
 export async function runProxy(
   ctx: SpriteContext,
   args: z.output<typeof ProxyArgs>,
   dependencies: {
     connect?: ConnectChannel;
-    createServer?: typeof net.createServer;
+    createServer?: CreateProxyServer;
   } = {},
 ): Promise<z.output<typeof ProxyOutput>> {
   ctx.signal.throwIfAborted();
@@ -533,7 +556,7 @@ export async function runProxy(
       lifetime.signal,
     ]),
   };
-  const sockets = new Set<net.Socket>();
+  const sockets = new Set<Duplex>();
   const tasks = new Set<Promise<void>>();
   let acceptedConnections = 0;
   let completedConnections = 0;
@@ -541,7 +564,8 @@ export async function runProxy(
   let bytesFromClients = 0;
   let bytesFromRemote = 0;
   let durationEnded = false;
-  const createServer = dependencies.createServer ?? net.createServer;
+  const createServer: CreateProxyServer = dependencies.createServer ??
+    net.createServer;
   const connect = dependencies.connect ?? openChannel;
   const { promise: connectionFailure, reject: rejectFailure } = Promise
     .withResolvers<never>();
@@ -566,33 +590,36 @@ export async function runProxy(
       return;
     }
     sockets.add(socket);
-    const task = runConnection(
-      socket,
-      {
-        ...sessionContext,
-        globalArgs: {
-          ...ctx.globalArgs,
-          timeoutMs: Math.max(1, Math.floor(budget.remainingMs())),
-          maxResponseBytes: connectionQueueBytes,
-        },
-      },
-      args,
-      connect,
-      () => durationEnded,
-    ).then((counts) => {
-      bytesFromClients += counts.bytesFromClients;
-      bytesFromRemote += counts.bytesFromRemote;
-    }).catch((error: unknown) => {
-      fail(
-        budget.signal.aborted
-          ? new Error(TIMEOUT_MESSAGE)
-          : error instanceof Error
-          ? error
-          : new Error("A loopback TCP proxy connection failed.", {
-            cause: error,
-          }),
-      );
-    }).finally(() => {
+    const task = (async () => {
+      try {
+        const counts = await runConnection(
+          socket,
+          {
+            ...sessionContext,
+            globalArgs: {
+              ...ctx.globalArgs,
+              timeoutMs: Math.max(1, Math.floor(budget.remainingMs())),
+              maxResponseBytes: connectionQueueBytes,
+            },
+          },
+          args,
+          connect,
+          () => durationEnded,
+        );
+        bytesFromClients += counts.bytesFromClients;
+        bytesFromRemote += counts.bytesFromRemote;
+      } catch (error) {
+        fail(
+          budget.signal.aborted
+            ? new Error(TIMEOUT_MESSAGE)
+            : error instanceof Error
+            ? error
+            : new Error("A loopback TCP proxy connection failed.", {
+              cause: error,
+            }),
+        );
+      }
+    })().finally(() => {
       sockets.delete(socket);
       completedConnections += 1;
       tasks.delete(task);

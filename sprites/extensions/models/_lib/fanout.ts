@@ -89,8 +89,7 @@ export function recordSchema<E extends z.ZodObject>(extra: E) {
 const retryableStatuses = new Set([429, 502, 503, 504]);
 const maxAttempts = 3;
 
-function retryDelayMs(error: unknown, attempt: number): number {
-  const retryAfter = error instanceof ApiError ? error.retryAfter : null;
+function retryDelayMs(retryAfter: string | null, attempt: number): number {
   if (retryAfter) {
     const seconds = Number(retryAfter);
     if (Number.isFinite(seconds) && seconds >= 0) {
@@ -148,7 +147,10 @@ async function listSpritesPage(
         throw error;
       }
       if (attempt === maxAttempts) throw error;
-      const delay = retryDelayMs(error, attempt);
+      const delay = retryDelayMs(
+        error instanceof ApiError ? error.retryAfter : null,
+        attempt,
+      );
       if (delay > ctx.globalArgs.timeoutMs) {
         throw new Error(
           `Sprites API asked for a retry delay of ${delay}ms, longer than timeoutMs`,
@@ -270,14 +272,15 @@ export async function fanOut<E extends z.ZodObject>(
       const { failed, handles: operationHandles = [], ...extraFields } =
         await operate(sprite);
       handles.push(...operationHandles);
-      row = {
+      const baseRow = {
         name: sprite.name,
         id: sprite.id,
         ...extraFields,
         ...baseFields,
-        status: typeof failed === "string" ? "failed" : "applied",
-        ...(typeof failed === "string" ? { error: failed } : {}),
       };
+      row = failed !== undefined
+        ? { ...baseRow, status: "failed", error: failed }
+        : { ...baseRow, status: "applied" };
     } catch (error) {
       if (context.signal.aborted) throw error;
       row = {

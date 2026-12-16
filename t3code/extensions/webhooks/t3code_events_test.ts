@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { assertWebhookExportConformance } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { assertEquals } from "jsr:@std/assert@1.0.14";
-import { type T3CodeEvent, webhook } from "./t3code_events.ts";
+import type { z } from "npm:zod@4";
+import type { JsonRecord } from "../behaviors/_lib/schemas.ts";
+import {
+  type T3CodeEvent,
+  webhook,
+  type WebhookPayload,
+} from "./t3code_events.ts";
 
 const secretOf = (bytes: Uint8Array): string =>
   `whsec_${btoa(String.fromCharCode(...bytes))}`;
@@ -61,7 +67,10 @@ const verify = (
   );
 
 /** Deliver a body the way `swamp serve` does once its signature is verified. */
-function deliver(body: unknown, config: object = {}) {
+function deliver(
+  body: WebhookPayload,
+  config: z.input<typeof webhook.configSchema> = {},
+) {
   const handler = webhook.createHandler(webhook.configSchema.parse(config));
   const transformed = handler.transform(body, {
     "webhook-id": "evt_header",
@@ -76,7 +85,7 @@ function deliver(body: unknown, config: object = {}) {
   };
 }
 
-const milestone = (type: string, fields: object = {}) => ({
+const milestone = (type: string, fields: JsonRecord = {}) => ({
   eventId: "evt_header",
   name: type,
   timestamp: "2026-12-15T10:00:00.000Z",
@@ -261,7 +270,7 @@ Deno.test("a finished turn is normalized", () => {
 });
 
 Deno.test("each milestone type has a status", () => {
-  const cases: [string, object, string][] = [
+  const cases: [string, JsonRecord, string][] = [
     ["thread.needs_input", { kind: "approval", requestId: "r" }, "waiting"],
     ["thread.input_resolved", { resolution: "expired" }, "expired"],
     ["thread.guest_request", { guestMessageId: "g" }, "waiting"],
@@ -350,7 +359,9 @@ Deno.test("a gap and an ended subscription start the workflow", () => {
 
 Deno.test("unwanted and unrecognized deliveries are acknowledged only", () => {
   const ignored = { status: 200, body: { status: "ignored" }, enqueue: false };
-  const config = { eventTypes: ["thread.run_settled"] };
+  const config: z.input<typeof webhook.configSchema> = {
+    eventTypes: ["thread.run_settled"],
+  };
   assertEquals(deliver(milestone("pr.watch_wake"), config).reply, ignored);
   assertEquals(deliver({ type: "gap", cursor: "a.1" }, config).reply, ignored);
   assertEquals(

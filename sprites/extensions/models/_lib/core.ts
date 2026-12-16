@@ -52,6 +52,10 @@ export const AuthSchema = z.object({
 export type Auth = z.output<typeof AuthSchema>;
 /** Minimal resource handle supplied by Swamp. */
 export type Handle = { name: string };
+/** JSON-serializable resource payload written to Swamp storage. */
+export type ResourceData = z.output<z.ZodObject>;
+/** Argument type for methods that declare an empty z.object({}) contract. */
+export type EmptyArgs = Record<string, never>;
 /** Swamp method boundary; only fields used by this extension are declared. */
 export type Context<G extends Auth = Auth> = {
   globalArgs: G;
@@ -60,7 +64,7 @@ export type Context<G extends Auth = Auth> = {
   writeResource(
     spec: string,
     name: string,
-    data: object,
+    data: ResourceData,
   ): Promise<Handle>;
   readResource(name: string): Promise<unknown>;
   deleteResource(name: string): Promise<void>;
@@ -230,7 +234,13 @@ export async function jsonRequest<S extends z.ZodType>(
       ? "null"
       : Array.isArray(decoded)
       ? "array"
-      : typeof decoded;
+      : z.string().safeParse(decoded).success
+      ? "string"
+      : z.number().safeParse(decoded).success
+      ? "number"
+      : z.boolean().safeParse(decoded).success
+      ? "boolean"
+      : "object";
     throw new InvalidResponseError(
       `Sprites ${method} ${path} returned an invalid JSON response for its schema (root ${rootType}; ${issues}).`,
     );
@@ -247,16 +257,15 @@ export async function emptyRequest(
   const response = await request(ctx, method, path, options);
   await response.body?.cancel();
 }
-const extraHandles = Symbol("extraHandles");
-
-type WithHandles<T> = {
-  [extraHandles]: true;
-  data: T;
-  handles: Handle[];
-};
+class WithHandles<T> {
+  constructor(
+    readonly data: T,
+    readonly handles: Handle[],
+  ) {}
+}
 
 export function withHandles<T>(data: T, handles: Handle[]): WithHandles<T> {
-  return { [extraHandles]: true, data, handles };
+  return new WithHandles(data, handles);
 }
 
 /** Run one model method with shared logging, output validation, and handle ordering. */
@@ -287,8 +296,7 @@ export async function runMethod<O extends z.ZodObject>(
   const operation = definition.length === 2 ? definition[1] : definition[2];
   ctx.logger.info("Starting {operation}", { operation: operationName });
   const result = await operation();
-  const wrapped = typeof result === "object" && result !== null &&
-    extraHandles in result;
+  const wrapped = result instanceof WithHandles;
   const data = wrapped ? result.data : result;
   const dataHandles = wrapped ? [...result.handles] : [];
   ctx.signal.throwIfAborted();
@@ -301,12 +309,17 @@ export async function runMethod<O extends z.ZodObject>(
 }
 
 /** One deadline for an operation: the method signal joined with timeoutMs. */
-export function deadline(ctx: Pick<Context, "signal" | "globalArgs">): {
+export type Deadline = {
   signal: AbortSignal;
   check(message: string): void;
   remainingMs(): number;
   dispose(): void;
-} {
+};
+
+/** One deadline for an operation: the method signal joined with timeoutMs. */
+export function deadline(
+  ctx: Pick<Context, "signal" | "globalArgs">,
+): Deadline {
   const expiresAt = performance.now() + ctx.globalArgs.timeoutMs;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ctx.globalArgs.timeoutMs);
@@ -323,6 +336,11 @@ export function deadline(ctx: Pick<Context, "signal" | "globalArgs">): {
     },
   };
 }
+const StreamErrorEvent = z.union([
+  z.object({ type: z.literal("error") }),
+  z.object({ error: z.unknown() }).refine((event) => Boolean(event.error)),
+]);
+
 /** Decode complete NDJSON streams, including errors carried in a successful HTTP response. */
 export async function ndjson<S extends z.ZodType>(
   ctx: Pick<Context, "globalArgs" | "signal">,
@@ -346,11 +364,7 @@ export async function ndjson<S extends z.ZodType>(
     } catch {
       throw new Error(`Sprites ${path} returned malformed NDJSON.`);
     }
-    if (
-      typeof value === "object" && value !== null &&
-      ("error" in value && value.error ||
-        "type" in value && value.type === "error")
-    ) {
+    if (StreamErrorEvent.safeParse(value).success) {
       throw new Error(
         `Sprites ${path} reported an error in its progress stream.`,
       );

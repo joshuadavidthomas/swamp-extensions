@@ -14,23 +14,29 @@ import { type Context } from "./_lib/core.ts";
 import { type ManagementExec } from "./_lib/local-api.ts";
 const globalArgs = { ...childArgs, service_name: "web/API" };
 const parent = { name: sprite.name, id: sprite.id };
-function runnable(name: keyof typeof model.methods) {
-  return model.methods[name] as unknown as {
-    execute(
-      args: unknown,
-      ctx: Context<typeof globalArgs>,
-    ): Promise<{ dataHandles: unknown[] }>;
-  };
-}
+type ServiceMethodName = keyof typeof model.methods;
 type RouteCase = {
-  name: keyof typeof model.methods;
-  args: unknown;
-  httpMethod: string;
-  path: string;
-  response: Response;
-  verifies?: boolean;
-  output?: string;
-};
+  [K in ServiceMethodName]: {
+    name: K;
+    args: Parameters<(typeof model.methods)[K]["execute"]>[0];
+    httpMethod: string;
+    path: string;
+    response: Response;
+    verifies?: boolean;
+    output?: string;
+  };
+}[ServiceMethodName];
+
+function executeRouteCase(
+  routeCase: RouteCase,
+  ctx: Context<typeof globalArgs>,
+) {
+  const execute = model.methods[routeCase.name].execute as (
+    args: typeof routeCase.args,
+    ctx: Context<typeof globalArgs>,
+  ) => Promise<{ dataHandles: Array<{ name: string }> }>;
+  return execute(routeCase.args, ctx);
+}
 
 const service = {
   name: "web/API",
@@ -118,7 +124,7 @@ Deno.test("service methods use provider routes and validated output", async () =
     });
     const { calls, result } = await withMockedFetch(
       [json(sprite), c.response, ...(c.name === "put" ? [json(service)] : [])],
-      () => runnable(c.name).execute(c.args, test),
+      () => executeRouteCase(c, test),
     );
     assertEquals(calls[0].method, "GET");
     assertEquals(
@@ -159,10 +165,12 @@ Deno.test("startup exits fail even with complete, while stop and log exits remai
             withMockedFetch(
               [json(sprite), ndjson(events)],
               () =>
-                runnable(name).execute(
-                  model.methods[name].arguments.parse({ service }),
-                  test,
-                ),
+                name === "put"
+                  ? model.methods.put.execute(
+                    model.methods.put.arguments.parse({ service }),
+                    test,
+                  )
+                  : model.methods[name].execute({}, test),
             ),
           Error,
           `exited during startup with code ${code}`,
@@ -182,7 +190,7 @@ Deno.test("startup exits fail even with complete, while stop and log exits remai
       '{"type":"complete","timestamp":3}\n';
     await withMockedFetch(
       [json(sprite), ndjson(events)],
-      () => runnable(name).execute({}, test),
+      () => model.methods[name].execute({}, test),
     );
     assertEquals(test.getWrittenResources().length, 1);
   }
@@ -215,7 +223,10 @@ Deno.test("service put and get bind the Sprite identity on an unbound instance",
         ...(name === "put" ? [ndjson(serviceStream)] : []),
         json(service),
       ],
-      () => runnable(name).execute(name === "put" ? { service } : {}, test),
+      () =>
+        name === "put"
+          ? model.methods.put.execute({ service }, test)
+          : model.methods.get.execute({}, test),
     );
     assertEquals(test.getWrittenResources().at(-1)?.data, {
       ...service,

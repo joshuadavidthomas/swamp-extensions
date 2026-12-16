@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { z } from "npm:zod@4.4.3";
 import { ApiError } from "./core.ts";
@@ -102,7 +102,10 @@ Deno.test("fanOut saves ordered outcomes immediately and continues after sanitiz
       results,
       observedAt: result.data.observedAt,
     });
-    assertEquals(typeof result.data.observedAt, "string");
+    assert(
+      z.iso.datetime({ offset: true }).safeParse(result.data.observedAt)
+        .success,
+    );
     assertEquals(
       result.handles.map((handle) => handle.name),
       ["testOp-id-1", "testOp-id-2", "testOp-id-3"],

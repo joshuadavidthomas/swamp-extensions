@@ -4,9 +4,17 @@ import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211
 import { z } from "npm:zod@4";
 import type { BehaviorContext } from "./behavior.ts";
 import { T3Client, type ToolBackend } from "./client.ts";
-import type { HttpRequest, ServerBackend } from "./rpc.ts";
-import { type Connection, ConnectionSchema, JsonObject } from "./schemas.ts";
-import type { ServerContext } from "./server.ts";
+import type { HttpRequest, RpcReply, ServerBackend } from "./rpc.ts";
+import {
+  type Connection,
+  ConnectionSchema,
+  JsonObject,
+  type JsonRecord,
+  type ThreadDetail,
+  type TimelineItem,
+  type WaitResult,
+} from "./schemas.ts";
+import { ServerConnectionSchema, type ServerContext } from "./server.ts";
 
 /** One recorded tool call, with its arguments as the JSON a server gets. */
 const ToolCall = z.object({ tool: z.string(), args: JsonObject });
@@ -23,14 +31,14 @@ export class FakeBackend implements ToolBackend {
 
   constructor(private readonly replies: Record<string, Reply[]>) {}
 
-  callTool(tool: string, args: object): Promise<unknown> {
+  callTool(tool: string, args: JsonRecord): Promise<unknown> {
     const call = ToolCall.parse({ tool, args });
     this.calls.push(call);
     const queue = this.replies[tool];
     if (!queue?.length) throw new Error(`Unexpected call to ${tool}.`);
     const reply = queue.length > 1 ? queue.shift() : queue[0];
     return Promise.resolve(
-      typeof reply === "function" ? reply(call.args) : reply,
+      reply instanceof Function ? reply(call.args) : reply,
     );
   }
 
@@ -73,12 +81,12 @@ export function setup(
     maxResponseBytes: 65_536,
     fetch,
   };
-  const ctx = {
+  const ctx: BehaviorContext = {
     ...context,
     globalArgs,
     deleteResource: () => Promise.resolve(),
     t3Client: new T3Client(backend, globalArgs.environmentId, http),
-  } as unknown as BehaviorContext;
+  };
   return {
     ctx,
     backend,
@@ -95,11 +103,14 @@ export function setup(
 export interface ServerCall {
   kind: "call" | "first" | "http";
   target: string;
-  payload: unknown;
+  payload: object | undefined;
 }
 
+/** A canned environment API reply or failure. */
+export type ServerReply = RpcReply | Error;
+
 /** Replies of the environment API by RPC tag or path; an `Error` is thrown. */
-export type ServerReplies = { [target: string]: object | null | undefined };
+export type ServerReplies = Record<string, ServerReply>;
 
 /** Build a method context around an environment API that replays replies. */
 export function setupServer(
@@ -108,13 +119,18 @@ export function setupServer(
   withoutVaultFor?: string,
 ) {
   const { context, getWrittenResources, getWrittenFiles } =
-    createModelTestContext({ globalArgs: {} });
+    createModelTestContext({
+      globalArgs: ServerConnectionSchema.parse({
+        url: "https://t3.example.com",
+        token: "test-token",
+      }),
+    });
   const calls: ServerCall[] = [];
   const answer = (
     kind: ServerCall["kind"],
     target: string,
-    payload: unknown,
-  ): Promise<unknown> => {
+    payload: ServerCall["payload"],
+  ): Promise<RpcReply> => {
     calls.push({ kind, target, payload });
     if (!(target in replies)) throw new Error(`Unexpected call to ${target}.`);
     const reply = replies[target];
@@ -127,15 +143,15 @@ export function setupServer(
     first: (tag, payload) => answer("first", tag, payload),
     httpJson: (path, request?: HttpRequest) => answer("http", path, request),
   };
-  const write = context.writeResource as ServerContext["writeResource"];
-  const ctx = {
+  const write = context.writeResource;
+  const ctx: ServerContext = {
     ...context,
     t3Server,
-    writeResource: (spec: string, name: string, data: object) =>
+    writeResource: (spec: string, name: string, data: JsonRecord) =>
       spec === withoutVaultFor
         ? Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`))
         : write(spec, name, data),
-  } as unknown as ServerContext;
+  };
   return {
     ctx,
     calls,
@@ -163,7 +179,7 @@ export const launched = {
 };
 
 /** A finished wait slice, with overrides. */
-export const waited = (extra: object = {}): object => ({
+export const waited = (extra: Partial<z.input<typeof WaitResult>> = {}) => ({
   threadId: "thread-1",
   runId: "run-1",
   status: "completed",
@@ -183,9 +199,9 @@ export const reply = {
 
 /** A page holding one reply, with thread overrides. */
 export const page = (
-  thread: object = {},
-  items: object[] = [reply],
-): object => ({
+  thread: Partial<z.input<typeof ThreadDetail>> = {},
+  items: z.input<typeof TimelineItem>[] = [reply],
+) => ({
   thread: {
     threadId: "thread-1",
     projectId: "project-1",

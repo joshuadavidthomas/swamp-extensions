@@ -579,7 +579,7 @@ Deno.test("parent cancellation closes the owned socket and prevents pending acti
   test.channel.read = () => new Promise(() => {});
   test.channel.send = (data) => {
     test.sent.push(data);
-    if (typeof data === "string") queueMicrotask(() => parent.abort());
+    if (!(data instanceof Uint8Array)) queueMicrotask(() => parent.abort());
     return Promise.resolve();
   };
   await assertRejects(

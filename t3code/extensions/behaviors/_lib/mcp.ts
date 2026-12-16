@@ -4,6 +4,7 @@ import { z } from "npm:zod@4";
 import { limitBytes, readText } from "./bytes.ts";
 import { withDeadline } from "./deadline.ts";
 import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
+import type { JsonRecord, JsonValue } from "./schemas.ts";
 
 /** Protocol revision T3 Code uses for clients with a session. */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -34,14 +35,30 @@ const FailureDetail = z.object({
   code: z.unknown().optional(),
   message: z.unknown().optional(),
 });
+type JsonRpcId = string | number | null;
+const JsonRpcId = z.union([z.string(), z.number(), z.null()]);
 /** One JSON-RPC message from the server. */
 const Message = z.object({
-  id: z.unknown().optional(),
+  id: JsonRpcId.optional().catch(undefined),
   method: LenientText,
   result: z.unknown().optional(),
   error: FailureDetail.optional().catch(undefined),
 });
 type Message = z.output<typeof Message>;
+type JsonRpcParams =
+  | {
+    protocolVersion: string;
+    capabilities: Record<string, never>;
+    clientInfo: { name: string; version: string };
+  }
+  | { name: string; arguments: JsonRecord };
+type JsonRpcNotification =
+  | { method: string }
+  | { id: JsonRpcId; result: Record<string, never> }
+  | { id: JsonRpcId; error: { code: number; message: string } };
+type JsonRpcMessage =
+  | JsonRpcNotification
+  | { id: number; method: string; params: JsonRpcParams };
 /** What `tools/call` returns. */
 const ToolResult = z.object({
   isError: z.boolean().catch(false),
@@ -51,21 +68,24 @@ const ToolResult = z.object({
 type ToolResult = z.output<typeof ToolResult>;
 const HttpFailure = z.object({ error: z.string() });
 
-/** Parse one value or an array of them, skipping those that do not fit. */
+/** Parse JSON text into one value or an array of them, skipping those that do not fit. */
 export function parseEach<S extends z.ZodType>(
   schema: S,
-  values: unknown,
+  text: string,
 ): z.output<S>[] {
-  return [values].flat().flatMap((value) => {
-    const parsed = schema.safeParse(value);
-    return parsed.success ? [parsed.data] : [];
+  const parsed = parseJson(text);
+  if (parsed === undefined) return [];
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.flatMap((value) => {
+    const result = schema.safeParse(value);
+    return result.success ? [result.data] : [];
   });
 }
 
 /** Parse JSON, or return undefined when the text is not JSON. */
-export function parseJson(text: string): unknown {
+export function parseJson(text: string): JsonValue | undefined {
   try {
-    return JSON.parse(text);
+    return JSON.parse(text) as JsonValue;
   } catch {
     return undefined;
   }
@@ -107,7 +127,7 @@ async function* readMessages(
     ? readEvents(limitBytes(response.body, maxBytes, label))
     : [await readText(response.body, maxBytes, label)];
   for await (const text of texts) {
-    yield* parseEach(Message, parseJson(text));
+    yield* parseEach(Message, text);
   }
 }
 
@@ -130,8 +150,8 @@ function toolFailure(tool: string, result: ToolResult): T3ToolError {
 }
 
 /** Extract a tool's data, or throw the failure it reported. */
-export function toolData(tool: string, reply: unknown): unknown {
-  const result = ToolResult.safeParse(reply).data;
+export function toolData(tool: string, reply: Message): unknown {
+  const result = ToolResult.safeParse(reply.result).data;
   if (!result) {
     throw new T3TransportError(`${tool} returned an unreadable result.`);
   }
@@ -230,7 +250,7 @@ export class McpClient {
   constructor(private readonly options: McpOptions) {}
 
   /** Call a tool and return its structured result. */
-  async callTool(tool: string, args: object): Promise<unknown> {
+  async callTool(tool: string, args: JsonRecord): Promise<unknown> {
     const call = async () => {
       if (!this.#ready) await this.#initialize();
       const params = { name: tool, arguments: args };
@@ -268,9 +288,9 @@ export class McpClient {
   }
 
   // A 404 for a known session means the request was never run.
-  #sessionExpired(error: unknown): boolean {
-    return this.#session !== null && error instanceof T3TransportError &&
-      error.status === 404;
+  #sessionExpired(cause: unknown): boolean {
+    return this.#session !== null && cause instanceof T3TransportError &&
+      cause.status === 404;
   }
 
   async #initialize(): Promise<void> {
@@ -283,19 +303,23 @@ export class McpClient {
     this.#ready = true;
   }
 
-  #headers(): Record<string, string> {
+  #headers(): Headers {
     const { token, modeLimit } = this.options;
-    return {
+    const headers = new Headers({
       accept: "application/json, text/event-stream",
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
       "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-      ...(this.#session ? { "mcp-session-id": this.#session } : {}),
-      ...(modeLimit ? { "T3-Mode-Limit": modeLimit } : {}),
-    };
+    });
+    if (this.#session) headers.set("mcp-session-id", this.#session);
+    if (modeLimit) headers.set("T3-Mode-Limit", modeLimit);
+    return headers;
   }
 
-  async #post(message: object, signal: AbortSignal): Promise<Response> {
+  async #post(
+    message: JsonRpcMessage,
+    signal: AbortSignal,
+  ): Promise<Response> {
     const response = await fetchResponse(this.options, {
       method: "POST",
       headers: this.#headers(),
@@ -306,7 +330,7 @@ export class McpClient {
     return response;
   }
 
-  async #notify(message: object): Promise<void> {
+  async #notify(message: JsonRpcNotification): Promise<void> {
     await withDeadline(
       { ...this.options, label: "T3 Code notification" },
       async (signal) => {
@@ -317,14 +341,18 @@ export class McpClient {
   }
 
   /** Send a request and await its result; `name` is what errors call it. */
-  #request(method: string, params: object, name = method): Promise<unknown> {
+  #request(
+    method: string,
+    params: JsonRpcParams,
+    name = method,
+  ): Promise<Message> {
     const id = this.#nextId++;
     const label = `T3 Code ${name}`;
     return withDeadline({ ...this.options, label }, async (signal) => {
       const response = await this.#post({ id, method, params }, signal);
       const reply = await this.#awaitReply(response, id);
       if (!reply) throw new T3TransportError(`${label} returned no reply.`);
-      if (!reply.error) return reply.result;
+      if (!reply.error) return reply;
       throw new T3ToolError(
         name,
         String(reply.error.code),
