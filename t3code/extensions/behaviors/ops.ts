@@ -18,11 +18,13 @@ import {
   withServer,
 } from "./_lib/server.ts";
 
-type Args = Record<string, unknown>;
+interface TaskTarget {
+  scheduledTaskId: string;
+}
 
 // Named by a function so that the behavior below can refer to its own schemas.
-function schemaOf(spec: string): z.ZodType<Args> {
-  const resources: Record<string, { schema: z.ZodType<Args> }> =
+function schemaOf(spec: string): z.ZodType<object> {
+  const resources: Record<string, { schema: z.ZodType<object> }> =
     behavior.resources;
   return resources[spec].schema;
 }
@@ -47,7 +49,7 @@ const ModelPattern = z.object({
 const optional = (option?: { value?: unknown }): unknown =>
   option?.value ?? null;
 
-function shapeTrace(reply: Record<string, { value?: unknown }>): Args {
+function shapeTrace(reply: Record<string, { value?: unknown }>): object {
   return {
     ...reply,
     firstSpanAt: optional(reply.firstSpanAt),
@@ -65,7 +67,7 @@ function createGuestShare(
   return withServer(ctx, tag, async (server) => {
     const reply = await server.call(tag, { threadId }) as {
       url?: unknown;
-      share?: Args;
+      share?: object;
     };
     const record = keepDeclared(tag, schemaOf("guestShare"), {
       ...reply?.share,
@@ -89,7 +91,7 @@ function rotateWebhookToken(
   const tag = "scheduledTasks.rotateWebhookToken";
   return withServer(ctx, tag, async (server) => {
     const reply = await server.call(tag, { id: scheduledTaskId }) as {
-      task?: { webhook?: Args };
+      task?: { webhook?: { url?: string | null } };
     };
     const { url, ...webhook } = reply?.task?.webhook ?? {};
     const record = keepDeclared(tag, schemaOf("webhook"), {
@@ -108,7 +110,7 @@ function rotateWebhookToken(
   });
 }
 
-function serverInfo(_args: Args, ctx: ServerContext): Promise<MethodResult> {
+function serverInfo(_args: object, ctx: ServerContext): Promise<MethodResult> {
   const path = "/.well-known/t3/environment";
   return withServer(ctx, "serverInfo", async (server) => {
     const reply = await server.httpJson(path, { authorize: false });
@@ -166,7 +168,10 @@ async function storePatch(ctx: ServerContext, fileName: string, diff: string) {
 
 /** Build a method that stores a diff's text as files beside a small record. */
 function recordDiff(tag: string, kind: string) {
-  return (args: Args, ctx: ServerContext): Promise<MethodResult> =>
+  return (
+    args: { threadId: string },
+    ctx: ServerContext,
+  ): Promise<MethodResult> =>
     withServer(ctx, tag, async (server) => {
       const { diff, repositories, ...range } = keepDeclared(
         tag,
@@ -178,7 +183,7 @@ function recordDiff(tag: string, kind: string) {
       const name = recordName(patch, args.threadId);
       const whole = await storePatch(ctx, name, diff);
       const handles = [whole.handle];
-      const parts: Args[] = [];
+      const parts: object[] = [];
       for (const { diff, ...repository } of repositories ?? []) {
         const key = taggedSlug(
           `${args.threadId}-${repository.relativePath}`,
@@ -226,7 +231,7 @@ const DefinitionsReply = DefinitionFolder.extend({
 /** Keep the one file asked for, or all of them. */
 function selectDefinition(
   reply: { files?: DefinitionFile[] },
-  { name }: Args,
+  { name }: { name?: string },
 ): unknown {
   if (name === undefined) return reply;
   const files = reply?.files?.filter((file) => file.name === name) ?? [];
@@ -235,7 +240,10 @@ function selectDefinition(
 }
 
 /** Store each definition's source as a file beside a record that lists them. */
-function getWorkflowDef(args: Args, ctx: ServerContext): Promise<MethodResult> {
+function getWorkflowDef(
+  args: { name?: string },
+  ctx: ServerContext,
+): Promise<MethodResult> {
   const tag = "workflows.getDefinition";
   return withServer(ctx, tag, async (server) => {
     const reply = await server.call(tag, {}) as { files?: DefinitionFile[] };
@@ -245,7 +253,7 @@ function getWorkflowDef(args: Args, ctx: ServerContext): Promise<MethodResult> {
       selectDefinition(reply, args),
     );
     const handles: DataHandle[] = [];
-    const listed: Args[] = [];
+    const listed: object[] = [];
     for (const { source, ...file } of files) {
       const { handle, stored } = await storeText(
         ctx,
@@ -268,9 +276,18 @@ function getWorkflowDef(args: Args, ctx: ServerContext): Promise<MethodResult> {
   });
 }
 
+/** The stored result of saving or deleting a definition file. */
+const DefinitionChange = z.object({
+  name: z.string(),
+  action: z.enum(["save", "delete"]),
+  changed: z.boolean(),
+  problems: z.array(DefinitionProblem),
+  updatedAt: z.iso.datetime(),
+});
+
 /** Fail when a definition change was refused, or was saved but does not run. */
-function assertChanged(record: Args): void {
-  const problems = record.problems as { message: string }[];
+function assertChanged(record: z.output<typeof DefinitionChange>): void {
+  const { problems } = record;
   if (record.changed && !problems.length) return;
   const outcome = record.changed
     ? "was changed, but T3 Code does not run the new version"
@@ -279,10 +296,11 @@ function assertChanged(record: Args): void {
   throw new T3CodeError(`${record.name} ${outcome}. ${reasons}`.trim());
 }
 
-const saveDefinition = rpcMethod(schemaOf, {
+const saveDefinition = rpcMethod(() => DefinitionChange, {
   tag: "workflows.saveDefinition",
   spec: "workflowChange",
-  name: ({ name }) => recordName("workflow-change", name),
+  name: ({ name }: { name: string; source: string }) =>
+    recordName("workflow-change", name),
   shape: (reply, { name }) => ({ ...reply, name, action: "save" }),
   check: assertChanged,
 });
@@ -577,13 +595,7 @@ export const behavior = {
     },
     workflowChange: {
       description: "The result of saving or deleting a definition file",
-      schema: z.object({
-        name: z.string(),
-        action: z.enum(["save", "delete"]),
-        changed: z.boolean(),
-        problems: z.array(DefinitionProblem),
-        updatedAt: z.iso.datetime(),
-      }),
+      schema: DefinitionChange,
       lifetime: "7d",
       garbageCollection: 10,
     },
@@ -783,10 +795,11 @@ export const behavior = {
       description: "Delete a workflow definition file. Needs terminal:operate",
       kind: "action",
       arguments: z.object({ name: z.string().min(1) }),
-      execute: rpcMethod(schemaOf, {
+      execute: rpcMethod(() => DefinitionChange, {
         tag: "workflows.deleteDefinition",
         spec: "workflowChange",
-        name: ({ name }) => recordName("workflow-change", name),
+        name: ({ name }: { name: string }) =>
+          recordName("workflow-change", name),
         shape: (reply, { name }) => ({ ...reply, name, action: "delete" }),
         check: assertChanged,
       }),
@@ -799,7 +812,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "scheduledTasks.listWebhookDeliveries",
         spec: "webhookDeliveries",
-        name: ({ scheduledTaskId }) =>
+        name: ({ scheduledTaskId }: TaskTarget) =>
           recordName("webhook-deliveries", scheduledTaskId),
         payload: ({ scheduledTaskId }) => ({
           id: scheduledTaskId,

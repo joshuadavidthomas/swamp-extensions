@@ -133,7 +133,7 @@ export function taggedSlug(
 }
 
 /** JSON Schema for the default review: verdict, summary, and findings. */
-export function buildReviewSchema(): Record<string, unknown> {
+export function buildReviewSchema(): z.core.JSONSchema.BaseSchema {
   const { $schema: _dialect, ...schema } = z.toJSONSchema(ReviewSchema);
   return schema;
 }

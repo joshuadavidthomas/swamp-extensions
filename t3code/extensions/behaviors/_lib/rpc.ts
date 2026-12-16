@@ -5,10 +5,17 @@
  *
  * @module
  */
+import { z } from "npm:zod@4";
 import { readText } from "./bytes.ts";
 import { withDeadline } from "./deadline.ts";
 import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
-import { fetchResponse, type HttpOptions, isObject, parseJson } from "./mcp.ts";
+import {
+  fetchResponse,
+  type HttpOptions,
+  LenientText,
+  parseEach,
+  parseJson,
+} from "./mcp.ts";
 
 /** Orchestration protocol this client speaks; the server refuses any other. */
 export const ORCHESTRATION_PROTOCOL_VERSION = "2";
@@ -16,7 +23,43 @@ const PROTOCOL_PARAM = "orchestrationProtocol";
 const TICKET_PARAM = "wsTicket";
 const REQUEST_ID = "1";
 
-type JsonObject = Record<string, unknown>;
+/** A name or code that is safe to repeat in an error. */
+const SafeCode = z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/).optional()
+  .catch(undefined);
+/** Why the server refused a request, from the fixed codes in its error body. */
+const HttpFailure = z.object({
+  requiredScope: SafeCode,
+  code: SafeCode,
+  credentialFailureReason: SafeCode,
+  reason: SafeCode,
+});
+/** A failure an RPC declares. */
+const RpcFailure = z.object({
+  _tag: SafeCode,
+  requiredScope: SafeCode,
+  message: LenientText,
+  detail: LenientText,
+  reason: LenientText,
+});
+type RpcFailure = z.output<typeof RpcFailure>;
+/** Why a request failed: `Fail` carries the declared failure. */
+const Cause = z.object({ _tag: LenientText, error: RpcFailure.catch({}) });
+/** How a request ended. */
+const Exit = z.object({
+  _tag: LenientText,
+  value: z.unknown().optional(),
+  cause: z.unknown().optional(),
+});
+type Exit = z.output<typeof Exit>;
+/** One message from the server. */
+const Frame = z.object({
+  _tag: LenientText,
+  requestId: z.unknown().optional(),
+  exit: z.unknown().optional(),
+  values: z.unknown().optional(),
+});
+type Frame = z.output<typeof Frame>;
+const TicketReply = z.object({ ticket: z.string().min(1) });
 
 /** The parts of a WebSocket this client uses. */
 export type Socket = Pick<
@@ -42,79 +85,68 @@ export interface HttpRequest {
 /** What the behaviors need from a server connection. */
 export interface ServerBackend {
   /** Call an RPC that replies once. */
-  call(tag: string, payload: JsonObject): Promise<unknown>;
+  call(tag: string, payload: object): Promise<unknown>;
   /** Read the first value of an RPC that streams. */
-  first(tag: string, payload: JsonObject): Promise<unknown>;
+  first(tag: string, payload: object): Promise<unknown>;
   /** Request an HTTP route and parse its JSON reply. */
   httpJson(path: string, request?: HttpRequest): Promise<unknown>;
 }
 
-/** A name or code that is safe to repeat in an error. */
-function safeCode(value: unknown): string | undefined {
-  return typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,64}$/.test(value)
-    ? value
-    : undefined;
-}
-
 /** Name why the server refused, from the fixed codes in its error body. */
 function describeHttpError(text: string): string {
-  const body = parseJson(text);
-  if (!isObject(body)) return "";
-  const scope = safeCode(body.requiredScope);
+  const body = HttpFailure.safeParse(parseJson(text)).data;
+  if (!body) return "";
+  const scope = body.requiredScope;
   const codes = [
-    safeCode(body.code),
-    safeCode(body.credentialFailureReason) ?? safeCode(body.reason),
+    body.code,
+    body.credentialFailureReason ?? body.reason,
     scope && `needs ${scope}`,
   ].filter((code) => code !== undefined);
   return codes.length ? ` (${codes.join(", ")})` : "";
 }
 
 /** Build the text of a declared failure without its cause or diagnostics. */
-function failureDetail(error: JsonObject, secrets: string[]): string {
+function failureDetail(error: RpcFailure, secrets: string[]): string {
   const text = [error.message, error.detail, error.reason]
-    .find((part) => typeof part === "string" && part !== "");
+    .find(Boolean);
   const safe = secrets.reduce(
     (result, secret) => result.replaceAll(secret, "***"),
-    String(text ?? "No detail was given."),
+    text ?? "No detail was given.",
   );
   return safe.slice(0, 500);
 }
 
 function declaredFailure(
   tag: string,
-  error: JsonObject,
+  error: RpcFailure,
   secrets: string[],
 ): Error {
-  const code = safeCode(error._tag) ?? "rpc_error";
+  const code = error._tag ?? "rpc_error";
   if (code !== "EnvironmentAuthorizationError") {
     return new T3ToolError(tag, code, failureDetail(error, secrets));
   }
-  const scope = safeCode(error.requiredScope) ?? "another scope";
+  const scope = error.requiredScope ?? "another scope";
   return new T3AuthError(
     `${tag} needs a token with ${scope}. Issue one with t3 auth session issue.`,
   );
 }
 
 /** Turn a failed exit into an error. Defects are not quoted: they can hold anything. */
-function exitFailure(tag: string, exit: JsonObject, secrets: string[]): Error {
-  const causes = Array.isArray(exit.cause) ? exit.cause.filter(isObject) : [];
+function exitFailure(tag: string, exit: Exit, secrets: string[]): Error {
+  const causes = Array.isArray(exit.cause) ? parseEach(Cause, exit.cause) : [];
   const declared = causes.find(({ _tag }) => _tag === "Fail");
-  if (declared) {
-    const error = isObject(declared.error) ? declared.error : {};
-    return declaredFailure(tag, error, secrets);
-  }
+  if (declared) return declaredFailure(tag, declared.error, secrets);
   return causes.some(({ _tag }) => _tag === "Die")
     ? new T3ToolError(tag, "defect", "T3 Code hit an internal error.")
     : new T3ToolError(tag, "interrupted", "T3 Code stopped the request.");
 }
 
 /** Decode one frame, which holds one message or an array of them. */
-function frameMessages(data: unknown): JsonObject[] {
+function frameMessages(data: unknown): Frame[] {
   const text = data instanceof ArrayBuffer
     ? new TextDecoder().decode(data)
     : String(data);
-  const payload = parseJson(text);
-  return [payload].flat().filter(isObject);
+  return parseEach(Frame, parseJson(text));
 }
 
 function frameBytes(data: unknown): number {
@@ -128,7 +160,7 @@ class SocketRefused extends Error {}
 
 interface Exchange {
   tag: string;
-  payload: JsonObject;
+  payload: object;
   stream: boolean;
   maxBytes: number;
   secrets: string[];
@@ -170,7 +202,7 @@ class Conversation {
     this.#send({ _tag: "Request", id: REQUEST_ID, tag, payload, headers: [] });
   }
 
-  #send(message: JsonObject): void {
+  #send(message: object): void {
     this.socket.send(JSON.stringify(message));
   }
 
@@ -193,7 +225,7 @@ class Conversation {
     frameMessages(data).forEach((message) => this.#handle(message));
   }
 
-  #handle(message: JsonObject): void {
+  #handle(message: Frame): void {
     if (message._tag === "Ping") return this.#send({ _tag: "Pong" });
     if (message._tag === "Defect") {
       const { tag } = this.exchange;
@@ -206,9 +238,10 @@ class Conversation {
     if (message._tag === "Chunk") this.#chunk(message.values);
   }
 
-  #exit(exit: unknown): void {
+  #exit(reply: unknown): void {
     const { tag, secrets, stream } = this.exchange;
-    if (!isObject(exit)) {
+    const exit = Exit.safeParse(reply).data;
+    if (!exit) {
       return this.#reply.reject(
         new T3TransportError(`${tag} returned an unreadable reply.`),
       );
@@ -232,12 +265,12 @@ export class RpcClient implements ServerBackend {
   constructor(private readonly options: RpcOptions) {}
 
   /** Call an RPC that replies once. */
-  call(tag: string, payload: JsonObject): Promise<unknown> {
+  call(tag: string, payload: object): Promise<unknown> {
     return this.#rpc(tag, payload, false);
   }
 
   /** Read the first value of an RPC that streams, then stop it. */
-  first(tag: string, payload: JsonObject): Promise<unknown> {
+  first(tag: string, payload: object): Promise<unknown> {
     return this.#rpc(tag, payload, true);
   }
 
@@ -280,7 +313,7 @@ export class RpcClient implements ServerBackend {
     );
   }
 
-  #rpc(tag: string, payload: JsonObject, stream: boolean): Promise<unknown> {
+  #rpc(tag: string, payload: object, stream: boolean): Promise<unknown> {
     const { token, maxResponseBytes } = this.options;
     return withDeadline({ ...this.options, label: tag }, async (signal) => {
       const ticket = await this.#ticket(signal);
@@ -306,9 +339,8 @@ export class RpcClient implements ServerBackend {
   async #ticket(signal: AbortSignal): Promise<string> {
     const path = "/api/auth/websocket-ticket";
     const reply = await this.#fetchJson(path, { method: "POST" }, signal);
-    if (isObject(reply) && typeof reply.ticket === "string" && reply.ticket) {
-      return reply.ticket;
-    }
+    const parsed = TicketReply.safeParse(reply);
+    if (parsed.success) return parsed.data.ticket;
     throw new T3TransportError("T3 Code returned no WebSocket ticket.");
   }
 

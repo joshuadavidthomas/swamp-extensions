@@ -147,7 +147,7 @@ Deno.test("launch maps to thread start with the prompt on stdin", async () => {
 Deno.test("settings the command cannot apply are refused", async (t) => {
   const { backend, requests } = fake(ok({}));
   const base = { projectId: "p", title: "t", message: "m" };
-  const cases: [string, Record<string, unknown>, string][] = [
+  const cases: [string, object, string][] = [
     ["t3_thread_launch", { ...base, runtimeMode: "auto" }, "runtimeMode"],
     ["t3_thread_launch", { title: "t" }, "projectId"],
     ["t3_thread_launch", {
@@ -245,7 +245,7 @@ Deno.test("the output schema file lasts as long as the command", async () => {
   await assertRejects(() => Deno.stat(path), Deno.errors.NotFound);
 });
 
-const show = (thread: Record<string, unknown>, error: string | null = null) =>
+const show = (thread: object, error: string | null = null) =>
   ok({
     thread: {
       threadId: "t",
@@ -293,8 +293,21 @@ Deno.test("a newer run is never mistaken for the awaited one", async () => {
   );
 });
 
+interface WorkflowArgs {
+  action: string;
+  channel?: string;
+  idempotencyKey?: string;
+  input?: object;
+  key?: string;
+  limit?: number;
+  runId?: string;
+  value?: unknown;
+  wait?: string;
+  workflow?: string;
+}
+
 Deno.test("workflow actions map to t3 workflow commands", async (t) => {
-  const cases: [Record<string, unknown>, CliResult, string[], unknown][] = [
+  const cases: [WorkflowArgs, CliResult, string[], unknown][] = [
     [
       { action: "start", workflow: "w", idempotencyKey: "k", input: { n: 1 } },
       ok({ run: 1 }),
@@ -339,7 +352,7 @@ Deno.test("workflow actions map to t3 workflow commands", async (t) => {
     ],
   ];
   for (const [args, reply, command, expected] of cases) {
-    await t.step(String(args.action), async () => {
+    await t.step(args.action, async () => {
       const { backend, requests } = fake(reply);
       assertEquals(await backend.callTool("t3_workflow", args), expected);
       assertEquals(requests[0].args, ["workflow", ...command]);
@@ -358,86 +371,85 @@ Deno.test("project, environment, and theme tools map to t3 commands", async (t) 
     removed,
     endedThere,
   });
-  const cases: [string, Record<string, unknown>, string, string[], unknown][] =
+  const cases: [string, object, string, string[], unknown][] = [
     [
-      [
-        "t3_project_create",
-        create,
-        "Added project p-1 (A (b)) at /w/a.b.\n",
-        add,
-        added,
-      ],
-      [
-        "t3_project_create",
-        create,
-        "Added project p-1 (A (b)) at /w/a.b. It also covers 2 other folders.\n",
-        add,
-        added,
-      ],
-      [
-        "t3_project_create",
-        create,
-        "Unarchived project p-1 (A (b)) at /w/a.b.\n",
-        add,
-        added,
-      ],
-      [
-        "t3_project_update",
-        rename,
-        "Renamed project p-1 to -New.\n",
-        ["project", "rename", "--", "/w", "-New"],
-        { id: "p-1", title: "-New" },
-      ],
-      [
-        "t3_project_update",
-        rename,
-        "Project p-1 is already named -New.\n",
-        ["project", "rename", "--", "/w", "-New"],
-        { id: "p-1", title: "-New" },
-      ],
-      [
-        "t3_project_delete",
-        { projectId: "p-1", force: true },
-        "Removed project p-1 (A (b)).\n",
-        ["project", "remove", "--force", "--", "p-1"],
-        { id: "p-1", title: "A (b)" },
-      ],
-      [
-        "t3_environment_links",
-        {},
-        JSON.stringify([link]),
-        ["environment", "list", "--json"],
-        { links: [link] },
-      ],
-      [
-        "t3_environment_unlink",
-        { environmentId: "e-1" },
-        "Forgot e-1 and ended its session there.\n",
-        ["environment", "unlink", "--", "e-1"],
-        unlink(true, true),
-      ],
-      [
-        "t3_environment_unlink",
-        { environmentId: "e-1" },
-        "Forgot e-1. It did not answer, so revoke it there.\n",
-        ["environment", "unlink", "--", "e-1"],
-        unlink(true, false),
-      ],
-      [
-        "t3_environment_unlink",
-        { environmentId: "e-1" },
-        "No linked environment e-1.\n",
-        ["environment", "unlink", "--", "e-1"],
-        unlink(false, false),
-      ],
-      [
-        "t3_theme_set",
-        { themeId: "nightfall" },
-        'Environment theme set to "nightfall" in /s.json.\n',
-        ["theme", "set", "--", "nightfall"],
-        { themeId: "nightfall", published: false },
-      ],
-    ];
+      "t3_project_create",
+      create,
+      "Added project p-1 (A (b)) at /w/a.b.\n",
+      add,
+      added,
+    ],
+    [
+      "t3_project_create",
+      create,
+      "Added project p-1 (A (b)) at /w/a.b. It also covers 2 other folders.\n",
+      add,
+      added,
+    ],
+    [
+      "t3_project_create",
+      create,
+      "Unarchived project p-1 (A (b)) at /w/a.b.\n",
+      add,
+      added,
+    ],
+    [
+      "t3_project_update",
+      rename,
+      "Renamed project p-1 to -New.\n",
+      ["project", "rename", "--", "/w", "-New"],
+      { id: "p-1", title: "-New" },
+    ],
+    [
+      "t3_project_update",
+      rename,
+      "Project p-1 is already named -New.\n",
+      ["project", "rename", "--", "/w", "-New"],
+      { id: "p-1", title: "-New" },
+    ],
+    [
+      "t3_project_delete",
+      { projectId: "p-1", force: true },
+      "Removed project p-1 (A (b)).\n",
+      ["project", "remove", "--force", "--", "p-1"],
+      { id: "p-1", title: "A (b)" },
+    ],
+    [
+      "t3_environment_links",
+      {},
+      JSON.stringify([link]),
+      ["environment", "list", "--json"],
+      { links: [link] },
+    ],
+    [
+      "t3_environment_unlink",
+      { environmentId: "e-1" },
+      "Forgot e-1 and ended its session there.\n",
+      ["environment", "unlink", "--", "e-1"],
+      unlink(true, true),
+    ],
+    [
+      "t3_environment_unlink",
+      { environmentId: "e-1" },
+      "Forgot e-1. It did not answer, so revoke it there.\n",
+      ["environment", "unlink", "--", "e-1"],
+      unlink(true, false),
+    ],
+    [
+      "t3_environment_unlink",
+      { environmentId: "e-1" },
+      "No linked environment e-1.\n",
+      ["environment", "unlink", "--", "e-1"],
+      unlink(false, false),
+    ],
+    [
+      "t3_theme_set",
+      { themeId: "nightfall" },
+      'Environment theme set to "nightfall" in /s.json.\n',
+      ["theme", "set", "--", "nightfall"],
+      { themeId: "nightfall", published: false },
+    ],
+  ];
   for (const [tool, args, stdout, command, expected] of cases) {
     await t.step(`${tool}: ${stdout.trim()}`, async () => {
       const { backend, requests } = fake(ok(stdout));
@@ -484,7 +496,7 @@ Deno.test("cli thread read refuses activity view", async () => {
 });
 
 Deno.test("the transport follows url unless it is set", () => {
-  const client = (args: Record<string, unknown>) => () =>
+  const client = (args: object) => () =>
     createClient(ConnectionSchema.parse(args)).transport;
   const url = "https://t3.example.com/mcp";
   assertEquals(client({ url, token: "x" })(), "mcp");

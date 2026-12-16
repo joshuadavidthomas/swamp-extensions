@@ -342,12 +342,13 @@ Deno.test("webhook paths are stored as secrets", () => {
 });
 
 Deno.test("environment API secrets are stored only as secrets", () => {
-  const marked = ({ resources }: { resources: Record<string, unknown> }) =>
-    Object.entries(resources).flatMap(([name, resource]) => {
-      const { schema } = resource as { schema: z.ZodObject };
-      return sensitivePaths(z.toJSONSchema(schema).properties)
-        .map((path) => name + path);
-    });
+  const marked = (
+    { resources }: { resources: Record<string, { schema: z.ZodObject }> },
+  ) =>
+    Object.entries(resources).flatMap(([name, { schema }]) =>
+      sensitivePaths(z.toJSONSchema(schema).properties)
+        .map((path) => name + path)
+    );
   assertEquals(marked(ops), ["guestShare/url", "webhook/url", "webhook/path"]);
   assertEquals(marked(host), ["terminalHistory/history"]);
 });

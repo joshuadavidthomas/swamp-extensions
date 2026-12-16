@@ -2,7 +2,7 @@
 /** Turns method arguments into thread launches and messages. @module */
 import type { BehaviorContext } from "./behavior.ts";
 import { buildPrompt, type PromptInput, titleFrom } from "./prompts.ts";
-import type { ModelSelection } from "./schemas.ts";
+import type { ModelSelection, WorkspaceStrategy } from "./schemas.ts";
 
 /** Thread settings shared by methods that start one. */
 export interface LaunchArgs extends PromptInput {
@@ -13,8 +13,8 @@ export interface LaunchArgs extends PromptInput {
   modelSelection?: ModelSelection;
   runtimeMode?: string;
   interactionMode?: string;
-  workspaceStrategy?: Record<string, unknown>;
-  outputSchema?: Record<string, unknown>;
+  workspaceStrategy?: WorkspaceStrategy;
+  outputSchema?: object;
   clientRequestId?: string;
 }
 
@@ -22,15 +22,28 @@ export interface LaunchArgs extends PromptInput {
 export interface SendArgs extends PromptInput {
   mode?: string;
   freshContext?: boolean;
-  outputSchema?: Record<string, unknown>;
+  outputSchema?: object;
   clientRequestId?: string;
+}
+
+/** Arguments of `t3_thread_launch`. */
+export interface LaunchRequest
+  extends Omit<LaunchArgs, keyof PromptInput | "title"> {
+  title: string;
+  message: string;
+}
+
+/** Arguments of `t3_thread_send`. */
+export interface SendRequest extends Omit<SendArgs, keyof PromptInput> {
+  threadId: string;
+  message: string;
 }
 
 /** Build `t3_thread_launch` arguments. */
 export async function launchArgs(
   args: LaunchArgs,
   { repoDir }: Pick<BehaviorContext, "repoDir">,
-): Promise<Record<string, unknown> & { title: string }> {
+): Promise<LaunchRequest> {
   const message = await buildPrompt(args, repoDir);
   return {
     projectId: args.projectId,
@@ -52,7 +65,7 @@ export async function sendArgs(
   threadId: string,
   args: SendArgs,
   { repoDir }: Pick<BehaviorContext, "repoDir">,
-): Promise<Record<string, unknown>> {
+): Promise<SendRequest> {
   return {
     threadId,
     message: await buildPrompt(args, repoDir),

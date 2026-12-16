@@ -16,8 +16,6 @@ import { withoutUserInfo } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
 import { JsonObject, ModelSelectionSchema } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
-
 // The locator is left out: its remote URL may carry a credential.
 const Repository = z.object({
   canonicalKey: z.string(),
@@ -155,9 +153,9 @@ function storeClone(
 function storeRefs(
   ctx: BehaviorContext,
   result: z.output<typeof RefsResult>,
-  { threadId }: Args,
+  { threadId }: { threadId: string },
 ): Promise<DataHandle> {
-  const name = `worktrees-${slugify(String(threadId), 128)}`;
+  const name = `worktrees-${slugify(threadId, 128)}`;
   return ctx.writeResource("worktrees", name, {
     threadId,
     ...result,

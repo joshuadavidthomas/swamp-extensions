@@ -18,8 +18,6 @@ import { originOf, sourceOf, sourcesOf } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
 import { JsonObject } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
-
 const Preferences = z.object({
   defaultThreadEnvMode: z.string().nullish(),
   newWorktreesStartFromOrigin: z.boolean(),
@@ -122,7 +120,7 @@ const ThemeColors = z.record(z.string(), z.string().trim().min(1).max(64));
 
 /** Store a result under one fixed name, stamped with when it was read. */
 function storeAs(spec: string) {
-  return (ctx: BehaviorContext, result: Args): Promise<DataHandle> =>
+  return (ctx: BehaviorContext, result: object): Promise<DataHandle> =>
     ctx.writeResource(spec, spec, { ...result, updatedAt: now() });
 }
 
@@ -138,7 +136,9 @@ function storeUnlink(
  * Describe a server without its values. T3 Code returns any value saved as
  * plain text, and a command's arguments or a URL's path can hold a key too.
  */
-function describeServer(server: z.output<typeof McpServer>): Args {
+function describeServer(
+  server: z.output<typeof McpServer>,
+): z.output<typeof McpServerSummary> {
   const { enabled = true, command, args = [], env, url, headers } = server;
   const secret = server.oauth?.clientSecret;
   return {
@@ -156,9 +156,9 @@ function describeServer(server: z.output<typeof McpServer>): Args {
 function storeMcpServers(
   ctx: BehaviorContext,
   { servers }: z.output<typeof McpServersResult>,
-  { projectId }: Args,
+  { projectId }: { projectId?: string },
 ): Promise<DataHandle> {
-  const suffix = projectId ? `-${slugify(String(projectId), 128)}` : "";
+  const suffix = projectId ? `-${slugify(projectId, 128)}` : "";
   return ctx.writeResource("mcpServers", `mcp-servers${suffix}`, {
     projectId: projectId ?? null,
     servers: Object.fromEntries(
@@ -176,13 +176,20 @@ const savePreferences = callAndStore(
 );
 
 async function updatePreferences(
-  args: Args,
+  args: object,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   if (Object.values(args).every((value) => value === undefined)) {
     throw new T3CodeError("Set at least one preference to change.");
   }
   return await savePreferences(args, ctx);
+}
+
+interface ThemeChoice {
+  themeId?: string;
+  theme?: object;
+  appearance?: string;
+  sidebarRowLayout?: object;
 }
 
 const saveTheme = callAndStore(
@@ -192,7 +199,7 @@ const saveTheme = callAndStore(
 );
 
 async function setTheme(
-  args: Args,
+  args: ThemeChoice,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   const { themeId, theme, appearance, sidebarRowLayout } = args;

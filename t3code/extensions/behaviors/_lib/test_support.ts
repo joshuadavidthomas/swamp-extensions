@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: MIT
 /** Test doubles shared by the behavior tests. @module */
 import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
+import { z } from "npm:zod@4";
 import type { BehaviorContext } from "./behavior.ts";
 import { T3Client, type ToolBackend } from "./client.ts";
 import type { HttpRequest, ServerBackend } from "./rpc.ts";
-import { type Connection, ConnectionSchema } from "./schemas.ts";
+import { type Connection, ConnectionSchema, JsonObject } from "./schemas.ts";
 import type { ServerContext } from "./server.ts";
 
-type Args = Record<string, unknown>;
-
-/** One recorded tool call. */
-export interface ToolCall {
-  tool: string;
-  args: Args;
-}
+/** One recorded tool call, with its arguments as the JSON a server gets. */
+const ToolCall = z.object({ tool: z.string(), args: JsonObject });
+export type ToolCall = z.output<typeof ToolCall>;
 
 /** A reply, or a function of the call's arguments. */
-export type Reply = unknown | ((args: Args) => unknown);
+export type Reply = unknown | ((args: ToolCall["args"]) => unknown);
 
 /** MCP backend that replays replies; the last one for a tool repeats. */
 export class FakeBackend implements ToolBackend {
@@ -26,12 +23,15 @@ export class FakeBackend implements ToolBackend {
 
   constructor(private readonly replies: Record<string, Reply[]>) {}
 
-  callTool(tool: string, args: Args): Promise<unknown> {
-    this.calls.push({ tool, args });
+  callTool(tool: string, args: object): Promise<unknown> {
+    const call = ToolCall.parse({ tool, args });
+    this.calls.push(call);
     const queue = this.replies[tool];
     if (!queue?.length) throw new Error(`Unexpected call to ${tool}.`);
     const reply = queue.length > 1 ? queue.shift() : queue[0];
-    return Promise.resolve(typeof reply === "function" ? reply(args) : reply);
+    return Promise.resolve(
+      typeof reply === "function" ? reply(call.args) : reply,
+    );
   }
 
   close(): Promise<void> {
@@ -40,7 +40,7 @@ export class FakeBackend implements ToolBackend {
   }
 
   /** Arguments of every call to one tool. */
-  argsOf(tool: string): Args[] {
+  argsOf(tool: string): ToolCall["args"][] {
     return this.calls.filter((call) => call.tool === tool)
       .map((call) => call.args);
   }
@@ -50,8 +50,10 @@ export class FakeBackend implements ToolBackend {
 export function setup(
   replies: Record<string, Reply[]>,
   options: {
-    globals?: Args;
-    stored?: Record<string, Args>;
+    globals?: Partial<Connection> & { threadId?: string };
+    stored?: NonNullable<
+      Parameters<typeof createModelTestContext>[0]
+    >["storedResources"];
     fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   } = {},
 ) {
@@ -96,9 +98,12 @@ export interface ServerCall {
   payload: unknown;
 }
 
+/** Replies of the environment API by RPC tag or path; an `Error` is thrown. */
+export type ServerReplies = { [target: string]: object | null | undefined };
+
 /** Build a method context around an environment API that replays replies. */
 export function setupServer(
-  replies: Record<string, unknown>,
+  replies: ServerReplies,
   // Set to act as a repository without a vault for this resource.
   withoutVaultFor?: string,
 ) {
@@ -126,7 +131,7 @@ export function setupServer(
   const ctx = {
     ...context,
     t3Server,
-    writeResource: (spec: string, name: string, data: Args) =>
+    writeResource: (spec: string, name: string, data: object) =>
       spec === withoutVaultFor
         ? Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`))
         : write(spec, name, data),
@@ -158,7 +163,7 @@ export const launched = {
 };
 
 /** A finished wait slice, with overrides. */
-export const waited = (extra: Args = {}): Args => ({
+export const waited = (extra: object = {}): object => ({
   threadId: "thread-1",
   runId: "run-1",
   status: "completed",
@@ -177,7 +182,10 @@ export const reply = {
 };
 
 /** A page holding one reply, with thread overrides. */
-export const page = (thread: Args = {}, items: Args[] = [reply]): Args => ({
+export const page = (
+  thread: object = {},
+  items: object[] = [reply],
+): object => ({
   thread: {
     threadId: "thread-1",
     projectId: "project-1",

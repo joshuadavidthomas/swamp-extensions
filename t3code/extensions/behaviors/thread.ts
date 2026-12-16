@@ -28,6 +28,7 @@ import {
 import {
   type Connection,
   JsonObject,
+  type ModelSelection,
   ModelSelectionSchema,
   PromptVariableSchema,
   ReadResult,
@@ -38,9 +39,13 @@ import {
   WorkspaceStrategySchema,
 } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
 type ThreadContext = BehaviorContext<Connection & { threadId?: string }>;
-type Bound = { threadId: string; runId: string | null; link: string | null };
+type Bound = {
+  threadId: string;
+  runId: string | null;
+  link: string | null;
+  environmentId: string | null;
+};
 type WaitArgs = Omit<RunPolicy, "wait"> & {
   runId?: string;
   untilDelegatedWorkSettled?: boolean;
@@ -58,20 +63,19 @@ function assertSame(label: string, bound: unknown, wanted: unknown): void {
 }
 
 async function readBinding(ctx: ThreadContext): Promise<Bound | null> {
-  const state = await ctx.readResource?.(STATE);
-  return state ? state as unknown as Bound : null;
+  return await ctx.readResource?.(STATE) as Bound | null | undefined ?? null;
 }
 
 /** Return the saved thread, refusing settings that point anywhere else. */
 async function boundThread(ctx: ThreadContext): Promise<Bound> {
-  const state = await ctx.readResource?.(STATE);
+  const state = await readBinding(ctx);
   if (!state) {
     throw new T3CodeError("No thread is bound yet. Run start or lookup first.");
   }
   const { threadId, environmentId } = ctx.globalArgs;
   if (threadId) assertSame("thread", state.threadId, threadId);
   assertSame("environment", state.environmentId, environmentId ?? null);
-  return state as unknown as Bound;
+  return state;
 }
 
 function saveState(ctx: ThreadContext, client: T3Client) {
@@ -89,7 +93,7 @@ function saveAction(
   ctx: ThreadContext,
   action: string,
   threadId: string,
-  result: Args,
+  result: object,
 ): Promise<DataHandle> {
   return ctx.writeResource("action", `action-${action}`, {
     action,
@@ -127,7 +131,7 @@ function act(
   tool: string,
   action: string,
 ) {
-  return (args: Args, ctx: ThreadContext): Promise<MethodResult> =>
+  return (args: object, ctx: ThreadContext): Promise<MethodResult> =>
     withClient(ctx, action, async (client) => {
       const { threadId } = await boundThread(ctx);
       const result = await client.call(
@@ -213,7 +217,7 @@ function wait(args: WaitArgs, ctx: ThreadContext): Promise<MethodResult> {
   });
 }
 
-function read(args: Args, ctx: ThreadContext): Promise<MethodResult> {
+function read(args: object, ctx: ThreadContext): Promise<MethodResult> {
   return withClient(ctx, "thread read", async (client) => {
     const { threadId } = await boundThread(ctx);
     const { thread, items, hasMore, earlierPosition } = await client.call(
@@ -252,17 +256,26 @@ function attach(
   });
 }
 
-function configure(args: Args, ctx: ThreadContext): Promise<MethodResult> {
+function configure(
+  args: { modelSelection?: ModelSelection },
+  ctx: ThreadContext,
+): Promise<MethodResult> {
   return withClient(ctx, "configure", async (client) => {
     const { threadId } = await boundThread(ctx);
-    const call = (extra: Args) =>
+    const call = (extra: object) =>
       client.call("t3_thread_configure", { threadId, ...extra }, JsonObject);
     if (args.modelSelection) await call(args);
     return await saveAction(ctx, "configure", threadId, await call({}));
   });
 }
 
-function handoff(args: Args, ctx: ThreadContext): Promise<MethodResult> {
+interface HandoffArgs {
+  destinationEnvironmentId?: string;
+  destinationProjectId?: string;
+  continuationPrompt?: string;
+}
+
+function handoff(args: HandoffArgs, ctx: ThreadContext): Promise<MethodResult> {
   return withClient(ctx, "handoff", async (client) => {
     const { threadId } = await boundThread(ctx);
     // The tool moves whichever thread owns the token, so check that first.
@@ -306,7 +319,7 @@ async function selectRequest(
 }
 
 function answerPending(
-  args: { requestId?: string; answers?: Args },
+  args: { requestId?: string; answers?: object },
   ctx: ThreadContext,
 ): Promise<MethodResult> {
   return withClient(ctx, "answerPending", async (client) => {

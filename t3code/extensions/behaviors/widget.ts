@@ -15,8 +15,6 @@ import {
 import { slugify } from "./_lib/prompts.ts";
 import { JsonObject } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
-
 // Elements stay open: newer servers may return kinds this version predates.
 const Widget = z.object({
   id: z.string(),
@@ -105,7 +103,7 @@ function perform<S extends z.ZodType>(
   schema: S,
   store: (ctx: BehaviorContext, result: z.output<S>) => Promise<DataHandle>,
 ) {
-  return (args: Args, ctx: BehaviorContext): Promise<MethodResult> =>
+  return (args: object, ctx: BehaviorContext): Promise<MethodResult> =>
     withClient(
       ctx,
       tool,

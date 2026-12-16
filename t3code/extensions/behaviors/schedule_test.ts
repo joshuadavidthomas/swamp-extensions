@@ -103,7 +103,7 @@ Deno.test("without a vault, the task is kept and the URL is not shown", async ()
   const write = ctx.writeResource;
   ctx.writeResource = (spec, name, data) =>
     spec === "webhook"
-      ? Promise.reject(new Error(`No vault for ${data.url}`))
+      ? Promise.reject(new Error(`No vault for ${JSON.stringify(data)}`))
       : write(spec, name, data);
   const error = await assertRejects(
     () => methods.create.execute(create(fresh), ctx),

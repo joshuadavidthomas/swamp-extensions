@@ -37,7 +37,6 @@ import {
   WorkspaceStrategySchema,
 } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
 type RunArgs = LaunchArgs & RunPolicy & { name?: string };
 type ReviewArgs = LaunchArgs & Omit<RunPolicy, "wait"> & {
   name?: string;
@@ -68,7 +67,7 @@ const CapabilitiesResult = z.object({
   features: JsonObject,
 });
 
-function runRecord(name: string, client: T3Client, run: RunOutcome): Args {
+function runRecord(name: string, client: T3Client, run: RunOutcome) {
   return {
     ...run,
     output: run.output ?? null,
@@ -87,7 +86,15 @@ function saveRun(ctx: BehaviorContext, client: T3Client, name: string) {
     );
 }
 
-function reviewFields(output: unknown, custom: boolean): Args {
+type Review = z.output<typeof ReviewSchema>;
+/** A review's fields; a custom schema can leave the verdict and summary out. */
+type ReviewFields =
+  & Pick<Review, "findings">
+  & {
+    [K in "verdict" | "summary"]: Review[K] | null;
+  };
+
+function reviewFields(output: unknown, custom: boolean): ReviewFields {
   const review = ReviewSchema.safeParse(output);
   if (review.success) return review.data;
   if (custom) return { verdict: null, summary: null, findings: [] };
@@ -96,7 +103,7 @@ function reviewFields(output: unknown, custom: boolean): Args {
   );
 }
 
-function assertVerdict(verdict: unknown, link: string): void {
+function assertVerdict(verdict: ReviewFields["verdict"], link: string): void {
   if (verdict === "pass") return;
   throw new T3CodeError(
     verdict === "fail"
@@ -170,7 +177,10 @@ function send(args: MessageArgs, ctx: BehaviorContext): Promise<MethodResult> {
   });
 }
 
-function capabilities(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
+function capabilities(
+  args: object,
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
   return withClient(ctx, "capabilities", async (client) => {
     const found = await client.call(
       "orchestrator_capabilities",
@@ -184,7 +194,7 @@ function capabilities(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
   });
 }
 
-function list(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
+function list(args: object, ctx: BehaviorContext): Promise<MethodResult> {
   return withClient(ctx, "thread list", async (client) => {
     const { threads, nextCursor, total } = await client.call(
       "t3_thread_list",
@@ -201,7 +211,10 @@ function list(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
   });
 }
 
-function search(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
+function search(
+  args: { query: string; limit: number },
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
   return withClient(ctx, "thread search", async (client) => {
     const { matches } = await client.call(
       "t3_thread_search",
@@ -211,7 +224,7 @@ function search(args: Args, ctx: BehaviorContext): Promise<MethodResult> {
     return await ctx.writeResource("matches", "matches", {
       query: args.query,
       matches,
-      truncated: matches.length >= Number(args.limit),
+      truncated: matches.length >= args.limit,
       updatedAt: now(),
     });
   });

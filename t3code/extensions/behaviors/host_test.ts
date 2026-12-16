@@ -2,18 +2,17 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.14";
 import { T3CodeError } from "./_lib/errors.ts";
 import type { HttpRequest } from "./_lib/rpc.ts";
-import { setupServer } from "./_lib/test_support.ts";
+import { type ServerReplies, setupServer } from "./_lib/test_support.ts";
 import { encodeRecording } from "./_lib/voice.ts";
 import { behavior } from "./host.ts";
 
 const { methods, resources } = behavior;
-type Args = Record<string, unknown>;
 
 /** Run a method with parsed arguments and check its records against the schemas. */
 async function run(
   name: keyof typeof methods,
-  args: Args,
-  replies: Record<string, unknown>,
+  args: object,
+  replies: ServerReplies,
   withoutVaultFor?: string,
 ) {
   const harness = setupServer(replies, withoutVaultFor);
@@ -50,7 +49,9 @@ Deno.test("preview records drop the query and credentials of a URL", async () =>
   const { payload } = opened.calls[0];
   assertEquals(payload, { threadId: "thread-1", url: pageUrl });
   assertEquals(opened.written[0].name, "preview-thread-1");
-  const stored = opened.written[0].data as typeof tab & Args;
+  const stored = opened.written[0].data as typeof tab & {
+    sourceUpdatedAt: string;
+  };
   assertEquals(stored.navStatus.url, "https://app.example.com/login");
   assertEquals(stored.sourceUpdatedAt, "now");
 
@@ -66,7 +67,7 @@ Deno.test("preview records drop the query and credentials of a URL", async () =>
 });
 
 Deno.test("requests without a reply record what they acted on", async (t) => {
-  const cases: [keyof typeof methods, string, Args, string, Args][] = [
+  const cases: [keyof typeof methods, string, object, string, object][] = [
     [
       "previewClose",
       "preview.close",
@@ -100,7 +101,7 @@ Deno.test("requests without a reply record what they acted on", async (t) => {
     await t.step(method, async () => {
       const { calls, written } = await run(method, args, { [tag]: null });
       assertEquals(calls, [{ kind: "call", target: tag, payload: args }]);
-      const { updatedAt: _, ...data } = written[0].data as Args;
+      const { updatedAt: _, ...data } = written[0].data;
       assertEquals(written[0].name, record);
       assertEquals(data, { action: tag, target });
     });
@@ -173,7 +174,7 @@ Deno.test("an opened device is recorded with its final id", async () => {
     },
   });
   assertEquals(written[0].name, "device-session-t-pixel");
-  assertEquals((written[0].data as Args).deviceId, "emulator-5554");
+  assertEquals(written[0].data.deviceId, "emulator-5554");
 });
 
 const terminal = {
@@ -204,7 +205,7 @@ Deno.test("terminal output is kept only when asked for, as a secret", async () =
   const [state, history] = kept.written;
   assertEquals(JSON.stringify(state).includes("hunter2"), false);
   assertEquals(history.specName, "terminalHistory");
-  assertEquals((history.data as Args).history, terminal.history);
+  assertEquals(history.data.history, terminal.history);
 
   const failed = await run("terminalOpen", args, replies, "terminalHistory");
   assertEquals(failed.error instanceof T3CodeError, true);
@@ -230,7 +231,11 @@ Deno.test("typed text is sent but never stored", async () => {
     { ...typed, enter: true },
     replies,
   );
-  assertEquals((entered.calls[0].payload as Args).data, "hunter2\r");
+  assertEquals(entered.calls[0].payload, {
+    ...typed,
+    terminalId: "term-1",
+    data: "hunter2\r",
+  });
   for (const { written } of [raw, entered]) {
     assertEquals(written[0].name, "terminal-write-t-term-1");
     assertEquals(JSON.stringify(written).includes("hunter2"), false);
@@ -247,7 +252,7 @@ Deno.test("voice status covers servers with and without speech", async () => {
   ) {
     const { calls, written } = await run("voiceStatus", {}, { [path]: reply });
     assertEquals(calls[0], { kind: "http", target: path, payload: undefined });
-    assertEquals((written[0].data as Args).supported, reply.supported);
+    assertEquals(written[0].data.supported, reply.supported);
   }
 });
 
@@ -311,7 +316,7 @@ Deno.test("a recording is framed as 16-bit samples with its options", async () =
     },
   });
   assertEquals(written[0].name, "transcript-note-1");
-  assertEquals((written[0].data as Args).text, "Hello.");
+  assertEquals(written[0].data.text, "Hello.");
 });
 
 Deno.test("raw samples and streamed WAV files are accepted", () => {

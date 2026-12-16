@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { T3CodeError, T3TransportError } from "./_lib/errors.ts";
-import { setupServer } from "./_lib/test_support.ts";
+import { type ServerReplies, setupServer } from "./_lib/test_support.ts";
 import { behavior } from "./ops.ts";
 
 const { methods, resources } = behavior;
-type Args = Record<string, unknown>;
 
 const totals = {
   uncachedInputTokens: 1,
@@ -77,8 +76,8 @@ const definitions = {
 /** Run a method with parsed arguments and check its record against the schema. */
 async function run(
   name: keyof typeof methods,
-  args: Args,
-  replies: Record<string, unknown>,
+  args: object,
+  replies: ServerReplies,
   withoutVaultFor?: string,
 ) {
   const harness = setupServer(replies, withoutVaultFor);
@@ -123,7 +122,7 @@ Deno.test("simple reads call one RPC and store its fields", async (t) => {
     omittedCount: 0,
     bytesFreed: 0,
   };
-  const cases: [keyof typeof methods, string, unknown, string][] = [
+  const cases: [keyof typeof methods, string, object, string][] = [
     ["refreshUsageRates", "server.refreshUsageRates", pricing, "usageRates"],
     ["hostResources", "server.getHostResources", host, "hostResources"],
     ["storageCleanup", "server.runStorageCleanup", cleanup, "storageCleanup"],
@@ -135,8 +134,8 @@ Deno.test("simple reads call one RPC and store its fields", async (t) => {
       assertEquals(calls, [{ kind: "call", target: tag, payload: {} }]);
       const [{ name, data }] = written;
       assertEquals(name, record);
-      const { updatedAt: _, ...stored } = data as Args;
-      assertEquals(stored, reply as Args);
+      const { updatedAt: _, ...stored } = data;
+      assertEquals(stored, reply);
     });
   }
 });
@@ -163,9 +162,9 @@ Deno.test("database size comes from the first value of a stream", async () => {
   };
   const measured = await run("databaseStorage", {}, { [tag]: status });
   assertEquals(measured.calls[0].kind, "first");
-  assertEquals((measured.written[0].data as Args).databaseBytes, 10);
+  assertEquals(measured.written[0].data.databaseBytes, 10);
   const unmeasured = await run("databaseStorage", {}, { [tag]: null });
-  assertEquals((unmeasured.written[0].data as Args).available, false);
+  assertEquals(unmeasured.written[0].data.available, false);
 });
 
 Deno.test("optional trace values are unwrapped", async () => {
@@ -197,7 +196,7 @@ Deno.test("optional trace values are unwrapped", async () => {
   const { written } = await run("traceDiagnostics", {}, {
     "server.getTraceDiagnostics": trace,
   });
-  const data = written[0].data as Args;
+  const data = written[0].data;
   assertEquals(
     [data.firstSpanAt, data.lastSpanAt, data.partialFailure, data.error],
     ["2026-12-15T00:00:00.000Z", null, false, trace.error.value],
@@ -220,7 +219,7 @@ Deno.test("diffs are stored per thread and kind", async () => {
   assertEquals(all.calls[0].payload, whole);
   const [{ name, data }] = all.written;
   assertEquals(name, "thread-diff-thread-1");
-  const { updatedAt: _, ...stored } = data as Args;
+  const { updatedAt: _, ...stored } = data;
   assertEquals(stored, {
     threadId: "thread-1",
     fromTurnCount: 0,
@@ -256,9 +255,9 @@ Deno.test("each repository's diff is a file, and cut-off ones say so", async () 
       ],
     },
   });
-  const data = written[0].data as Args;
+  const data = written[0].data;
   assertEquals([data.bytes, data.truncated, data.fileVersion], [15, true, 1]);
-  const storedRepos = data.repositories as Array<Args>;
+  const { repositories: storedRepos = [] } = resources.diff.schema.parse(data);
   assertEquals(storedRepos.length, 3);
   const repoFiles = storedRepos.map((r) => String(r.fileName));
   assertEquals(new Set(["thread-diff-patch-thread-1", ...repoFiles]).size, 4);
@@ -331,7 +330,7 @@ for (
       string,
       { meta(): { sensitive?: boolean } | undefined }
     >;
-    const plain = Object.entries(written[0].data as Args)
+    const plain = Object.entries(written[0].data)
       .filter(([key]) => !shape[key].meta()?.sensitive);
     assertEquals(JSON.stringify(plain).includes(hidden), false);
     assertEquals(JSON.stringify(written).includes(hidden), true);
@@ -354,7 +353,7 @@ Deno.test("a rotated webhook without T3 Connect has only a path", async () => {
       task: { webhook: { ...webhook, url: null } },
     },
   });
-  const data = written[0].data as Args;
+  const data = written[0].data;
   assertEquals(["url" in data, data.path], [false, webhook.path]);
 });
 
@@ -387,7 +386,9 @@ Deno.test("workflow definitions are read whole or by file", async () => {
   const replies = { "workflows.getDefinition": definitions };
   const all = await run("getWorkflowDef", {}, replies);
   assertEquals(all.calls[0].payload, {});
-  const listedFiles = (all.written[0].data as Args).files as Array<Args>;
+  const { files: listedFiles } = resources.workflowDefs.schema.parse(
+    all.written[0].data,
+  );
   assertEquals(listedFiles.map(({ name }) => name), ["a.ts", "b.ts"]);
   const [fileA, fileB] = listedFiles.map((f) => String(f.fileName));
   assertEquals(listedFiles.map((f) => f.fileVersion), [1, 1]);
@@ -423,7 +424,9 @@ Deno.test("workflow definitions are read whole or by file", async () => {
       ],
     },
   });
-  const pairFiles = (pair.written[0].data as Args).files as Array<Args>;
+  const { files: pairFiles } = resources.workflowDefs.schema.parse(
+    pair.written[0].data,
+  );
   assertEquals(new Set(pairFiles.map((f) => f.fileName)).size, 2);
 
   const none = await run("getWorkflowDef", { name: "c.ts" }, replies);
@@ -470,14 +473,14 @@ Deno.test("a definition change that does not take effect fails after it is store
     saved.error?.message,
     "a.ts was changed, but T3 Code does not run the new version. Unexpected token.",
   );
-  assertEquals((saved.written[0].data as Args).problems, problems);
+  assertEquals(saved.written[0].data.problems, problems);
 
   const deleted = await run("deleteWorkflowDef", { name: "a.ts" }, {
     "workflows.deleteDefinition": { changed: false, problems: [] },
   });
   assertEquals(deleted.calls[0].payload, { name: "a.ts" });
   assertEquals(deleted.error?.message, "a.ts was not changed.");
-  assertEquals((deleted.written[0].data as Args).action, "delete");
+  assertEquals(deleted.written[0].data.action, "delete");
 });
 
 Deno.test("serverInfo reads the public descriptor without the token", async () => {
@@ -497,7 +500,7 @@ Deno.test("serverInfo reads the public descriptor without the token", async () =
     target: path,
     payload: { authorize: false },
   }]);
-  assertEquals((written[0].data as Args).serverVersion, "1.2.3");
+  assertEquals(written[0].data.serverVersion, "1.2.3");
 });
 
 Deno.test("a failed request stores nothing", async () => {

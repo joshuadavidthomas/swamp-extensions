@@ -85,10 +85,9 @@ Deno.test("results are stored under the fields they declare", async (t) => {
   for (const [method, tool, spec, args, reply] of cases) {
     await t.step(method, async () => {
       const { ctx, backend, written } = setup({ [tool]: [reply] });
-      await methods[method].execute(
-        methods[method].arguments.parse(args),
-        ctx,
-      );
+      // deno-lint-ignore no-explicit-any
+      const { arguments: schema, execute } = methods[method] as any;
+      await execute(schema.parse(args), ctx);
       assertEquals(backend.calls, [{ tool, args }]);
       const [{ specName, data }] = written();
       assertEquals(specName, spec);
@@ -154,7 +153,8 @@ Deno.test("removing a server sends null", async () => {
   const { ctx, backend, written } = setup({
     t3_mcp_server_update: [{ servers: {} }],
   });
-  await methods.updateMcpServer.execute({ name: "old", server: null }, ctx);
+  const { arguments: schema, execute } = methods.updateMcpServer;
+  await execute(schema.parse({ name: "old", server: null }), ctx);
   assertEquals(backend.calls[0].args, { name: "old", server: null });
   assertEquals(written()[0].name, "mcp-servers");
 });

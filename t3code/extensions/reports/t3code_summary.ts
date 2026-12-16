@@ -7,9 +7,81 @@
  *
  * @module
  */
+import { z } from "npm:zod@4";
 import { summarize } from "../behaviors/_lib/redact.ts";
 
-type Json = Record<string, unknown>;
+// Every behavior stores its own kind of record, and older ones stay readable,
+// so a field of the wrong type is read as absent instead of hiding the record.
+const Text = z.string().optional().catch(undefined);
+const Amount = z.number().optional().catch(undefined);
+const Flag = z.boolean().optional().catch(undefined);
+
+/** A list without the items that are not objects. */
+const listOf = <S extends z.ZodObject>(item: S) =>
+  z.array(z.unknown()).transform((items) =>
+    items.flatMap((each) => {
+      const parsed = item.safeParse(each);
+      return parsed.success ? [parsed.data] : [];
+    })
+  ).optional().catch(undefined);
+
+const WorkflowRun = z.object({
+  workflow: Text,
+  runId: Text,
+  status: Text,
+  detail: Text,
+  steps: listOf(z.object({ kind: Text, status: Text })),
+});
+type WorkflowRun = z.output<typeof WorkflowRun>;
+
+const Bucket = z.object({
+  model: Text,
+  costUsd: Amount,
+  unpricedRecords: Amount,
+  totals: z.object({
+    uncachedInputTokens: Amount,
+    cachedInputTokens: Amount,
+    cacheCreationTokens: Amount,
+    outputTokens: Amount,
+  }).optional().catch(undefined),
+});
+type Bucket = z.output<typeof Bucket>;
+
+/** The fields this report reads, from every kind of record it summarizes. */
+const StoredRecord = WorkflowRun.extend({
+  name: Text,
+  // A run, or the review built on one.
+  threadId: Text,
+  link: Text,
+  waitingForAnswer: Flag,
+  timedOut: Flag,
+  error: Text,
+  // Null when a custom review schema leaves the verdict out.
+  verdict: z.enum(["pass", "fail"]).nullish().catch(null),
+  summary: Text,
+  findings: listOf(z.object({
+    severity: Text,
+    area: Text,
+    issue: Text,
+    suggestion: Text,
+  })),
+  // Workflow listings.
+  runs: listOf(WorkflowRun),
+  questions: listOf(z.object({})),
+  // Usage.
+  sinceDay: Text,
+  untilDay: Text,
+  buckets: listOf(Bucket),
+  sources: listOf(z.object({ refreshing: Flag })),
+  // Host resources.
+  cpuUtilization: Amount,
+  cpuCount: Amount,
+  availableMemoryBytes: Amount,
+  totalMemoryBytes: Amount,
+  diskFreeBytes: Amount,
+  diskTotalBytes: Amount,
+});
+type StoredRecord = z.output<typeof StoredRecord>;
 
 interface DataHandle {
   name: string;
@@ -45,33 +117,43 @@ interface Artifact {
   /** The type of a stored file, such as a diff; null for a JSON record. */
   fileType: string | null;
   /** Null for a file, and for a record that is not a readable JSON object. */
-  data: Json | null;
+  data: StoredRecord | null;
+}
+
+/** The JSON result. A section without records to describe adds nothing. */
+export interface Summary {
+  behavior: string;
+  behaviorType: string;
+  method: string;
+  executionStatus: MethodReportContext["executionStatus"];
+  error: string | null;
+  waitingForAnswer?: boolean;
+  threads?: ThreadEntry[];
+  reviews?: ReturnType<typeof reviewEntry>[];
+  workflows?: {
+    runs: ReturnType<typeof workflowEntry>[];
+    pendingQuestions: number | null;
+  };
+  usage?: ReturnType<typeof usageEntry>;
+  host?: ReturnType<typeof hostEntry>;
+  records: (Omit<Artifact, "data"> & { readable: boolean })[];
 }
 
 /** One section: its Markdown lines, and its entry in the JSON result. */
 interface Section {
   lines: string[];
-  json: Json;
+  json: Partial<Summary>;
 }
 
 const CELL_LENGTH = 500;
 const ERROR_LENGTH = 2_000;
 const TOP_MODELS = 5;
 
-const isObject = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const safeText = (value?: string, limit = CELL_LENGTH): string | null =>
+  value?.trim() ? summarize(value, limit) : null;
 
-const objects = (value: unknown): Json[] =>
-  Array.isArray(value) ? value.filter(isObject) : [];
-
-const safeText = (value: unknown, limit = CELL_LENGTH): string | null =>
-  typeof value === "string" && value.trim() ? summarize(value, limit) : null;
-
-const number = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) ? value : 0;
-
-const sum = (values: unknown[]): number =>
-  values.reduce<number>((total, value) => total + number(value), 0);
+const sum = (values: (number | undefined)[]): number =>
+  values.reduce<number>((total, value) => total + (value ?? 0), 0);
 
 /** Make text safe inside a Markdown table cell or list item. */
 const inline = (value: unknown): string =>
@@ -85,7 +167,7 @@ function table(headings: string[], rows: unknown[][]): string[] {
   return [row(headings), row(headings.map(() => "---")), ...rows.map(row)];
 }
 
-function countBy(values: unknown[]): Record<string, number> {
+function countBy(values: (string | undefined)[]): Record<string, number> {
   const counts = new Map<string, number>();
   for (const value of values) {
     const key = safeText(value) ?? "unknown";
@@ -100,7 +182,7 @@ const listCounts = (counts: Record<string, number>): string =>
 async function readJson(
   context: MethodReportContext,
   { name, version }: DataHandle,
-): Promise<Json | null> {
+): Promise<StoredRecord | null> {
   try {
     const bytes = await context.dataRepository.getContent(
       context.modelType,
@@ -109,7 +191,7 @@ async function readJson(
       version,
     );
     const value = bytes && JSON.parse(new TextDecoder().decode(bytes));
-    return isObject(value) ? value : null;
+    return StoredRecord.safeParse(value).data ?? null;
   } catch {
     return null;
   }
@@ -138,13 +220,12 @@ const readArtifacts = (context: MethodReportContext): Promise<Artifact[]> =>
  * Find the address in a link. T3 Code sends a web address to outside clients,
  * and a Markdown link with its own scheme to clients inside a thread.
  */
-function linkTarget(link: unknown): string | null {
-  if (typeof link !== "string") return null;
-  const target = link.match(/(?:https?|t3-thread):\/\/[^\s<>()"'\\]+/)?.[0];
+function linkTarget(link?: string): string | null {
+  const target = link?.match(/(?:https?|t3-thread):\/\/[^\s<>()"'\\]+/)?.[0];
   return target ? summarize(target, ERROR_LENGTH) : null;
 }
 
-function threadEntry(data: Json) {
+function threadEntry(data: StoredRecord) {
   return {
     name: safeText(data.name),
     threadId: String(data.threadId),
@@ -158,9 +239,8 @@ function threadEntry(data: Json) {
 }
 type ThreadEntry = ReturnType<typeof threadEntry>;
 
-const isThread = (data: Json): boolean =>
-  typeof data.threadId === "string" &&
-  typeof data.waitingForAnswer === "boolean";
+const isThread = (data: StoredRecord): boolean =>
+  data.threadId !== undefined && data.waitingForAnswer !== undefined;
 
 const threadLink = ({ threadId, link }: ThreadEntry): string =>
   link ? `[${inline(threadId)}](<${link}>)` : inline(threadId);
@@ -177,7 +257,7 @@ function threadLines(thread: ThreadEntry): string[] {
   ];
 }
 
-function threadSection(records: Json[]): Section | null {
+function threadSection(records: StoredRecord[]): Section | null {
   // A review stores its run and its verdict, which describe one thread.
   const threads = [
     ...new Map(
@@ -201,15 +281,13 @@ function threadSection(records: Json[]): Section | null {
   };
 }
 
-function reviewEntry(data: Json) {
+function reviewEntry(data: StoredRecord) {
   return {
     name: safeText(data.name),
     threadId: safeText(data.threadId),
-    verdict: data.verdict === "pass" || data.verdict === "fail"
-      ? data.verdict
-      : null,
+    verdict: data.verdict ?? null,
     summary: safeText(data.summary, ERROR_LENGTH),
-    findings: objects(data.findings).map((finding) => ({
+    findings: (data.findings ?? []).map((finding) => ({
       severity: safeText(finding.severity),
       area: safeText(finding.area),
       issue: safeText(finding.issue),
@@ -241,47 +319,51 @@ function reviewLines(
   ];
 }
 
-function reviewSection(records: Json[]): Section | null {
+function reviewSection(records: StoredRecord[]): Section | null {
   const reviews = records
-    .filter((data) => "verdict" in data && Array.isArray(data.findings))
+    .filter((data) => data.verdict !== undefined && data.findings)
     .map(reviewEntry);
   if (!reviews.length) return null;
   return { lines: reviews.flatMap(reviewLines), json: { reviews } };
 }
 
-const isOpenQuestion = ({ kind, status }: Json): boolean =>
-  kind === "ask" && status === "running";
-
-function workflowEntry(data: Json) {
-  const steps = objects(data.steps);
+function workflowEntry(data: WorkflowRun) {
+  const { steps } = data;
   return {
     workflow: safeText(data.workflow),
     runId: safeText(data.runId),
     status: safeText(data.status),
     detail: safeText(data.detail),
     // Listings leave out steps, so they say nothing about questions.
-    steps: Array.isArray(data.steps)
-      ? countBy(steps.map((step) => step.status))
-      : null,
-    pendingQuestions: Array.isArray(data.steps)
-      ? steps.filter(isOpenQuestion).length
+    steps: steps ? countBy(steps.map((step) => step.status)) : null,
+    pendingQuestions: steps
+      ? steps.filter(({ kind, status }) =>
+        kind === "ask" && status === "running"
+      ).length
       : null,
   };
 }
 
-const isWorkflowRun = (data: Json): boolean =>
-  typeof data.workflow === "string" && typeof data.status === "string";
+const isWorkflowRun = (data: WorkflowRun): boolean =>
+  data.workflow !== undefined && data.status !== undefined;
 
-function workflowSection(records: Json[]): Section | null {
-  const runs = records.flatMap((data) => [data, ...objects(data.runs)])
+/** Count the questions open in runs, or null when none of them lists steps. */
+function countPending(
+  runs: ReturnType<typeof workflowEntry>[],
+): number | null {
+  const counts = runs.map((run) => run.pendingQuestions)
+    .filter((count) => count !== null);
+  return counts.length ? sum(counts) : null;
+}
+
+function workflowSection(records: StoredRecord[]): Section | null {
+  const runs = records.flatMap((data) => [data, ...data.runs ?? []])
     .filter(isWorkflowRun).map(workflowEntry);
-  const listed = records.filter((data) => Array.isArray(data.questions));
+  const listed = records.flatMap((data) =>
+    data.questions ? [data.questions] : []
+  );
   if (!runs.length && !listed.length) return null;
-  const pending = listed.length
-    ? listed.flatMap((data) => objects(data.questions)).length
-    : sum(runs.map((run) => run.pendingQuestions));
-  const known = listed.length > 0 ||
-    runs.some((run) => run.pendingQuestions !== null);
+  const pending = listed.length ? listed.flat().length : countPending(runs);
   const rows = runs.map((run) => [
     run.workflow,
     run.runId,
@@ -296,15 +378,15 @@ function workflowSection(records: Json[]): Section | null {
       ...(rows.length
         ? [...table(["Workflow", "Run", "Status", "Steps", "Detail"], rows), ""]
         : []),
-      ...(known ? [`Pending questions: ${pending}`] : []),
+      ...(pending === null ? [] : [`Pending questions: ${pending}`]),
     ],
-    json: { workflows: { runs, pendingQuestions: known ? pending : null } },
+    json: { workflows: { runs, pendingQuestions: pending } },
   };
 }
 
-const bucketTokens = ({ totals }: Json): number =>
+const bucketTokens = ({ totals }: Bucket): number =>
   // Reasoning tokens are already part of the output count.
-  isObject(totals)
+  totals
     ? sum([
       totals.uncachedInputTokens,
       totals.cachedInputTokens,
@@ -313,25 +395,25 @@ const bucketTokens = ({ totals }: Json): number =>
     ])
     : 0;
 
-function costByModel(buckets: Json[]): { model: string; costUsd: number }[] {
+function costByModel(buckets: Bucket[]): { model: string; costUsd: number }[] {
   const costs = new Map<string, number>();
   for (const { model, costUsd } of buckets) {
     const name = safeText(model) ?? "unknown";
-    costs.set(name, (costs.get(name) ?? 0) + number(costUsd));
+    costs.set(name, (costs.get(name) ?? 0) + (costUsd ?? 0));
   }
   return [...costs].map(([model, costUsd]) => ({ model, costUsd }))
     .sort((a, b) => b.costUsd - a.costUsd).slice(0, TOP_MODELS);
 }
 
-function usageEntry(data: Json) {
-  const buckets = objects(data.buckets);
+function usageEntry(data: StoredRecord) {
+  const buckets = data.buckets ?? [];
   return {
     sinceDay: safeText(data.sinceDay),
     untilDay: safeText(data.untilDay),
     costUsd: sum(buckets.map((bucket) => bucket.costUsd)),
     tokens: sum(buckets.map(bucketTokens)),
     unpricedRecords: sum(buckets.map((bucket) => bucket.unpricedRecords)),
-    refreshing: objects(data.sources).some((source) =>
+    refreshing: (data.sources ?? []).some((source) =>
       source.refreshing === true
     ),
     topModels: costByModel(buckets),
@@ -340,8 +422,8 @@ function usageEntry(data: Json) {
 
 const dollars = (value: number): string => `$${value.toFixed(2)}`;
 
-function usageSection(records: Json[]): Section | null {
-  const data = records.find((item) => Array.isArray(item.buckets));
+function usageSection(records: StoredRecord[]): Section | null {
+  const data = records.find((item) => item.buckets);
   if (!data) return null;
   const usage = usageEntry(data);
   const notes = [
@@ -368,28 +450,24 @@ function usageSection(records: Json[]): Section | null {
   };
 }
 
-const gibibytes = (bytes: unknown): string =>
-  `${(number(bytes) / 2 ** 30).toFixed(1)} GiB`;
+const gibibytes = (bytes: number | null): string =>
+  `${((bytes ?? 0) / 2 ** 30).toFixed(1)} GiB`;
 
-function hostSection(records: Json[]): Section | null {
-  const data = records.find((item) =>
-    typeof item.totalMemoryBytes === "number"
-  );
-  if (!data) return null;
-  const host = {
-    cpuUtilization: typeof data.cpuUtilization === "number"
-      ? data.cpuUtilization
-      : null,
-    cpuCount: number(data.cpuCount),
-    availableMemoryBytes: number(data.availableMemoryBytes),
-    totalMemoryBytes: number(data.totalMemoryBytes),
-    diskFreeBytes: typeof data.diskFreeBytes === "number"
-      ? data.diskFreeBytes
-      : null,
-    diskTotalBytes: typeof data.diskTotalBytes === "number"
-      ? data.diskTotalBytes
-      : null,
+function hostEntry(data: StoredRecord) {
+  return {
+    cpuUtilization: data.cpuUtilization ?? null,
+    cpuCount: data.cpuCount ?? 0,
+    availableMemoryBytes: data.availableMemoryBytes ?? 0,
+    totalMemoryBytes: data.totalMemoryBytes ?? 0,
+    diskFreeBytes: data.diskFreeBytes ?? null,
+    diskTotalBytes: data.diskTotalBytes ?? null,
   };
+}
+
+function hostSection(records: StoredRecord[]): Section | null {
+  const data = records.find((item) => item.totalMemoryBytes !== undefined);
+  if (!data) return null;
+  const host = hostEntry(data);
   const cpu = host.cpuUtilization === null
     ? "unknown"
     : `${Math.round(host.cpuUtilization * 100)}%`;
@@ -471,7 +549,7 @@ export const report = {
   labels: ["t3code", "agents"],
   execute: async (
     context: MethodReportContext,
-  ): Promise<{ markdown: string; json: Json }> => {
+  ): Promise<{ markdown: string; json: Summary }> => {
     const artifacts = await readArtifacts(context);
     const records = artifacts.flatMap(({ data }) => data ? [data] : []);
     const sections = [

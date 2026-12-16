@@ -20,8 +20,13 @@ import { slugify } from "./_lib/prompts.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
 import { JsonObject } from "./_lib/schemas.ts";
 
-type Args = Record<string, unknown>;
-type Method = (args: Args, ctx: BehaviorContext) => Promise<MethodResult>;
+interface ThreadTarget {
+  threadId: string;
+}
+type Method = (
+  args: ThreadTarget & PullRequestAddress,
+  ctx: BehaviorContext,
+) => Promise<MethodResult>;
 
 const PullRequest = z.object({
   host: z.string(),
@@ -100,6 +105,7 @@ const PullRequestAddress = z.object({
   number: z.number().int().positive().optional(),
   host: z.string().trim().min(1).optional(),
 });
+type PullRequestAddress = z.output<typeof PullRequestAddress>;
 /** Arguments of methods about one pull request on one thread. */
 const ThreadPullRequest = z.object({
   threadId: z.string().min(1),
@@ -118,7 +124,9 @@ function pullRequestName(
 }
 
 /** Outside a thread, only a full address names a pull request by itself. */
-function assertAddress({ url, host, repository, number }: Args): void {
+function assertAddress(
+  { url, host, repository, number }: PullRequestAddress,
+): void {
   if (url || (host && repository && number)) return;
   throw new T3CodeError(
     "Name each pull request by url, or by host, repository, and number.",
@@ -135,15 +143,22 @@ function onPullRequest(call: Method): Method {
   };
 }
 
+/** What linking or unlinking returns; each reports its own change. */
+type LinkChange = z.output<typeof PullRequest> & {
+  url?: string;
+  alreadyLinked?: boolean;
+  wasLinked?: boolean;
+};
+
 function storeLink(linked: boolean) {
   return (
     ctx: BehaviorContext,
-    result: z.output<typeof PullRequest> & Args,
-    { threadId }: Args,
+    result: LinkChange,
+    { threadId }: ThreadTarget,
   ): Promise<DataHandle> => {
-    const { host, repository, number, url = null } = result;
-    const safeUrl = typeof url === "string" ? stripUrlCredentials(url) : null;
-    const name = `link-${slugify(String(threadId))}-${pullRequestName(result)}`;
+    const { host, repository, number, url } = result;
+    const safeUrl = url === undefined ? null : stripUrlCredentials(url);
+    const name = `link-${slugify(threadId)}-${pullRequestName(result)}`;
     return ctx.writeResource("link", name, {
       threadId,
       host,
@@ -161,10 +176,10 @@ function storeLink(linked: boolean) {
 function storeForThread(spec: string) {
   return (
     ctx: BehaviorContext,
-    result: Args,
-    { threadId }: Args,
+    result: object,
+    { threadId }: ThreadTarget,
   ): Promise<DataHandle> =>
-    ctx.writeResource(spec, `${spec}-${slugify(String(threadId), 128)}`, {
+    ctx.writeResource(spec, `${spec}-${slugify(threadId, 128)}`, {
       threadId,
       ...result,
       updatedAt: now(),
@@ -174,7 +189,7 @@ function storeForThread(spec: string) {
 function storePullRequests(
   ctx: BehaviorContext,
   result: z.output<typeof ListResult>,
-  args: Args,
+  args: ThreadTarget,
 ): Promise<DataHandle> {
   const truncated = result.nextCursor !== null;
   return storeForThread("pullRequests")(ctx, { ...result, truncated }, args);
@@ -183,7 +198,7 @@ function storePullRequests(
 async function storeLinks(
   ctx: BehaviorContext,
   result: z.output<typeof LinkManyResult>,
-  args: Args,
+  args: ThreadTarget,
 ): Promise<DataHandle> {
   const invalidUrls = result.invalidUrls.map(stripUrlCredentials);
   const handle = await storeForThread("links")(
@@ -202,9 +217,9 @@ async function storeLinks(
 function storeWatch(
   ctx: BehaviorContext,
   watch: z.output<typeof WatchResult>,
-  { threadId }: Args,
+  { threadId }: ThreadTarget,
 ): Promise<DataHandle> {
-  const name = `watch-${slugify(String(threadId))}-${pullRequestName(watch)}`;
+  const name = `watch-${slugify(threadId)}-${pullRequestName(watch)}`;
   return ctx.writeResource("watch", name, {
     threadId,
     ...watch,
@@ -251,7 +266,7 @@ const writeGuides = callAndStore(
 );
 
 async function readPrGuide(
-  args: Args,
+  args: PullRequestAddress,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   assertAddress(args);
@@ -259,7 +274,7 @@ async function readPrGuide(
 }
 
 async function writePrGuides(
-  args: { pullRequests: Args[] },
+  args: { pullRequests: PullRequestAddress[] },
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   args.pullRequests.forEach(assertAddress);

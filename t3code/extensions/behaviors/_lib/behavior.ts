@@ -3,6 +3,7 @@
 import type { z } from "npm:zod@4";
 import { createClient, type T3Client, type WaitOptions } from "./client.ts";
 import { T3CodeError, T3WaitingForInputError } from "./errors.ts";
+import type { LaunchRequest, SendRequest } from "./launch.ts";
 import type { Connection, RunOutcome } from "./schemas.ts";
 
 /** Reference to stored data. */
@@ -22,18 +23,18 @@ export interface BehaviorContext<G extends Connection = Connection> {
   repoDir: string;
   signal: AbortSignal;
   logger: {
-    info(message: string, properties?: Record<string, unknown>): void;
+    info(message: string, properties?: object): void;
   };
   writeResource(
     spec: string,
     name: string,
-    data: Record<string, unknown>,
+    data: object,
   ): Promise<DataHandle>;
   createFileWriter(
     spec: string,
     name: string,
   ): { writeText(text: string): Promise<DataHandle> };
-  readResource?(name: string): Promise<Record<string, unknown> | null>;
+  readResource?(name: string): Promise<object | null>;
   deleteResource?(name: string): Promise<void>;
   /** Test seam that replaces the configured connection. */
   t3Client?: T3Client;
@@ -68,17 +69,17 @@ export async function withClient(
 }
 
 /** Build a method that calls one tool and stores what it returns. */
-export function callAndStore<S extends z.ZodType>(
+export function callAndStore<S extends z.ZodType, A extends object>(
   tool: string,
   schema: S,
   store: (
     ctx: BehaviorContext,
     result: z.output<S>,
-    args: Record<string, unknown>,
+    args: A,
   ) => Promise<DataHandle | DataHandle[]>,
 ) {
   return (
-    args: Record<string, unknown>,
+    args: A,
     ctx: BehaviorContext,
   ): Promise<MethodResult> =>
     withClient(
@@ -93,7 +94,7 @@ export function callAndStore<S extends z.ZodType>(
 export async function followRun(
   client: T3Client,
   tool: "t3_thread_launch" | "t3_thread_send",
-  args: Record<string, unknown>,
+  args: LaunchRequest | SendRequest,
   policy: RunPolicy,
   save: (run: RunOutcome) => Promise<DataHandle>,
 ): Promise<{ run: RunOutcome; handle: DataHandle }> {
