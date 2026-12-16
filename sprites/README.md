@@ -120,7 +120,7 @@ Creating a custom API connector overwrites an existing one with the same `connec
 
 Organization methods that act on multiple Sprites select them by prefix or labels when called. A selector with an unknown field is rejected. They process one Sprite at a time and continue after recording a failure. They use the current inventory without checking IDs saved by individual Sprite behaviors. Before a bulk restart, service deletion, or policy change, run `listSprites` and verify the target names and IDs.
 
-Policy changes reject fields this extension does not know, because dropping one could grant more access than intended. This covers network, privileges, resources, and connector access policies.
+Every method rejects arguments and nested fields it does not know, including in workflow steps, because ignoring one could act on the wrong target or grant more access than intended. A step also cannot replace a global argument such as `name` or `sprite`; set those on the behavior.
 
 Each method saves its summary under the method name. Per-Sprite results use `<method>-<sprite-id>`, including service methods. Service results also store `serviceName`. Organization `exec` saves `execStdout-<sprite-id>` and `execStderr-<sprite-id>`. It records nonzero exits rather than failing the whole run.
 
