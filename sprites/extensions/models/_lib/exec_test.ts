@@ -112,7 +112,7 @@ Deno.test("direct exec preserves a delayed explicit EOF with default closeStdin"
   const scheduled: { delay: number; run: () => void }[] = [];
   globalThis.setTimeout = new Proxy(originalTimeout, {
     apply(_target, _this, [handler, delay = 0]) {
-      if (typeof handler !== "function") {
+      if (!(handler instanceof Function)) {
         throw new Error("Expected an action callback");
       }
       scheduled.push({ delay, run: () => handler() });

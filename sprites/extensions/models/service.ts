@@ -4,6 +4,7 @@ import { z } from "npm:zod@4.4.3";
 import {
   ApiError,
   type Context,
+  type EmptyArgs,
   emptyRequest,
   jsonRequest,
   runMethod,
@@ -175,7 +176,7 @@ export const model = {
     get: {
       description: "Read this service and save it",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ServiceContext) =>
+      execute: (_args: EmptyArgs, ctx: ServiceContext) =>
         runMethod(
           ctx,
           methodDescription("get"),
@@ -288,7 +289,7 @@ export const model = {
     delete: {
       description: "Delete this service; an already absent service succeeds",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ServiceContext) =>
+      execute: (_args: EmptyArgs, ctx: ServiceContext) =>
         runMethod(ctx, methodDescription("delete"), null, async () => {
           await boundSprite(ctx);
           try {

@@ -180,7 +180,7 @@ Deno.test("relay rejects credential, routing, and Fly identity headers before tr
 
 Deno.test("requestGateway pins proxy target and validated TLS without forwarding bearer auth", async () => {
   const raw = new PassThrough();
-  const secure = new PassThrough() as unknown as tls.TLSSocket;
+  const secure = new PassThrough();
   Object.defineProperty(secure, "authorized", { value: true });
   let tlsOptions: tls.ConnectionOptions | undefined;
   let requestOptions: https.RequestOptions | undefined;
@@ -194,15 +194,12 @@ Deno.test("requestGateway pins proxy target and validated TLS without forwarding
       assertEquals({ host, port }, { host: "api.sprites.dev", port: 443 });
       return Promise.resolve(raw);
     },
-    connectTls: ((options: tls.ConnectionOptions) => {
+    connectTls: (options) => {
       tlsOptions = options;
       queueMicrotask(() => secure.emit("secureConnect"));
       return secure;
-    }) as typeof tls.connect,
-    request: ((
-      options: https.RequestOptions,
-      callback: (message: unknown) => void,
-    ) => {
+    },
+    request: (options, callback) => {
       requestOptions = options;
       const outgoing = new EventEmitter() as EventEmitter & {
         end(data: Uint8Array): void;
@@ -224,7 +221,7 @@ Deno.test("requestGateway pins proxy target and validated TLS without forwarding
         });
       outgoing.destroy = () => {};
       return outgoing;
-    }) as unknown as typeof https.request,
+    },
   });
   assertEquals(tlsOptions?.servername, "api.sprites.dev");
   assertEquals(tlsOptions?.rejectUnauthorized, true);

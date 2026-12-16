@@ -13,7 +13,7 @@ repos:
       - id: trailing-whitespace
 
   - repo: https://github.com/joshuadavidthomas/ast-grep-rules
-    rev: v0.6.0
+    rev: v0.14.0
     hooks:
       - id: typescript
 

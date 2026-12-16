@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  assert,
   assertEquals,
   assertRejects,
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.14";
+import { z } from "npm:zod@4.4.3";
 import { withMockedFetch } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
-import { testContext } from "./_lib/test_support.ts";
+import { type JsonValue, testContext } from "./_lib/test_support.ts";
 import { model } from "./organization.ts";
 import { type ManagementExec } from "./_lib/local-api.ts";
 
@@ -17,7 +19,7 @@ const globalArgs = {
   maxResponseBytes: 67_108_864,
 };
 
-function response(body: unknown, status = 200): Response {
+function response(body: JsonValue, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
   });
@@ -120,7 +122,9 @@ Deno.test("listSprites reads every page and preserves admins access", async () =
     cold: 1,
   });
   assertEquals(inventory.prefix, "worker-");
-  assertEquals(typeof inventory.observedAt, "string");
+  assert(
+    z.iso.datetime({ offset: true }).safeParse(inventory.observedAt).success,
+  );
   assertEquals(inventory.sprites, [
     {
       id: "sprite-1",
@@ -560,7 +564,10 @@ Deno.test("setNetworkPolicy selects by API prefix across pages and applies in li
     })),
     observedAt: writes[2].data.observedAt,
   });
-  assertEquals(typeof writes[2].data.observedAt, "string");
+  assert(
+    z.iso.datetime({ offset: true }).safeParse(writes[2].data.observedAt)
+      .success,
+  );
   for (const [offset, index] of [1, 2].entries()) {
     assertEquals(writes[offset].specName, "spriteSetNetworkPolicy");
     assertEquals(writes[offset].name, `setNetworkPolicy-sprite-${index}`);
@@ -736,7 +743,10 @@ Deno.test("setNetworkPolicy parent cancellation mid-rollout preserves completed 
     policy: getNetworkPolicy,
     observedAt: writes[0].data.observedAt,
   });
-  assertEquals(typeof writes[0].data.observedAt, "string");
+  assert(
+    z.iso.datetime({ offset: true }).safeParse(writes[0].data.observedAt)
+      .success,
+  );
 });
 
 Deno.test("setPrivilegesPolicy posts the policy and records the rollout and Sprite outcome", async () => {
@@ -1332,16 +1342,18 @@ for (const action of ["put", "start", "stop", "restart", "delete"] as const) {
     const methodName = `${action}Service` as const;
     const rowSpec = `sprite${action[0].toUpperCase()}${action.slice(1)}Service`;
     const summary = model.resources[methodName].schema.parse(writes[2].data);
-    const results = [1, 2].map((i) => ({
-      name: `worker-${i}`,
-      id: `sprite-${i}`,
-      serviceName: "web/api",
-      status: "applied" as const,
-      ...(action === "delete"
-        ? {}
-        : { exitCode: action === "stop" ? 9 : null }),
-      ...(action === "put" ? { service: savedService } : {}),
-    }));
+    const results = [1, 2].map((i) => {
+      const base = {
+        name: `worker-${i}`,
+        id: `sprite-${i}`,
+        serviceName: "web/api",
+        status: "applied" as const,
+      };
+      if (action === "delete") return base;
+      const withExit = { ...base, exitCode: action === "stop" ? 9 : null };
+      if (action === "put") return { ...withExit, service: savedService };
+      return withExit;
+    });
     assertEquals(writes[2].specName, methodName);
     assertEquals(writes[2].name, methodName);
     assertEquals(summary, {

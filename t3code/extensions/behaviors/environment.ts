@@ -16,7 +16,7 @@ import {
 import { T3CodeError } from "./_lib/errors.ts";
 import { originOf, sourceOf, sourcesOf } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 
 const Preferences = z.object({
   defaultThreadEnvMode: z.string().nullish(),
@@ -120,7 +120,7 @@ const ThemeColors = z.record(z.string(), z.string().trim().min(1).max(64));
 
 /** Store a result under one fixed name, stamped with when it was read. */
 function storeAs(spec: string) {
-  return (ctx: BehaviorContext, result: object): Promise<DataHandle> =>
+  return (ctx: BehaviorContext, result: JsonRecord): Promise<DataHandle> =>
     ctx.writeResource(spec, spec, { ...result, updatedAt: now() });
 }
 
@@ -169,6 +169,20 @@ function storeMcpServers(
   });
 }
 
+interface PreferencesUpdateArgs {
+  defaultThreadEnvMode?: "local" | "worktree" | null;
+  newWorktreesStartFromOrigin?: boolean;
+  enableProviderUpdateChecks?: boolean;
+  backgroundActivity?: {
+    profile: "balanced" | "performance" | "battery-saver";
+  };
+  sourceControlWritingStyle?: {
+    mode?: "repo_conventions" | "conventional_commits" | "custom";
+    customInstructions?: string;
+    followChangeRequestTemplates?: boolean;
+  };
+}
+
 const savePreferences = callAndStore(
   "t3_environment_preferences_update",
   Preferences,
@@ -176,7 +190,7 @@ const savePreferences = callAndStore(
 );
 
 async function updatePreferences(
-  args: object,
+  args: PreferencesUpdateArgs,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   if (Object.values(args).every((value) => value === undefined)) {

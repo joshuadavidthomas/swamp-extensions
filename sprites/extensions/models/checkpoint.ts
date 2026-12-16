@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 /** One named slot holding a Sprite checkpoint. @module */
 import { z } from "npm:zod@4.4.3";
-import { jsonRequest, runMethod, segment, withHandles } from "./_lib/core.ts";
+import {
+  type EmptyArgs,
+  jsonRequest,
+  runMethod,
+  segment,
+  withHandles,
+} from "./_lib/core.ts";
 import {
   Checkpoint,
   CheckpointEvents,
@@ -126,7 +132,7 @@ export const model = {
     get: {
       description: "Read the checkpoint id saved in this slot",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ChildContext) =>
+      execute: (_args: EmptyArgs, ctx: ChildContext) =>
         runMethod(
           ctx,
           methodDescription("get"),
@@ -141,7 +147,7 @@ export const model = {
     restore: {
       description: "Restore the checkpoint id saved in this slot",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ChildContext) =>
+      execute: (_args: EmptyArgs, ctx: ChildContext) =>
         runMethod(
           ctx,
           methodDescription("restore"),

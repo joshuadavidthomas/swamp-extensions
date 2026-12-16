@@ -16,6 +16,7 @@ import {
   parseEach,
   parseJson,
 } from "./mcp.ts";
+import type { JsonRecord, JsonValue } from "./schemas.ts";
 
 /** Orchestration protocol this client speaks; the server refuses any other. */
 export const ORCHESTRATION_PROTOCOL_VERSION = "2";
@@ -44,21 +45,29 @@ const RpcFailure = z.object({
 type RpcFailure = z.output<typeof RpcFailure>;
 /** Why a request failed: `Fail` carries the declared failure. */
 const Cause = z.object({ _tag: LenientText, error: RpcFailure.catch({}) });
+const CauseList = z.array(z.unknown()).transform((items) =>
+  items.flatMap((item) => {
+    const parsed = Cause.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  })
+).catch([]);
 /** How a request ended. */
 const Exit = z.object({
   _tag: LenientText,
   value: z.unknown().optional(),
-  cause: z.unknown().optional(),
+  cause: CauseList,
 });
 type Exit = z.output<typeof Exit>;
 /** One message from the server. */
 const Frame = z.object({
   _tag: LenientText,
   requestId: z.unknown().optional(),
-  exit: z.unknown().optional(),
-  values: z.unknown().optional(),
+  exit: Exit.optional().catch(undefined),
+  values: z.array(z.unknown()).optional().catch(undefined),
 });
 type Frame = z.output<typeof Frame>;
+const WireFrame = z.union([z.string(), z.instanceof(ArrayBuffer)]);
+type WireFrame = z.output<typeof WireFrame>;
 const TicketReply = z.object({ ticket: z.string().min(1) });
 
 /** The parts of a WebSocket this client uses. */
@@ -82,14 +91,17 @@ export interface HttpRequest {
   authorize?: boolean;
 }
 
+/** Any reply value from an RPC or HTTP JSON route. */
+export type RpcReply = JsonRecord | JsonValue | undefined;
+
 /** What the behaviors need from a server connection. */
 export interface ServerBackend {
   /** Call an RPC that replies once. */
-  call(tag: string, payload: object): Promise<unknown>;
+  call<P extends object>(tag: string, payload: P): Promise<RpcReply>;
   /** Read the first value of an RPC that streams. */
-  first(tag: string, payload: object): Promise<unknown>;
+  first<P extends object>(tag: string, payload: P): Promise<RpcReply>;
   /** Request an HTTP route and parse its JSON reply. */
-  httpJson(path: string, request?: HttpRequest): Promise<unknown>;
+  httpJson(path: string, request?: HttpRequest): Promise<RpcReply>;
 }
 
 /** Name why the server refused, from the fixed codes in its error body. */
@@ -133,7 +145,7 @@ function declaredFailure(
 
 /** Turn a failed exit into an error. Defects are not quoted: they can hold anything. */
 function exitFailure(tag: string, exit: Exit, secrets: string[]): Error {
-  const causes = Array.isArray(exit.cause) ? parseEach(Cause, exit.cause) : [];
+  const causes = exit.cause;
   const declared = causes.find(({ _tag }) => _tag === "Fail");
   if (declared) return declaredFailure(tag, declared.error, secrets);
   return causes.some(({ _tag }) => _tag === "Die")
@@ -142,17 +154,17 @@ function exitFailure(tag: string, exit: Exit, secrets: string[]): Error {
 }
 
 /** Decode one frame, which holds one message or an array of them. */
-function frameMessages(data: unknown): Frame[] {
+function frameMessages(data: WireFrame): Frame[] {
   const text = data instanceof ArrayBuffer
     ? new TextDecoder().decode(data)
-    : String(data);
-  return parseEach(Frame, parseJson(text));
+    : data;
+  return parseEach(Frame, text);
 }
 
-function frameBytes(data: unknown): number {
+function frameBytes(data: WireFrame): number {
   return data instanceof ArrayBuffer
     ? data.byteLength
-    : new TextEncoder().encode(String(data)).byteLength;
+    : new TextEncoder().encode(data).byteLength;
 }
 
 /** The socket closed before it opened, so the request was never sent. */
@@ -167,9 +179,20 @@ interface Exchange {
   signal: AbortSignal;
 }
 
+type OutgoingFrame =
+  | {
+    _tag: "Request";
+    id: string;
+    tag: string;
+    payload: object;
+    headers: [];
+  }
+  | { _tag: "Pong" }
+  | { _tag: "Interrupt"; requestId: string };
+
 /** Sends one request over a socket and waits for its reply. */
 class Conversation {
-  readonly #reply = Promise.withResolvers<unknown>();
+  readonly #reply = Promise.withResolvers<RpcReply>();
   #received = 0;
   #sent = false;
 
@@ -178,12 +201,12 @@ class Conversation {
     private readonly exchange: Exchange,
   ) {}
 
-  async run(): Promise<unknown> {
+  async run(): Promise<RpcReply> {
     const { socket, exchange: { signal } } = this;
     const abort = () => this.#reply.reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     socket.onopen = () => this.#request();
-    socket.onmessage = ({ data }) => this.#receive(data);
+    socket.onmessage = (event) => this.#receive(event);
     // An error is always followed by a close.
     socket.onerror = () => {};
     socket.onclose = () => this.#reply.reject(this.#closed());
@@ -202,7 +225,7 @@ class Conversation {
     this.#send({ _tag: "Request", id: REQUEST_ID, tag, payload, headers: [] });
   }
 
-  #send(message: object): void {
+  #send(message: OutgoingFrame): void {
     this.socket.send(JSON.stringify(message));
   }
 
@@ -213,8 +236,10 @@ class Conversation {
     );
   }
 
-  #receive(data: unknown): void {
+  #receive(event: MessageEvent): void {
     const { tag, maxBytes } = this.exchange;
+    const decoded = WireFrame.safeParse(event.data);
+    const data: WireFrame = decoded.success ? decoded.data : String(event.data);
     this.#received += frameBytes(data);
     if (this.#received > maxBytes) {
       this.#reply.reject(
@@ -238,9 +263,8 @@ class Conversation {
     if (message._tag === "Chunk") this.#chunk(message.values);
   }
 
-  #exit(reply: unknown): void {
+  #exit(exit: Exit | undefined): void {
     const { tag, secrets, stream } = this.exchange;
-    const exit = Exit.safeParse(reply).data;
     if (!exit) {
       return this.#reply.reject(
         new T3TransportError(`${tag} returned an unreadable reply.`),
@@ -250,12 +274,12 @@ class Conversation {
       return this.#reply.reject(exitFailure(tag, exit, secrets));
     }
     // A stream's values come in chunks; its exit carries none.
-    this.#reply.resolve(stream ? null : exit.value);
+    this.#reply.resolve(stream ? null : exit.value as RpcReply);
   }
 
-  #chunk(values: unknown): void {
-    if (!this.exchange.stream || !Array.isArray(values)) return;
-    this.#reply.resolve(values[0]);
+  #chunk(values: Frame["values"]): void {
+    if (!this.exchange.stream || !values) return;
+    this.#reply.resolve(values[0] as RpcReply);
     this.#send({ _tag: "Interrupt", requestId: REQUEST_ID });
   }
 }
@@ -265,17 +289,17 @@ export class RpcClient implements ServerBackend {
   constructor(private readonly options: RpcOptions) {}
 
   /** Call an RPC that replies once. */
-  call(tag: string, payload: object): Promise<unknown> {
+  call<P extends object>(tag: string, payload: P): Promise<RpcReply> {
     return this.#rpc(tag, payload, false);
   }
 
   /** Read the first value of an RPC that streams, then stop it. */
-  first(tag: string, payload: object): Promise<unknown> {
+  first<P extends object>(tag: string, payload: P): Promise<RpcReply> {
     return this.#rpc(tag, payload, true);
   }
 
   /** Request an HTTP route and parse its JSON reply. */
-  httpJson(path: string, request: HttpRequest = {}): Promise<unknown> {
+  httpJson(path: string, request: HttpRequest = {}): Promise<RpcReply> {
     return withDeadline(
       { ...this.options, label: `T3 Code ${path}` },
       (signal) => this.#fetchJson(path, request, signal),
@@ -290,12 +314,10 @@ export class RpcClient implements ServerBackend {
     path: string,
     { method = "GET", body, authorize = true }: HttpRequest,
     signal: AbortSignal,
-  ): Promise<unknown> {
-    const headers = {
-      accept: "application/json",
-      ...(authorize ? { authorization: `Bearer ${this.options.token}` } : {}),
-      ...(body ? { "content-type": "application/octet-stream" } : {}),
-    };
+  ): Promise<RpcReply> {
+    const headers = new Headers({ accept: "application/json" });
+    if (authorize) headers.set("authorization", `Bearer ${this.options.token}`);
+    if (body) headers.set("content-type", "application/octet-stream");
     const response = await fetchResponse(
       { ...this.options, url: this.#url(path) },
       { method, headers, body, signal },
@@ -313,7 +335,11 @@ export class RpcClient implements ServerBackend {
     );
   }
 
-  #rpc(tag: string, payload: object, stream: boolean): Promise<unknown> {
+  #rpc<P extends object>(
+    tag: string,
+    payload: P,
+    stream: boolean,
+  ): Promise<RpcReply> {
     const { token, maxResponseBytes } = this.options;
     return withDeadline({ ...this.options, label: tag }, async (signal) => {
       const ticket = await this.#ticket(signal);

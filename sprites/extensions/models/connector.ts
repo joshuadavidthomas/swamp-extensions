@@ -4,6 +4,7 @@ import { z } from "npm:zod@4.4.3";
 import {
   ApiError,
   type Context,
+  type EmptyArgs,
   emptyRequest,
   jsonRequest,
   runMethod,
@@ -143,7 +144,7 @@ export const model = {
       description:
         "Provision a managed connection; refuse an already bound instance",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ConnectorContext) =>
+      execute: (_args: EmptyArgs, ctx: ConnectorContext) =>
         runMethod(
           ctx,
           methodDescription("provision"),
@@ -245,7 +246,7 @@ export const model = {
     get: {
       description: "Read this saved organization connection",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ConnectorContext) =>
+      execute: (_args: EmptyArgs, ctx: ConnectorContext) =>
         runMethod(
           ctx,
           methodDescription("get"),
@@ -278,7 +279,7 @@ export const model = {
       description:
         "Delete this connection; an already absent connection succeeds",
       arguments: z.object({}),
-      execute: (_args: object, ctx: ConnectorContext) =>
+      execute: (_args: EmptyArgs, ctx: ConnectorContext) =>
         runMethod(ctx, methodDescription("delete"), null, async () => {
           const id = await savedId(ctx);
           try {

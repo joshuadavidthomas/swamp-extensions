@@ -43,6 +43,33 @@ type ReviewArgs = LaunchArgs & Omit<RunPolicy, "wait"> & {
   failOnReject: boolean;
 };
 type MessageArgs = SendArgs & RunPolicy & { name?: string; threadId: string };
+interface CapabilitiesArgs {
+  search?: string;
+  refresh?: boolean;
+}
+interface ListThreadsArgs {
+  projectId?: string;
+  allProjects?: boolean;
+  statuses?: (
+    | "idle"
+    | "preparing"
+    | "queued"
+    | "starting"
+    | "running"
+    | "waiting"
+    | "completed"
+    | "interrupted"
+    | "failed"
+    | "cancelled"
+    | "rolled_back"
+  )[];
+  titleContains?: string;
+  settled?: boolean;
+  snoozed?: boolean;
+  includeSubagents?: boolean;
+  cursor?: number;
+  limit?: number;
+}
 
 const REVIEW_INSTRUCTIONS =
   "Review only. Do not change files. Return a verdict of fail when any finding must be fixed first.";
@@ -94,8 +121,8 @@ type ReviewFields =
     [K in "verdict" | "summary"]: Review[K] | null;
   };
 
-function reviewFields(output: unknown, custom: boolean): ReviewFields {
-  const review = ReviewSchema.safeParse(output);
+function reviewFields(run: RunOutcome, custom: boolean): ReviewFields {
+  const review = ReviewSchema.safeParse(run.output);
   if (review.success) return review.data;
   if (custom) return { verdict: null, summary: null, findings: [] };
   throw new T3CodeError(
@@ -147,7 +174,7 @@ function review(args: ReviewArgs, ctx: BehaviorContext): Promise<MethodResult> {
     );
     assertRun(run, policy);
     if (run.waitingForAnswer) return handle;
-    const fields = reviewFields(run.output, args.outputSchema !== undefined);
+    const fields = reviewFields(run, args.outputSchema !== undefined);
     const stored = await ctx.writeResource(
       "review",
       `review-${slugify(name)}`,
@@ -178,7 +205,7 @@ function send(args: MessageArgs, ctx: BehaviorContext): Promise<MethodResult> {
 }
 
 function capabilities(
-  args: object,
+  args: CapabilitiesArgs,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   return withClient(ctx, "capabilities", async (client) => {
@@ -194,7 +221,10 @@ function capabilities(
   });
 }
 
-function list(args: object, ctx: BehaviorContext): Promise<MethodResult> {
+function list(
+  args: ListThreadsArgs,
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
   return withClient(ctx, "thread list", async (client) => {
     const { threads, nextCursor, total } = await client.call(
       "t3_thread_list",

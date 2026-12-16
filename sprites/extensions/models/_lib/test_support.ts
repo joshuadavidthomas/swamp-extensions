@@ -82,7 +82,13 @@ export function testContext<G extends Auth>(
   };
 }
 
-export function textFrame(value: unknown): Message {
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue =
+  | JsonPrimitive
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue | undefined };
+
+export function textFrame(value: JsonValue): Message {
   return {
     binary: false,
     bytes: new TextEncoder().encode(JSON.stringify(value)),
@@ -117,16 +123,16 @@ export const sprite = {
   updated_at: "2026-01-02T00:00:00Z",
 };
 
-export type Runnable = {
-  execute(
-    input: unknown,
-    ctx: SpriteContext,
-  ): Promise<{ dataHandles: Array<{ name: string }> }>;
-};
-export function runnable(name: keyof typeof routeMethods): Runnable {
-  return routeMethods[name] as unknown as Runnable;
+export type SpriteMethodName = keyof typeof routeMethods;
+export type SpriteMethodArgs<K extends SpriteMethodName> = Parameters<
+  (typeof routeMethods)[K]["execute"]
+>[0];
+export function runnable<K extends SpriteMethodName>(
+  name: K,
+): (typeof routeMethods)[K] {
+  return routeMethods[name];
 }
-export function json(value: unknown, status = 200): Response {
+export function json(value: JsonValue, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
   });
@@ -139,14 +145,16 @@ export function noContent(): Response {
 }
 
 export type RouteCase = {
-  name: Parameters<typeof runnable>[0];
-  args: unknown;
-  httpMethod: string;
-  path: string;
-  response: Response;
-  verifies?: boolean;
-  output?: string;
-};
+  [K in SpriteMethodName]: {
+    name: K;
+    args: SpriteMethodArgs<K>;
+    httpMethod: string;
+    path: string;
+    response: Response;
+    verifies?: boolean;
+    output?: string;
+  };
+}[SpriteMethodName];
 
 export function registerRouteCases(routeCases: RouteCase[]): void {
   Deno.test("every JSON and NDJSON REST method uses its provider route and writes validated output", async () => {
@@ -157,9 +165,13 @@ export function registerRouteCases(routeCases: RouteCase[]): void {
       const responses = testCase.verifies
         ? [json(sprite), testCase.response]
         : [testCase.response];
+      const execute = routeMethods[testCase.name].execute as (
+        args: typeof testCase.args,
+        ctx: SpriteContext,
+      ) => Promise<{ dataHandles: Array<{ name: string }> }>;
       const { calls } = await withMockedFetch(
         responses,
-        () => runnable(testCase.name).execute(testCase.args, context),
+        () => execute(testCase.args, context),
       );
       const target = calls.at(-1);
       assertEquals(target?.method, testCase.httpMethod, testCase.name);

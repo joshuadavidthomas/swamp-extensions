@@ -18,7 +18,7 @@ import {
 import { T3CodeError } from "./_lib/errors.ts";
 import { slugify } from "./_lib/prompts.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 
 interface ThreadTarget {
   threadId: string;
@@ -176,7 +176,7 @@ function storeLink(linked: boolean) {
 function storeForThread(spec: string) {
   return (
     ctx: BehaviorContext,
-    result: object,
+    result: JsonRecord,
     { threadId }: ThreadTarget,
   ): Promise<DataHandle> =>
     ctx.writeResource(spec, `${spec}-${slugify(threadId, 128)}`, {

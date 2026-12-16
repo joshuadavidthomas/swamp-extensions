@@ -80,14 +80,7 @@ Deno.test("no method acts on a thread other than the bound one", async (t) => {
     { globals: { environmentId: "env-2" }, stored: { state } },
     {},
   ];
-  const calls: Record<
-    string,
-    (
-      ctx: Parameters<
-        typeof methods.read.execute
-      >[1],
-    ) => Promise<unknown>
-  > = {
+  const calls = {
     send: (ctx) =>
       methods.send.execute(
         methods.send.arguments.parse({ prompt: "Hi" }),
@@ -103,7 +96,14 @@ Deno.test("no method acts on a thread other than the bound one", async (t) => {
     handoff: (ctx) => methods.handoff.execute({}, ctx),
     answerPending: (ctx) => methods.answerPending.execute({}, ctx),
     queue: (ctx) => methods.queue.execute({ action: "list" }, ctx),
-  };
+  } satisfies Record<
+    string,
+    (
+      ctx: Parameters<
+        typeof methods.read.execute
+      >[1],
+    ) => Promise<unknown>
+  >;
   for (const [name, call] of Object.entries(calls)) {
     await t.step(name, async () => {
       for (const options of mismatches) {

@@ -2,6 +2,7 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.14";
 import { T3CodeError } from "./_lib/errors.ts";
 import type { HttpRequest } from "./_lib/rpc.ts";
+import type { JsonRecord } from "./_lib/schemas.ts";
 import { type ServerReplies, setupServer } from "./_lib/test_support.ts";
 import { encodeRecording } from "./_lib/voice.ts";
 import { behavior } from "./host.ts";
@@ -11,7 +12,7 @@ const { methods, resources } = behavior;
 /** Run a method with parsed arguments and check its records against the schemas. */
 async function run(
   name: keyof typeof methods,
-  args: object,
+  args: JsonRecord,
   replies: ServerReplies,
   withoutVaultFor?: string,
 ) {
@@ -67,7 +68,13 @@ Deno.test("preview records drop the query and credentials of a URL", async () =>
 });
 
 Deno.test("requests without a reply record what they acted on", async (t) => {
-  const cases: [keyof typeof methods, string, object, string, object][] = [
+  const cases: [
+    keyof typeof methods,
+    string,
+    JsonRecord,
+    string,
+    JsonRecord,
+  ][] = [
     [
       "previewClose",
       "preview.close",

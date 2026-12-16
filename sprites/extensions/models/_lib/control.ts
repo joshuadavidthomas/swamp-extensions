@@ -102,6 +102,14 @@ type RaceResult =
 
 const TIMEOUT_MESSAGE = "Control exec was cancelled or exceeded timeoutMs.";
 
+type StartFrameArgs = {
+  cmd: string[];
+  env: string[];
+  stdin: "true" | "false";
+  dir?: string;
+  tty?: "true";
+};
+
 function startFrame(operation: Operation): string {
   const hasStdin = operation.input !== undefined ||
     operation.actions.some((action) =>
@@ -110,7 +118,7 @@ function startFrame(operation: Operation): string {
   const command = operation.tty
     ? initializeTerminal({ cmd: operation.cmd }, operation.rows, operation.cols)
     : { cmd: operation.cmd };
-  const args: Record<string, string | string[]> = {
+  const args: StartFrameArgs = {
     cmd: command.cmd,
     env: envPairs(operation.env),
     stdin: hasStdin ? "true" : "false",

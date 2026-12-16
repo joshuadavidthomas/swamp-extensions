@@ -2,6 +2,7 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
 import { McpClient, type McpOptions, postToServer, readEvents } from "./mcp.ts";
+import type { JsonValue } from "./schemas.ts";
 
 interface Seen {
   method: string;
@@ -12,8 +13,12 @@ interface Seen {
 }
 type Reply = (seen: Seen) => Response | Promise<Response>;
 
-const json = (body: unknown, init?: ResponseInit) => Response.json(body, init);
-const result = (id: unknown, structuredContent: unknown) => ({
+const json = (body: JsonValue, init?: ResponseInit) =>
+  Response.json(body, init);
+const result = (
+  id: string | number | null,
+  structuredContent: JsonValue,
+) => ({
   jsonrpc: "2.0",
   id,
   result: { content: [], structuredContent },

@@ -198,6 +198,16 @@ export const ThreadListResult = z.object({
 
 /** Any JSON object, for results stored as returned. */
 export const JsonObject = z.record(z.string(), z.unknown());
+/** Parsed JSON object, for records and tool arguments. */
+export type JsonRecord = z.output<typeof JsonObject>;
+/** Any JSON value crossing a wire or test boundary. */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue | undefined };
 
 /** What is known about one thread run. */
 export interface RunOutcome {

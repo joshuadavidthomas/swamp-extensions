@@ -290,25 +290,29 @@ const methods = {
   },
 } satisfies Record<string, Record<string, Fields>>;
 
-const models = { checkpoint, connector, organization, service, sprite, task };
+const models: Array<[keyof typeof globals, PublicModel]> = [
+  ["checkpoint", checkpoint],
+  ["connector", connector],
+  ["organization", organization],
+  ["service", service],
+  ["sprite", sprite],
+  ["task", task],
+];
 
 Deno.test("published model argument contracts are exact", () => {
-  for (const [name, untypedModel] of Object.entries(models)) {
-    const model = untypedModel as unknown as PublicModel;
+  for (const [name, model] of models) {
     assertEquals(
       fields(model.globalArguments),
-      globals[name as keyof typeof globals],
+      globals[name],
       `${name} globals`,
     );
     assertEquals(
       Object.keys(model.methods),
-      Object.keys(methods[name as keyof typeof methods]),
+      Object.keys(methods[name]),
       `${name} methods`,
     );
     for (
-      const [methodName, expected] of Object.entries(
-        methods[name as keyof typeof methods],
-      )
+      const [methodName, expected] of Object.entries(methods[name])
     ) {
       assertEquals(
         fields(model.methods[methodName].arguments),

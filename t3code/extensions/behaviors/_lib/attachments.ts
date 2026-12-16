@@ -32,24 +32,24 @@ const IMAGE_TYPES: ReadonlySet<string> = new Set([
   "image/webp",
 ]);
 
-const TYPES_BY_EXTENSION: Record<string, string> = {
-  csv: "text/csv",
-  gif: "image/gif",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  json: "application/json",
-  log: "text/plain",
-  md: "text/markdown",
-  pdf: "application/pdf",
-  png: "image/png",
-  txt: "text/plain",
-  webp: "image/webp",
-};
+const TYPES_BY_EXTENSION = new Map<string, string>([
+  ["csv", "text/csv"],
+  ["gif", "image/gif"],
+  ["jpeg", "image/jpeg"],
+  ["jpg", "image/jpeg"],
+  ["json", "application/json"],
+  ["log", "text/plain"],
+  ["md", "text/markdown"],
+  ["pdf", "application/pdf"],
+  ["png", "image/png"],
+  ["txt", "text/plain"],
+  ["webp", "image/webp"],
+]);
 
 /** Guess a media type from a file name. */
 export function mediaType(name: string): string {
   const extension = name.split(".").at(-1)?.toLowerCase() ?? "";
-  return TYPES_BY_EXTENSION[extension] ?? "application/octet-stream";
+  return TYPES_BY_EXTENSION.get(extension) ?? "application/octet-stream";
 }
 
 /** Upload one file and return the reference to send. */

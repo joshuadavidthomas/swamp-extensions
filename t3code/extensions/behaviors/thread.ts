@@ -28,6 +28,7 @@ import {
 import {
   type Connection,
   JsonObject,
+  type JsonRecord,
   type ModelSelection,
   ModelSelectionSchema,
   PromptVariableSchema,
@@ -51,11 +52,25 @@ type WaitArgs = Omit<RunPolicy, "wait"> & {
   untilDelegatedWorkSettled?: boolean;
   untilOutput?: boolean;
 };
+interface ThreadReadArgs {
+  view?: "messages" | "activity";
+  itemId?: string;
+  textOffset?: number;
+  afterPosition?: number;
+  beforePosition?: number;
+  limit?: number;
+  runLimit?: number;
+  maxCharsPerItem?: number;
+}
 
 const STATE = "state";
 const PendingList = z.object({ requestIds: z.array(z.string()) });
 
-function assertSame(label: string, bound: unknown, wanted: unknown): void {
+function assertSame(
+  label: string,
+  bound: string | null,
+  wanted: string | null,
+): void {
   if (bound === wanted) return;
   throw new T3CodeError(
     `This instance is bound to ${label} ${bound}, not ${wanted}. Use a separate instance, or run lookup or start with rebind: true.`,
@@ -93,7 +108,7 @@ function saveAction(
   ctx: ThreadContext,
   action: string,
   threadId: string,
-  result: object,
+  result: JsonRecord,
 ): Promise<DataHandle> {
   return ctx.writeResource("action", `action-${action}`, {
     action,
@@ -131,7 +146,10 @@ function act(
   tool: string,
   action: string,
 ) {
-  return (args: object, ctx: ThreadContext): Promise<MethodResult> =>
+  return <A extends object>(
+    args: A,
+    ctx: ThreadContext,
+  ): Promise<MethodResult> =>
     withClient(ctx, action, async (client) => {
       const { threadId } = await boundThread(ctx);
       const result = await client.call(
@@ -217,7 +235,10 @@ function wait(args: WaitArgs, ctx: ThreadContext): Promise<MethodResult> {
   });
 }
 
-function read(args: object, ctx: ThreadContext): Promise<MethodResult> {
+function read(
+  args: ThreadReadArgs,
+  ctx: ThreadContext,
+): Promise<MethodResult> {
   return withClient(ctx, "thread read", async (client) => {
     const { threadId } = await boundThread(ctx);
     const { thread, items, hasMore, earlierPosition } = await client.call(
@@ -231,7 +252,8 @@ function read(args: object, ctx: ThreadContext): Promise<MethodResult> {
       status: thread.status,
       items,
       earlierPosition: earlierPosition ?? null,
-      truncated: hasMore || typeof earlierPosition === "number",
+      truncated: hasMore ||
+        (earlierPosition !== null && earlierPosition !== undefined),
       updatedAt: now(),
     });
   });
@@ -262,7 +284,7 @@ function configure(
 ): Promise<MethodResult> {
   return withClient(ctx, "configure", async (client) => {
     const { threadId } = await boundThread(ctx);
-    const call = (extra: object) =>
+    const call = (extra: { modelSelection?: ModelSelection }) =>
       client.call("t3_thread_configure", { threadId, ...extra }, JsonObject);
     if (args.modelSelection) await call(args);
     return await saveAction(ctx, "configure", threadId, await call({}));

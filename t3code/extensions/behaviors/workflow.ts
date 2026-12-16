@@ -15,7 +15,7 @@ import {
 import type { T3Client } from "./_lib/client.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { slugify, taggedSlug } from "./_lib/prompts.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import { storeSecret } from "./_lib/server.ts";
 
 /** A value, and where it goes: a run's wait, or a workflow's channel. */
@@ -100,17 +100,18 @@ function storeRun(
   ctx: BehaviorContext,
   { run, steps, withdrawal }: z.output<typeof RunResult>,
 ): Promise<DataHandle> {
-  return ctx.writeResource("run", `run-${slugify(run.runId)}`, {
+  const record: JsonRecord = {
     ...run,
     result: run.result ?? null,
     steps,
-    ...(withdrawal ? { withdrawal } : {}),
-  });
+  };
+  if (withdrawal) record.withdrawal = withdrawal;
+  return ctx.writeResource("run", `run-${slugify(run.runId)}`, record);
 }
 
 /** Store a listing under one name, stamped with when it was read. */
 function storeListing(name: string) {
-  return (ctx: BehaviorContext, result: object): Promise<DataHandle> =>
+  return (ctx: BehaviorContext, result: JsonRecord): Promise<DataHandle> =>
     ctx.writeResource(name, name, { ...result, updatedAt: now() });
 }
 
@@ -167,7 +168,7 @@ function storeSignal(
 function storeChange(deleted: boolean) {
   return (
     ctx: BehaviorContext,
-    _result: object,
+    _result: JsonRecord,
     { key, value = null }: { key: string; value?: unknown },
   ): Promise<DataHandle> =>
     ctx.writeResource("entry", `entry-${slugify(key)}`, {

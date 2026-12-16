@@ -45,7 +45,11 @@ Deno.test("set sends every element kind unchanged", async () => {
 });
 
 Deno.test("content T3 Code would refuse is refused first", () => {
-  const button = (action: unknown) => ({ type: "button", label: "x", action });
+  const button = (action: { type: string; url: string }) => ({
+    type: "button",
+    label: "x",
+    action,
+  });
   const bad = [
     [],
     Array(13).fill(elements[0]),

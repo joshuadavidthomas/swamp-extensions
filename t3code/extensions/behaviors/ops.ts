@@ -9,6 +9,7 @@ import { z } from "npm:zod@4";
 import { type DataHandle, type MethodResult, now } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { resolvePath, taggedSlug } from "./_lib/prompts.ts";
+import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import {
   keepDeclared,
   recordName,
@@ -23,8 +24,8 @@ interface TaskTarget {
 }
 
 // Named by a function so that the behavior below can refer to its own schemas.
-function schemaOf(spec: string): z.ZodType<object> {
-  const resources: Record<string, { schema: z.ZodType<object> }> =
+function schemaOf(spec: string): z.ZodType<JsonRecord> {
+  const resources: Record<string, { schema: z.ZodType<JsonRecord> }> =
     behavior.resources;
   return resources[spec].schema;
 }
@@ -46,16 +47,26 @@ const ModelPattern = z.object({
 });
 
 /** Read a value T3 Code sends as `{ _tag: "Some", value }` or `{ _tag: "None" }`. */
-const optional = (option?: { value?: unknown }): unknown =>
-  option?.value ?? null;
+const OptionalField = z.object({ value: z.unknown().optional() }).optional()
+  .catch(undefined);
+const TraceReply = z.looseObject({
+  firstSpanAt: OptionalField,
+  lastSpanAt: OptionalField,
+  partialFailure: OptionalField,
+  error: OptionalField,
+});
 
-function shapeTrace(reply: Record<string, { value?: unknown }>): object {
+function normalizeTrace(reply: JsonRecord | null) {
+  const parsed = TraceReply.safeParse(reply);
+  if (!parsed.success) return reply ?? {};
+  const { firstSpanAt, lastSpanAt, partialFailure, error, ...rest } =
+    parsed.data;
   return {
-    ...reply,
-    firstSpanAt: optional(reply.firstSpanAt),
-    lastSpanAt: optional(reply.lastSpanAt),
-    partialFailure: optional(reply.partialFailure) ?? false,
-    error: optional(reply.error),
+    ...rest,
+    firstSpanAt: firstSpanAt?.value ?? null,
+    lastSpanAt: lastSpanAt?.value ?? null,
+    partialFailure: partialFailure?.value ?? false,
+    error: error?.value ?? null,
   };
 }
 
@@ -94,12 +105,10 @@ function rotateWebhookToken(
       task?: { webhook?: { url?: string | null } };
     };
     const { url, ...webhook } = reply?.task?.webhook ?? {};
-    const record = keepDeclared(tag, schemaOf("webhook"), {
-      ...webhook,
-      scheduledTaskId,
-      // Null while T3 Connect is off; the path still works on the server itself.
-      ...(url ? { url } : {}),
-    });
+    const webhookData: JsonRecord = { ...webhook, scheduledTaskId };
+    // Null while T3 Connect is off; the path still works on the server itself.
+    if (url) webhookData.url = url;
+    const record = keepDeclared(tag, schemaOf("webhook"), webhookData);
     return await storeSecret(
       ctx,
       "webhook",
@@ -110,7 +119,10 @@ function rotateWebhookToken(
   });
 }
 
-function serverInfo(_args: object, ctx: ServerContext): Promise<MethodResult> {
+function serverInfo(
+  _args: Record<string, never>,
+  ctx: ServerContext,
+): Promise<MethodResult> {
   const path = "/.well-known/t3/environment";
   return withServer(ctx, "serverInfo", async (server) => {
     const reply = await server.httpJson(path, { authorize: false });
@@ -193,22 +205,19 @@ function recordDiff(tag: string, kind: string) {
         handles.push(part.handle);
         parts.push({ ...repository, ...part.stored });
       }
+      const diffRecord: JsonRecord = {
+        ...range,
+        ...whole.stored,
+        updatedAt: now(),
+      };
+      if (repositories) diffRecord.repositories = parts;
       const record = await ctx.writeResource(
         "diff",
         recordName(kind, args.threadId),
-        {
-          ...range,
-          ...whole.stored,
-          ...(repositories ? { repositories: parts } : {}),
-          updatedAt: now(),
-        },
+        diffRecord,
       );
       return [...handles, record];
     });
-}
-
-interface DefinitionFile {
-  name: string;
 }
 
 const DefinitionSummary = z.object({
@@ -230,11 +239,15 @@ const DefinitionsReply = DefinitionFolder.extend({
 
 /** Keep the one file asked for, or all of them. */
 function selectDefinition(
-  reply: { files?: DefinitionFile[] },
+  reply: JsonRecord | null,
   { name }: { name?: string },
-): unknown {
-  if (name === undefined) return reply;
-  const files = reply?.files?.filter((file) => file.name === name) ?? [];
+) {
+  if (name === undefined || !reply) return reply;
+  const parsedFiles = z.array(z.looseObject({ name: z.string() }))
+    .safeParse(reply.files);
+  const files = parsedFiles.success
+    ? parsedFiles.data.filter((file) => file.name === name)
+    : [];
   if (files.length) return { ...reply, files };
   throw new T3CodeError(`T3 Code has no workflow definition file ${name}.`);
 }
@@ -246,11 +259,12 @@ function getWorkflowDef(
 ): Promise<MethodResult> {
   const tag = "workflows.getDefinition";
   return withServer(ctx, tag, async (server) => {
-    const reply = await server.call(tag, {}) as { files?: DefinitionFile[] };
+    const raw = await server.call(tag, {});
+    const parsedReply = JsonObject.safeParse(raw);
     const { files, ...folder } = keepDeclared(
       tag,
       DefinitionsReply,
-      selectDefinition(reply, args),
+      selectDefinition(parsedReply.success ? parsedReply.data : null, args),
     );
     const handles: DataHandle[] = [];
     const listed: object[] = [];
@@ -301,7 +315,7 @@ const saveDefinition = rpcMethod(() => DefinitionChange, {
   spec: "workflowChange",
   name: ({ name }: { name: string; source: string }) =>
     recordName("workflow-change", name),
-  shape: (reply, { name }) => ({ ...reply, name, action: "save" }),
+  prepare: (reply, { name }) => ({ ...reply, name, action: "save" }),
   check: assertChanged,
 });
 
@@ -709,7 +723,7 @@ export const behavior = {
         tag: "server.getDatabaseStorage",
         spec: "databaseStorage",
         stream: true,
-        shape: (reply) => ({ ...reply, available: Boolean(reply) }),
+        prepare: (reply) => ({ ...reply, available: Boolean(reply) }),
       }),
     },
     traceDiagnostics: {
@@ -719,7 +733,7 @@ export const behavior = {
       execute: rpcMethod(schemaOf, {
         tag: "server.getTraceDiagnostics",
         spec: "traceDiagnostics",
-        shape: shapeTrace,
+        prepare: normalizeTrace,
       }),
     },
     storageCleanup: {
@@ -800,7 +814,7 @@ export const behavior = {
         spec: "workflowChange",
         name: ({ name }: { name: string }) =>
           recordName("workflow-change", name),
-        shape: (reply, { name }) => ({ ...reply, name, action: "delete" }),
+        prepare: (reply, { name }) => ({ ...reply, name, action: "delete" }),
         check: assertChanged,
       }),
     },
@@ -819,7 +833,10 @@ export const behavior = {
           // Without this, the server hides outcomes added in later releases.
           acceptAnyOutcome: true,
         }),
-        shape: (reply, { scheduledTaskId }) => ({ ...reply, scheduledTaskId }),
+        prepare: (reply, { scheduledTaskId }) => ({
+          ...reply,
+          scheduledTaskId,
+        }),
       }),
     },
     rotateWebhookToken: {

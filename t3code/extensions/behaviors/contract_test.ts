@@ -3,7 +3,7 @@ import { assertEquals } from "jsr:@std/assert@1.0.14";
 import { report } from "../reports/t3code_summary.ts";
 import { z } from "npm:zod@4";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
-import { ConnectionSchema, ReviewSchema } from "./_lib/schemas.ts";
+import { ConnectionSchema, JsonObject, ReviewSchema } from "./_lib/schemas.ts";
 import { ServerConnectionSchema } from "./_lib/server.ts";
 import { behavior as environment } from "./environment.ts";
 import { behavior as forge } from "./forge.ts";
@@ -86,10 +86,7 @@ const TOOL_ARGUMENTS = {
  * Arguments of the tools each later method forwards to, from pingdotgg/t3code
  * at 5f99511697c2eec72ab57a700d6a4f24269caf28.
  */
-const FORWARDED: Record<
-  string,
-  [{ arguments: z.ZodObject }, accepted: string]
-> = {
+const FORWARDED = {
   t3_project_list: [project.methods.list, "environmentId cursor limit"],
   t3_project_read: [project.methods.read, "environmentId projectId"],
   t3_project_create: [
@@ -179,7 +176,7 @@ const FORWARDED: Record<
     forge.methods.writePrGuides,
     "environmentId pullRequests",
   ],
-};
+} satisfies Record<string, [{ arguments: z.ZodObject }, accepted: string]>;
 
 /** Arguments this extension consumes instead of forwarding. */
 const LOCAL = new Set(
@@ -248,29 +245,29 @@ Deno.test("linked environments are offered exactly where T3 Code routes", () => 
   }
 });
 
-const shapeOf = (schema: z.ZodObject) =>
+const propertiesOf = (schema: z.ZodObject) =>
   z.toJSONSchema(schema, { io: "input" }).properties!;
 
 Deno.test("every behavior takes the shared connection arguments", () => {
-  const shared = shapeOf(ConnectionSchema);
+  const shared = propertiesOf(ConnectionSchema);
   for (const { globalArguments } of Object.values(behaviors)) {
-    const { threadId: _own, ...properties } = shapeOf(globalArguments);
+    const { threadId: _own, ...properties } = propertiesOf(globalArguments);
     assertEquals(properties, shared);
     assertEquals(shared.token, { ...shared.token as object, sensitive: true });
   }
 });
 
 Deno.test("environment API behaviors take the same connection arguments", () => {
-  const shared = shapeOf(ServerConnectionSchema);
+  const shared = propertiesOf(ServerConnectionSchema);
   for (const { globalArguments } of Object.values(serverBehaviors)) {
-    assertEquals(shapeOf(globalArguments), shared);
+    assertEquals(propertiesOf(globalArguments), shared);
   }
   assertEquals((shared.token as { sensitive: boolean }).sensitive, true);
 });
 
 /** Scopes from RpcAuthorization.ts and clientRpcPermissions.ts at f2a767ef. */
-const SCOPES: Record<string, Record<string, string>> = {
-  host: {
+const SCOPES = new Map<string, Record<string, string>>([
+  ["host", {
     previewList: "orchestration:read",
     previewOpen: "preview:operate",
     previewClose: "preview:operate",
@@ -285,8 +282,8 @@ const SCOPES: Record<string, Record<string, string>> = {
     terminalClose: "terminal:operate",
     voiceStatus: "orchestration:operate",
     transcribe: "orchestration:operate",
-  },
-  ops: {
+  }],
+  ["ops", {
     usageSummary: "diagnostics:read",
     refreshUsageRates: "diagnostics:read",
     hostResources: "orchestration:read",
@@ -301,8 +298,8 @@ const SCOPES: Record<string, Record<string, string>> = {
     deleteWorkflowDef: "terminal:operate",
     webhookDeliveries: "orchestration:operate",
     rotateWebhookToken: "orchestration:operate",
-  },
-};
+  }],
+]);
 
 Deno.test("every environment API method names the scope it needs", () => {
   for (const [name, { methods }] of Object.entries(serverBehaviors)) {
@@ -312,13 +309,13 @@ Deno.test("every environment API method names the scope it needs", () => {
         method,
         description.match(/ Needs (.+)$/)?.[1],
       ]);
-    assertEquals(Object.fromEntries(named), SCOPES[name]);
+    assertEquals(Object.fromEntries(named), SCOPES.get(name));
   }
 });
 
 Deno.test("launch arguments agree wherever a thread is started", () => {
   const pick = (schema: z.ZodObject, omit: string[]) => {
-    const entries = Object.entries(shapeOf(schema));
+    const entries = Object.entries(propertiesOf(schema));
     return Object.fromEntries(entries.filter(([key]) => !omit.includes(key)));
   };
   const run = pick(runner.methods.run.arguments, ["name"]);
@@ -329,8 +326,8 @@ Deno.test("launch arguments agree wherever a thread is started", () => {
 });
 
 Deno.test("stored reviews keep the fields agents are asked for", () => {
-  const stored = shapeOf(runner.resources.review.schema);
-  assertEquals(stored.findings, shapeOf(ReviewSchema).findings);
+  const stored = propertiesOf(runner.resources.review.schema);
+  assertEquals(stored.findings, propertiesOf(ReviewSchema).findings);
 });
 
 Deno.test("webhook paths are stored as secrets", () => {
@@ -353,19 +350,34 @@ Deno.test("environment API secrets are stored only as secrets", () => {
   assertEquals(marked(host), ["terminalHistory/history"]);
 });
 
+const SchemaNode = z.union([JsonObject, z.array(z.unknown())]);
+type SchemaNode = z.output<typeof SchemaNode>;
+
 /** Paths of every schema node marked sensitive. */
-function sensitivePaths(node: unknown, path = ""): string[] {
-  if (typeof node !== "object" || node === null) return [];
-  const here = (node as { sensitive?: boolean }).sensitive ? [path] : [];
-  const below = Object.entries(node).flatMap(([key, child]) =>
-    sensitivePaths(child, `${path}/${key}`)
-  );
+function sensitivePaths(
+  node: SchemaNode | undefined,
+  path = "",
+): string[] {
+  if (!node) return [];
+  if (Array.isArray(node)) {
+    return node.flatMap((child, index) => {
+      const nested = SchemaNode.safeParse(child);
+      return nested.success
+        ? sensitivePaths(nested.data, `${path}/${index}`)
+        : [];
+    });
+  }
+  const here = node.sensitive === true ? [path] : [];
+  const below = Object.entries(node).flatMap(([key, child]) => {
+    const nested = SchemaNode.safeParse(child);
+    return nested.success ? sensitivePaths(nested.data, `${path}/${key}`) : [];
+  });
   return [...here, ...below];
 }
 
 Deno.test("arguments that can hold a credential are marked sensitive", () => {
   const marked = (schema: z.ZodObject) =>
-    sensitivePaths(shapeOf(schema)).map((path) => path.split("/").at(-1));
+    sensitivePaths(propertiesOf(schema)).map((path) => path.split("/").at(-1));
   assertEquals(
     marked(environment.methods.updateMcpServer.arguments).sort(),
     ["args", "clientSecret", "env", "headers", "url"],
@@ -380,16 +392,16 @@ Deno.test("arguments that can hold a credential are marked sensitive", () => {
 });
 
 /** Methods that only look, which Swamp runs without the behavior's lock. */
-const READ_ONLY: Record<string, Record<string, "read" | "list">> = {
-  environment: {
+const READ_ONLY = new Map<string, Record<string, "read" | "list">>([
+  ["environment", {
     read: "read",
     listLinks: "list",
     listMcpServers: "list",
     readTheme: "read",
-  },
-  forge: { listThreadPrs: "list", readPrGuide: "read" },
-  host: { previewList: "list", deviceDetail: "read", voiceStatus: "read" },
-  ops: {
+  }],
+  ["forge", { listThreadPrs: "list", readPrGuide: "read" }],
+  ["host", { previewList: "list", deviceDetail: "read", voiceStatus: "read" }],
+  ["ops", {
     serverInfo: "read",
     usageSummary: "read",
     hostResources: "read",
@@ -399,19 +411,19 @@ const READ_ONLY: Record<string, Record<string, "read" | "list">> = {
     threadDiff: "read",
     getWorkflowDef: "read",
     webhookDeliveries: "list",
-  },
-  project: { list: "list", read: "read", listWorktrees: "list" },
-  runner: { capabilities: "read", list: "list", search: "list" },
-  schedule: { list: "list" },
-  thread: { read: "read" },
-  widget: { list: "list" },
-  workflow: {
+  }],
+  ["project", { list: "list", read: "read", listWorktrees: "list" }],
+  ["runner", { capabilities: "read", list: "list", search: "list" }],
+  ["schedule", { list: "list" }],
+  ["thread", { read: "read" }],
+  ["widget", { list: "list" }],
+  ["workflow", {
     list: "list",
     read: "read",
     questions: "list",
     storeList: "list",
-  },
-};
+  }],
+]);
 
 Deno.test("every method declares its kind, and none deletes every record", () => {
   for (const [name, { methods }] of Object.entries(allBehaviors)) {
@@ -421,7 +433,7 @@ Deno.test("every method declares its kind, and none deletes every record", () =>
     // and each of these instances can hold records of many items.
     const changing = ["create", "update", "action"];
     const readOnly = kinds.filter(([, kind]) => !changing.includes(kind!));
-    assertEquals(Object.fromEntries(readOnly), READ_ONLY[name], name);
+    assertEquals(Object.fromEntries(readOnly), READ_ONLY.get(name), name);
   }
 });
 

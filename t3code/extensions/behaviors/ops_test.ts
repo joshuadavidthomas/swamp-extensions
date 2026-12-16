@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { T3CodeError, T3TransportError } from "./_lib/errors.ts";
+import type { JsonRecord } from "./_lib/schemas.ts";
 import { type ServerReplies, setupServer } from "./_lib/test_support.ts";
 import { behavior } from "./ops.ts";
 
@@ -76,7 +77,7 @@ const definitions = {
 /** Run a method with parsed arguments and check its record against the schema. */
 async function run(
   name: keyof typeof methods,
-  args: object,
+  args: JsonRecord,
   replies: ServerReplies,
   withoutVaultFor?: string,
 ) {
@@ -122,7 +123,7 @@ Deno.test("simple reads call one RPC and store its fields", async (t) => {
     omittedCount: 0,
     bytesFreed: 0,
   };
-  const cases: [keyof typeof methods, string, object, string][] = [
+  const cases: [keyof typeof methods, string, JsonRecord, string][] = [
     ["refreshUsageRates", "server.refreshUsageRates", pricing, "usageRates"],
     ["hostResources", "server.getHostResources", host, "hostResources"],
     ["storageCleanup", "server.runStorageCleanup", cleanup, "storageCleanup"],
@@ -326,12 +327,12 @@ for (
     const { calls, written } = await run(method, args, { [tag]: reply });
     assertEquals(calls, [{ kind: "call", target: tag, payload }]);
     assertEquals(written.map((each) => each.name), [name]);
-    const shape = resources[spec].schema.shape as Record<
+    const fields = resources[spec].schema.shape as Record<
       string,
       { meta(): { sensitive?: boolean } | undefined }
     >;
     const plain = Object.entries(written[0].data)
-      .filter(([key]) => !shape[key].meta()?.sensitive);
+      .filter(([key]) => !fields[key].meta()?.sensitive);
     assertEquals(JSON.stringify(plain).includes(hidden), false);
     assertEquals(JSON.stringify(written).includes(hidden), true);
   });

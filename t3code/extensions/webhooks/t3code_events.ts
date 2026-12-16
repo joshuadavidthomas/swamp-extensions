@@ -9,6 +9,10 @@
  */
 import { z } from "npm:zod@4";
 import { summarize } from "../behaviors/_lib/redact.ts";
+import type { JsonRecord, JsonValue } from "../behaviors/_lib/schemas.ts";
+
+/** Any JSON payload received or normalized by the webhook handler. */
+export type WebhookPayload = JsonRecord | JsonValue | undefined;
 
 const SIGNATURE = "webhook-signature";
 const ID = "webhook-id";
@@ -21,14 +25,14 @@ const TOLERANCE_SECONDS = 300;
 const SUMMARY_LENGTH = 2_000;
 
 /** Milestones that describe a state rather than name an outcome. */
-const IMPLIED_STATUS: Record<string, string> = {
-  "thread.needs_input": "waiting",
-  "thread.guest_request": "waiting",
-  "workflow.run_started": "running",
-  "workflow.needs_input": "waiting",
-  "workflow.run_paused": "paused",
-  "workflow.run_resumed": "running",
-};
+const IMPLIED_STATUS = new Map<string, string>([
+  ["thread.needs_input", "waiting"],
+  ["thread.guest_request", "waiting"],
+  ["workflow.run_started", "running"],
+  ["workflow.needs_input", "waiting"],
+  ["workflow.run_paused", "paused"],
+  ["workflow.run_resumed", "running"],
+]);
 
 interface Settings {
   eventTypes?: string[];
@@ -129,7 +133,7 @@ const Envelope = z.object({
   cursor: Text,
   challenge: z.unknown().optional(),
   error: z.object({ message: z.unknown().optional() }).catch({}),
-  data: z.unknown().optional(),
+  data: Milestone.optional().catch(undefined),
 });
 type Envelope = z.output<typeof Envelope>;
 
@@ -138,9 +142,6 @@ const Normalized = z.object({
   event: z.string().optional().catch(undefined),
   challenge: z.unknown().optional(),
 }).catch({});
-
-const milestoneOf = (data: unknown): Milestone =>
-  Milestone.safeParse(data).data ?? Milestone.parse({});
 
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> | null {
   try {
@@ -247,7 +248,7 @@ function pullRequestsOf(
 }
 
 function statusOf(event: string, data: Milestone): string | null {
-  return data.outcome ?? data.resolution ?? IMPLIED_STATUS[event] ?? null;
+  return data.outcome ?? data.resolution ?? IMPLIED_STATUS.get(event) ?? null;
 }
 
 const summaryOf = (data: Milestone): string | null =>
@@ -293,7 +294,7 @@ function describe(
 
 /** Turn a delivery into the body workflows see, or null when it is neither. */
 function normalize(
-  body: unknown,
+  body: WebhookPayload,
   headers: Record<string, string>,
   settings: Settings,
 ): T3CodeEvent | Verification | null {
@@ -304,11 +305,11 @@ function normalize(
     return { event: control, challenge: String(envelope.challenge) };
   }
   if (control === "gap") {
-    return describe(control, envelope, milestoneOf({}), headers, settings);
+    return describe(control, envelope, Milestone.parse({}), headers, settings);
   }
   if (control === "terminated") {
     const reason = envelope.error.message;
-    const data = milestoneOf({ outcome: control, reason });
+    const data = Milestone.parse({ outcome: control, reason });
     return describe(control, envelope, data, headers, settings);
   }
   const { name } = envelope;
@@ -316,7 +317,7 @@ function normalize(
   return describe(
     name,
     envelope,
-    milestoneOf(envelope.data),
+    envelope.data ?? Milestone.parse({}),
     headers,
     settings,
   );
@@ -326,8 +327,11 @@ function normalize(
  * Answer the handshake, and acknowledge unwanted deliveries so that T3 Code
  * does not retry them. Returning undefined starts the workflow.
  */
-function respond(body: unknown, { eventTypes }: Settings): Reply | undefined {
-  const { event, challenge } = Normalized.parse(body);
+function respond(
+  payload: { body: unknown },
+  { eventTypes }: Settings,
+): Reply | undefined {
+  const { event, challenge } = Normalized.parse(payload.body);
   if (event === "verification") {
     return { status: 200, body: { challenge }, enqueue: false };
   }
@@ -374,9 +378,9 @@ export const webhook = {
       signatureHeader: SIGNATURE,
       requiredHeaders: [SIGNATURE, ID, TIMESTAMP],
       verify,
-      transform: (body: unknown, headers: Record<string, string>) =>
+      transform: (body: WebhookPayload, headers: Record<string, string>) =>
         normalize(body, headers, settings),
-      respond: (payload: { body: unknown }) => respond(payload.body, settings),
+      respond: (payload: { body: unknown }) => respond(payload, settings),
     };
   },
 };

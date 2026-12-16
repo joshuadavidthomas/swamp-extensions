@@ -92,9 +92,13 @@ interface DataHandle {
 }
 
 /** The parts of Swamp's method report context this report uses. */
-export interface MethodReportContext {
+export interface MethodReportContext<
+  TModelType extends string | { toString(): string } =
+    | string
+    | { toString(): string },
+> {
   /** Swamp passes an object that prints as the type's name. */
-  modelType: string | { toString(): string };
+  modelType: TModelType;
   modelId: string;
   definition: { name: string };
   methodName: string;
@@ -103,7 +107,7 @@ export interface MethodReportContext {
   dataHandles?: DataHandle[];
   dataRepository: {
     getContent(
-      type: MethodReportContext["modelType"],
+      type: TModelType,
       modelId: string,
       dataName: string,
       version?: number,
@@ -155,15 +159,16 @@ const safeText = (value?: string, limit = CELL_LENGTH): string | null =>
 const sum = (values: (number | undefined)[]): number =>
   values.reduce<number>((total, value) => total + (value ?? 0), 0);
 
+type Cell = string | number | null | undefined;
+
 /** Make text safe inside a Markdown table cell or list item. */
-const inline = (value: unknown): string =>
+const inline = (value: Cell): string =>
   String(value ?? "—").replace(/\s+/g, " ")
     .replace(/[\\|<*`[\]]/g, (char) => char === "<" ? "&lt;" : `\\${char}`);
 
-const row = (cells: unknown[]): string =>
-  `| ${cells.map(inline).join(" | ")} |`;
+const row = (cells: Cell[]): string => `| ${cells.map(inline).join(" | ")} |`;
 
-function table(headings: string[], rows: unknown[][]): string[] {
+function table(headings: string[], rows: Cell[][]): string[] {
   return [row(headings), row(headings.map(() => "---")), ...rows.map(row)];
 }
 
@@ -179,8 +184,8 @@ function countBy(values: (string | undefined)[]): Record<string, number> {
 const listCounts = (counts: Record<string, number>): string =>
   Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(", ");
 
-async function readJson(
-  context: MethodReportContext,
+async function readJson<TModelType extends string | { toString(): string }>(
+  context: MethodReportContext<TModelType>,
   { name, version }: DataHandle,
 ): Promise<StoredRecord | null> {
   try {
@@ -203,7 +208,9 @@ function fileTypeOf({ kind, metadata }: DataHandle): string | null {
   return contentType && !contentType.includes("json") ? contentType : null;
 }
 
-const readArtifacts = (context: MethodReportContext): Promise<Artifact[]> =>
+const readArtifacts = <TModelType extends string | { toString(): string }>(
+  context: MethodReportContext<TModelType>,
+): Promise<Artifact[]> =>
   Promise.all(
     (context.dataHandles ?? []).map(async (handle) => {
       const fileType = fileTypeOf(handle);
@@ -519,7 +526,9 @@ function recordSection(artifacts: Artifact[]): Section {
   };
 }
 
-function overview(context: MethodReportContext): Section {
+function overview<TModelType extends string | { toString(): string }>(
+  context: MethodReportContext<TModelType>,
+): Section {
   const error = safeText(context.errorMessage, ERROR_LENGTH);
   const behavior = context.definition.name;
   const behaviorType = String(context.modelType);
@@ -547,8 +556,8 @@ export const report = {
     "Threads, open questions, review findings, workflow runs, and usage from one T3 Code method run",
   scope: "method" as const,
   labels: ["t3code", "agents"],
-  execute: async (
-    context: MethodReportContext,
+  execute: async <TModelType extends string | { toString(): string }>(
+    context: MethodReportContext<TModelType>,
   ): Promise<{ markdown: string; json: Summary }> => {
     const artifacts = await readArtifacts(context);
     const records = artifacts.flatMap(({ data }) => data ? [data] : []);

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { createReportTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.14";
+import { z } from "npm:zod@4";
+import type { JsonRecord } from "../behaviors/_lib/schemas.ts";
 import { type MethodReportContext, report } from "./t3code_summary.ts";
+
+type TestRecord = JsonRecord | string;
 
 interface Options {
   type?: string;
@@ -14,14 +18,15 @@ const LINK = "https://app.t3.codes/threads/env/thread-1";
 
 /** Run the report over stored records; a string is stored as it is. */
 function summarizeRecords(
-  records: { [name: string]: object | string },
+  records: Record<string, TestRecord>,
   { type = "runner", method = "run", error, contentType = "application/json" }:
     Options = {},
 ) {
   const modelType = `@josh/t3code/${type}`;
   const stored = Object.entries(records).map(([name, value]) => {
+    const raw = z.string().safeParse(value);
     const content = new TextEncoder().encode(
-      typeof value === "string" ? value : JSON.stringify(value),
+      raw.success ? raw.data : JSON.stringify(value),
     );
     const data = {
       name,
@@ -60,10 +65,13 @@ function summarizeRecords(
       content,
     })),
   });
-  return report.execute(context as unknown as MethodReportContext);
+  if (context.scope !== "method") {
+    throw new Error("Expected a method report test context.");
+  }
+  return report.execute(context);
 }
 
-const run = (extra: object = {}): object => ({
+const run = (extra: JsonRecord = {}) => ({
   name: "slow-tests",
   threadId: "thread-1",
   runId: "run-1",
@@ -147,7 +155,7 @@ Deno.test("links are read from both forms T3 Code sends", async () => {
   }
 });
 
-const review = (extra: object = {}): object =>
+const review = (extra: JsonRecord = {}) =>
   run({
     name: "billing",
     verdict: "pass",
@@ -195,7 +203,7 @@ Deno.test("a review without a verdict says so", async () => {
   assertStringIncludes(markdown, "## Review: NO VERDICT");
 });
 
-const workflowRun = (extra: object = {}): object => ({
+const workflowRun = (extra: JsonRecord = {}) => ({
   runId: "wf-1",
   workflow: "triage",
   status: "waiting",
@@ -240,7 +248,7 @@ const bucket = (
   model: string,
   costUsd: number,
   unpricedRecords = 0,
-): object => ({
+) => ({
   model,
   costUsd,
   unpricedRecords,

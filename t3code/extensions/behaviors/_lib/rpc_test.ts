@@ -2,6 +2,7 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { T3AuthError, T3ToolError, T3TransportError } from "./errors.ts";
 import { RpcClient, type RpcOptions } from "./rpc.ts";
+import type { JsonValue } from "./schemas.ts";
 
 const TOKEN = "test-token";
 const TICKET = "ticket/+&=1";
@@ -22,7 +23,10 @@ interface Seen {
   closed: Promise<void>;
 }
 
-const success = (value: unknown, requestId: unknown = "1") => ({
+const success = (
+  value: JsonValue | undefined,
+  requestId: string | number = "1",
+) => ({
   _tag: "Exit",
   requestId,
   exit: { _tag: "Success", value },
@@ -129,7 +133,7 @@ Deno.test("a call mints a ticket, upgrades, and sends one request", async () => 
 Deno.test("heartbeats, other requests, and batched frames are handled", async () => {
   await withServer({
     message: (message, socket) => {
-      const send = (value: unknown) => socket.send(JSON.stringify(value));
+      const send = (value: JsonValue) => socket.send(JSON.stringify(value));
       if (message._tag === "Request") {
         send({ _tag: "Pong" });
         send(success("other", "2"));

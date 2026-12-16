@@ -5,6 +5,7 @@ import { z } from "npm:zod@4.4.3";
 import {
   ApiError,
   deadline,
+  type EmptyArgs,
   emptyRequest,
   Input,
   inputBytes,
@@ -592,7 +593,7 @@ export const model = {
     lookup: {
       description: "Read the configured Sprite",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("lookup"),
@@ -648,7 +649,7 @@ export const model = {
     restart: {
       description: "Request a restart of the machine backing this Sprite",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(ctx, methodDescription("restart"), null, async () => {
           await verifySprite(ctx);
           await emptyRequest(
@@ -662,7 +663,7 @@ export const model = {
       description:
         "Check the verified Sprite root URL and fingerprint its response",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("probeUrl"),
@@ -714,7 +715,7 @@ export const model = {
     delete: {
       description: "Delete the configured Sprite",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(ctx, methodDescription("delete"), null, async () => {
           try {
             await verifySprite(ctx);
@@ -738,7 +739,7 @@ export const model = {
     listCheckpoints: {
       description: "List Sprite checkpoints",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("listCheckpoints"),
@@ -851,7 +852,7 @@ export const model = {
     listSessions: {
       description: "List exec sessions",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("listSessions"),
@@ -1061,7 +1062,7 @@ export const model = {
     getNetworkPolicy: {
       description: "Read the Sprite network policy",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("getNetworkPolicy"),
@@ -1101,7 +1102,7 @@ export const model = {
     getPrivilegesPolicy: {
       description: "Read the Sprite privilege policy",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("getPrivilegesPolicy"),
@@ -1141,7 +1142,7 @@ export const model = {
     deletePrivilegesPolicy: {
       description: "Remove the Sprite privilege policy",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("deletePrivilegesPolicy"),
@@ -1159,7 +1160,7 @@ export const model = {
     getResourcesPolicy: {
       description: "Read the Sprite resource policy",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("getResourcesPolicy"),
@@ -1199,7 +1200,7 @@ export const model = {
     deleteResourcesPolicy: {
       description: "Remove the Sprite resource policy",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("deleteResourcesPolicy"),
@@ -1245,7 +1246,7 @@ export const model = {
     listServices: {
       description: "List configured Sprite services",
       arguments: z.object({}),
-      execute: (_args: object, ctx: SpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
         runMethod(
           ctx,
           methodDescription("listServices"),
@@ -1265,7 +1266,7 @@ export const model = {
       description:
         "List active task holds through the Sprite management socket",
       arguments: z.object({}),
-      execute: (_args: object, ctx: RuntimeSpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: RuntimeSpriteContext) =>
         runMethod(
           ctx,
           methodDescription("listTasks"),
@@ -1278,7 +1279,7 @@ export const model = {
       description:
         "Discover connector access from inside the configured Sprite",
       arguments: z.object({}),
-      execute: (_args: object, ctx: RuntimeSpriteContext) =>
+      execute: (_args: EmptyArgs, ctx: RuntimeSpriteContext) =>
         runMethod(
           ctx,
           methodDescription("gatewayList"),
