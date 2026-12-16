@@ -1,9 +1,8 @@
-name: Publish
+name: publish
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "**/manifest.yaml"
   workflow_dispatch:
@@ -48,60 +47,38 @@ jobs:
           MANUAL_EXTENSIONS: ${{ inputs.extensions }}
         run: ./scripts/discover-extensions.sh changed
 
-  test:
-    name: Test (${{ matrix.extension.path }})
+  lint:
+    name: Lint
     needs: detect
-    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    if: ${{ needs.detect.outputs.extensions != '[]' }}
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        extension: ${{ fromJson(needs.detect.outputs.deno_extensions) }}
-    defaults:
-      run:
-        working-directory: ${{ matrix.extension.path }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    uses: $/.github/workflows/lint.yml
+    with:
+      no_cache: true
 
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          deno-version: v2.x
-          cache: false
-
-      - name: Type check
-        if: ${{ matrix.extension.has_check }}
-        run: deno task check
-
-      - name: Lint
-        if: ${{ matrix.extension.has_lint }}
-        run: deno task lint
-
-      - name: Format check
-        if: ${{ matrix.extension.has_fmt_check }}
-        run: deno task fmt:check
-
-      - name: Unit tests
-        if: ${{ matrix.extension.has_test }}
-        run: deno task test
-
-      - name: Transport tests
-        if: ${{ matrix.extension.has_test_transport }}
-        run: deno task test:transport
+  test:
+    name: Test
+    needs: detect
+    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
+    permissions:
+      contents: read
+    uses: $/.github/workflows/test.yml
+    with:
+      extensions: ${{ needs.detect.outputs.deno_extensions }}
+      no_cache: true
 
   publish:
     name: Publish (${{ matrix.extension }})
     needs:
       - detect
+      - lint
       - test
     if: >-
       always()
       && needs.detect.result == 'success'
       && needs.detect.outputs.extensions != '[]'
+      && needs.lint.result == 'success'
       && (needs.test.result == 'success' || needs.test.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15

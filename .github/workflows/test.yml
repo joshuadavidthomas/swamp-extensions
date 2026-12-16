@@ -1,0 +1,94 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      extensions:
+        description: "JSON array of Deno extension matrix entries (defaults to discovering all)"
+        type: string
+        required: false
+        default: ""
+      no_cache:
+        description: "Disable Deno dependency caching"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: test-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  discover:
+    name: Discover extensions
+    if: ${{ inputs.extensions == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Discover extensions and Deno tasks
+        id: find
+        run: ./scripts/discover-extensions.sh all
+
+  test:
+    name: Test (${{ matrix.extension.path }})
+    needs: discover
+    if: >-
+      always()
+      && (
+        (inputs.extensions != '' && inputs.extensions != '[]')
+        || (needs.discover.result == 'success' && needs.discover.outputs.deno_extensions != '[]')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson((inputs.extensions != '' && inputs.extensions) || needs.discover.outputs.deno_extensions) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.extension.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+          cache: ${{ !inputs.no_cache }}
+
+      - name: Type check
+        if: ${{ matrix.extension.has_check }}
+        run: deno task check
+
+      - name: Lint
+        if: ${{ matrix.extension.has_lint }}
+        run: deno task lint
+
+      - name: Format check
+        if: ${{ matrix.extension.has_fmt_check }}
+        run: deno task fmt:check
+
+      - name: Unit tests
+        if: ${{ matrix.extension.has_test }}
+        run: deno task test
+
+      - name: Transport tests
+        if: ${{ matrix.extension.has_test_transport }}
+        run: deno task test:transport
