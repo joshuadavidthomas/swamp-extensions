@@ -2,6 +2,7 @@
 /** The Sprite's local management API at /.sprite/api.sock, reached with curl through authenticated exec.
  * None of these routes appear in sprites.dev/api or docs.sprites.dev; they were verified live. @module */
 import { z } from "npm:zod@4.4.3";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   type Context,
   type EmptyArgs,
@@ -168,3 +169,4 @@ export const model = {
     },
   },
 };
+rejectUnknownArguments(model);

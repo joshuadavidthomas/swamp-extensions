@@ -26,13 +26,14 @@ const ApiPageSchema = z.object({
   has_more: z.boolean(),
   // swamp-quality-ignore credentials-sensitive-field: API pagination cursor, not a credential
   next_continuation_token: z.string().meta({ sensitive: false }).nullish(),
-  name: z.string(),
-  running_limit: z.number().int().nonnegative().optional(),
-  warm_limit: z.number().int().nonnegative().optional(),
+  name: z.string().nullable(),
+  running_limit: z.number().int().nonnegative().nullish(),
+  warm_limit: z.number().int().nonnegative().nullish(),
 });
 
-/** Which Sprites an organization-wide operation touches. Matching happens at call time; nothing is bound. */
-export const SpriteSelector = z.object({
+/** Which Sprites an organization-wide operation touches. Matching happens at call time; nothing is bound.
+ * Dropping a misspelled filter would widen the match, so unknown keys are errors. */
+export const SpriteSelector = z.strictObject({
   all: z.literal(true).optional().describe("Every Sprite in the organization."),
   prefix: z.string().min(1).optional().describe(
     "Sprites whose name starts with this.",
@@ -169,7 +170,7 @@ export async function listAllSprites(
   budget: { remaining: number },
 ): Promise<{
   organization: {
-    name: string;
+    name: string | null;
     runningLimit: number | null;
     warmLimit: number | null;
   };

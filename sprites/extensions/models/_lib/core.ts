@@ -19,8 +19,8 @@ export function requireComplete<T extends { type: string }>(
 
 /** Binary input accepts text or base64; it never reads paths on the Swamp host. */
 export const Input = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("text"), text: z.string() }),
-  z.object({ kind: z.literal("base64"), base64: z.base64() }),
+  z.strictObject({ kind: z.literal("text"), text: z.string() }),
+  z.strictObject({ kind: z.literal("base64"), base64: z.base64() }),
 ]);
 /** Resolve input bytes without text conversion of binary artifacts. */
 export function inputBytes(
@@ -340,6 +340,10 @@ const StreamErrorEvent = z.union([
   z.object({ type: z.literal("error") }),
   z.object({ error: z.unknown() }).refine((event) => Boolean(event.error)),
 ]);
+/** Only a short machine-readable class is safe to repeat; the error text is not. */
+const StreamErrorCode = z.object({
+  code: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/),
+});
 
 /** Decode complete NDJSON streams, including errors carried in a successful HTTP response. */
 export async function ndjson<S extends z.ZodType>(
@@ -365,8 +369,11 @@ export async function ndjson<S extends z.ZodType>(
       throw new Error(`Sprites ${path} returned malformed NDJSON.`);
     }
     if (StreamErrorEvent.safeParse(value).success) {
+      const { data } = StreamErrorCode.safeParse(value);
       throw new Error(
-        `Sprites ${path} reported an error in its progress stream.`,
+        `Sprites ${path} reported an error in its progress stream${
+          data ? ` (${data.code})` : ""
+        }.`,
       );
     }
     const parsed = schema.safeParse(value);

@@ -10,19 +10,30 @@ export const SpriteResponse = z.object({
   id: z.string(),
   name: z.string(),
   organization: z.string(),
-  url: z.string(),
-  status: z.enum(["cold", "warm", "running"]),
+  url: z.string().nullable(),
+  status: z.enum([
+    "cold",
+    "warm",
+    "running",
+    "suspended",
+    "deleting",
+    "error",
+  ]),
   created_at: z.iso.datetime({ offset: true }),
   updated_at: z.iso.datetime({ offset: true }),
   url_settings: z.object({
     auth: z.enum(["sprite", "public"]),
-    private_access: z.enum(["admins", "org_users"]).optional(),
+    // The API spec says "organization"; Fly's JavaScript SDK still types it "org_users".
+    private_access: z.enum(["admins", "organization", "org_users"]).optional(),
   }).nullish(),
   version: z.string().nullish(),
   environment_version: z.string().nullish(),
   labels: z.array(z.string()).optional(),
   last_running_at: z.iso.datetime({ offset: true }).nullish(),
   last_warming_at: z.iso.datetime({ offset: true }).nullish(),
+  backend: z.enum(["sprites_1", "sprites_2"]).nullish().describe(
+    "Sprites generation running this Sprite; null when the API cannot name it.",
+  ),
 });
 export const UrlProbe = z.object({
   bodyBytes: z.number().int().nonnegative(),

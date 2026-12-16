@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /** One service on a Sprite: its definition, lifecycle, logs, and signal. @module */
 import { z } from "npm:zod@4.4.3";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   ApiError,
   type Context,
@@ -18,6 +19,7 @@ import {
   ServiceEvents,
   ServiceSpec,
   serviceStream,
+  unappliedChange,
 } from "./_lib/services.ts";
 import {
   bindSprite,
@@ -140,7 +142,7 @@ export const model = {
     put: {
       description: "Create or update this service, then save its definition",
       arguments: z.object({
-        service: z.object(ServiceSpec.shape),
+        service: z.strictObject(ServiceSpec.shape),
         duration: z.string().min(1).optional(),
       }),
       execute: (
@@ -169,7 +171,12 @@ export const model = {
               "put",
               ServiceEvents.parse(events),
             );
-            return withHandles(await record(ctx, sprite), [progress]);
+            const saved = await record(ctx, sprite);
+            const unapplied = events.message === undefined
+              ? undefined
+              : unappliedChange(args.service, saved);
+            if (unapplied) throw new Error(`The service ${unapplied}`);
+            return withHandles(saved, [progress]);
           },
         ),
     },
@@ -304,3 +311,4 @@ export const model = {
     },
   },
 };
+rejectUnknownArguments(model);

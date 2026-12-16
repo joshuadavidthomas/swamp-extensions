@@ -2,6 +2,7 @@
 /** Complete single-Sprite lifecycle, execution, storage, policy, and networking model. @module */
 import { createHash } from "node:crypto";
 import { z } from "npm:zod@4.4.3";
+import { rejectUnknownArguments } from "./_lib/arguments.ts";
 import {
   ApiError,
   deadline,
@@ -14,10 +15,16 @@ import {
   request,
   responseBytes,
   runMethod,
+  sanitize,
   segment,
   withHandles,
 } from "./_lib/core.ts";
-import { Checkpoint, Checkpoints } from "./_lib/checkpoints.ts";
+import {
+  CheckpointHistory,
+  checkpointHistory,
+  Checkpoints,
+  listCheckpoints,
+} from "./_lib/checkpoints.ts";
 import {
   ControlExecOperationArgs,
   ControlExecution,
@@ -36,17 +43,21 @@ import {
   runSocketExecution,
   saveExecution,
   Sessions,
+  SessionsResponse,
 } from "./_lib/exec.ts";
 import {
+  byteRange,
   FsChmod,
   FsChown,
   FsCopy,
   FsDelete,
   FsList,
+  FsListResponse,
   fsPath,
   FsRename,
   FsWrite,
   observeWatch,
+  rangeBytes,
   WatchOutput,
 } from "./_lib/fs.ts";
 import {
@@ -59,7 +70,7 @@ import {
 } from "./_lib/gateway.ts";
 import {
   NetworkPolicy,
-  NetworkRule,
+  NetworkRuleInput,
   PrivilegesPolicy,
   ResourcesPolicy,
 } from "./_lib/policy.ts";
@@ -92,7 +103,10 @@ function methodDescription(name: string): string {
 }
 const RequestUrlSettings = z.object({
   auth: z.enum(["sprite", "public"]).optional(),
-  private_access: z.enum(["admins", "org_users"]).optional(),
+  private_access: z.enum(["admins", "organization", "org_users"]).optional()
+    .describe(
+      "Who may open a Sprite-authenticated URL. The API documents admins and organization; org_users is the name Fly's JavaScript SDK uses for organization.",
+    ),
 });
 const SpriteConfig = z.object({
   ram_mb: z.number().positive().optional(),
@@ -101,17 +115,20 @@ const SpriteConfig = z.object({
   storage_gb: z.number().positive().optional(),
 });
 const CreateArgs = z.object({
-  config: z.object(SpriteConfig.shape).optional(),
+  config: z.strictObject(SpriteConfig.shape).optional(),
   environment: z.record(z.string(), z.string()).optional().meta({
     sensitive: true,
   }),
-  url_settings: z.object(RequestUrlSettings.shape).optional(),
+  url_settings: z.strictObject(RequestUrlSettings.shape).optional(),
   labels: z.array(z.string()).optional(),
   wait_for_capacity: z.boolean().optional(),
-  runtime: z.enum(["default", "dev"]).optional(),
+  runtime: z.enum(["default", "dev", "dedicated"]).optional(),
+  start: z.boolean().optional().describe(
+    "Start the Sprite once it is created; the API default is true.",
+  ),
 });
 const UpdateArgs = z.object({
-  url_settings: z.object(RequestUrlSettings.shape).optional(),
+  url_settings: z.strictObject(RequestUrlSettings.shape).optional(),
   labels: z.array(z.string()).optional(),
 }).refine(
   (value) => value.url_settings !== undefined || value.labels !== undefined,
@@ -121,19 +138,19 @@ const UpdateArgs = z.object({
 );
 const TimerMs = z.number().int().nonnegative().max(2_147_483_647);
 const Action = z.discriminatedUnion("type", [
-  z.object({
+  z.strictObject({
     type: z.literal("stdin"),
     atMs: TimerMs,
     input: z.discriminatedUnion("kind", Input.options),
   }),
-  z.object({ type: z.literal("eof"), atMs: TimerMs }),
-  z.object({
+  z.strictObject({ type: z.literal("eof"), atMs: TimerMs }),
+  z.strictObject({
     type: z.literal("resize"),
     atMs: TimerMs,
     rows: z.number().int().min(1).max(65_535),
     cols: z.number().int().min(1).max(65_535),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("signal"),
     atMs: TimerMs,
     signal: z.string().min(1),
@@ -212,6 +229,12 @@ const ListFilesArgs = z.object({
 const ReadFileArgs = z.object({
   workingDir: z.string().min(1).optional().default("/"),
   path: z.string().min(1),
+  offset: z.number().int().nonnegative().optional().describe(
+    "First byte to read; the default is 0. Reading past the end of the file fails.",
+  ),
+  length: z.number().int().positive().optional().describe(
+    "Maximum bytes to read; omit it to read to the end of the file.",
+  ),
 });
 const WriteFileArgs = z.object({
   workingDir: z.string().min(1).optional().default("/"),
@@ -220,7 +243,12 @@ const WriteFileArgs = z.object({
     sensitive: true,
   }),
   mode: z.string().regex(/^[0-7]{3,4}$/).optional(),
-  mkdir: z.boolean().optional(),
+  mkdir: z.boolean().optional().describe(
+    "Create missing parent directories; the API default is true. Sent as mkdirParents.",
+  ),
+  asRoot: z.boolean().optional().describe(
+    "Write as root instead of the Sprite user; the API default is false.",
+  ),
 });
 const DeleteFileArgs = z.object({
   workingDir: z.string().min(1).optional().default("/"),
@@ -254,8 +282,10 @@ const ChownFileArgs = z.object({
   path: z.string().min(1),
   recursive: z.boolean().optional().default(false),
   asRoot: z.boolean().optional().default(false),
-  uid: z.number().int().nonnegative().optional(),
-  gid: z.number().int().nonnegative().optional(),
+  uid: z.union([z.number().int().nonnegative(), z.string().min(1)]).optional()
+    .describe("User ID or user name."),
+  gid: z.union([z.number().int().nonnegative(), z.string().min(1)]).optional()
+    .describe("Group ID or group name."),
 }).refine((value) => value.uid !== undefined || value.gid !== undefined, {
   message: "Provide uid or gid.",
 });
@@ -266,14 +296,22 @@ const WatchArgs = z.object({
   durationMs: z.number().int().positive().max(2_147_483_647),
   maxEvents: z.number().int().positive().max(100_000).optional().default(1_000),
 });
-const SetNetworkPolicyArgs = z.object({ rules: z.array(NetworkRule) });
+const ListCheckpointsArgs = z.object({
+  includeAuto: z.boolean().optional().describe(
+    "Include automatic checkpoints; the API default is false.",
+  ),
+  includeUnhealthy: z.boolean().optional().describe(
+    "Include unhealthy checkpoints; the API default is false.",
+  ),
+});
+const SetNetworkPolicyArgs = z.object({ rules: z.array(NetworkRuleInput) });
 const SetPrivilegesPolicyArgs = z.object({
   profile: z.enum(["", "minimal", "standard", "privileged"]).optional(),
   devices: z.array(z.string()).optional(),
   noNewPrivileges: z.boolean().optional(),
 });
 const SetResourcesPolicyArgs = z.object({
-  memory: z.object({
+  memory: z.strictObject({
     limit_mb: z.number().positive(),
     autoscale: z.boolean().optional(),
   }).optional(),
@@ -356,6 +394,12 @@ export const model = {
     listCheckpoints: {
       schema: Checkpoints,
       description: "Sprite checkpoints",
+      lifetime: "infinite",
+      garbageCollection: 10,
+    },
+    listCheckpointHistory: {
+      schema: CheckpointHistory,
+      description: "Checkpoints that descend from one version",
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -674,6 +718,11 @@ export const model = {
             const { signal } = operation;
             try {
               const state = await verifySprite({ ...ctx, signal });
+              if (state.url === null) {
+                throw new Error(
+                  "This Sprite has no URL to probe; the API returned a null url.",
+                );
+              }
               const url = new URL(state.url);
               if (
                 url.protocol !== "https:" ||
@@ -738,21 +787,32 @@ export const model = {
     },
     listCheckpoints: {
       description: "List Sprite checkpoints",
-      arguments: z.object({}),
-      execute: (_args: EmptyArgs, ctx: SpriteContext) =>
+      arguments: ListCheckpointsArgs,
+      execute: (
+        args: z.output<typeof ListCheckpointsArgs>,
+        ctx: SpriteContext,
+      ) =>
         runMethod(
           ctx,
           methodDescription("listCheckpoints"),
           "listCheckpoints",
           Checkpoints,
           async () => ({
-            checkpoints: await jsonRequest(
-              ctx,
-              "GET",
-              spritePath(ctx.globalArgs.name, "/checkpoints"),
-              z.array(Checkpoint),
-            ),
+            checkpoints: await listCheckpoints(ctx, ctx.globalArgs.name, args),
           }),
+        ),
+    },
+    listCheckpointHistory: {
+      description:
+        "List the checkpoints whose history contains a version, as provider text lines",
+      arguments: z.object({ history: z.string().min(1) }),
+      execute: (args: { history: string }, ctx: SpriteContext) =>
+        runMethod(
+          ctx,
+          methodDescription("listCheckpointHistory"),
+          "listCheckpointHistory",
+          CheckpointHistory,
+          () => checkpointHistory(ctx, ctx.globalArgs.name, args.history),
         ),
     },
     controlExec: {
@@ -858,13 +918,22 @@ export const model = {
           methodDescription("listSessions"),
           "listSessions",
           Sessions,
-          () =>
-            jsonRequest(
+          async () => {
+            const { error, sessions } = await jsonRequest(
               ctx,
               "GET",
               spritePath(ctx.globalArgs.name, "/exec"),
-              Sessions,
-            ),
+              SessionsResponse,
+            );
+            if (error) {
+              throw new Error(
+                `The Sprite session manager is unavailable: ${
+                  sanitize(error, ctx.globalArgs.token, 512)
+                }`,
+              );
+            }
+            return { sessions };
+          },
         ),
     },
     killSession: {
@@ -913,24 +982,34 @@ export const model = {
           methodDescription("listFiles"),
           "listFiles",
           FsList,
-          () =>
-            jsonRequest(ctx, "GET", fsPath(ctx, "list"), FsList, {
-              query: args,
-            }),
+          async () => {
+            const { entries, ...listing } = await jsonRequest(
+              ctx,
+              "GET",
+              fsPath(ctx, "list"),
+              FsListResponse,
+              { query: args },
+            );
+            return { ...listing, entries: entries ?? [] };
+          },
         ),
     },
     readFile: {
-      description: "Read raw bytes from a Sprite file",
+      description:
+        "Read raw bytes from a Sprite file, whole or from offset for up to length bytes",
       arguments: ReadFileArgs,
       execute: (args: z.output<typeof ReadFileArgs>, ctx: SpriteContext) =>
         runMethod(ctx, methodDescription("readFile"), null, async () => {
+          const { offset, length, ...query } = args;
+          const range = byteRange(offset, length);
           const response = await request(ctx, "GET", fsPath(ctx, "read"), {
-            query: args,
+            query,
+            headers: range ? { range: range.header } : undefined,
           });
-          const bytes = await responseBytes(
-            response,
-            ctx.globalArgs.maxResponseBytes,
-          );
+          const limit = ctx.globalArgs.maxResponseBytes;
+          const bytes = range
+            ? await rangeBytes(response, range, limit)
+            : await responseBytes(response, limit);
           const handle = await ctx.createFileWriter("readFile", "readFile")
             .writeAll(bytes);
           ctx.logger.info("Read Sprite file", { bytes: bytes.length });
@@ -953,7 +1032,8 @@ export const model = {
                 path: args.path,
                 workingDir: args.workingDir,
                 mode: args.mode,
-                mkdir: args.mkdir,
+                mkdirParents: args.mkdir,
+                asRoot: args.asRoot,
               },
               bytes: inputBytes(args.content),
               headers: { "content-type": "application/octet-stream" },
@@ -1322,3 +1402,4 @@ export const model = {
     },
   },
 };
+rejectUnknownArguments(model);

@@ -77,9 +77,9 @@ description: |
 
   | Behavior type | Manages |
   | --- | --- |
-  | `@josh/sprites/checkpoint` | A Sprite checkpoint: create, look up, and restore. |
-  | `@josh/sprites/connector` | A provider connection and its Sprite access policy. |
-  | `@josh/sprites/organization` | Sprite and connector lists, plus operations across multiple Sprites. |
+  | `@josh/sprites/checkpoint` | A Sprite checkpoint: create, look up, restore, and delete. |
+  | `@josh/sprites/connector` | A provider or custom API connection: its Sprite access policy, balance, and usage. |
+  | `@josh/sprites/organization` | Sprite and connector lists, status watching, recorded usage, and operations across multiple Sprites. |
   | `@josh/sprites/service` | One service on a Sprite: configuration, start and stop, logs, and signals. |
   | `@josh/sprites/sprite` | One named Sprite: commands, files, policies, and networking. |
   | `@josh/sprites/task` | A hold that keeps a Sprite awake until it expires. |
@@ -137,10 +137,11 @@ description: |
   ### Checkpoints, tasks, and connectors
 
   Restoring a checkpoint replaces the writable filesystem overlay and leaves
-  `/tmp` unchanged. Before restoring, inspect the checkpoint behavior and verify
-  its saved Sprite ID and checkpoint ID.
+  `/tmp` unchanged. Before restoring or deleting, inspect the checkpoint
+  behavior and verify its saved Sprite ID and checkpoint ID.
 
-  Checkpoint creation saves the newest checkpoint returned by the API. Avoid
+  Checkpoint creation saves the newest checkpoint that was not listed before,
+  including one the API reports as unhealthy; check the saved `health`. Avoid
   concurrent checkpoint creation on the same Sprite: the behavior could save a
   checkpoint created by another caller.
 
@@ -150,13 +151,23 @@ description: |
   Connector policy updates replace the whole policy. Provisioning a connection
   alone does not grant Sprite access; an empty policy denies access.
 
+  Creating a custom API connector overwrites an existing one with the same
+  `connector_name`.
+  `testCustomApi` saves a rejected credential as `status: error` instead of
+  failing; check the saved status.
+
   ### Operations across multiple Sprites
 
   Organization methods that act on multiple Sprites select them by prefix or
-  labels when called. They process one Sprite at a time and continue after
-  recording a failure. They use the current inventory without checking IDs saved
-  by individual Sprite behaviors. Before a bulk restart, service deletion, or
-  policy change, run `listSprites` and verify the target names and IDs.
+  labels when called. A selector with an unknown field is rejected. They process
+  one Sprite at a time and continue after recording a failure. They use the
+  current inventory without checking IDs saved by individual Sprite behaviors.
+  Before a bulk restart, service deletion, or policy change, run `listSprites`
+  and verify the target names and IDs.
+
+  Policy changes reject fields this extension does not know, because dropping one
+  could grant more access than intended. This covers network, privileges,
+  resources, and connector access policies.
 
   Each method saves its summary under the method name. Per-Sprite results use
   `<method>-<sprite-id>`, including service methods. Service results also store

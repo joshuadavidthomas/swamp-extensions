@@ -167,7 +167,9 @@ Deno.test("startup exits fail even with complete, while stop and log exits remai
               () =>
                 name === "put"
                   ? model.methods.put.execute(
-                    model.methods.put.arguments.parse({ service }),
+                    model.methods.put.arguments.parse({
+                      service: { cmd: service.cmd, args: service.args },
+                    }),
                     test,
                   )
                   : model.methods[name].execute({}, test),
@@ -366,4 +368,98 @@ Deno.test("service REST get preserves the nullable definition and process state 
     ...observed,
     sprite: parent,
   });
+});
+
+Deno.test("service put saves the definition when the service already runs the same command", async () => {
+  const test = testContext(globalArgs);
+  await withMockedFetch(
+    [
+      json(sprite),
+      json({ name: service.name, message: "already running" }),
+      json(service),
+    ],
+    () => model.methods.put.execute({ service }, test),
+  );
+  assertEquals(test.getWrittenResources().map((write) => write.data), [
+    { events: [], truncated: false, message: "already running" },
+    { ...service, sprite: parent },
+  ]);
+});
+Deno.test("service put fails without exposing values when a running service kept its old definition", async () => {
+  const definition = {
+    cmd: "node",
+    args: ["server.js"],
+    env: { KEY: "old-secret" },
+    needs: [],
+  };
+  const changes = [
+    ["http_port", { http_port: 9090 }],
+    ["env", { env: { KEY: "new-secret" } }],
+    ["env", { env: undefined }],
+    ["dir, needs", { dir: "/app", needs: ["db"] }],
+  ] as const;
+  for (const [fields, change] of changes) {
+    const test = testContext(globalArgs);
+    const requested = { ...definition, ...change };
+    const error = await withMockedFetch(
+      [
+        json(sprite),
+        json({ name: "web/API", message: "already running" }),
+        json({ name: "web/API", ...definition, dir: "/home/sprite" }),
+      ],
+      () =>
+        assertRejects(
+          () =>
+            model.methods.put.execute({
+              service: { ...requested, needs: [...requested.needs] },
+            }, test),
+          Error,
+          `did not apply the change to ${fields}.`,
+        ),
+    );
+    assertEquals(error.result.message.includes("secret"), false);
+    assertEquals(test.getWrittenResources().map((write) => write.specName), [
+      "put",
+    ]);
+  }
+});
+Deno.test("only a lone put response may omit the event type", async () => {
+  const notice = '{"name":"web/API","message":"already running"}\n';
+  for (const name of ["put", "start"] as const) {
+    const test = testContext(globalArgs, {
+      storedResources: { state: { ...service, sprite: parent } },
+    });
+    await withMockedFetch(
+      [json(sprite), ndjson(name === "put" ? notice + serviceStream : notice)],
+      () =>
+        assertRejects(
+          () =>
+            name === "put"
+              ? model.methods.put.execute({ service }, test)
+              : model.methods.start.execute({}, test),
+          Error,
+          "invalid progress event",
+        ),
+    );
+    assertEquals(test.getWrittenResources(), []);
+  }
+});
+Deno.test("service logs accept events whose optional fields are omitted", async () => {
+  const test = testContext(globalArgs, {
+    storedResources: { state: { ...service, sprite: parent } },
+  });
+  await withMockedFetch(
+    [
+      json(sprite),
+      ndjson(
+        '{"type":"stdout","timestamp":1}\n{"type":"stopped","timestamp":2}\n{"type":"complete","timestamp":3}\n',
+      ),
+    ],
+    () => model.methods.logs.execute({}, test),
+  );
+  assertEquals(test.getWrittenResources()[0].data.events, [
+    { type: "stdout", data: "", timestamp: 1 },
+    { type: "stopped", timestamp: 2 },
+    { type: "complete", timestamp: 3 },
+  ]);
 });
