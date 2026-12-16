@@ -49,7 +49,6 @@ Deno.test("listings are stored and say when they are cut short", async (t) => {
   const cases = [
     ["list", "list", "runs", { runs: [run], more: true }],
     ["questions", "questions", "questions", { questions: [question] }],
-    ["hooks", "hooks", "hooks", { hooks: [hook("push")] }],
     ["storeList", "store", "entries", { entries: [{ key: "a", value: 1 }] }],
   ] as const;
   for (const [method, action, spec, reply] of cases) {
@@ -62,6 +61,49 @@ Deno.test("listings are stored and say when they are cut short", async (t) => {
       resources[spec].schema.parse(data);
     });
   }
+});
+
+Deno.test("hooks keeps each path in its own secret record", async () => {
+  const { ctx, written } = setup({
+    t3_workflow: [{
+      hooks: [
+        hook("push"),
+        hook("tag"),
+        { workflow: "build-prod", name: "push", path: "/hooks/bp/push" },
+        { workflow: "build", name: "prod-push", path: "/hooks/b/prod-push" },
+      ],
+    }],
+  });
+  const { dataHandles } = await methods.hooks.execute({}, ctx);
+  assertEquals(dataHandles.length, 5);
+  const [push, tag, bp, bpp, listing] = written();
+  assertEquals(new Set([push.name, tag.name, bp.name, bpp.name]).size, 4);
+  assertEquals(resources.hook.schema.parse(push.data).path, "/hooks/wf/push");
+  assertEquals(resources.hook.schema.parse(bp.data).path, "/hooks/bp/push");
+  assertEquals(
+    resources.hook.schema.parse(bpp.data).path,
+    "/hooks/b/prod-push",
+  );
+  assertEquals(resources.hooks.schema.parse(listing.data).hooks, [
+    { workflow: "triage", name: "push", record: push.name },
+    { workflow: "triage", name: "tag", record: tag.name },
+    { workflow: "build-prod", name: "push", record: bp.name },
+    { workflow: "build", name: "prod-push", record: bpp.name },
+  ]);
+  assertEquals(JSON.stringify(listing).includes("/hooks/"), false);
+});
+
+Deno.test("hooks without a vault fails without quoting a path", async () => {
+  const { ctx, written } = setup({ t3_workflow: [{ hooks: [hook("push")] }] });
+  ctx.writeResource = (_spec, _name, data) =>
+    Promise.reject(new Error(`No vault for ${data.path}`));
+  const error = await assertRejects(
+    () => methods.hooks.execute({}, ctx),
+    T3CodeError,
+    "has a vault",
+  );
+  assertEquals(Deno.inspect(error).includes("/hooks/wf"), false);
+  assertEquals(written(), []);
 });
 
 Deno.test("signal needs one complete address", async () => {

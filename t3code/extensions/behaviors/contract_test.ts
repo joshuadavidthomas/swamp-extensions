@@ -121,7 +121,11 @@ const FORWARDED: Record<
     schedule.methods.delete,
     "environmentId scheduledTaskId",
   ],
-  run_scheduled_task_now: [schedule.methods.runNow, "environmentId taskId"],
+  // runNow sends scheduledTaskId as taskId, the name this one tool uses.
+  run_scheduled_task_now: [
+    schedule.methods.runNow,
+    "environmentId scheduledTaskId",
+  ],
   t3_environment_read: [environment.methods.read, "environmentId"],
   t3_environment_links: [environment.methods.listLinks, ""],
   t3_environment_unlink: [environment.methods.unlink, "environmentId"],
@@ -330,8 +334,9 @@ Deno.test("stored reviews keep the fields agents are asked for", () => {
 });
 
 Deno.test("webhook paths are stored as secrets", () => {
-  const { hooks } = workflow.resources.hooks.schema.shape;
-  assertEquals(hooks.element.shape.path.meta()?.sensitive, true);
+  const { hook, hooks } = workflow.resources;
+  assertEquals(hook.schema.shape.path.meta()?.sensitive, true);
+  assertEquals("path" in hooks.schema.shape.hooks.element.shape, false);
   const { url } = schedule.resources.webhook.schema.shape;
   assertEquals(url.meta()?.sensitive, true);
 });
@@ -373,14 +378,81 @@ Deno.test("arguments that can hold a credential are marked sensitive", () => {
   assertEquals(marked(host.methods.transcribe.arguments), ["audio"]);
 });
 
+/** Methods that only look, which Swamp runs without the behavior's lock. */
+const READ_ONLY: Record<string, Record<string, "read" | "list">> = {
+  environment: {
+    read: "read",
+    listLinks: "list",
+    listMcpServers: "list",
+    readTheme: "read",
+  },
+  forge: { listThreadPrs: "list", readPrGuide: "read" },
+  host: { previewList: "list", deviceDetail: "read", voiceStatus: "read" },
+  ops: {
+    serverInfo: "read",
+    usageSummary: "read",
+    hostResources: "read",
+    databaseStorage: "read",
+    traceDiagnostics: "read",
+    turnDiff: "read",
+    threadDiff: "read",
+    getWorkflowDef: "read",
+    webhookDeliveries: "list",
+  },
+  project: { list: "list", read: "read", listWorktrees: "list" },
+  runner: { capabilities: "read", list: "list", search: "list" },
+  schedule: { list: "list" },
+  thread: { read: "read" },
+  widget: { list: "list" },
+  workflow: {
+    list: "list",
+    read: "read",
+    questions: "list",
+    storeList: "list",
+  },
+};
+
+Deno.test("every method declares its kind, and none deletes every record", () => {
+  for (const [name, { methods }] of Object.entries(allBehaviors)) {
+    const kinds = Object.entries<{ kind?: string }>(methods)
+      .map(([method, { kind }]) => [method, kind]);
+    // Swamp marks every record of an instance deleted after a "delete" method,
+    // and each of these instances can hold records of many items.
+    const changing = ["create", "update", "action"];
+    const readOnly = kinds.filter(([, kind]) => !changing.includes(kind!));
+    assertEquals(Object.fromEntries(readOnly), READ_ONLY[name], name);
+  }
+});
+
+Deno.test("the summary report runs where it has something to show", () => {
+  const reporting = Object.entries(allBehaviors)
+    .filter(([, behavior]) => "reports" in behavior)
+    .map(([name, behavior]) => [
+      name,
+      (behavior as { reports?: string[] }).reports,
+    ]);
+  assertEquals(
+    Object.fromEntries(reporting),
+    Object.fromEntries(
+      ["ops", "runner", "thread", "workflow"]
+        .map((name) => [name, [report.name]]),
+    ),
+  );
+});
+
+Deno.test("records never use the old name for when they were stored", () => {
+  for (const [name, { resources }] of Object.entries(allBehaviors)) {
+    for (const [spec, { schema }] of Object.entries(resources)) {
+      assertEquals("observedAt" in schema.shape, false, `${name} ${spec}`);
+    }
+  }
+});
+
 Deno.test("versions and entry points match the manifest", async () => {
   const manifest = await Deno.readTextFile(
     new URL("../../manifest.yaml", import.meta.url),
   );
-  for (
-    const [name, { type, version, reports }] of Object.entries(allBehaviors)
-  ) {
-    assertEquals(reports, [report.name]);
+  for (const [name, { type, version }] of Object.entries(allBehaviors)) {
     assertEquals(type, `@josh/t3code/${name}`);
     assertEquals(manifest.includes(`version: "${version}"`), true);
     assertEquals(manifest.includes(`extensions/behaviors/${name}.ts`), true);

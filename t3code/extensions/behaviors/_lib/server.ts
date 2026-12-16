@@ -58,13 +58,13 @@ export async function withServer(
 }
 
 /** Validate a reply, keeping only the fields its resource declares. */
-export function keepDeclared(
+export function keepDeclared<T extends Args>(
   source: string,
-  schema: z.ZodType<Args>,
+  schema: z.ZodType<T>,
   reply: unknown,
-): Args {
+): T {
   const record = typeof reply === "object" ? { ...reply } : {};
-  const parsed = schema.safeParse({ ...record, observedAt: now() });
+  const parsed = schema.safeParse({ ...record, updatedAt: now() });
   if (parsed.success) return parsed.data;
   throw new T3TransportError(
     `${source} returned an unexpected result: ${parsed.error.message}`,
@@ -73,7 +73,7 @@ export function keepDeclared(
 
 /** Store a record that needs a vault; `failure` says what to do without one. */
 export async function storeSecret(
-  ctx: ServerContext,
+  ctx: Pick<BehaviorContext, "writeResource">,
   spec: string,
   name: string,
   record: Args,

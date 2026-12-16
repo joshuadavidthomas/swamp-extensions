@@ -41,7 +41,8 @@ Deno.test("methods that return a project store it without credentials", async (t
       assertEquals(backend.calls, [{ tool, args }]);
       const [{ name, data }] = written();
       assertEquals(name, "project-project-1");
-      resources.project.schema.parse(data);
+      const stored = resources.project.schema.parse(data);
+      assertEquals(stored.sourceUpdatedAt, project.updatedAt);
       assertEquals(JSON.stringify(data).includes("hunter2"), false);
     });
   }
@@ -53,8 +54,8 @@ Deno.test("list stores a page and where the next one starts", async () => {
   });
   await methods.list.execute(methods.list.arguments.parse({}), ctx);
   assertEquals(backend.calls[0].args, { limit: 100 });
-  const { nextCursor } = resources.projects.schema.parse(written()[0].data);
-  assertEquals(nextCursor, 100);
+  const page = resources.projects.schema.parse(written()[0].data);
+  assertEquals([page.nextCursor, page.truncated], [100, true]);
 });
 
 Deno.test("delete drops the stored project and records the deletion", async () => {
@@ -101,7 +102,8 @@ Deno.test("listWorktrees needs a thread and stores its branches", async () => {
   await methods.listWorktrees.execute({ threadId: "t-1" }, ctx);
   const [{ name, data }] = written();
   assertEquals(name, "worktrees-t-1");
-  assertEquals(resources.worktrees.schema.parse(data).refs, [ref]);
+  const stored = resources.worktrees.schema.parse(data);
+  assertEquals([stored.refs, stored.truncated], [[ref], false]);
 });
 
 Deno.test("project calls reach a linked environment", async () => {

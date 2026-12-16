@@ -114,7 +114,8 @@ function storeProject(
 ): Promise<DataHandle> {
   return ctx.writeResource("project", recordName(project.id), {
     ...project,
-    observedAt: now(),
+    sourceUpdatedAt: project.updatedAt,
+    updatedAt: now(),
   });
 }
 
@@ -124,7 +125,8 @@ function storeProjects(
 ): Promise<DataHandle> {
   return ctx.writeResource("projects", "projects", {
     ...page,
-    observedAt: now(),
+    truncated: page.nextCursor !== null,
+    updatedAt: now(),
   });
 }
 
@@ -159,7 +161,8 @@ function storeRefs(
   return ctx.writeResource("worktrees", name, {
     threadId,
     ...result,
-    observedAt: now(),
+    truncated: result.nextCursor !== null,
+    updatedAt: now(),
   });
 }
 
@@ -167,7 +170,6 @@ function storeRefs(
 export const behavior = {
   type: "@josh/t3code/project",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -197,7 +199,12 @@ export const behavior = {
   resources: {
     project: {
       description: "One project; the t3 command reports only its id and title",
-      schema: StoredProject.extend({ observedAt: z.iso.datetime() }),
+      schema: StoredProject.extend({
+        sourceUpdatedAt: z.string().optional().describe(
+          "When T3 Code last changed the project.",
+        ),
+        updatedAt: z.iso.datetime(),
+      }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -206,9 +213,10 @@ export const behavior = {
       schema: z.object({
         projects: z.array(StoredProject.omit({ commitError: true })),
         nextCursor: ListResult.shape.nextCursor,
-        observedAt: z.iso.datetime(),
+        truncated: z.boolean(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     deletion: {
@@ -232,15 +240,17 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         ...RefsResult.shape,
-        observedAt: z.iso.datetime(),
+        truncated: z.boolean(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     list: {
       description: "Record one page of projects",
+      kind: "list",
       arguments: z.object({
         cursor: z.number().int().min(0).optional(),
         limit: z.number().int().min(1).max(100).default(100),
@@ -249,6 +259,7 @@ export const behavior = {
     },
     read: {
       description: "Record one project",
+      kind: "read",
       arguments: z.object({
         projectId: z.string().min(1),
       }),
@@ -257,6 +268,7 @@ export const behavior = {
     create: {
       description:
         "Register a folder, or make a new Git repository from the title",
+      kind: "create",
       arguments: z.object({
         title: z.string().trim().min(1),
         workspaceRoot: z.string().trim().min(1).optional().describe(
@@ -272,6 +284,7 @@ export const behavior = {
     },
     update: {
       description: "Change a project; omitted settings stay as they are",
+      kind: "update",
       arguments: z.object({
         projectId: z.string().min(1),
         title: z.string().trim().min(1).optional(),
@@ -313,6 +326,8 @@ export const behavior = {
     },
     delete: {
       description: "Remove a project; its folder stays on disk",
+      // Not "delete": that kind makes Swamp mark every record here deleted.
+      kind: "action",
       arguments: z.object({
         projectId: z.string().min(1),
         force: z.boolean().optional().describe(
@@ -323,6 +338,7 @@ export const behavior = {
     },
     clone: {
       description: "Clone a repository into a new or empty folder",
+      kind: "create",
       arguments: z.object({
         destinationPath: z.string().trim().min(1),
         remoteUrl: z.string().trim().min(1).meta({ sensitive: true })
@@ -339,6 +355,7 @@ export const behavior = {
     },
     listWorktrees: {
       description: "List branches and worktrees of a thread's repository",
+      kind: "list",
       arguments: z.object({
         threadId: z.string().min(1),
         query: z.string().trim().min(1).max(4_096).optional(),

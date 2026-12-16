@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /** Test doubles shared by the behavior tests. @module */
-import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+import { createModelTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import type { BehaviorContext } from "./behavior.ts";
 import { T3Client, type ToolBackend } from "./client.ts";
 import type { HttpRequest, ServerBackend } from "./rpc.ts";
@@ -102,9 +102,8 @@ export function setupServer(
   // Set to act as a repository without a vault for this resource.
   withoutVaultFor?: string,
 ) {
-  const { context, getWrittenResources } = createModelTestContext({
-    globalArgs: {},
-  });
+  const { context, getWrittenResources, getWrittenFiles } =
+    createModelTestContext({ globalArgs: {} });
   const calls: ServerCall[] = [];
   const answer = (
     kind: ServerCall["kind"],
@@ -135,6 +134,11 @@ export function setupServer(
   return {
     ctx,
     calls,
+    /** Text of every stored file, by name. */
+    files: () =>
+      Object.fromEntries(
+        getWrittenFiles().map(({ name, text }) => [name, text]),
+      ),
     written: () =>
       getWrittenResources().map(({ specName, name, data }) => ({
         specName,

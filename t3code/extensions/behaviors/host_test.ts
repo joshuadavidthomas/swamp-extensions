@@ -50,8 +50,9 @@ Deno.test("preview records drop the query and credentials of a URL", async () =>
   const { payload } = opened.calls[0];
   assertEquals(payload, { threadId: "thread-1", url: pageUrl });
   assertEquals(opened.written[0].name, "preview-thread-1");
-  const { navStatus } = opened.written[0].data as typeof tab;
-  assertEquals(navStatus.url, "https://app.example.com/login");
+  const stored = opened.written[0].data as typeof tab & Args;
+  assertEquals(stored.navStatus.url, "https://app.example.com/login");
+  assertEquals(stored.sourceUpdatedAt, "now");
 
   const idle = { ...tab, tabId: "tab-2", navStatus: { _tag: "Idle" } };
   const listed = await run("previewList", { threadId: "thread-1" }, {
@@ -99,7 +100,7 @@ Deno.test("requests without a reply record what they acted on", async (t) => {
     await t.step(method, async () => {
       const { calls, written } = await run(method, args, { [tag]: null });
       assertEquals(calls, [{ kind: "call", target: tag, payload: args }]);
-      const { observedAt: _, ...data } = written[0].data as Args;
+      const { updatedAt: _, ...data } = written[0].data as Args;
       assertEquals(written[0].name, record);
       assertEquals(data, { action: tag, target });
     });

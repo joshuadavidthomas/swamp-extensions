@@ -176,9 +176,10 @@ Deno.test("runNow records the thread it started", async () => {
   const { ctx, backend, written } = setup({
     run_scheduled_task_now: [started],
   });
-  await methods.runNow.execute({ taskId: "task-1" }, ctx);
+  await methods.runNow.execute({ scheduledTaskId: "task-1" }, ctx);
   assertEquals(backend.calls[0].args, { taskId: "task-1" });
   const run = resources.run.schema.parse(written()[0].data);
+  assertEquals(run.scheduledTaskId, "task-1");
   assertEquals([run.threadId, run.lastRunQueued], ["thread-1", false]);
 });
 
@@ -193,7 +194,7 @@ Deno.test("runNow fails when nothing started, after recording why", async () => 
     }],
   });
   await assertRejects(
-    () => methods.runNow.execute({ taskId: "task-1" }, ctx),
+    () => methods.runNow.execute({ scheduledTaskId: "task-1" }, ctx),
     T3CodeError,
     "did not start. No model.",
   );

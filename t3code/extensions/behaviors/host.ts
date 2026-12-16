@@ -50,6 +50,12 @@ interface PreviewTab {
   navStatus?: { url?: string };
 }
 
+/** Keep the server's own change time apart from when the record was stored. */
+const withSourceTime = (reply: unknown): Args => {
+  const record = (reply ?? {}) as Args;
+  return { ...record, sourceUpdatedAt: record.updatedAt };
+};
+
 /** Drop a page URL's query and fragment, which often hold tokens. */
 function shapeTab(tab: PreviewTab): unknown {
   const { navStatus } = tab ?? {};
@@ -93,7 +99,11 @@ function terminalOpen(
   const tag = "terminal.open";
   return withServer(ctx, tag, async (server) => {
     const reply = await server.call(tag, args);
-    const record = keepDeclared(tag, schemaOf("terminal"), reply);
+    const record = keepDeclared(
+      tag,
+      schemaOf("terminal"),
+      withSourceTime(reply),
+    );
     const name = terminalName("terminal", args);
     const handles = [await ctx.writeResource("terminal", name, record)];
     if (record.status === "error") {
@@ -161,7 +171,6 @@ function transcribe(
 export const behavior = {
   type: "@josh/t3code/host",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     url: z.url({ protocol: /^https?$/ }).describe(
       "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",
@@ -181,7 +190,8 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         ...PreviewSession.shape,
-        observedAt: z.iso.datetime(),
+        sourceUpdatedAt: z.string(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -191,9 +201,9 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         sessions: z.array(PreviewSession),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     devices: {
@@ -234,9 +244,9 @@ export const behavior = {
           openedAt: z.string(),
         })),
         agentAccessEnabled: z.boolean(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     deviceSession: {
@@ -250,7 +260,7 @@ export const behavior = {
         openedAs: z.string().optional(),
         platform: z.string(),
         openedAt: z.string(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -267,9 +277,9 @@ export const behavior = {
           version: z.string().optional(),
         }).nullable(),
         readAt: z.string(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     terminal: {
@@ -285,8 +295,8 @@ export const behavior = {
         exitSignal: z.number().nullable(),
         label: z.string(),
         error: z.string().optional(),
-        updatedAt: z.string(),
-        observedAt: z.iso.datetime(),
+        sourceUpdatedAt: z.string(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -297,9 +307,9 @@ export const behavior = {
         threadId: z.string(),
         terminalId: z.string(),
         history: z.string().meta({ sensitive: true }),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 3,
     },
     action: {
@@ -307,9 +317,9 @@ export const behavior = {
       schema: z.object({
         action: z.string(),
         target: z.record(z.string(), z.unknown()),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     voice: {
@@ -327,24 +337,25 @@ export const behavior = {
         languages: z.array(z.string()).optional(),
         acceleration: z.string().optional(),
         modelLoadState: z.string().optional(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 10,
     },
     transcript: {
       description: "The text of a recording",
       schema: z.object({
         text: z.string(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     previewList: {
       description: "Record a thread's browser tabs. Needs orchestration:read",
+      kind: "list",
       arguments: z.object({ threadId: z.string().min(1) }),
       execute: rpcMethod(schemaOf, {
         tag: "preview.list",
@@ -358,6 +369,7 @@ export const behavior = {
     },
     previewOpen: {
       description: "Open a browser tab in a thread. Needs preview:operate",
+      kind: "create",
       arguments: z.object({
         threadId: z.string().min(1),
         pageUrl: z.string().trim().min(1).max(2_048).meta({ sensitive: true })
@@ -387,11 +399,12 @@ export const behavior = {
         payload: ({ pageUrl, ...rest }) =>
           pageUrl === undefined ? rest : { ...rest, url: pageUrl },
         name: ({ threadId }) => recordName("preview", threadId),
-        shape: shapeTab,
+        shape: (reply) => withSourceTime(shapeTab(reply)),
       }),
     },
     previewClose: {
       description: "Close a thread's browser tabs. Needs preview:operate",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         tabId: z.string().min(1).max(128).optional().describe(
@@ -403,6 +416,8 @@ export const behavior = {
     deviceList: {
       description:
         "Record simulators, emulators, and phones. Needs orchestration:read",
+      // Not a read: it can start device support or reconnect a host.
+      kind: "action",
       arguments: z.object({
         inspectOnly: z.boolean().optional().describe(
           "Report what is known without starting device support.",
@@ -420,6 +435,7 @@ export const behavior = {
     deviceDetail: {
       description:
         "Record a device's settings and open app. Needs orchestration:read",
+      kind: "read",
       arguments: z.object({
         hostId: z.string().min(1).max(128).optional(),
         deviceId: z.string().min(1).max(256),
@@ -433,6 +449,7 @@ export const behavior = {
     deviceOpen: {
       description:
         "Open a device in a thread, booting it if needed. A cloud device bills its account until closed. Needs orchestration:operate",
+      kind: "create",
       arguments: z.object({
         threadId: z.string().min(1),
         hostId: z.string().min(1).max(128).optional(),
@@ -449,6 +466,7 @@ export const behavior = {
     },
     deviceClose: {
       description: "Detach devices from a thread. Needs orchestration:operate",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         hostId: z.string().min(1).max(128).optional(),
@@ -463,6 +481,7 @@ export const behavior = {
     },
     deviceShutdown: {
       description: "Turn a device off. Needs orchestration:operate",
+      kind: "action",
       arguments: z.object({
         hostId: z.string().min(1).max(128).optional(),
         deviceId: z.string().min(1).max(256),
@@ -473,6 +492,7 @@ export const behavior = {
     deviceAction: {
       description:
         "Change a device's settings or control an app. Needs orchestration:operate",
+      kind: "action",
       arguments: z.object({
         hostId: z.string().min(1).max(128).optional(),
         deviceId: z.string().min(1).max(256),
@@ -580,6 +600,7 @@ export const behavior = {
     terminalOpen: {
       description:
         "Start a terminal in a thread, or record the one already open. Needs terminal:operate",
+      kind: "create",
       arguments: z.object({
         threadId: z.string().min(1),
         terminalId: z.string().trim().min(1).max(128).default("term-1")
@@ -604,6 +625,7 @@ export const behavior = {
     terminalWrite: {
       description:
         "Type into a terminal, which runs whatever is entered. Needs terminal:operate",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         terminalId: z.string().trim().min(1).max(128).default("term-1"),
@@ -618,6 +640,7 @@ export const behavior = {
     terminalClose: {
       description:
         "Stop a thread's terminals and what runs in them. Needs terminal:operate",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         terminalId: z.string().trim().min(1).max(128).optional().describe(
@@ -630,12 +653,14 @@ export const behavior = {
     voiceStatus: {
       description:
         "Record whether speech recognition is ready. Needs orchestration:operate",
+      kind: "read",
       arguments: z.object({}),
       execute: voiceStatus,
     },
     transcribe: {
       description:
         "Turn a recording into text on the server's machine. Needs orchestration:operate",
+      kind: "action",
       arguments: z.object({
         name: z.string().trim().min(1).default("latest").describe(
           "Names the stored transcript.",

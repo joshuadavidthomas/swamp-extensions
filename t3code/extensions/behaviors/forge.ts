@@ -152,7 +152,7 @@ function storeLink(linked: boolean) {
       url: safeUrl,
       linked,
       changed: linked ? !result.alreadyLinked : result.wasLinked,
-      observedAt: now(),
+      updatedAt: now(),
     });
   };
 }
@@ -167,8 +167,17 @@ function storeForThread(spec: string) {
     ctx.writeResource(spec, `${spec}-${slugify(String(threadId), 128)}`, {
       threadId,
       ...result,
-      observedAt: now(),
+      updatedAt: now(),
     });
+}
+
+function storePullRequests(
+  ctx: BehaviorContext,
+  result: z.output<typeof ListResult>,
+  args: Args,
+): Promise<DataHandle> {
+  const truncated = result.nextCursor !== null;
+  return storeForThread("pullRequests")(ctx, { ...result, truncated }, args);
 }
 
 async function storeLinks(
@@ -199,7 +208,7 @@ function storeWatch(
   return ctx.writeResource("watch", name, {
     threadId,
     ...watch,
-    observedAt: now(),
+    updatedAt: now(),
   });
 }
 
@@ -209,7 +218,7 @@ function storeGuide(
 ): Promise<DataHandle> {
   return ctx.writeResource("guide", `guide-${pullRequestName(guide)}`, {
     ...guide,
-    observedAt: now(),
+    updatedAt: now(),
   });
 }
 
@@ -219,7 +228,7 @@ async function storeGuideRuns(
 ): Promise<DataHandle> {
   const handle = await ctx.writeResource("guideRuns", "guide-runs", {
     guides,
-    observedAt: now(),
+    updatedAt: now(),
   });
   const failed = guides.filter(({ outcome }) => outcome === "failed");
   if (!failed.length) return handle;
@@ -261,7 +270,6 @@ async function writePrGuides(
 export const behavior = {
   type: "@josh/t3code/forge",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -297,7 +305,7 @@ export const behavior = {
         url: z.string().nullable(),
         linked: z.boolean(),
         changed: z.boolean(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
@@ -309,9 +317,9 @@ export const behavior = {
         ...LinkManyResult.shape,
         // The reply's defaults are filled in before it is stored.
         invalidUrls: z.array(z.string()),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     unlinks: {
@@ -319,9 +327,9 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         ...UnlinkManyResult.shape,
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     pullRequests: {
@@ -329,9 +337,10 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         ...ListResult.shape,
-        observedAt: z.iso.datetime(),
+        truncated: z.boolean(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     watch: {
@@ -339,27 +348,28 @@ export const behavior = {
       schema: z.object({
         threadId: z.string(),
         ...WatchResult.shape,
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     guide: {
       description: "One pull request's review guide and its latest run",
-      schema: GuideResult.extend({ observedAt: z.iso.datetime() }),
+      schema: GuideResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     guideRuns: {
       description: "The latest batch of review guides requested",
-      schema: GuidesResult.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: GuidesResult.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     linkPr: {
       description: "Show a pull request beside a thread",
+      kind: "action",
       arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("link_pull_request", LinkResult, storeLink(true)),
@@ -367,6 +377,7 @@ export const behavior = {
     },
     linkPrs: {
       description: "Link several pull requests to a thread",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         urls: z.array(z.string().trim().min(1)).min(1),
@@ -375,6 +386,7 @@ export const behavior = {
     },
     unlinkPr: {
       description: "Remove a pull request from a thread",
+      kind: "action",
       arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("unlink_pull_request", UnlinkResult, storeLink(false)),
@@ -382,6 +394,7 @@ export const behavior = {
     },
     unlinkPrs: {
       description: "Remove a thread's pull requests by their last known state",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         states: z.array(z.enum(["open", "closed", "merged"])).min(1),
@@ -394,6 +407,7 @@ export const behavior = {
     },
     listThreadPrs: {
       description: "List a thread's pull requests in stack order",
+      kind: "list",
       arguments: z.object({
         threadId: z.string().min(1),
         states: z.array(z.enum(["open", "closed", "merged"])).optional(),
@@ -402,12 +416,13 @@ export const behavior = {
       execute: callAndStore(
         "list_thread_pull_requests",
         ListResult,
-        storeForThread("pullRequests"),
+        storePullRequests,
       ),
     },
     watchPr: {
       description:
         "Wake a thread's agent when a pull request's checks or reviews change",
+      kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
         url: z.url({ protocol: /^https?$/ }).optional().describe(
@@ -426,6 +441,7 @@ export const behavior = {
     },
     unwatchPr: {
       description: "Stop watching a pull request; it stays linked",
+      kind: "action",
       arguments: ThreadPullRequest,
       execute: onPullRequest(
         callAndStore("unwatch_pull_request", WatchResult, storeWatch),
@@ -433,11 +449,13 @@ export const behavior = {
     },
     readPrGuide: {
       description: "Record a pull request's review guide, if one exists",
+      kind: "read",
       arguments: PullRequestAddress,
       execute: readPrGuide,
     },
     writePrGuides: {
       description: "Start review guides for up to 20 pull requests",
+      kind: "action",
       arguments: z.object({
         pullRequests: z.array(PullRequestAddress).min(1).max(20),
       }),

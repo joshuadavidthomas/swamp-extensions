@@ -14,8 +14,9 @@ import {
 } from "./_lib/behavior.ts";
 import type { T3Client } from "./_lib/client.ts";
 import { T3CodeError } from "./_lib/errors.ts";
-import { slugify } from "./_lib/prompts.ts";
+import { slugify, taggedSlug } from "./_lib/prompts.ts";
 import { JsonObject } from "./_lib/schemas.ts";
+import { storeSecret } from "./_lib/server.ts";
 
 type Args = Record<string, unknown>;
 
@@ -56,7 +57,7 @@ const HooksResult = z.object({
   hooks: z.array(z.object({
     workflow: z.string(),
     name: z.string(),
-    path: z.string().meta({ sensitive: true }),
+    path: z.string(),
   })),
 });
 const StoreResult = z.object({
@@ -79,7 +80,7 @@ function perform<S extends z.ZodType>(
     ctx: BehaviorContext,
     result: z.output<S>,
     args: Args,
-  ) => Promise<DataHandle>,
+  ) => Promise<DataHandle | DataHandle[]>,
 ) {
   return (args: Args, ctx: BehaviorContext): Promise<MethodResult> =>
     withClient(ctx, `workflow ${action}`, async (client) => {
@@ -111,6 +112,32 @@ function storeRuns(
   { runs, more = false }: z.output<typeof RunsResult>,
 ): Promise<DataHandle> {
   return storeListing("runs")(ctx, { runs, truncated: more });
+}
+
+const hookTarget = (workflow: string, name: string): string =>
+  taggedSlug(`${workflow}-${name}`, JSON.stringify([workflow, name]));
+
+/** Store each path as its own secret, then list the hooks without them. */
+async function storeHooks(
+  ctx: BehaviorContext,
+  { hooks }: z.output<typeof HooksResult>,
+): Promise<DataHandle[]> {
+  const handles: DataHandle[] = [];
+  const listed: Args[] = [];
+  for (const { workflow, name, path } of hooks) {
+    const record = `hook-${hookTarget(workflow, name)}`;
+    handles.push(
+      await storeSecret(
+        ctx,
+        "hook",
+        record,
+        { workflow, name, path, updatedAt: now() },
+        `The path of hook ${name} of workflow ${workflow} could not be stored.`,
+      ),
+    );
+    listed.push({ workflow, name, record });
+  }
+  return [...handles, await storeListing("hooks")(ctx, { hooks: listed })];
 }
 
 function storeSignal(
@@ -195,7 +222,7 @@ function triggerHook(
       headers: { "content-type": "application/json", ...args.headers },
     });
     const { runId } = HookReply.parse(JSON.parse(reply));
-    const target = slugify(`${args.workflow}-${name}`);
+    const target = hookTarget(args.workflow, name);
     return await ctx.writeResource("trigger", `trigger-${target}`, {
       workflow: args.workflow,
       hook: name,
@@ -253,25 +280,43 @@ export const behavior = {
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     questions: {
       description: "Questions runs are waiting on a person to answer",
       schema: QuestionsResult.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
+      garbageCollection: 10,
+    },
+    hook: {
+      description: "One webhook that starts runs; its path is a secret",
+      schema: z.object({
+        workflow: z.string(),
+        name: z.string(),
+        path: z.string().min(1).meta({ sensitive: true }),
+        updatedAt: z.iso.datetime(),
+      }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     hooks: {
-      description: "Webhook paths that start runs; each path is a secret",
-      schema: HooksResult.extend({ updatedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      description: "Webhooks that start runs, without their paths",
+      schema: z.object({
+        hooks: z.array(z.object({
+          workflow: z.string(),
+          name: z.string(),
+          record: z.string().describe("The hook record that holds the path."),
+        })),
+        updatedAt: z.iso.datetime(),
+      }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     entries: {
       description: "Values workflows keep between runs",
       schema: StoreResult.extend({ updatedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     entry: {
@@ -282,7 +327,7 @@ export const behavior = {
         deleted: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     signal: {
@@ -296,7 +341,7 @@ export const behavior = {
         alreadyDelivered: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     trigger: {
@@ -307,13 +352,14 @@ export const behavior = {
         runId: z.string(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     start: {
       description: "Start a run; the same idempotencyKey returns the same run",
+      kind: "create",
       arguments: z.object({
         workflow: z.string().min(1),
         input: z.unknown().optional(),
@@ -323,6 +369,7 @@ export const behavior = {
     },
     list: {
       description: "List runs, one page at a time",
+      kind: "list",
       arguments: z.object({
         status: z.enum([
           "running",
@@ -344,11 +391,13 @@ export const behavior = {
     },
     read: {
       description: "Record a run and its steps",
+      kind: "read",
       arguments: RunTarget,
       execute: perform("read", RunResult, storeRun),
     },
     questions: {
       description: "List questions waiting for a person",
+      kind: "list",
       arguments: z.object({
         kind: z.string().min(1).optional(),
       }),
@@ -356,6 +405,7 @@ export const behavior = {
     },
     signal: {
       description: "Wake a waiting run or answer its question",
+      kind: "action",
       arguments: z.object({
         value: z.unknown().describe(
           "A question takes {choice, reason?}.",
@@ -372,6 +422,7 @@ export const behavior = {
     },
     withdraw: {
       description: "End an open question unanswered",
+      kind: "action",
       arguments: z.object({
         runId: z.string().min(1),
         wait: z.string().min(1),
@@ -381,11 +432,13 @@ export const behavior = {
     },
     resume: {
       description: "Retry the failed step of a paused run",
+      kind: "action",
       arguments: RunTarget,
       execute: perform("resume", RunResult, storeRun),
     },
     cancel: {
       description: "Cancel a run",
+      kind: "action",
       arguments: z.object({
         runId: z.string().min(1),
         reason: z.string().optional(),
@@ -394,11 +447,13 @@ export const behavior = {
     },
     hooks: {
       description: "Record webhook paths, storing each path in a vault",
+      kind: "action",
       arguments: z.object({}),
-      execute: perform("hooks", HooksResult, storeListing("hooks")),
+      execute: perform("hooks", HooksResult, storeHooks),
     },
     storeList: {
       description: "List stored values",
+      kind: "list",
       arguments: z.object({
         key: z.string().min(1).optional().describe("Key prefix."),
       }),
@@ -406,6 +461,7 @@ export const behavior = {
     },
     storeSet: {
       description: "Set a stored value",
+      kind: "update",
       arguments: z.object({
         key: z.string().min(1),
         value: z.unknown(),
@@ -414,6 +470,7 @@ export const behavior = {
     },
     storeDelete: {
       description: "Delete a stored value",
+      kind: "action",
       arguments: z.object({
         key: z.string().min(1),
       }),
@@ -421,6 +478,7 @@ export const behavior = {
     },
     triggerHook: {
       description: "Start a run through its webhook",
+      kind: "action",
       arguments: z.object({
         workflow: z.string().min(1),
         hook: z.string().min(1).optional().describe(

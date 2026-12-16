@@ -1,6 +1,6 @@
 # T3 Code
 
-Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition. A webhook starts Swamp workflows from T3 Code events, and a report summarizes each run.
+Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition. A webhook starts Swamp workflows from T3 Code events, and a report summarizes agent runs, workflows, and server usage.
 
 ## Installation
 
@@ -10,7 +10,9 @@ Install the extension in your Swamp repository:
 swamp extension pull @josh/t3code
 ```
 
-The extension needs a Swamp release that loads behaviors. Older releases only load models.
+The extension needs Swamp 20261026.182207.0 or newer. Older releases load only models, not behaviors.
+
+It also needs a vault for some methods: see [Secrets](#secrets). `swamp repo init` creates one.
 
 ## Connect to T3 Code
 
@@ -175,6 +177,8 @@ swamp behavior run triage signal \
   --input '{"runId": "RUN_ID", "wait": "approve", "value": {"choice": "approve"}}'
 ```
 
+Methods that change something, such as `start` and `signal`, need a [vault](#secrets) in the repository. So does `hooks`, which stores each webhook's path as a secret in its own record, such as `hook-triage-push`. The `hooks` record lists every `workflow` and `name`, with the `record` that holds its path. `triggerHook` finds the path itself, so you do not need to run `hooks` first.
+
 ```sh
 swamp behavior create @josh/t3code/widget phone \
   --global-arg url=https://t3.example.com/mcp \
@@ -207,9 +211,9 @@ swamp behavior run nightly create \
 
 A `schedule` has the type `interval`, `fixed_time`, `once`, or `webhook`. `create` with a `scheduledTaskId` updates that task and changes only the settings you give.
 
-T3 Code returns a webhook's URL once, when the task is created, and only if T3 Connect is on. Anyone with the URL can start the task, so `create` stores it as a secret in a separate `webhook` record. This needs a vault, which `swamp repo init` creates. Without one, the task is still created, and the method fails with instructions to copy the URL from T3 Code's settings.
+T3 Code returns a webhook's URL once, when the task is created, and only if T3 Connect is on. Anyone with the URL can start the task, so `create` stores it as a secret in a separate `webhook` record. Without a vault, Swamp refuses `create` before any task is made. If the URL cannot be stored afterwards, the task is kept, and the method fails with instructions to copy the URL from T3 Code's settings.
 
-`runNow` starts a task and returns without waiting for it. Follow the stored `threadId` with a `thread` behavior.
+`runNow` takes a `scheduledTaskId`, starts that task, and returns without waiting for it. Follow the stored `threadId` with a `thread` behavior.
 
 ## Projects
 
@@ -285,7 +289,13 @@ swamp behavior run server saveWorkflowDef \
 
 `saveWorkflowDef` takes the text as `source` or a repository file as `sourceFile`. It fails if T3 Code does not run the new version, after storing the `problems`.
 
-`createGuestShare` stores a link that lets one person without an account watch a thread for 24 hours. It replaces the thread's last link, and needs guest links turned on and T3 Connect running. `rotateWebhookToken` stores a webhook task's new URL; the old one stops working at once. Both store the URL as a secret, so add a vault to the repository first.
+`turnDiff` and `threadDiff` store the diff as a text file, and a small record with its turns, size in `bytes`, whether it was `truncated`, and the `fileName` to read. A thread with several repositories gets a file for each one, listed under `repositories`. `getWorkflowDef` does the same for each definition's source:
+
+```sh
+swamp data query 'behavior("server") && name == "thread-diff-patch-THREAD_ID"' --select content
+```
+
+`createGuestShare` stores a link that lets one person without an account watch a thread for 24 hours. It replaces the thread's last link, and needs guest links turned on and T3 Connect running. `rotateWebhookToken` stores a webhook task's new URL; the old one stops working at once. Both store the URL as a secret.
 
 `storageCleanup` deletes files by the cleanup rules set in T3 Code, without asking.
 
@@ -318,11 +328,62 @@ swamp behavior run workbench terminalOpen \
 ffmpeg -i note.m4a -ar 16000 -ac 1 -c:a pcm_s16le note.wav
 ```
 
-## Start workflows from T3 Code events
+## Use results in a Swamp workflow
 
-The `@josh/t3code-events` webhook lets `swamp serve` start a workflow when a turn ends, an agent or guest needs an answer, a watched pull request changes, or a workflow run changes state. Add a route to `.swamp/serve.yaml`:
+T3 Code chooses the ids of new projects, scheduled tasks, widgets, and workflow runs, and each record is named after its id. A later step cannot know that name in advance. Read the id from the step that made it instead:
 
 ```yaml
+steps:
+  - name: add_project
+    task:
+      type: behavior
+      behavior: projects
+      methodName: create
+      inputs:
+        title: Billing
+        workspaceRoot: /srv/billing
+  - name: schedule_updates
+    task:
+      type: behavior
+      behavior: nightly
+      methodName: create
+      inputs:
+        projectId: ${{ steps.add_project.outputs.id }}
+        prompt: Update the dependencies and run the tests.
+        schedule: {type: interval, everyMs: 86400000}
+    dependsOn:
+      - step: add_project
+        condition:
+          type: succeeded
+```
+
+`dependsOn` is required: without it, the second step can start before the first has finished. These are the fields to read:
+
+| Step | Field |
+| --- | --- |
+| `project` `create` | `steps.<step>.outputs.id` |
+| `schedule` `create` | `steps.<step>.outputs.scheduledTaskId` |
+| `widget` `set` | `steps.<step>.outputs.id` |
+| `workflow` `start` or `triggerHook` | `steps.<step>.outputs.runId` |
+
+Use a step name without hyphens, or write `steps["add-project"]`.
+
+Runs and reviews take their record's name from the `name` you give, so `data.latest("agents", "run-slow-tests")` works for them. Names become lowercase, with a hyphen for each run of other characters. A name that is too long, or has letters that cannot be written in `a`–`z`, ends in eight characters computed from the whole name, so that different names keep separate records. Names that differ only in case, accents, or punctuation share one record.
+
+`updatedAt` is when Swamp stored a record. In workflow `run` and `widget` records, it is when T3 Code last changed the item; project, preview, and terminal records keep that time in `sourceUpdatedAt`. A list that comes in pages has `truncated: true` when there is more to read.
+
+## Start workflows from T3 Code events
+
+The `@josh/t3code-events` webhook lets `swamp serve` start a workflow when a turn ends, an agent or guest needs an answer, a watched pull request changes, or a workflow run changes state. `swamp serve` loads webhooks only from collectives the repository trusts, so trust this one:
+
+```sh
+swamp extension trust add josh
+```
+
+Then add a route to `.swamp/serve.yaml`:
+
+```yaml
+version: 2
 webhooks:
   - route: /hooks/t3code
     workflow: handle-t3code-event
@@ -333,7 +394,7 @@ webhooks:
       environmentId: ENVIRONMENT_ID
 ```
 
-The secret is `whsec_` followed by the base64 of 24 to 64 random bytes. Make one with `echo "whsec_$(openssl rand -base64 32)"`.
+The secret is `whsec_` followed by the base64 of 24 to 64 random bytes. Make one with `echo "whsec_$(openssl rand -base64 32)"`. A malformed secret is not reported when `swamp serve` starts: every delivery is refused with HTTP 401, as it is when the two sides have different secrets.
 
 All `config` settings are optional:
 
@@ -382,14 +443,14 @@ T3 Code retries a failed delivery up to four times with the same `eventId`. A de
 
 ## Read run summaries
 
-The `@josh/t3code-summary` report runs after every method, including failed ones. It shows links to threads, questions waiting for an answer, review findings, workflow runs, and the figures from `usageSummary` and `hostResources`:
+The `@josh/t3code-summary` report runs after every `runner`, `thread`, `workflow`, and `ops` method, including failed ones. It shows links to threads, questions waiting for an answer, review findings, workflow runs, and the figures from `usageSummary` and `hostResources`:
 
 ```sh
 swamp report get @josh/t3code-summary --model agents --markdown
 swamp report get @josh/t3code-summary --model agents --json
 ```
 
-It leaves out agents' replies and stored secrets. To turn it off for one behavior, add this to its definition:
+It leaves out agents' replies, diffs, and stored secrets. To turn it off for one behavior, add this to its definition:
 
 ```yaml
 reports:
@@ -427,7 +488,16 @@ Nothing that starts or changes work is retried after a lost reply. Check T3 Code
 
 `timeoutMs` limits each request or command and defaults to one minute. `waitTimeoutMs` limits a whole wait and defaults to 30 minutes. Ending a wait does not stop the agent. Responses are capped at 16 MiB by `maxResponseBytes`.
 
-Each method call holds the lock on its behavior instance until it finishes. Use separate instances to run agents at the same time.
+A method that changes something holds the lock on its behavior instance until it finishes. Use separate instances to run agents at the same time. In a local repository, methods that only read or list do not wait for that lock.
+
+`thread` `start`, `send`, and `wait` hold it for the whole wait, up to 30 minutes by default. Until then, `interrupt`, `forceStop`, and a steering `send` on the same instance cannot run. To keep control of a running thread, do one of these:
+
+- Pass `wait: false` to `start` or `send`, and check on the thread with `lookup`.
+- Create a second `thread` instance with the same `threadId`, run `lookup` on it, and interrupt or steer from there.
+
+### How long records are kept
+
+Records of things that last, such as threads, runs, reviews, projects, tasks, widgets, links, and webhooks, do not expire. Lists, search results, messages, diffs, workflow definitions, transcripts, and receipts of actions expire after 7 days. Terminal output, `hostResources`, `databaseStorage`, `traceDiagnostics`, `voiceStatus`, and `capabilities` expire after 1 day.
 
 ### The local command
 
@@ -437,7 +507,9 @@ Each method call holds the lock on its behavior instance until it finishes. Use 
 
 ### Secrets
 
-Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository. `hooks` needs a vault in the repository, because each webhook path is itself a secret. `triggerHook` does not store the path. A webhook task's URL needs a vault too.
+Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository.
+
+The `workflow`, `schedule`, `ops`, and `host` behaviors can store secrets: webhook paths and URLs, guest links, and terminal output. Swamp therefore refuses every method of theirs that changes something, and `hooks` and `deviceList`, when the repository has no vault. It refuses before anything is sent to T3 Code. Their other read and list methods work without one. `triggerHook` does not store the path it uses.
 
 Diffs, traces, workflow definitions, and transcripts are stored as returned. A preview tab's URL is stored without its query and fragment.
 

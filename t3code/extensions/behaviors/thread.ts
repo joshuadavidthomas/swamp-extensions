@@ -381,7 +381,7 @@ export const behavior = {
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     action: {
@@ -392,13 +392,14 @@ export const behavior = {
         result: JsonObject,
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     start: {
       description: "Start a thread, bind it, and record its first run",
+      kind: "create",
       arguments: z.object({
         prompt: z.string().optional().describe("Message template."),
         promptFile: z.string().min(1).optional().describe(
@@ -448,6 +449,7 @@ export const behavior = {
     },
     lookup: {
       description: "Bind an existing thread or refresh the bound one",
+      kind: "action",
       arguments: z.object({
         rebind: z.boolean().default(false).describe(
           "Replace the thread this instance is bound to.",
@@ -457,6 +459,7 @@ export const behavior = {
     },
     send: {
       description: "Send a message to the bound thread",
+      kind: "action",
       arguments: z.object({
         prompt: z.string().optional().describe("Message template."),
         promptFile: z.string().min(1).optional().describe(
@@ -488,6 +491,7 @@ export const behavior = {
     },
     attach: {
       description: "Upload local files and send them as a message",
+      kind: "action",
       arguments: z.object({
         files: z.array(z.object({
           path: z.string().min(1),
@@ -500,6 +504,7 @@ export const behavior = {
     },
     wait: {
       description: "Wait for a run to end or need an answer",
+      kind: "action",
       arguments: z.object({
         runId: z.string().min(1).optional().describe("Defaults to the latest."),
         untilDelegatedWorkSettled: z.boolean().optional(),
@@ -513,6 +518,7 @@ export const behavior = {
     },
     read: {
       description: "Record a page of messages or activity",
+      kind: "read",
       arguments: z.object({
         view: z.enum(["messages", "activity"]).optional(),
         itemId: z.string().min(1).optional(),
@@ -527,6 +533,7 @@ export const behavior = {
     },
     configure: {
       description: "Set the model if given, then record the settings",
+      kind: "update",
       arguments: z.object({
         modelSelection: z.object(ModelSelectionSchema.shape).optional(),
       }),
@@ -534,6 +541,7 @@ export const behavior = {
     },
     interrupt: {
       description: "Interrupt the running turn",
+      kind: "action",
       arguments: z.object({
         runId: z.string().min(1).optional(),
         reason: z.string().max(2_000).optional(),
@@ -548,6 +556,7 @@ export const behavior = {
     },
     forceStop: {
       description: "Force stop a run that ignored interrupt",
+      kind: "action",
       arguments: z.object({
         runId: z.string().min(1),
       }),
@@ -555,6 +564,7 @@ export const behavior = {
     },
     organize: {
       description: "Pin, snooze, settle, archive, or mark unread",
+      kind: "update",
       arguments: z.object({
         action: z.enum([
           "pin",
@@ -573,6 +583,7 @@ export const behavior = {
     },
     handoff: {
       description: "Ask to move the thread to another environment",
+      kind: "action",
       arguments: z.object({
         destinationEnvironmentId: z.string().min(1).optional(),
         destinationProjectId: z.string().min(1).optional(),
@@ -582,6 +593,7 @@ export const behavior = {
     },
     answerPending: {
       description: "Read an open question, or answer it when answers are given",
+      kind: "action",
       arguments: z.object({
         requestId: z.string().min(1).optional().describe(
           "Needed when several questions are open.",
@@ -594,6 +606,7 @@ export const behavior = {
     },
     queue: {
       description: "List, read, or change queued messages",
+      kind: "action",
       arguments: z.object({
         action: z.enum([
           "list",

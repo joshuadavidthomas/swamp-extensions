@@ -128,7 +128,6 @@ async function storeDeletion(
 export const behavior = {
   type: "@josh/t3code/widget",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -165,7 +164,7 @@ export const behavior = {
     widgets: {
       description: "All widgets in this environment",
       schema: ListResult.extend({ updatedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     deletion: {
@@ -178,6 +177,7 @@ export const behavior = {
   methods: {
     set: {
       description: "Create a widget, or replace the one named by id",
+      kind: "update",
       arguments: z.object({
         id: z.string().min(1).optional(),
         title: z.string().trim().min(1).max(60),
@@ -195,6 +195,7 @@ export const behavior = {
     },
     list: {
       description: "Record every widget with its current content",
+      kind: "list",
       arguments: z.object({}),
       execute: perform(
         "t3_widget_list",
@@ -208,6 +209,8 @@ export const behavior = {
     },
     delete: {
       description: "Delete a widget",
+      // Not "delete": that kind makes Swamp mark every record here deleted.
+      kind: "action",
       arguments: z.object({
         id: z.string().min(1),
       }),

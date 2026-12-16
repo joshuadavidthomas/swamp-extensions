@@ -135,7 +135,7 @@ Deno.test("simple reads call one RPC and store its fields", async (t) => {
       assertEquals(calls, [{ kind: "call", target: tag, payload: {} }]);
       const [{ name, data }] = written;
       assertEquals(name, record);
-      const { observedAt: _, ...stored } = data as Args;
+      const { updatedAt: _, ...stored } = data as Args;
       assertEquals(stored, reply as Args);
     });
   }
@@ -211,23 +211,74 @@ Deno.test("diffs are stored per thread and kind", async () => {
   });
   assertEquals(one.calls[0].payload, turn);
   assertEquals(one.written[0].name, "turn-diff-thread-1");
+  assertEquals(one.files(), { "turn-diff-patch-thread-1": diff.diff });
 
   const whole = { threadId: "thread-1", toTurnCount: 2 };
   const all = await run("threadDiff", whole, {
     "orchestration.getFullThreadDiff": diff,
   });
   assertEquals(all.calls[0].payload, whole);
-  assertEquals(all.written[0].name, "thread-diff-thread-1");
+  const [{ name, data }] = all.written;
+  assertEquals(name, "thread-diff-thread-1");
+  const { updatedAt: _, ...stored } = data as Args;
+  assertEquals(stored, {
+    threadId: "thread-1",
+    fromTurnCount: 0,
+    toTurnCount: 2,
+    fileName: "thread-diff-patch-thread-1",
+    fileVersion: 1,
+    bytes: diff.diff.length,
+    truncated: false,
+  });
+});
+
+Deno.test("each repository's diff is a file, and cut-off ones say so", async () => {
+  const repos = [
+    { name: "root", repositoryPath: "/w", relativePath: "." },
+    {
+      name: "api-slash",
+      repositoryPath: "/w/api/web",
+      relativePath: "api/web",
+    },
+    { name: "api-dash", repositoryPath: "/w/api-web", relativePath: "api-web" },
+  ];
+  const { written, files } = await run("threadDiff", {
+    threadId: "thread-1",
+    toTurnCount: 2,
+  }, {
+    "orchestration.getFullThreadDiff": {
+      ...diff,
+      diff: "é\n\n[truncated]",
+      repositories: [
+        { ...repos[0], diff: "root diff" },
+        { ...repos[1], diff: "slash diff" },
+        { ...repos[2], diff: "dash diff" },
+      ],
+    },
+  });
+  const data = written[0].data as Args;
+  assertEquals([data.bytes, data.truncated, data.fileVersion], [15, true, 1]);
+  const storedRepos = data.repositories as Array<Args>;
+  assertEquals(storedRepos.length, 3);
+  const repoFiles = storedRepos.map((r) => String(r.fileName));
+  assertEquals(new Set(["thread-diff-patch-thread-1", ...repoFiles]).size, 4);
+  assertEquals(files(), {
+    "thread-diff-patch-thread-1": "é\n\n[truncated]",
+    [repoFiles[0]]: "root diff",
+    [repoFiles[1]]: "slash diff",
+    [repoFiles[2]]: "dash diff",
+  });
+  assertEquals(JSON.stringify(data).includes("root diff"), false);
 });
 
 Deno.test("an unexpected reply is refused without quoting it", async () => {
-  const { written, error } = await run("threadDiff", {
+  const { written, files, error } = await run("threadDiff", {
     threadId: "t",
     toTurnCount: 1,
   }, { "orchestration.getFullThreadDiff": { ...diff, diff: ["hunter2"] } });
   assertEquals(error instanceof T3TransportError, true);
   assertEquals(Deno.inspect(error).includes("hunter2"), false);
-  assertEquals(written, []);
+  assertEquals([written, files()], [[], {}]);
 });
 
 const share = {
@@ -336,13 +387,44 @@ Deno.test("workflow definitions are read whole or by file", async () => {
   const replies = { "workflows.getDefinition": definitions };
   const all = await run("getWorkflowDef", {}, replies);
   assertEquals(all.calls[0].payload, {});
-  assertEquals((all.written[0].data as typeof definitions).files.length, 2);
+  const listedFiles = (all.written[0].data as Args).files as Array<Args>;
+  assertEquals(listedFiles.map(({ name }) => name), ["a.ts", "b.ts"]);
+  const [fileA, fileB] = listedFiles.map((f) => String(f.fileName));
+  assertEquals(listedFiles.map((f) => f.fileVersion), [1, 1]);
+  assertEquals(all.files(), {
+    [fileA]: "a",
+    [fileB]: "b",
+  });
 
   const one = await run("getWorkflowDef", { name: "b.ts" }, replies);
   assertEquals(one.calls[0].payload, {});
   assertEquals(one.written[0].name, "workflow-def-b-ts");
   const { files } = one.written[0].data as typeof definitions;
   assertEquals(files.map(({ name }) => name), ["b.ts"]);
+  assertEquals(one.files(), { [fileB]: "b" });
+
+  // Files differing only in punctuation stay distinct.
+  const pair = await run("getWorkflowDef", {}, {
+    "workflows.getDefinition": {
+      ...definitions,
+      files: [
+        {
+          name: "nightly.build.ts",
+          workflows: [],
+          problems: [],
+          source: "dot",
+        },
+        {
+          name: "nightly-build.ts",
+          workflows: [],
+          problems: [],
+          source: "dash",
+        },
+      ],
+    },
+  });
+  const pairFiles = (pair.written[0].data as Args).files as Array<Args>;
+  assertEquals(new Set(pairFiles.map((f) => f.fileName)).size, 2);
 
   const none = await run("getWorkflowDef", { name: "c.ts" }, replies);
   assertEquals(none.error?.message.includes("c.ts"), true);

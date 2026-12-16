@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {
   assertEquals,
+  assertMatch,
   assertRejects,
   assertThrows,
 } from "jsr:@std/assert@1.0.14";
@@ -76,8 +77,26 @@ Deno.test("names are safe for storage", () => {
     slugify("Café: Ünit/Tests!"),
     "cafe-unit-tests",
   );
-  assertEquals(slugify("***"), "untitled");
-  assertEquals(slugify("a".repeat(80)).length, 64);
+  assertEquals(slugify("a".repeat(64)), "a".repeat(64));
+  assertMatch(slugify("***"), /^untitled-[0-9a-f]{8}$/);
+});
+
+Deno.test("names that are cut short or lose letters do not collide", () => {
+  const long = "a".repeat(80);
+  const groups = [
+    [long, `${long}b`, `${long}c`],
+    ["テスト", "レビュー", "***", "🚀"],
+    ["fix テスト", "fix レビュー", "fix"],
+  ];
+  for (const names of groups) {
+    const slugs = names.map((name) => slugify(name));
+    assertEquals(new Set(slugs).size, names.length, slugs.join(", "));
+    assertEquals(slugs, names.map((name) => slugify(name)));
+    for (const slug of slugs) assertMatch(slug, /^[a-z0-9-]{1,64}$/);
+  }
+  assertEquals(slugify(long, 64).length, 64);
+  assertEquals(slugify(`${"a".repeat(54)} ${long}`).includes("--"), false);
+  assertEquals(slugify("x".repeat(200), 128).length, 128);
 });
 
 Deno.test("titles come from the first line", () => {

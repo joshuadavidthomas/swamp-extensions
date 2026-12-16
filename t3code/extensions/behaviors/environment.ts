@@ -123,7 +123,7 @@ const ThemeColors = z.record(z.string(), z.string().trim().min(1).max(64));
 /** Store a result under one fixed name, stamped with when it was read. */
 function storeAs(spec: string) {
   return (ctx: BehaviorContext, result: Args): Promise<DataHandle> =>
-    ctx.writeResource(spec, spec, { ...result, observedAt: now() });
+    ctx.writeResource(spec, spec, { ...result, updatedAt: now() });
 }
 
 function storeUnlink(
@@ -131,7 +131,7 @@ function storeUnlink(
   result: z.output<typeof UnlinkResult>,
 ): Promise<DataHandle> {
   const name = `unlink-${slugify(result.environmentId, 128)}`;
-  return ctx.writeResource("unlink", name, { ...result, observedAt: now() });
+  return ctx.writeResource("unlink", name, { ...result, updatedAt: now() });
 }
 
 /**
@@ -165,7 +165,7 @@ function storeMcpServers(
       Object.entries(servers)
         .map(([name, server]) => [name, describeServer(server)]),
     ),
-    observedAt: now(),
+    updatedAt: now(),
   });
 }
 
@@ -209,7 +209,6 @@ async function setTheme(
 export const behavior = {
   type: "@josh/t3code/environment",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -239,8 +238,8 @@ export const behavior = {
   resources: {
     environment: {
       description: "The server's identity, preferences, and current load",
-      schema: Environment.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: Environment.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     links: {
@@ -248,20 +247,20 @@ export const behavior = {
       schema: LinksResult.extend({
         // The reply's defaults are filled in before it is stored.
         environmentId: z.string().nullable(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     unlink: {
       description: "The result of forgetting one linked environment",
-      schema: UnlinkResult.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: UnlinkResult.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     preferences: {
       description: "Preferences after the latest change",
-      schema: Preferences.extend({ observedAt: z.iso.datetime() }),
+      schema: Preferences.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -271,15 +270,15 @@ export const behavior = {
       schema: z.object({
         projectId: z.string().nullable(),
         servers: z.record(z.string(), McpServerSummary),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     theme: {
       description: "The current theme, published themes, and the theme guide",
-      schema: ThemeResult.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: ThemeResult.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     themeChange: {
@@ -288,15 +287,16 @@ export const behavior = {
         // The reply's defaults are filled in before it is stored.
         themeId: z.string().nullable(),
         appearance: z.string().nullable(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     read: {
       description: "Record the server's identity, preferences, and load",
+      kind: "read",
       arguments: z.object({}),
       execute: callAndStore(
         "t3_environment_read",
@@ -306,6 +306,7 @@ export const behavior = {
     },
     listLinks: {
       description: "List linked environments",
+      kind: "list",
       arguments: z.object({}),
       execute: callAndStore(
         "t3_environment_links",
@@ -315,6 +316,7 @@ export const behavior = {
     },
     unlink: {
       description: "Forget a linked environment",
+      kind: "action",
       arguments: z.object({
         environmentId: z.string().min(1).describe(
           "The environment to forget, from listLinks.",
@@ -324,6 +326,7 @@ export const behavior = {
     },
     updatePreferences: {
       description: "Change preferences; omitted ones stay as they are",
+      kind: "update",
       arguments: z.object({
         defaultThreadEnvMode: z.enum(["local", "worktree"]).nullable()
           .optional(),
@@ -343,6 +346,7 @@ export const behavior = {
     },
     listMcpServers: {
       description: "List the MCP servers agents get, without secret values",
+      kind: "list",
       arguments: z.object({
         projectId: z.string().min(1).optional().describe(
           "List this project's own entries instead.",
@@ -356,6 +360,7 @@ export const behavior = {
     },
     updateMcpServer: {
       description: "Add, replace, or remove an MCP server agents get",
+      kind: "update",
       arguments: z.object({
         name: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(48),
         projectId: z.string().min(1).optional().describe(
@@ -392,6 +397,7 @@ export const behavior = {
     },
     readTheme: {
       description: "Record the theme, published themes, and the theme guide",
+      kind: "read",
       arguments: z.object({
         themeId: z.string()
           .regex(/^(?!(?:system|light|dark)$)[a-z0-9][a-z0-9-]{0,47}$/)
@@ -401,6 +407,7 @@ export const behavior = {
     },
     setTheme: {
       description: "Publish or choose a theme, mode, or sidebar layout",
+      kind: "update",
       arguments: z.object({
         themeId: z.string()
           .regex(/^(?!(?:system|light|dark)$)[a-z0-9][a-z0-9-]{0,47}$/)

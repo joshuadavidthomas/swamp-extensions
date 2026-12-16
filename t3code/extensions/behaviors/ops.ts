@@ -6,9 +6,9 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import type { MethodResult } from "./_lib/behavior.ts";
+import { type DataHandle, type MethodResult, now } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
-import { resolvePath } from "./_lib/prompts.ts";
+import { resolvePath, taggedSlug } from "./_lib/prompts.ts";
 import {
   keepDeclared,
   recordName,
@@ -117,9 +117,111 @@ function serverInfo(_args: Args, ctx: ServerContext): Promise<MethodResult> {
   });
 }
 
+/** What T3 Code returns for a range of turns. */
+const DiffReply = z.object({
+  threadId: z.string(),
+  fromTurnCount: z.number(),
+  toTurnCount: z.number(),
+  diff: z.string(),
+  repositories: z.array(z.object({
+    name: z.string(),
+    repositoryPath: z.string(),
+    relativePath: z.string(),
+    diff: z.string(),
+  })).optional(),
+});
+
+/** Where a file's text is stored, and how much of it there is. */
+const StoredText = z.object({
+  fileName: z.string().describe("The stored file that holds the text."),
+  fileVersion: z.number().describe(
+    "The stored file version that holds the text.",
+  ),
+  bytes: z.number(),
+});
+const StoredDiff = StoredText.extend({
+  truncated: z.boolean().describe("True when T3 Code cut the diff off."),
+});
+
+/** Store text as a file, and describe it for the record beside it. */
+async function storeText(
+  ctx: ServerContext,
+  spec: string,
+  fileName: string,
+  text: string,
+): Promise<{ handle: DataHandle; stored: z.output<typeof StoredText> }> {
+  const handle = await ctx.createFileWriter(spec, fileName).writeText(text);
+  const bytes = new TextEncoder().encode(text).length;
+  return {
+    handle,
+    stored: { fileName, fileVersion: handle.version ?? 1, bytes },
+  };
+}
+
+async function storePatch(ctx: ServerContext, fileName: string, diff: string) {
+  const { handle, stored } = await storeText(ctx, "diffPatch", fileName, diff);
+  const truncated = diff.trimEnd().endsWith("[truncated]");
+  return { handle, stored: { ...stored, truncated } };
+}
+
+/** Build a method that stores a diff's text as files beside a small record. */
+function recordDiff(tag: string, kind: string) {
+  return (args: Args, ctx: ServerContext): Promise<MethodResult> =>
+    withServer(ctx, tag, async (server) => {
+      const { diff, repositories, ...range } = keepDeclared(
+        tag,
+        DiffReply,
+        await server.call(tag, args),
+      );
+      const patch = `${kind}-patch`;
+      const repoPatch = `${kind}-repo-patch`;
+      const name = recordName(patch, args.threadId);
+      const whole = await storePatch(ctx, name, diff);
+      const handles = [whole.handle];
+      const parts: Args[] = [];
+      for (const { diff, ...repository } of repositories ?? []) {
+        const key = taggedSlug(
+          `${args.threadId}-${repository.relativePath}`,
+          JSON.stringify([args.threadId, repository.relativePath]),
+        );
+        const part = await storePatch(ctx, recordName(repoPatch, key), diff);
+        handles.push(part.handle);
+        parts.push({ ...repository, ...part.stored });
+      }
+      const record = await ctx.writeResource(
+        "diff",
+        recordName(kind, args.threadId),
+        {
+          ...range,
+          ...whole.stored,
+          ...(repositories ? { repositories: parts } : {}),
+          updatedAt: now(),
+        },
+      );
+      return [...handles, record];
+    });
+}
+
 interface DefinitionFile {
   name: string;
 }
+
+const DefinitionSummary = z.object({
+  name: z.string(),
+  workflows: z.array(z.string()),
+  problems: z.array(DefinitionProblem),
+});
+const DefinitionFolder = z.object({
+  directory: z.string(),
+  single: z.boolean().describe("True when the server uses one fixed file."),
+  problems: z.array(DefinitionProblem),
+  revision: z.number(),
+  problem: z.string().nullable(),
+});
+/** What T3 Code returns about the files that define its workflows. */
+const DefinitionsReply = DefinitionFolder.extend({
+  files: z.array(DefinitionSummary.extend({ source: z.string() })),
+});
 
 /** Keep the one file asked for, or all of them. */
 function selectDefinition(
@@ -130,6 +232,40 @@ function selectDefinition(
   const files = reply?.files?.filter((file) => file.name === name) ?? [];
   if (files.length) return { ...reply, files };
   throw new T3CodeError(`T3 Code has no workflow definition file ${name}.`);
+}
+
+/** Store each definition's source as a file beside a record that lists them. */
+function getWorkflowDef(args: Args, ctx: ServerContext): Promise<MethodResult> {
+  const tag = "workflows.getDefinition";
+  return withServer(ctx, tag, async (server) => {
+    const reply = await server.call(tag, {}) as { files?: DefinitionFile[] };
+    const { files, ...folder } = keepDeclared(
+      tag,
+      DefinitionsReply,
+      selectDefinition(reply, args),
+    );
+    const handles: DataHandle[] = [];
+    const listed: Args[] = [];
+    for (const { source, ...file } of files) {
+      const { handle, stored } = await storeText(
+        ctx,
+        "workflowSource",
+        recordName("workflow-source", taggedSlug(file.name, file.name)),
+        source,
+      );
+      handles.push(handle);
+      listed.push({ ...file, ...stored });
+    }
+    const name = args.name === undefined
+      ? "workflowDefs"
+      : recordName("workflow-def", args.name);
+    const record = await ctx.writeResource("workflowDefs", name, {
+      ...folder,
+      files: listed,
+      updatedAt: now(),
+    });
+    return [...handles, record];
+  });
 }
 
 /** Fail when a definition change was refused, or was saved but does not run. */
@@ -201,9 +337,9 @@ export const behavior = {
         databaseMigration: z.number().optional(),
         alwaysOn: z.boolean().optional(),
         capabilities: z.record(z.string(), z.unknown()),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     usage: {
@@ -256,15 +392,15 @@ export const behavior = {
         })).optional().describe(
           "Providers left out until T3 Code is allowed to read their files.",
         ),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 30,
     },
     usageRates: {
       description: "The model price list in use",
-      schema: Pricing.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: Pricing.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     hostResources: {
@@ -284,9 +420,9 @@ export const behavior = {
           totalBytes: z.number(),
           isT3Storage: z.boolean().optional(),
         })).optional(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 30,
     },
     databaseStorage: {
@@ -301,9 +437,9 @@ export const behavior = {
         compactCommand: z.string().optional(),
         canReclaim: z.boolean().optional(),
         reclaimFailure: z.string().optional(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 30,
     },
     traceDiagnostics: {
@@ -363,9 +499,9 @@ export const behavior = {
           "True when some trace files could not be read.",
         ),
         error: z.object({ kind: z.string(), message: z.string() }).nullable(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 10,
     },
     storageCleanup: {
@@ -392,9 +528,9 @@ export const behavior = {
         }),
         omittedCount: z.number(),
         bytesFreed: z.number().default(0),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     guestShare: {
@@ -406,48 +542,37 @@ export const behavior = {
         createdAt: z.string(),
         expiresAt: z.string(),
         url: z.string().min(1).meta({ sensitive: true }),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     diff: {
-      description: "File changes made over a range of a thread's turns",
+      description:
+        "The range and size of a diff, whose text is in a diffPatch file",
       schema: z.object({
         threadId: z.string(),
         fromTurnCount: z.number(),
         toTurnCount: z.number(),
-        diff: z.string().describe("Ends with [truncated] when cut off."),
-        repositories: z.array(z.object({
+        ...StoredDiff.shape,
+        repositories: z.array(StoredDiff.extend({
           name: z.string(),
           repositoryPath: z.string(),
           relativePath: z.string(),
-          diff: z.string(),
         })).optional(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     workflowDefs: {
-      description: "The files that define the server's workflows",
-      schema: z.object({
-        directory: z.string(),
-        single: z.boolean().describe(
-          "True when the server uses one fixed file.",
-        ),
-        files: z.array(z.object({
-          name: z.string(),
-          source: z.string(),
-          workflows: z.array(z.string()),
-          problems: z.array(DefinitionProblem),
-        })),
-        problems: z.array(DefinitionProblem),
-        revision: z.number(),
-        problem: z.string().nullable(),
-        observedAt: z.iso.datetime(),
+      description:
+        "The files that define the server's workflows, without their text",
+      schema: DefinitionFolder.extend({
+        files: z.array(DefinitionSummary.extend(StoredText.shape)),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     workflowChange: {
@@ -457,9 +582,9 @@ export const behavior = {
         action: z.enum(["save", "delete"]),
         changed: z.boolean(),
         problems: z.array(DefinitionProblem),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     webhookDeliveries: {
@@ -478,9 +603,9 @@ export const behavior = {
           missingFields: z.array(z.string()),
           error: z.string().nullable(),
         })),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     webhook: {
@@ -493,20 +618,36 @@ export const behavior = {
         hasSecret: z.boolean().describe(
           "Whether requests must also be signed.",
         ),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
+      garbageCollection: 10,
+    },
+  },
+  files: {
+    diffPatch: {
+      description: "A unified diff of file changes; may contain secrets",
+      contentType: "text/plain; charset=utf-8",
+      lifetime: "7d",
+      garbageCollection: 10,
+    },
+    workflowSource: {
+      description: "The source of one workflow definition file",
+      contentType: "text/typescript; charset=utf-8",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     serverInfo: {
       description: "Check that the server answers, and record its version",
+      kind: "read",
       arguments: z.object({}),
       execute: serverInfo,
     },
     usageSummary: {
       description: "Record token use and cost. Needs diagnostics:read",
+      kind: "read",
       arguments: z.object({
         sinceDay: z.iso.date().describe("First day, such as 2026-12-01."),
         untilDay: z.iso.date().describe("Last day, included."),
@@ -532,6 +673,7 @@ export const behavior = {
     },
     refreshUsageRates: {
       description: "Fetch current model prices. Needs diagnostics:read",
+      kind: "action",
       arguments: z.object({}),
       execute: rpcMethod(schemaOf, {
         tag: "server.refreshUsageRates",
@@ -540,6 +682,7 @@ export const behavior = {
     },
     hostResources: {
       description: "Record CPU, memory, and disks. Needs orchestration:read",
+      kind: "read",
       arguments: z.object({}),
       execute: rpcMethod(schemaOf, {
         tag: "server.getHostResources",
@@ -548,6 +691,7 @@ export const behavior = {
     },
     databaseStorage: {
       description: "Record the database's size. Needs orchestration:read",
+      kind: "read",
       arguments: z.object({}),
       execute: rpcMethod(schemaOf, {
         tag: "server.getDatabaseStorage",
@@ -558,6 +702,7 @@ export const behavior = {
     },
     traceDiagnostics: {
       description: "Summarize the server's trace. Needs diagnostics:read",
+      kind: "read",
       arguments: z.object({}),
       execute: rpcMethod(schemaOf, {
         tag: "server.getTraceDiagnostics",
@@ -568,6 +713,7 @@ export const behavior = {
     storageCleanup: {
       description:
         "Delete old worktrees, browser files, and logs now, by the server's own cleanup settings. Needs settings:write",
+      kind: "action",
       arguments: z.object({}),
       execute: rpcMethod(schemaOf, {
         tag: "server.runStorageCleanup",
@@ -577,12 +723,14 @@ export const behavior = {
     createGuestShare: {
       description:
         "Create a 24-hour guest link to a thread, replacing its last one. Needs access:write and orchestration:read",
+      kind: "create",
       arguments: z.object({ threadId: z.string().min(1) }),
       execute: createGuestShare,
     },
     turnDiff: {
       description:
         "Record the changes between two turns. Needs orchestration:read",
+      kind: "read",
       arguments: z.object({
         threadId: z.string().min(1),
         fromTurnCount: z.number().int().min(0).describe(
@@ -593,15 +741,12 @@ export const behavior = {
         ),
         ignoreWhitespace: z.boolean().optional(),
       }),
-      execute: rpcMethod(schemaOf, {
-        tag: "orchestration.getTurnDiff",
-        spec: "diff",
-        name: ({ threadId }) => recordName("turn-diff", threadId),
-      }),
+      execute: recordDiff("orchestration.getTurnDiff", "turn-diff"),
     },
     threadDiff: {
       description:
         "Record all changes up to one turn. Needs orchestration:read",
+      kind: "read",
       arguments: z.object({
         threadId: z.string().min(1),
         toTurnCount: z.number().int().min(0).describe(
@@ -609,33 +754,22 @@ export const behavior = {
         ),
         ignoreWhitespace: z.boolean().optional(),
       }),
-      execute: rpcMethod(schemaOf, {
-        tag: "orchestration.getFullThreadDiff",
-        spec: "diff",
-        name: ({ threadId }) => recordName("thread-diff", threadId),
-      }),
+      execute: recordDiff("orchestration.getFullThreadDiff", "thread-diff"),
     },
     getWorkflowDef: {
       description: "Record workflow definition files. Needs filesystem:read",
+      kind: "read",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Record only this file. Every file by default.",
         ),
       }),
-      execute: rpcMethod(schemaOf, {
-        tag: "workflows.getDefinition",
-        spec: "workflowDefs",
-        name: ({ name }) =>
-          name === undefined
-            ? "workflowDefs"
-            : recordName("workflow-def", name),
-        payload: () => ({}),
-        shape: selectDefinition,
-      }),
+      execute: getWorkflowDef,
     },
     saveWorkflowDef: {
       description:
         "Create or replace a workflow definition file, which the server runs as code. Needs terminal:operate",
+      kind: "update",
       arguments: z.object({
         name: z.string().min(1).describe("File name in the server's folder."),
         source: z.string().optional().describe("The file's text."),
@@ -647,6 +781,7 @@ export const behavior = {
     },
     deleteWorkflowDef: {
       description: "Delete a workflow definition file. Needs terminal:operate",
+      kind: "action",
       arguments: z.object({ name: z.string().min(1) }),
       execute: rpcMethod(schemaOf, {
         tag: "workflows.deleteDefinition",
@@ -659,6 +794,7 @@ export const behavior = {
     webhookDeliveries: {
       description:
         "Record requests a webhook task received. Needs orchestration:operate",
+      kind: "list",
       arguments: z.object({ scheduledTaskId: z.string().min(1) }),
       execute: rpcMethod(schemaOf, {
         tag: "scheduledTasks.listWebhookDeliveries",
@@ -676,6 +812,7 @@ export const behavior = {
     rotateWebhookToken: {
       description:
         "Replace a webhook task's URL; the old one stops working at once. Needs orchestration:operate",
+      kind: "action",
       arguments: z.object({ scheduledTaskId: z.string().min(1) }),
       execute: rotateWebhookToken,
     },

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * Summarizes what one `@josh/t3code/*` method did: the threads it touched,
- * questions waiting for a person, review findings, workflow runs, and server
- * usage. Only named fields are copied, so secrets in stored records stay there.
+ * Summarizes what one runner, thread, workflow, or ops method did: the threads
+ * it touched, questions waiting for a person, review findings, workflow runs,
+ * and server usage. Only named fields are copied, so secrets in stored records
+ * stay there.
  *
  * @module
  */
@@ -13,6 +14,7 @@ type Json = Record<string, unknown>;
 interface DataHandle {
   name: string;
   version: number;
+  kind?: string;
   specName?: string;
   metadata?: { contentType?: string };
 }
@@ -40,7 +42,9 @@ export interface MethodReportContext {
 interface Artifact {
   name: string;
   version: number;
-  /** Null when the record is not a JSON object or cannot be read. */
+  /** The type of a stored file, such as a diff; null for a JSON record. */
+  fileType: string | null;
+  /** Null for a file, and for a record that is not a readable JSON object. */
   data: Json | null;
 }
 
@@ -95,10 +99,8 @@ const listCounts = (counts: Record<string, number>): string =>
 
 async function readJson(
   context: MethodReportContext,
-  { name, version, metadata }: DataHandle,
+  { name, version }: DataHandle,
 ): Promise<Json | null> {
-  const contentType = metadata?.contentType;
-  if (contentType && !contentType.includes("json")) return null;
   try {
     const bytes = await context.dataRepository.getContent(
       context.modelType,
@@ -113,13 +115,23 @@ async function readJson(
   }
 }
 
+function fileTypeOf({ kind, metadata }: DataHandle): string | null {
+  const contentType = metadata?.contentType;
+  if (kind === "file") return contentType ?? "application/octet-stream";
+  return contentType && !contentType.includes("json") ? contentType : null;
+}
+
 const readArtifacts = (context: MethodReportContext): Promise<Artifact[]> =>
   Promise.all(
-    (context.dataHandles ?? []).map(async (handle) => ({
-      name: handle.name,
-      version: handle.version,
-      data: await readJson(context, handle),
-    })),
+    (context.dataHandles ?? []).map(async (handle) => {
+      const fileType = fileTypeOf(handle);
+      return {
+        name: handle.name,
+        version: handle.version,
+        fileType,
+        data: fileType ? null : await readJson(context, handle),
+      };
+    }),
   );
 
 /**
@@ -409,14 +421,16 @@ const SECTIONS = [
 ];
 
 function recordSection(artifacts: Artifact[]): Section {
-  const records = artifacts.map(({ name, version, data }) => ({
+  const records = artifacts.map(({ name, version, fileType, data }) => ({
     name,
     version,
+    fileType,
     readable: data !== null,
   }));
-  const lines = records.map(({ name, version, readable }) =>
-    `- ${inline(name)} v${version}${readable ? "" : " (not readable as JSON)"}`
-  );
+  const lines = records.map(({ name, version, fileType, readable }) => {
+    const unread = fileType ? "file" : "not readable as JSON";
+    return `- ${inline(name)} v${version}${readable ? "" : ` (${unread})`}`;
+  });
   return {
     lines: [
       "## Records",

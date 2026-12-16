@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { createReportTestContext } from "jsr:@swamp-club/swamp-testing@0.20260706.24";
+import { createReportTestContext } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.14";
 import { type MethodReportContext, report } from "./t3code_summary.ts";
 
@@ -108,7 +108,12 @@ Deno.test("a finished run links to its thread", async () => {
       timedOut: false,
       error: null,
     }],
-    records: [{ name: "run-slow-tests", version: 1, readable: true }],
+    records: [{
+      name: "run-slow-tests",
+      version: 1,
+      fileType: null,
+      readable: true,
+    }],
   });
 });
 
@@ -315,7 +320,7 @@ Deno.test("stored secrets and replies stay out of the report", async () => {
       threadId: "thread-1",
       url: "https://x.example.com/guest/PRIVATE",
     },
-    hooks: { hooks: [{ workflow: "w", name: "h", path: "/PRIVATE" }] },
+    "hook-w-h": { workflow: "w", name: "h", path: "/PRIVATE" },
     "run-slow-tests": run(),
   });
   assertEquals(JSON.stringify(result).includes("PRIVATE"), false);
@@ -325,12 +330,26 @@ Deno.test("records that are not JSON objects are listed, not read", async () => 
   for (const content of ["", "not json", "[1]", "null", '"text"']) {
     const { markdown, json } = await summarizeRecords({ odd: content });
     assertStringIncludes(markdown, "- odd v1 (not readable as JSON)");
-    assertEquals(json.records, [{ name: "odd", version: 1, readable: false }]);
+    assertEquals(json.records, [
+      { name: "odd", version: 1, fileType: null, readable: false },
+    ]);
   }
-  const { markdown } = await summarizeRecords({ log: "{}" }, {
-    contentType: "text/plain",
-  });
-  assertStringIncludes(markdown, "- log v1 (not readable as JSON)");
+});
+
+Deno.test("files such as diffs are listed without their text", async () => {
+  const contentType = "text/plain; charset=utf-8";
+  const { markdown, json } = await summarizeRecords(
+    { "thread-diff-patch-t": '{"threadId": "PRIVATE"}' },
+    { type: "ops", method: "threadDiff", contentType },
+  );
+  assertStringIncludes(markdown, "- thread-diff-patch-t v1 (file)");
+  assertEquals(markdown.includes("PRIVATE"), false);
+  assertEquals(json.records, [{
+    name: "thread-diff-patch-t",
+    version: 1,
+    fileType: contentType,
+    readable: false,
+  }]);
 });
 
 Deno.test("missing content and malformed fields do not fail the report", async () => {

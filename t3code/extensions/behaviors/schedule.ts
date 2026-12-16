@@ -102,7 +102,7 @@ async function storeTask(
   const saved = await ctx.writeResource(
     "task",
     recordName("task", task.scheduledTaskId),
-    { ...task, observedAt: now() },
+    { ...task, updatedAt: now() },
   );
   if (!webhookUrl) return [saved];
   return [saved, await storeWebhook(ctx, task.scheduledTaskId, webhookUrl)];
@@ -138,7 +138,7 @@ function storeTasks(
   ctx: BehaviorContext,
   { tasks }: z.output<typeof ListResult>,
 ): Promise<DataHandle> {
-  return ctx.writeResource("tasks", "tasks", { tasks, observedAt: now() });
+  return ctx.writeResource("tasks", "tasks", { tasks, updatedAt: now() });
 }
 
 async function storeDeletion(
@@ -153,31 +153,40 @@ async function storeDeletion(
   return await ctx.writeResource("deletion", name, {
     scheduledTaskId,
     deleted,
-    observedAt: now(),
+    updatedAt: now(),
   });
 }
 
 async function storeRun(
   ctx: BehaviorContext,
-  run: z.output<typeof RunResult>,
+  { taskId: scheduledTaskId, ...run }: z.output<typeof RunResult>,
 ): Promise<DataHandle> {
   const handle = await ctx.writeResource(
     "run",
-    recordName("run", run.taskId),
-    { ...run, observedAt: now() },
+    recordName("run", scheduledTaskId),
+    { scheduledTaskId, ...run, updatedAt: now() },
   );
   if (run.threadId || run.lastRunQueued) return handle;
   throw new T3CodeError(
-    `Scheduled task ${run.taskId} did not start. ${run.lastRunError ?? ""}`
+    `Scheduled task ${scheduledTaskId} did not start. ${run.lastRunError ?? ""}`
       .trim(),
   );
+}
+
+const startTask = callAndStore("run_scheduled_task_now", RunResult, storeRun);
+
+/** T3 Code names this argument differently from its other schedule tools. */
+function runNow(
+  { scheduledTaskId }: { scheduledTaskId: string },
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
+  return startTask({ taskId: scheduledTaskId }, ctx);
 }
 
 /** Creates, lists, deletes, and runs scheduled tasks. */
 export const behavior = {
   type: "@josh/t3code/schedule",
   version: "2026.12.15.1",
-  reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -207,14 +216,14 @@ export const behavior = {
   resources: {
     task: {
       description: "One scheduled task",
-      schema: Task.extend({ observedAt: z.iso.datetime() }),
+      schema: Task.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     tasks: {
       description: "Scheduled tasks; prompts appear only when one is named",
-      schema: ListResult.extend({ observedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      schema: ListResult.extend({ updatedAt: z.iso.datetime() }),
+      lifetime: "7d",
       garbageCollection: 10,
     },
     webhook: {
@@ -229,18 +238,19 @@ export const behavior = {
     },
     run: {
       description: "The latest run started by hand",
-      schema: RunResult.extend({
+      schema: RunResult.omit({ taskId: true }).extend({
+        scheduledTaskId: z.string(),
         // The reply's defaults are filled in before it is stored.
         link: z.string().nullable(),
         lastRunQueued: z.boolean(),
-        observedAt: z.iso.datetime(),
+        updatedAt: z.iso.datetime(),
       }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
     deletion: {
       description: "A deleted scheduled task",
-      schema: DeleteResult.extend({ observedAt: z.iso.datetime() }),
+      schema: DeleteResult.extend({ updatedAt: z.iso.datetime() }),
       lifetime: "infinite",
       garbageCollection: 10,
     },
@@ -248,6 +258,7 @@ export const behavior = {
   methods: {
     create: {
       description: "Schedule a task, or update the one scheduledTaskId names",
+      kind: "create",
       arguments: z.object({
         scheduledTaskId: z.string().min(1).optional().describe(
           "Update this task. Only the settings given change.",
@@ -328,6 +339,7 @@ export const behavior = {
     },
     list: {
       description: "Record scheduled tasks",
+      kind: "list",
       arguments: z.object({
         projectId: z.string().min(1).optional(),
         scheduledTaskId: z.string().min(1).optional().describe(
@@ -338,6 +350,8 @@ export const behavior = {
     },
     delete: {
       description: "Delete a scheduled task",
+      // Not "delete": that kind makes Swamp mark every record here deleted.
+      kind: "action",
       arguments: z.object({
         scheduledTaskId: z.string().min(1),
       }),
@@ -349,10 +363,11 @@ export const behavior = {
     },
     runNow: {
       description: "Start a scheduled task now, without waiting for it",
+      kind: "action",
       arguments: z.object({
-        taskId: z.string().min(1).describe("The task's scheduledTaskId."),
+        scheduledTaskId: z.string().min(1),
       }),
-      execute: callAndStore("run_scheduled_task_now", RunResult, storeRun),
+      execute: runNow,
     },
   },
 };

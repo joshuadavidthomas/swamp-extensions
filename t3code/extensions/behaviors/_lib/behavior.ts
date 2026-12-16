@@ -8,6 +8,7 @@ import type { Connection, RunOutcome } from "./schemas.ts";
 /** Reference to stored data. */
 export interface DataHandle {
   name: string;
+  version?: number;
 }
 
 /** What a method returns to Swamp. */
@@ -28,6 +29,10 @@ export interface BehaviorContext<G extends Connection = Connection> {
     name: string,
     data: Record<string, unknown>,
   ): Promise<DataHandle>;
+  createFileWriter(
+    spec: string,
+    name: string,
+  ): { writeText(text: string): Promise<DataHandle> };
   readResource?(name: string): Promise<Record<string, unknown> | null>;
   deleteResource?(name: string): Promise<void>;
   /** Test seam that replaces the configured connection. */

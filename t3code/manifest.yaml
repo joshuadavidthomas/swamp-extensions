@@ -2,6 +2,7 @@ manifestVersion: 1
 name: "@josh/t3code"
 version: "2026.12.15.1"
 license: MIT
+minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
@@ -70,6 +71,11 @@ description: |
   | `@josh/t3code/host` | Preview browser, mobile devices, terminals, and speech recognition. |
   | `@josh/t3code/widget` | Phone Home Screen widgets. |
 
+  Methods of `workflow`, `schedule`, `ops`, and `host` that change something,
+  and `workflow` `hooks`, need a vault in the repository, because those behaviors
+  can store secrets. Swamp refuses them before anything is sent. `swamp repo init`
+  creates a vault.
+
   A run that asks a question is recorded with `waitingForAnswer: true` and a link
   to the thread, so a Swamp workflow can stop for a person. See the README for
   transport differences and operational limits.
@@ -77,10 +83,18 @@ description: |
   ## Webhook and report
 
   `@josh/t3code-events` lets `swamp serve` start a workflow when T3 Code sends a
-  signed event, such as a finished turn or an agent's question:
+  signed event, such as a finished turn or an agent's question. Trust this
+  extension's collective so that `swamp serve` loads the webhook:
+
+  ```sh
+  swamp extension trust add josh
+  ```
+
+  Then add a route:
 
   ```yaml
   # .swamp/serve.yaml
+  version: 2
   webhooks:
     - route: /hooks/t3code
       workflow: handle-t3code-event
@@ -88,8 +102,9 @@ description: |
       scheme: "@josh/t3code-events"
   ```
 
-  `@josh/t3code-summary` runs after every method. It shows thread links, open
-  questions, review findings, workflow runs, and usage:
+  `@josh/t3code-summary` runs after every `runner`, `thread`, `workflow`, and
+  `ops` method. It shows thread links, open questions, review findings, workflow
+  runs, and usage:
 
   ```sh
   swamp report get @josh/t3code-summary --model agents --markdown

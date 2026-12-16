@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { assertEquals, assertMatch } from "jsr:@std/assert@1.0.14";
+import { assertWebhookExportConformance } from "jsr:@swamp-club/swamp-testing@0.20261211.92";
+import { assertEquals } from "jsr:@std/assert@1.0.14";
 import { type T3CodeEvent, webhook } from "./t3code_events.ts";
 
 type Json = Record<string, unknown>;
@@ -95,9 +96,22 @@ const milestone = (type: string, fields: Json = {}) => ({
   },
 });
 
-Deno.test("the export meets Swamp's webhook contract", () => {
-  // Swamp accepts one slash in a webhook type, unlike a behavior type.
-  assertMatch(webhook.type, /^@[a-z0-9_-]+\/[a-z0-9_-]+$/);
+Deno.test("the export meets Swamp's webhook contract", async () => {
+  const body = JSON.stringify(milestone("thread.run_settled"));
+  const headers = await headersFor(body);
+  const { "webhook-id": _id, ...unnamed } = headers;
+  const valid = { body, headers, secret: SECRET };
+  await assertWebhookExportConformance(webhook, {
+    config: { eventTypes: ["thread.run_settled"], environmentId: "env-1" },
+    invalidConfigs: [{ eventTypes: ["thread.unknown"] }, { eventType: [] }],
+    validRequest: valid,
+    invalidRequests: [
+      { ...valid, body: `${body} ` },
+      { ...valid, headers: unnamed },
+      { ...valid, secret: OTHER_SECRET },
+      { ...valid, secret: "not-a-whsec-secret" },
+    ],
+  });
   const { signatureHeader, requiredHeaders } = webhook.createHandler({});
   assertEquals(signatureHeader, "webhook-signature");
   assertEquals(requiredHeaders, [

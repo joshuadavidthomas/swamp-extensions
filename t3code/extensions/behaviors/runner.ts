@@ -271,7 +271,7 @@ export const behavior = {
     capabilities: {
       description: "Providers, models, and modes available to new threads",
       schema: CapabilitiesResult.extend({ updatedAt: z.iso.datetime() }),
-      lifetime: "infinite",
+      lifetime: "1d",
       garbageCollection: 10,
     },
     threads: {
@@ -280,7 +280,7 @@ export const behavior = {
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
     matches: {
@@ -291,13 +291,14 @@ export const behavior = {
         truncated: z.boolean(),
         updatedAt: z.iso.datetime(),
       }),
-      lifetime: "infinite",
+      lifetime: "7d",
       garbageCollection: 10,
     },
   },
   methods: {
     run: {
       description: "Start an agent in a new thread and record its result",
+      kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread title.",
@@ -347,6 +348,7 @@ export const behavior = {
     },
     review: {
       description: "Run a reviewing agent and record its verdict and findings",
+      kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread title.",
@@ -398,6 +400,7 @@ export const behavior = {
     },
     send: {
       description: "Send a message to any thread and record its result",
+      kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread id.",
@@ -433,6 +436,7 @@ export const behavior = {
     },
     capabilities: {
       description: "List providers, models, and modes",
+      kind: "read",
       arguments: z.object({
         search: z.string().min(1).max(200).optional(),
         refresh: z.boolean().optional(),
@@ -441,6 +445,7 @@ export const behavior = {
     },
     list: {
       description: "List threads, one page at a time",
+      kind: "list",
       arguments: z.object({
         projectId: z.string().min(1).optional(),
         allProjects: z.boolean().optional(),
@@ -468,6 +473,7 @@ export const behavior = {
     },
     search: {
       description: "Search active threads by title and message text",
+      kind: "list",
       arguments: z.object({
         query: z.string().trim().min(2),
         projectId: z.string().min(1).optional(),
