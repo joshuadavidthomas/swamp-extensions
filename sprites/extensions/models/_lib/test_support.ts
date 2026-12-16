@@ -185,6 +185,11 @@ export function registerRouteCases(routeCases: RouteCase[]): void {
         "Bearer test-token",
         testCase.name,
       );
+      assertEquals(
+        target?.headers["sprites-api-version"],
+        "2026-01-09",
+        testCase.name,
+      );
       if (testCase.verifies) {
         assertEquals(
           calls[0].method,

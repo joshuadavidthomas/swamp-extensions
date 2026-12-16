@@ -9,6 +9,8 @@ import {
   deadline,
   decodeFrame,
   type Query,
+  SPRITES_API_VERSION,
+  SPRITES_API_VERSION_HEADER,
 } from "./core.ts";
 import { z } from "npm:zod@4.4.3";
 import { type SpriteContext, spritePath } from "./sprite.ts";
@@ -43,7 +45,10 @@ export async function openChannel(
   const url = apiUrl(ctx.globalArgs, path, query);
   url.protocol = "wss:";
   const ws = createSocket(url, {
-    headers: { authorization: `Bearer ${ctx.globalArgs.token}` },
+    headers: {
+      authorization: `Bearer ${ctx.globalArgs.token}`,
+      [SPRITES_API_VERSION_HEADER]: SPRITES_API_VERSION,
+    },
     followRedirects: false,
     maxPayload: ctx.globalArgs.maxResponseBytes,
     handshakeTimeout: ctx.globalArgs.timeoutMs,
