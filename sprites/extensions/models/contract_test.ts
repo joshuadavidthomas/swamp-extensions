@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { assertEquals } from "jsr:@std/assert@1.0.14";
+import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4.4.3";
 import { model as checkpoint } from "./checkpoint.ts";
 import { model as connector } from "./connector.ts";
@@ -7,12 +7,16 @@ import { model as organization } from "./organization.ts";
 import { model as service } from "./service.ts";
 import { model as sprite } from "./sprite.ts";
 import { model as task } from "./task.ts";
-import { type JsonValue } from "./_lib/test_support.ts";
+import { type Context, type ResourceData } from "./_lib/core.ts";
+import { childArgs, type JsonValue, testContext } from "./_lib/test_support.ts";
 
 type Fields = Record<string, boolean>;
 type PublicModel = {
   globalArguments: z.ZodObject;
-  methods: Record<string, { arguments: z.ZodObject }>;
+  methods: Record<string, {
+    arguments: z.ZodObject;
+    execute(args: ResourceData, ctx: Context): Promise<unknown>;
+  }>;
 };
 
 function fields(schema: z.ZodObject): Fields {
@@ -473,7 +477,7 @@ const minimal = new Map<string, JsonObject>(Object.entries({
   "task.refresh": { expire: "5m" },
 }));
 
-Deno.test("every method works with Swamp's merged global arguments and rejects unknown ones", () => {
+Deno.test("every method works with Swamp's merged global arguments and rejects unknown ones", async () => {
   for (const [modelName, model] of models) {
     const globalNames = Object.keys(model.globalArguments.shape);
     const merged = Object.fromEntries(
@@ -517,6 +521,24 @@ Deno.test("every method works with Swamp's merged global arguments and rejects u
         false,
         label,
       );
+      // No response is mocked: each is refused before any request.
+      for (const name of globalNames) {
+        const replaced = method.arguments.parse({
+          ...merged,
+          ...args,
+          [name]: "other-value",
+        });
+        const refused = await assertRejects(
+          () =>
+            method.execute(
+              replaced,
+              testContext({ ...childArgs, ...merged }),
+            ),
+          Error,
+          `Unrecognized arguments: "${name}"`,
+        );
+        assertEquals(refused.message.includes("other-value"), false, label);
+      }
       const described = z.toJSONSchema(method.arguments, { io: "input" });
       assertEquals(described.additionalProperties, false, label);
       assertEquals(
@@ -553,4 +575,32 @@ Deno.test("nested input objects reject unknown fields instead of dropping them",
     const issue = methods[name].arguments.safeParse(args).error?.issues[0];
     assertEquals(issue?.code, "unrecognized_keys", name);
   }
+});
+
+/** Argument objects whose field names the caller chooses. */
+const openArguments = ["env", "environment", "headers"];
+
+/** Names of the fields that hold an object with undeclared keys. */
+function openObjects(node: z.core.JSONSchema._JSONSchema, name = ""): string[] {
+  if (node === true || node === false) return [];
+  const { properties = {}, items, additionalProperties } = node;
+  const open = node.type === "object" && additionalProperties !== false;
+  const unnamed = [items, node.anyOf, node.oneOf, node.allOf].flat()
+    .filter((child) => child !== undefined);
+  return [
+    ...(open ? [name] : []),
+    ...Object.entries(properties).flatMap(([key, child]) =>
+      openObjects(child, key)
+    ),
+    ...unnamed.flatMap((child) => openObjects(child, name)),
+  ];
+}
+
+Deno.test("every nested input object is strict unless its fields are free-form", () => {
+  const open = models.flatMap(([, model]) =>
+    Object.values(model.methods).flatMap((method) =>
+      openObjects(z.toJSONSchema(method.arguments, { io: "input" }))
+    )
+  );
+  assertEquals([...new Set(open)].sort(), openArguments);
 });

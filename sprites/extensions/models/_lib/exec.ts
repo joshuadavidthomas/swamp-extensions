@@ -36,19 +36,19 @@ export const CommandArgs = z.object({
 });
 const TimerMs = z.number().int().nonnegative().max(2_147_483_647);
 const Action = z.discriminatedUnion("type", [
-  z.object({
+  z.strictObject({
     type: z.literal("stdin"),
     atMs: TimerMs,
     input: Input,
   }),
-  z.object({ type: z.literal("eof"), atMs: TimerMs }),
-  z.object({
+  z.strictObject({ type: z.literal("eof"), atMs: TimerMs }),
+  z.strictObject({
     type: z.literal("resize"),
     atMs: TimerMs,
     rows: TerminalDimension,
     cols: TerminalDimension,
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("signal"),
     atMs: TimerMs,
     signal: z.string().min(1),
