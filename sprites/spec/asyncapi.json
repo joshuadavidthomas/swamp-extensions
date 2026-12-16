@@ -1,0 +1,606 @@
+{
+  "asyncapi": "3.0.0",
+  "channels": {
+    "control": {
+      "address": "/v1/sprites/{name}/control",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "parameters": {
+        "name": {}
+      }
+    },
+    "exec": {
+      "address": "/v1/sprites/{name}/exec",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "messages": {
+        "ExitMessage": {
+          "$ref": "#/components/messages/ExitMessage"
+        },
+        "PortNotificationMessage": {
+          "$ref": "#/components/messages/PortNotificationMessage"
+        },
+        "ResizeMessage": {
+          "$ref": "#/components/messages/ResizeMessage"
+        },
+        "SessionInfoMessage": {
+          "$ref": "#/components/messages/SessionInfoMessage"
+        },
+        "execExitCode": {
+          "$ref": "#/components/messages/execExitCode"
+        },
+        "execStderrData": {
+          "$ref": "#/components/messages/execStderrData"
+        },
+        "execStdinData": {
+          "$ref": "#/components/messages/execStdinData"
+        },
+        "execStdinEofSignal": {
+          "$ref": "#/components/messages/execStdinEofSignal"
+        },
+        "execStdoutData": {
+          "$ref": "#/components/messages/execStdoutData"
+        }
+      },
+      "parameters": {
+        "name": {}
+      }
+    },
+    "execBySessionId": {
+      "address": "/v1/sprites/{name}/exec/{session_id}",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "messages": {
+        "ExitMessage": {
+          "$ref": "#/components/messages/ExitMessage"
+        },
+        "ResizeMessage": {
+          "$ref": "#/components/messages/ResizeMessage"
+        },
+        "SessionInfoMessage": {
+          "$ref": "#/components/messages/SessionInfoMessage"
+        }
+      },
+      "parameters": {
+        "name": {},
+        "session_id": {}
+      }
+    },
+    "fsWatch": {
+      "address": "/v1/sprites/{name}/fs/watch",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "messages": {
+        "WatchMessage": {
+          "$ref": "#/components/messages/WatchMessage"
+        }
+      },
+      "parameters": {
+        "name": {}
+      }
+    },
+    "portsWatch": {
+      "address": "/v1/sprites/{name}/ports/watch",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "messages": {
+        "PortListMessage": {
+          "$ref": "#/components/messages/PortListMessage"
+        },
+        "PortNotificationMessage": {
+          "$ref": "#/components/messages/PortNotificationMessage"
+        }
+      },
+      "parameters": {
+        "name": {}
+      }
+    },
+    "proxy": {
+      "address": "/v1/sprites/{name}/proxy",
+      "bindings": {
+        "ws": {
+          "bindingVersion": "0.1.0",
+          "headers": {
+            "properties": {},
+            "type": "object"
+          },
+          "method": "GET"
+        }
+      },
+      "messages": {
+        "ProxyInitMessage": {
+          "$ref": "#/components/messages/ProxyInitMessage"
+        },
+        "proxyRawTcpData": {
+          "$ref": "#/components/messages/proxyRawTcpData"
+        }
+      },
+      "parameters": {
+        "name": {}
+      }
+    }
+  },
+  "components": {
+    "messages": {
+      "ExitMessage": {
+        "contentType": "application/json",
+        "name": "ExitMessage",
+        "payload": {
+          "$ref": "#/components/schemas/ExitMessage"
+        }
+      },
+      "PortListMessage": {
+        "contentType": "application/json",
+        "name": "PortListMessage",
+        "payload": {
+          "$ref": "#/components/schemas/PortListMessage"
+        }
+      },
+      "PortNotificationMessage": {
+        "contentType": "application/json",
+        "name": "PortNotificationMessage",
+        "payload": {
+          "$ref": "#/components/schemas/PortNotificationMessage"
+        }
+      },
+      "ProxyInitMessage": {
+        "contentType": "application/json",
+        "name": "ProxyInitMessage",
+        "payload": {
+          "$ref": "#/components/schemas/ProxyInitMessage"
+        }
+      },
+      "ResizeMessage": {
+        "contentType": "application/json",
+        "name": "ResizeMessage",
+        "payload": {
+          "$ref": "#/components/schemas/ResizeMessage"
+        }
+      },
+      "SessionInfoMessage": {
+        "contentType": "application/json",
+        "name": "SessionInfoMessage",
+        "payload": {
+          "$ref": "#/components/schemas/SessionInfoMessage"
+        }
+      },
+      "WatchMessage": {
+        "contentType": "application/json",
+        "name": "WatchMessage",
+        "payload": {
+          "$ref": "#/components/schemas/WatchMessage"
+        }
+      },
+      "execExitCode": {
+        "contentType": "application/octet-stream",
+        "name": "execExitCode",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      },
+      "execStderrData": {
+        "contentType": "application/octet-stream",
+        "name": "execStderrData",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      },
+      "execStdinData": {
+        "contentType": "application/octet-stream",
+        "name": "execStdinData",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      },
+      "execStdinEofSignal": {
+        "contentType": "application/octet-stream",
+        "name": "execStdinEofSignal",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      },
+      "execStdoutData": {
+        "contentType": "application/octet-stream",
+        "name": "execStdoutData",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      },
+      "proxyRawTcpData": {
+        "contentType": "application/octet-stream",
+        "name": "proxyRawTcpData",
+        "payload": {
+          "format": "binary",
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "ExitMessage": {
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "exit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PortListMessage": {
+        "properties": {
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortNotificationMessage"
+            },
+            "type": "array"
+          },
+          "type": {
+            "const": "port_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ports",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PortNotificationMessage": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "port_closed",
+              "port_opened"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "pid",
+          "port",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ProxyInitMessage": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "type": "object"
+      },
+      "ResizeMessage": {
+        "properties": {
+          "cols": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "const": "resize",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cols",
+          "rows",
+          "type"
+        ],
+        "type": "object"
+      },
+      "SessionInfoMessage": {
+        "properties": {
+          "cols": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "created": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_owner": {
+            "type": "boolean"
+          },
+          "rows": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "tty": {
+            "type": "boolean"
+          },
+          "type": {
+            "const": "session_info",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cols",
+          "command",
+          "created",
+          "is_owner",
+          "rows",
+          "session_id",
+          "tty",
+          "type"
+        ],
+        "type": "object"
+      },
+      "WatchMessage": {
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "isDir": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "defaultContentType": "application/json",
+  "info": {
+    "version": "2026-01-09"
+  },
+  "operations": {
+    "execBySessionIdReceive": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/execBySessionId"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/execBySessionId/messages/ResizeMessage"
+        }
+      ]
+    },
+    "execBySessionIdSend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/execBySessionId"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/execBySessionId/messages/ExitMessage"
+        },
+        {
+          "$ref": "#/channels/execBySessionId/messages/SessionInfoMessage"
+        }
+      ]
+    },
+    "execReceive": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/exec"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/exec/messages/ResizeMessage"
+        },
+        {
+          "$ref": "#/channels/exec/messages/execStdinData"
+        },
+        {
+          "$ref": "#/channels/exec/messages/execStdinEofSignal"
+        }
+      ]
+    },
+    "execSend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/exec"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/exec/messages/ExitMessage"
+        },
+        {
+          "$ref": "#/channels/exec/messages/PortNotificationMessage"
+        },
+        {
+          "$ref": "#/channels/exec/messages/SessionInfoMessage"
+        },
+        {
+          "$ref": "#/channels/exec/messages/execExitCode"
+        },
+        {
+          "$ref": "#/channels/exec/messages/execStderrData"
+        },
+        {
+          "$ref": "#/channels/exec/messages/execStdoutData"
+        }
+      ]
+    },
+    "fsWatchReceive": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/fsWatch"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/fsWatch/messages/WatchMessage"
+        }
+      ]
+    },
+    "fsWatchSend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/fsWatch"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/fsWatch/messages/WatchMessage"
+        }
+      ]
+    },
+    "portsWatchSend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/portsWatch"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/portsWatch/messages/PortListMessage"
+        },
+        {
+          "$ref": "#/channels/portsWatch/messages/PortNotificationMessage"
+        }
+      ]
+    },
+    "proxyReceive": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/proxy"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/proxy/messages/ProxyInitMessage"
+        },
+        {
+          "$ref": "#/channels/proxy/messages/proxyRawTcpData"
+        }
+      ]
+    },
+    "proxySend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/proxy"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/proxy/messages/proxyRawTcpData"
+        }
+      ]
+    }
+  },
+  "servers": {
+    "production": {
+      "host": "api.sprites.dev",
+      "protocol": "wss",
+      "security": [
+        {
+          "$ref": "#/components/securitySchemes/bearerAuth"
+        }
+      ]
+    }
+  }
+}

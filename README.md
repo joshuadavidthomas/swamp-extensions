@@ -39,6 +39,12 @@ swamp extension quality manifest.yaml --json
 
 Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API or a T3 Code server.
 
+### Sprites API spec changes
+
+`sprites/spec/` holds normalized snapshots of the Sprites v1 OpenAPI and AsyncAPI specs and the list of known API versions. Each Monday the `sprites-drift` workflow compares them with what Fly publishes and opens or updates one issue when they differ. A failed run means that the comparison could not be made.
+
+From `sprites/`, run `deno task spec:report` to print the differences (exit status 10) and `deno task spec:update` to refresh the snapshots. Commit refreshed snapshots together with the client changes they call for.
+
 ## License
 
 swamp-extensions is licensed under the MIT license. See the [`LICENSE`](LICENSE) file for more information.

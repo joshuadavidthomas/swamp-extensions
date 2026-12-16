@@ -10,6 +10,8 @@ import {
   inputBytes,
   type Query,
   segment,
+  SPRITES_API_VERSION,
+  SPRITES_API_VERSION_HEADER,
   withHandles,
 } from "./core.ts";
 import { type ConnectChannel, openChannel } from "./socket.ts";
@@ -402,7 +404,7 @@ export async function executeHttp(
     });
     signal.throwIfAborted();
     const header = new TextEncoder().encode(
-      `POST ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${ctx.globalArgs.token}\r\nContent-Type: application/octet-stream\r\nAccept-Encoding: identity\r\nContent-Length: ${input.length}\r\nConnection: close\r\n\r\n`,
+      `POST ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${ctx.globalArgs.token}\r\n${SPRITES_API_VERSION_HEADER}: ${SPRITES_API_VERSION}\r\nContent-Type: application/octet-stream\r\nAccept-Encoding: identity\r\nContent-Length: ${input.length}\r\nConnection: close\r\n\r\n`,
     );
     const write = (part: Uint8Array): Promise<void> =>
       new Promise((resolve, reject) =>

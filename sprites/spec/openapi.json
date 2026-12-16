@@ -1,0 +1,4921 @@
+{
+  "components": {
+    "schemas": {
+      "AccessPolicy": {
+        "properties": {
+          "allow_all": {
+            "type": "boolean"
+          },
+          "allowed_endpoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "blocked_endpoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name_prefix": {
+            "type": "string"
+          },
+          "sprite_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ApiKeyConnectionRequest": {
+        "properties": {
+          "access_policy": {
+            "$ref": "#/components/schemas/AccessPolicy"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "base_api_url": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "CheckpointEvent": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/CheckpointEventType"
+          }
+        },
+        "required": [
+          "time",
+          "type"
+        ],
+        "type": "object"
+      },
+      "CheckpointEventType": {
+        "enum": [
+          "complete",
+          "error",
+          "info",
+          "keepalive"
+        ],
+        "type": "string"
+      },
+      "CheckpointHistoryMatches": {
+        "type": "string"
+      },
+      "CheckpointInfo": {
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "create_time": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "health": {
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_auto": {
+            "type": "boolean"
+          },
+          "source_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "create_time",
+          "id",
+          "is_auto"
+        ],
+        "type": "object"
+      },
+      "CheckpointList": {
+        "items": {
+          "$ref": "#/components/schemas/CheckpointInfo"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
+      "ChmodRequest": {
+        "properties": {
+          "asRoot": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "path"
+        ],
+        "type": "object"
+      },
+      "ChmodResponse": {
+        "properties": {
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/ChmodResult"
+            },
+            "type": "array"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "affected",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ChmodResult": {
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "path"
+        ],
+        "type": "object"
+      },
+      "ChownId": {
+        "oneOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "ChownRequest": {
+        "properties": {
+          "asRoot": {
+            "type": "boolean"
+          },
+          "gid": {
+            "$ref": "#/components/schemas/ChownId"
+          },
+          "path": {
+            "type": "string"
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "uid": {
+            "$ref": "#/components/schemas/ChownId"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "ChownResponse": {
+        "properties": {
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/ChownResult"
+            },
+            "type": "array"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "affected",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ChownResult": {
+        "properties": {
+          "gid": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gid",
+          "path",
+          "uid"
+        ],
+        "type": "object"
+      },
+      "Connection": {
+        "properties": {
+          "access_policy": {
+            "$ref": "#/components/schemas/AccessPolicy"
+          },
+          "connection_type": {
+            "$ref": "#/components/schemas/ConnectionType"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inserted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderNote"
+            },
+            "type": "array"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_account_id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "provider_account_name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "provider_info": {
+            "$ref": "#/components/schemas/ProviderInfo"
+          },
+          "scopes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sprite_count": {
+            "type": "integer"
+          },
+          "token_expires_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "usage_snippet": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "access_policy",
+          "connection_type",
+          "id",
+          "inserted_at",
+          "provider",
+          "provider_account_id",
+          "provider_account_name",
+          "provider_info",
+          "scopes",
+          "token_expires_at",
+          "updated_at",
+          "user_id"
+        ],
+        "type": "object"
+      },
+      "ConnectionBalance": {
+        "properties": {
+          "disabled": {
+            "type": "boolean"
+          },
+          "key_hash": {
+            "type": "string"
+          },
+          "limit_usd": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "remaining_usd": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "usage_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "disabled",
+          "key_hash",
+          "usage_usd"
+        ],
+        "type": "object"
+      },
+      "ConnectionBalanceResponse": {
+        "properties": {
+          "balance": {
+            "$ref": "#/components/schemas/ConnectionBalance"
+          }
+        },
+        "required": [
+          "balance"
+        ],
+        "type": "object"
+      },
+      "ConnectionListResponse": {
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connections"
+        ],
+        "type": "object"
+      },
+      "ConnectionResponse": {
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/Connection"
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "type": "object"
+      },
+      "ConnectionType": {
+        "enum": [
+          "api_key",
+          "internal",
+          "network",
+          "oauth",
+          "object_store",
+          "platform",
+          "provisioned"
+        ],
+        "type": "string"
+      },
+      "ConnectionUsage": {
+        "properties": {
+          "daily_series": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": "array"
+          },
+          "daily_usd": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "model_breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/UsageModelBreakdown"
+            },
+            "type": "array"
+          },
+          "monthly_series": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": "array"
+          },
+          "monthly_usd": {
+            "type": [
+              "null",
+              "number"
+            ]
+          },
+          "weekly_series": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "type": "array"
+          },
+          "weekly_usd": {
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "daily_series",
+          "model_breakdown",
+          "monthly_series",
+          "weekly_series"
+        ],
+        "type": "object"
+      },
+      "ConnectionUsageResponse": {
+        "properties": {
+          "usage": {
+            "$ref": "#/components/schemas/ConnectionUsage"
+          }
+        },
+        "required": [
+          "usage"
+        ],
+        "type": "object"
+      },
+      "CopyRequest": {
+        "properties": {
+          "asRoot": {
+            "type": "boolean"
+          },
+          "dest": {
+            "type": "string"
+          },
+          "preserveAttrs": {
+            "type": "boolean"
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dest",
+          "source"
+        ],
+        "type": "object"
+      },
+      "CopyResponse": {
+        "properties": {
+          "copied": {
+            "items": {
+              "$ref": "#/components/schemas/CopyResult"
+            },
+            "type": "array"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "totalBytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "copied",
+          "count",
+          "totalBytes"
+        ],
+        "type": "object"
+      },
+      "CopyResult": {
+        "properties": {
+          "dest": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dest",
+          "source"
+        ],
+        "type": "object"
+      },
+      "CreateCheckpointRequest": {
+        "properties": {
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "CreateSpriteRequest": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/SpriteRuntime"
+          },
+          "start": {
+            "type": "boolean"
+          },
+          "url_settings": {
+            "$ref": "#/components/schemas/UrlSettingsRequest"
+          },
+          "wait_for_capacity": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "CustomApiAuthMethod": {
+        "enum": [
+          "custom_header",
+          "header",
+          "query_param",
+          "url_path"
+        ],
+        "type": "string"
+      },
+      "CustomApiConnectionRequest": {
+        "properties": {
+          "access_policy": {
+            "$ref": "#/components/schemas/AccessPolicy"
+          },
+          "access_token": {
+            "type": "string"
+          },
+          "auth_custom_header_name": {
+            "type": "string"
+          },
+          "auth_header_prefix": {
+            "type": "string"
+          },
+          "auth_method": {
+            "$ref": "#/components/schemas/CustomApiAuthMethod"
+          },
+          "auth_query_param_name": {
+            "type": "string"
+          },
+          "auth_url_path_template": {
+            "type": "string"
+          },
+          "base_api_url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "test_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "base_api_url",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CustomApiTestRequest": {
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "auth_custom_header_name": {
+            "type": "string"
+          },
+          "auth_header_prefix": {
+            "type": "string"
+          },
+          "auth_method": {
+            "$ref": "#/components/schemas/CustomApiAuthMethod"
+          },
+          "auth_query_param_name": {
+            "type": "string"
+          },
+          "auth_url_path_template": {
+            "type": "string"
+          },
+          "base_api_url": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "test_url": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "CustomApiTestResponse": {
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CustomApiTestResult"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "CustomApiTestResult": {
+        "properties": {
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CustomApiTestStatus"
+          }
+        },
+        "required": [
+          "message",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CustomApiTestStatus": {
+        "enum": [
+          "error",
+          "ok"
+        ],
+        "type": "string"
+      },
+      "DeleteRequest": {
+        "properties": {
+          "asRoot": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "recursive": {
+            "type": "boolean"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "DeleteResponse": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "Entry": {
+        "properties": {
+          "isDir": {
+            "type": "boolean"
+          },
+          "modTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EntryType"
+          }
+        },
+        "required": [
+          "isDir",
+          "modTime",
+          "mode",
+          "name",
+          "path",
+          "size",
+          "type"
+        ],
+        "type": "object"
+      },
+      "EntryType": {
+        "enum": [
+          "directory",
+          "file"
+        ],
+        "type": "string"
+      },
+      "ExecKillComplete": {
+        "properties": {
+          "signal": {
+            "type": "string"
+          },
+          "type": {
+            "const": "complete",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ExecKillEvent": {
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ExecKillEventType"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "ExecKillEventType": {
+        "enum": [
+          "complete",
+          "error",
+          "exited",
+          "killed",
+          "signal",
+          "timeout"
+        ],
+        "type": "string"
+      },
+      "ExecOutput": {
+        "format": "binary",
+        "type": "string"
+      },
+      "ExecSession": {
+        "properties": {
+          "bytes_per_second": {
+            "type": "number"
+          },
+          "command": {
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "last_activity": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "tty": {
+            "type": "boolean"
+          },
+          "workdir": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "command",
+          "created",
+          "id",
+          "is_active",
+          "tty",
+          "workdir"
+        ],
+        "type": "object"
+      },
+      "ExecSessionListResponse": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ExecSession"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "ExecStdin": {
+        "format": "binary",
+        "type": "string"
+      },
+      "FileContents": {
+        "format": "binary",
+        "type": "string"
+      },
+      "ListConnectionsRequest": {
+        "properties": {
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ListResponse": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "entries",
+          "path"
+        ],
+        "type": "object"
+      },
+      "ListSpritesRequest": {
+        "properties": {
+          "continuation_token": {
+            "type": "string"
+          },
+          "max_results": {
+            "type": "integer"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "NetworkPolicyRequest": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkPolicyRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
+      "NetworkPolicyRule": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "include": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "OAuthAuthorizeRequest": {
+        "properties": {
+          "add_scopes": {
+            "type": "string"
+          },
+          "application_name": {
+            "type": "string"
+          },
+          "auth_redirect": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "OAuthAuthorizeResponse": {
+        "properties": {
+          "authorize_url": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url",
+          "state"
+        ],
+        "type": "object"
+      },
+      "OAuthCallbackRequest": {
+        "properties": {
+          "access_policy": {
+            "$ref": "#/components/schemas/AccessPolicy"
+          },
+          "code": {
+            "type": "string"
+          },
+          "credential": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "PrivilegesPolicyDoc": {
+        "properties": {
+          "devices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "noNewPrivileges": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ProviderInfo": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "ProviderNote": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "ProvisionConnectionRequest": {
+        "properties": {
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "RenameRequest": {
+        "properties": {
+          "asRoot": {
+            "type": "boolean"
+          },
+          "dest": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "workingDir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dest",
+          "source"
+        ],
+        "type": "object"
+      },
+      "RenameResponse": {
+        "properties": {
+          "dest": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dest",
+          "source"
+        ],
+        "type": "object"
+      },
+      "ResourcesPolicyDoc": {
+        "properties": {
+          "memory": {
+            "$ref": "#/components/schemas/ResourcesPolicyMemory"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "ResourcesPolicyMemory": {
+        "properties": {
+          "autoscale": {
+            "type": "boolean"
+          },
+          "limit_mb": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit_mb"
+        ],
+        "type": "object"
+      },
+      "ServiceAlreadyRunning": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServiceEvent": {
+        "properties": {
+          "data": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer"
+          },
+          "log_files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "timestamp": {
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ServiceEventType"
+          }
+        },
+        "required": [
+          "timestamp",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ServiceEventType": {
+        "enum": [
+          "complete",
+          "error",
+          "exit",
+          "started",
+          "stderr",
+          "stdout",
+          "stopped",
+          "stopping"
+        ],
+        "type": "string"
+      },
+      "ServiceList": {
+        "items": {
+          "$ref": "#/components/schemas/ServiceResponse"
+        },
+        "type": "array"
+      },
+      "ServiceRequest": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cmd": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "http_port": {
+            "type": "integer"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cmd"
+        ],
+        "type": "object"
+      },
+      "ServiceResponse": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cmd": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "http_port": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ServiceState"
+          }
+        },
+        "required": [
+          "args",
+          "cmd",
+          "name",
+          "needs"
+        ],
+        "type": "object"
+      },
+      "ServiceState": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_restart_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "restart_count": {
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "ServiceStatus": {
+        "enum": [
+          "failed",
+          "running",
+          "starting",
+          "stopped",
+          "stopping"
+        ],
+        "type": "string"
+      },
+      "SpriteBackend": {
+        "enum": [
+          "sprites_1",
+          "sprites_2"
+        ],
+        "type": "string"
+      },
+      "SpriteListOrg": {
+        "properties": {
+          "cold": {
+            "type": "integer"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "running": {
+            "type": "integer"
+          },
+          "running_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "warm": {
+            "type": "integer"
+          },
+          "warm_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "running_limit",
+          "warm_limit"
+        ],
+        "type": "object"
+      },
+      "SpriteListPagination": {
+        "properties": {
+          "next_page_token": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "page_size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "next_page_token",
+          "page_size"
+        ],
+        "type": "object"
+      },
+      "SpriteListResponse": {
+        "properties": {
+          "cold": {
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/SpriteResponse"
+            },
+            "type": "array"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "next_continuation_token": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "org": {
+            "$ref": "#/components/schemas/SpriteListOrg"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/SpriteListPagination"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "running_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sprites": {
+            "items": {
+              "$ref": "#/components/schemas/SpriteResponse"
+            },
+            "type": "array"
+          },
+          "suspended": {
+            "type": "integer"
+          },
+          "warm": {
+            "type": "integer"
+          },
+          "warm_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cold",
+          "data",
+          "has_more",
+          "name",
+          "next_continuation_token",
+          "org",
+          "pagination",
+          "running",
+          "running_limit",
+          "sprites",
+          "suspended",
+          "warm",
+          "warm_limit"
+        ],
+        "type": "object"
+      },
+      "SpriteResponse": {
+        "properties": {
+          "backend": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpriteBackend"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SpriteResponse"
+          },
+          "environment_version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "last_running_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "last_warming_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SpriteRunningStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "url_settings": {
+            "$ref": "#/components/schemas/UrlSettings"
+          },
+          "version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "created_at",
+          "environment_version",
+          "id",
+          "last_running_at",
+          "last_warming_at",
+          "name",
+          "organization",
+          "status",
+          "updated_at",
+          "url",
+          "url_settings",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SpriteRunningStatus": {
+        "enum": [
+          "cold",
+          "deleting",
+          "error",
+          "running",
+          "suspended",
+          "warm"
+        ],
+        "type": "string"
+      },
+      "SpriteRuntime": {
+        "enum": [
+          "dedicated",
+          "default",
+          "dev"
+        ],
+        "type": "string"
+      },
+      "SpriteStreamEvent": {
+        "properties": {
+          "last_running_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "last_warming_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "org": {
+            "$ref": "#/components/schemas/SpriteStreamOrg"
+          },
+          "running_version": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SpriteRunningStatus"
+          },
+          "stop_reason": {
+            "$ref": "#/components/schemas/StopReason"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "const": "heartbeat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "SpriteStreamOrg": {
+        "properties": {
+          "cold": {
+            "type": "integer"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "running": {
+            "type": "integer"
+          },
+          "running_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "warm": {
+            "type": "integer"
+          },
+          "warm_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cold",
+          "name",
+          "running",
+          "running_limit",
+          "warm",
+          "warm_limit"
+        ],
+        "type": "object"
+      },
+      "SpriteUsageRequest": {
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "StopReason": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "reason": {
+            "$ref": "#/components/schemas/StopReasonKind"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "StopReasonKind": {
+        "enum": [
+          "spend_limit"
+        ],
+        "type": "string"
+      },
+      "UpdateConnectionRequest": {
+        "properties": {
+          "access_policy": {
+            "$ref": "#/components/schemas/AccessPolicy"
+          }
+        },
+        "required": [
+          "access_policy"
+        ],
+        "type": "object"
+      },
+      "UpdateCustomApiConnectionRequest": {
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "auth_custom_header_name": {
+            "type": "string"
+          },
+          "auth_header_prefix": {
+            "type": "string"
+          },
+          "auth_method": {
+            "$ref": "#/components/schemas/CustomApiAuthMethod"
+          },
+          "auth_query_param_name": {
+            "type": "string"
+          },
+          "auth_url_path_template": {
+            "type": "string"
+          },
+          "base_api_url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "test_url": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "UpdateSpriteRequest": {
+        "properties": {
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url_settings": {
+            "$ref": "#/components/schemas/UrlSettingsRequest"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "UrlAuth": {
+        "enum": [
+          "public",
+          "sprite"
+        ],
+        "type": "string"
+      },
+      "UrlPrivateAccess": {
+        "enum": [
+          "admins",
+          "organization"
+        ],
+        "type": "string"
+      },
+      "UrlSettings": {
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/UrlAuth"
+          },
+          "private_access": {
+            "$ref": "#/components/schemas/UrlPrivateAccess"
+          }
+        },
+        "required": [
+          "auth"
+        ],
+        "type": "object"
+      },
+      "UrlSettingsRequest": {
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/UrlAuth"
+          },
+          "private_access": {
+            "$ref": "#/components/schemas/UrlPrivateAccess"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "UsageBucket": {
+        "properties": {
+          "cpu_time_sec": {
+            "type": "number"
+          },
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hot_storage_byte_sec": {
+            "type": "number"
+          },
+          "image_storage_byte_sec": {
+            "type": "number"
+          },
+          "last_recorded_at": {
+            "format": "date-time",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "network_egress_bytes": {
+            "type": "number"
+          },
+          "network_ingress_bytes": {
+            "type": "number"
+          },
+          "reserved_memory_byte_sec": {
+            "type": "number"
+          },
+          "sprite_ref": {
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "storage_byte_sec": {
+            "type": "number"
+          },
+          "storage_delete_requests": {
+            "type": "number"
+          },
+          "storage_egress_bytes": {
+            "type": "number"
+          },
+          "storage_ingress_bytes": {
+            "type": "number"
+          },
+          "storage_read_requests": {
+            "type": "number"
+          },
+          "storage_request_attempts": {
+            "type": "number"
+          },
+          "storage_write_requests": {
+            "type": "number"
+          },
+          "suspend_storage_byte_sec": {
+            "type": [
+              "null",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "cpu_time_sec",
+          "end",
+          "hot_storage_byte_sec",
+          "last_recorded_at",
+          "network_egress_bytes",
+          "network_ingress_bytes",
+          "reserved_memory_byte_sec",
+          "start",
+          "storage_byte_sec",
+          "storage_delete_requests",
+          "storage_egress_bytes",
+          "storage_ingress_bytes",
+          "storage_read_requests",
+          "storage_request_attempts",
+          "storage_write_requests",
+          "suspend_storage_byte_sec"
+        ],
+        "type": "object"
+      },
+      "UsageModelBreakdown": {
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "usd"
+        ],
+        "type": "object"
+      },
+      "UsagePoint": {
+        "properties": {
+          "ts": {
+            "type": "integer"
+          },
+          "usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ts",
+          "usd"
+        ],
+        "type": "object"
+      },
+      "UsageRequest": {
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "group_by": {
+            "type": "string"
+          },
+          "interval": {
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "UsageResponse": {
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interval": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/UsageBucket"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "end",
+          "interval",
+          "partial",
+          "start",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "UsageSpritesRequest": {
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "UsageSpritesResponse": {
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sprite_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "end",
+          "sprite_refs",
+          "start"
+        ],
+        "type": "object"
+      },
+      "WriteResponse": {
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "path",
+          "size"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "version": "2026-01-09"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/oauth/connections": {
+      "get": {
+        "operationId": "list_connectors",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListConnectionsRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/api_key": {
+      "post": {
+        "operationId": "create_api_key_connector",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "access_policy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AccessPolicy"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "query",
+            "name": "api_key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_api_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/custom_api": {
+      "post": {
+        "operationId": "create_custom_api_connector",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "access_policy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AccessPolicy"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "query",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_custom_header_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_header_prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_method",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CustomApiAuthMethod"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_query_param_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_url_path_template",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_api_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "description",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "test_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomApiConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/custom_api/test": {
+      "post": {
+        "operationId": "test_custom_api_connector",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_custom_header_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_header_prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_method",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CustomApiAuthMethod"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_query_param_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_url_path_template",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_api_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "connection_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "test_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomApiTestRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomApiTestResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/custom_api/{id}": {
+      "put": {
+        "operationId": "update_custom_api_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_custom_header_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_header_prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_method",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CustomApiAuthMethod"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_query_param_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_url_path_template",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_api_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "description",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "test_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCustomApiConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/provision": {
+      "post": {
+        "operationId": "provision_connector",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProvisionConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/{id}": {
+      "delete": {
+        "operationId": "delete_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "update_connector",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "access_policy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AccessPolicy"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_connector",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "access_policy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AccessPolicy"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConnectionRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/{id}/balance": {
+      "get": {
+        "operationId": "get_connector_balance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionBalanceResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/connections/{id}/usage": {
+      "get": {
+        "operationId": "get_connector_usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionUsageResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/{provider}/authorize": {
+      "get": {
+        "operationId": "authorize_oauth_connector",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "add_scopes",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "application_name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "auth_redirect",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scopes",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site_url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthAuthorizeRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthAuthorizeResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/oauth/{provider}/callback": {
+      "post": {
+        "operationId": "complete_oauth_connector",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "access_policy",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AccessPolicy"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "credential",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "payload",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthCallbackRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites": {
+      "get": {
+        "operationId": "list_sprites",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "continuation_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_results",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListSpritesRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpriteListResponse"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpriteStreamEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "create_sprite",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "url_settings",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UrlSettingsRequest"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "query",
+            "name": "labels",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "runtime",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SpriteRuntime"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_for_capacity",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSpriteRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpriteResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}": {
+      "delete": {
+        "operationId": "delete_sprite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_sprite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpriteResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "update_sprite",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "url_settings",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UrlSettingsRequest"
+            },
+            "style": "deepObject"
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "labels",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSpriteRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpriteResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/checkpoint": {
+      "post": {
+        "operationId": "create_checkpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCheckpointRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/checkpoints": {
+      "get": {
+        "operationId": "list_checkpoints",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "history",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeAuto",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeUnhealthy",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointList"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointHistoryMatches"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/checkpoints/{checkpoint_id}": {
+      "delete": {
+        "operationId": "delete_checkpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "checkpoint_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_checkpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "checkpoint_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/checkpoints/{checkpoint_id}/restore": {
+      "post": {
+        "operationId": "restore_checkpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "checkpoint_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/exec": {
+      "get": {
+        "operationId": "list_exec_sessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecSessionListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "exec_command",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cmd",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dir",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "env",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stdin",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecStdin"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecOutput"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/exec/{session_id}/kill": {
+      "post": {
+        "operationId": "kill_exec_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "signal",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecKillComplete"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecKillEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/chmod": {
+      "post": {
+        "operationId": "change_file_mode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChmodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChmodResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/chown": {
+      "post": {
+        "operationId": "change_file_owner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChownRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChownResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/copy": {
+      "post": {
+        "operationId": "copy_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/delete": {
+      "delete": {
+        "operationId": "delete_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asRoot",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recursive",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workingDir",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/list": {
+      "get": {
+        "operationId": "list_directory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pattern",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recursive",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workingDir",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/read": {
+      "get": {
+        "operationId": "read_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workingDir",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContents"
+                }
+              }
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContents"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/rename": {
+      "post": {
+        "operationId": "rename_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenameResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/fs/write": {
+      "put": {
+        "operationId": "write_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asRoot",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mkdirParents",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workingDir",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/FileContents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/policy/network": {
+      "get": {
+        "operationId": "get_network_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkPolicyRequest"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "set_network_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkPolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/policy/privileges": {
+      "delete": {
+        "operationId": "delete_privileges_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_privileges_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivilegesPolicyDoc"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "set_privileges_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivilegesPolicyDoc"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/policy/resources": {
+      "delete": {
+        "operationId": "delete_resources_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_resources_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcesPolicyDoc"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "set_resources_policy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourcesPolicyDoc"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services": {
+      "get": {
+        "operationId": "list_services",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services/{service_name}": {
+      "delete": {
+        "operationId": "delete_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "create_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "duration",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAlreadyRunning"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services/{service_name}/logs": {
+      "get": {
+        "operationId": "get_service_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "duration",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services/{service_name}/restart": {
+      "post": {
+        "operationId": "restart_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "duration",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services/{service_name}/start": {
+      "post": {
+        "operationId": "start_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "duration",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/sprites/{name}/services/{service_name}/stop": {
+      "post": {
+        "operationId": "stop_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "service_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/usage": {
+      "get": {
+        "operationId": "get_usage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/usage/filters/sprites": {
+      "get": {
+        "operationId": "list_usage_sprites",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageSpritesRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSpritesResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/usage/{sprite}": {
+      "get": {
+        "operationId": "get_sprite_usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sprite",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpriteUsageRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.sprites.dev"
+    }
+  ]
+}

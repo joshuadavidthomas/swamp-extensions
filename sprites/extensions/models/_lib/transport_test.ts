@@ -156,12 +156,17 @@ function context(
 Deno.test("openChannel uses real TLS and WebSocket framing, graceful close, and cancellation", async () => {
   const server = https.createServer({ cert: fixture.cert, key: fixture.key });
   const webSockets = new WebSocketServer({ server });
-  const requests: Array<{ url?: string; authorization?: string }> = [];
+  const requests: Array<{
+    url?: string;
+    authorization?: string;
+    version?: string | string[];
+  }> = [];
   const closes: Array<{ code: number; reason: string }> = [];
   webSockets.on("connection", (socket, request) => {
     requests.push({
       url: request.url,
       authorization: request.headers.authorization,
+      version: request.headers["sprites-api-version"],
     });
     socket.on(
       "close",
@@ -212,6 +217,7 @@ Deno.test("openChannel uses real TLS and WebSocket framing, graceful close, and 
     assertEquals(requests.length, 2);
     for (const request of requests) {
       assertEquals(request.authorization, "Bearer placeholder");
+      assertEquals(request.version, "2026-01-09");
       assert(!request.url?.includes("placeholder"));
     }
     assertEquals(
@@ -461,12 +467,14 @@ Deno.test("runProxy delivers close-delimited responses before bounded cleanup", 
 Deno.test("executeHttp uses real hostname-checked TLS and decodes exact HTTP chunks", async () => {
   let requestUrl = "";
   let authorization = "";
+  let version: string | string[] | undefined;
   let requestBody = new Uint8Array();
   const server = https.createServer(
     { cert: fixture.cert, key: fixture.key },
     async (request, response) => {
       requestUrl = request.url ?? "";
       authorization = request.headers.authorization ?? "";
+      version = request.headers["sprites-api-version"];
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       requestBody = new Uint8Array(Buffer.concat(chunks));
@@ -507,6 +515,7 @@ Deno.test("executeHttp uses real hostname-checked TLS and decodes exact HTTP chu
       "/v1/sprites/worker/exec?cmd=printf&cmd=a+b&env=A%3D1&env=B%3Dtwo",
     );
     assertEquals(authorization, "Bearer placeholder");
+    assertEquals(version, "2026-01-09");
     assertEquals(requestBody, input);
     assertEquals(result, {
       stdout: new Uint8Array([0, 255]),
@@ -544,11 +553,13 @@ Deno.test("executeHttp uses real hostname-checked TLS and decodes exact HTTP chu
 
 Deno.test("requestGateway crosses the real WebSocket proxy and a validated inner TLS session", async () => {
   let innerAuthorization: string | undefined;
+  let innerVersion: string | string[] | undefined;
   let innerBody = new Uint8Array();
   const gateway = https.createServer(
     { cert: fixture.cert, key: fixture.key },
     async (request, response) => {
       innerAuthorization = request.headers.authorization;
+      innerVersion = request.headers["sprites-api-version"];
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       innerBody = new Uint8Array(Buffer.concat(chunks));
@@ -633,6 +644,7 @@ Deno.test("requestGateway crosses the real WebSocket proxy and a validated inner
     assertEquals(targets, [{ host: "api.sprites.dev", port: 443 }]);
     assertEquals(outerAuth, ["Bearer placeholder"]);
     assertEquals(innerAuthorization, undefined);
+    assertEquals(innerVersion, undefined);
     assertEquals(innerBody, new Uint8Array([0, 255, 4]));
     assertEquals(result.status, 207);
     assertEquals(result.statusText, "Multi-Status");

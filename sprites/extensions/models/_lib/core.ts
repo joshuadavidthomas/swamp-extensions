@@ -2,6 +2,11 @@
 /** Shared HTTP, output, and method boundaries for the Sprites API. @module */
 import { z } from "npm:zod@4.4.3";
 
+/** Dated API version this client implements, sent so a new provider default cannot change it. */
+export const SPRITES_API_VERSION = "2026-01-09";
+/** Request header that selects the API version. */
+export const SPRITES_API_VERSION_HEADER = "Sprites-Api-Version";
+
 export const Environment = z.record(z.string(), z.string()).meta({
   sensitive: true,
 });
@@ -128,6 +133,7 @@ export async function request(
 ): Promise<Response> {
   const headers = new Headers(options.headers);
   headers.set("authorization", `Bearer ${ctx.globalArgs.token}`);
+  headers.set(SPRITES_API_VERSION_HEADER, SPRITES_API_VERSION);
   if (options.json !== undefined) {
     headers.set("content-type", "application/json");
   }
