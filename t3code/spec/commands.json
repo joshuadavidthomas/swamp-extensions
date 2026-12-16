@@ -1,0 +1,1985 @@
+{
+  "t3 environment list": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--dev-url": "string",
+      "--json": "boolean"
+    },
+    "results": {
+      "none": {
+        "exit": 0,
+        "json": {
+          "type": "array"
+        }
+      }
+    }
+  },
+  "t3 environment unlink": {
+    "arguments": [
+      "environment-id string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--dev-url": "string"
+    },
+    "results": {
+      "unknown": {
+        "exit": 0,
+        "text": "No linked environment missing."
+      }
+    }
+  },
+  "t3 project add": {
+    "arguments": [
+      "path string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--title": "string",
+      "--track": "string"
+    },
+    "results": {
+      "added": {
+        "exit": 0,
+        "text": "Added project <id> (Probe) at <folder>/project."
+      }
+    }
+  },
+  "t3 project remove": {
+    "arguments": [
+      "project string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--force": "boolean"
+    },
+    "results": {
+      "removed": {
+        "exit": 0,
+        "text": "Removed project <id> (Other)."
+      }
+    }
+  },
+  "t3 project rename": {
+    "arguments": [
+      "project string",
+      "title string"
+    ],
+    "flags": {
+      "--base-dir": "string"
+    },
+    "results": {
+      "renamed": {
+        "exit": 0,
+        "text": "Renamed project <id> to Renamed."
+      },
+      "same name": {
+        "exit": 0,
+        "text": "Project <id> is already named Renamed."
+      }
+    }
+  },
+  "t3 theme set": {
+    "arguments": [
+      "theme string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--id": "string"
+    },
+    "results": {
+      "set": {
+        "exit": 0,
+        "text": "Environment theme set to \"ocean\" in <data>/userdata/settings.json."
+      }
+    }
+  },
+  "t3 thread configure": {
+    "arguments": [
+      "thread string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--model": "string",
+      "--option": "string",
+      "--provider": "string"
+    },
+    "results": {
+      "read": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "instanceId": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instanceId",
+            "model"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 thread list": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--project": "string"
+    },
+    "results": {
+      "listed": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "properties": {
+              "blockedOnThreadWait": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "creationSource": {
+                "type": "string"
+              },
+              "interactionMode": {
+                "type": "string"
+              },
+              "itemCount": {
+                "type": "number"
+              },
+              "latestRunId": {
+                "type": "string"
+              },
+              "link": {
+                "type": "string"
+              },
+              "linkedPullRequest": {
+                "type": "null"
+              },
+              "model": {
+                "type": "string"
+              },
+              "openPullRequestCount": {
+                "type": "number"
+              },
+              "parentThreadId": {
+                "type": "null"
+              },
+              "pendingBackgroundTasks": {
+                "type": "array"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "providerInstanceId": {
+                "type": "string"
+              },
+              "pullRequestCount": {
+                "type": "number"
+              },
+              "pullRequests": {
+                "type": "array"
+              },
+              "relationshipToParent": {
+                "type": "null"
+              },
+              "runtimeMode": {
+                "type": "string"
+              },
+              "settled": {
+                "type": "boolean"
+              },
+              "settledAt": {
+                "type": "null"
+              },
+              "snoozed": {
+                "type": "boolean"
+              },
+              "snoozedUntil": {
+                "type": "null"
+              },
+              "status": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "waitingForInput": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "blockedOnThreadWait",
+              "createdAt",
+              "createdBy",
+              "creationSource",
+              "interactionMode",
+              "itemCount",
+              "latestRunId",
+              "link",
+              "linkedPullRequest",
+              "model",
+              "openPullRequestCount",
+              "parentThreadId",
+              "pendingBackgroundTasks",
+              "pinned",
+              "projectId",
+              "providerInstanceId",
+              "pullRequestCount",
+              "pullRequests",
+              "relationshipToParent",
+              "runtimeMode",
+              "settled",
+              "settledAt",
+              "snoozed",
+              "snoozedUntil",
+              "status",
+              "threadId",
+              "title",
+              "updatedAt",
+              "waitingForInput"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      }
+    }
+  },
+  "t3 thread send": {
+    "arguments": [
+      "thread string",
+      "message string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--output-schema": "string",
+      "--wait": "boolean"
+    },
+    "results": {
+      "queued": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "delivery": {
+              "type": "string"
+            },
+            "link": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "delivery",
+            "link",
+            "messageId",
+            "runId",
+            "status",
+            "threadId"
+          ],
+          "type": "object"
+        }
+      },
+      "run failed": {
+        "exit": 1,
+        "json": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "null"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "reply",
+            "runId",
+            "status",
+            "threadId"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 thread show": {
+    "arguments": [
+      "thread string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--messages": "integer"
+    },
+    "results": {
+      "failed": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "messages": {
+              "items": {
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "role",
+                  "runId",
+                  "text"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "thread": {
+              "properties": {
+                "activeRunId": {
+                  "type": "null"
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "branch": {
+                  "type": "null"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "createdBy": {
+                  "type": "string"
+                },
+                "creationSource": {
+                  "type": "string"
+                },
+                "interactionMode": {
+                  "type": "string"
+                },
+                "itemCount": {
+                  "type": "number"
+                },
+                "latestRunId": {
+                  "type": "string"
+                },
+                "link": {
+                  "type": "string"
+                },
+                "linkedPullRequest": {
+                  "type": "null"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "parentThreadId": {
+                  "type": "null"
+                },
+                "pendingRequestCount": {
+                  "type": "number"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "providerInstanceId": {
+                  "type": "string"
+                },
+                "relationshipToParent": {
+                  "type": "null"
+                },
+                "runCount": {
+                  "type": "number"
+                },
+                "runtimeMode": {
+                  "type": "string"
+                },
+                "settled": {
+                  "type": "boolean"
+                },
+                "settledAt": {
+                  "type": "null"
+                },
+                "snoozed": {
+                  "type": "boolean"
+                },
+                "snoozedUntil": {
+                  "type": "null"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "threadId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "titleRegeneration": {
+                  "type": "null"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "worktreePath": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "activeRunId",
+                "archived",
+                "branch",
+                "createdAt",
+                "createdBy",
+                "creationSource",
+                "interactionMode",
+                "itemCount",
+                "latestRunId",
+                "link",
+                "linkedPullRequest",
+                "model",
+                "parentThreadId",
+                "pendingRequestCount",
+                "projectId",
+                "providerInstanceId",
+                "relationshipToParent",
+                "runCount",
+                "runtimeMode",
+                "settled",
+                "settledAt",
+                "snoozed",
+                "snoozedUntil",
+                "status",
+                "threadId",
+                "title",
+                "titleRegeneration",
+                "updatedAt",
+                "worktreePath"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "error",
+            "messages",
+            "thread"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 thread start": {
+    "arguments": [
+      "project string",
+      "message string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--branch": "string",
+      "--generate-title": "boolean",
+      "--json": "boolean",
+      "--model": "string",
+      "--option": "string",
+      "--output-schema": "string",
+      "--provider": "string",
+      "--title": "string",
+      "--wait": "boolean",
+      "--worktree": "string"
+    },
+    "results": {
+      "started": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "runId",
+            "threadId"
+          ],
+          "type": "object"
+        }
+      },
+      "run failed": {
+        "exit": 1,
+        "json": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "null"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "reply",
+            "runId",
+            "status",
+            "threadId"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 workflow cancel": {
+    "arguments": [
+      "run string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--reason": "string"
+    },
+    "results": {
+      "cancelled": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "null"
+                },
+                "endedAt": {
+                  "type": "string"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 workflow hooks": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean"
+    },
+    "results": {
+      "listed": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "workflow": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "workflow"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      }
+    }
+  },
+  "t3 workflow list": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--before": "string",
+      "--json": "boolean",
+      "--limit": "integer",
+      "--status": "running, waiting, paused, completed, stopped, skipped, cancelled",
+      "--subject": "string",
+      "--tag": "string"
+    },
+    "results": {
+      "last page": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "anyOf": [
+              {
+                "properties": {
+                  "detail": {
+                    "type": "null"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "parentRunId": {
+                    "type": "null"
+                  },
+                  "parentStep": {
+                    "type": "null"
+                  },
+                  "pauses": {
+                    "type": "number"
+                  },
+                  "result": {
+                    "properties": {
+                      "done": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "done"
+                    ],
+                    "type": "object"
+                  },
+                  "resumesAt": {
+                    "type": "null"
+                  },
+                  "retired": {
+                    "type": "boolean"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "number"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "detail",
+                  "endedAt",
+                  "parentRunId",
+                  "parentStep",
+                  "pauses",
+                  "result",
+                  "resumesAt",
+                  "retired",
+                  "runId",
+                  "startedAt",
+                  "status",
+                  "title",
+                  "updatedAt",
+                  "version",
+                  "workflow"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "detail": {
+                    "type": "null"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "parentRunId": {
+                    "type": "null"
+                  },
+                  "parentStep": {
+                    "type": "null"
+                  },
+                  "pauses": {
+                    "type": "number"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "resumesAt": {
+                    "type": "null"
+                  },
+                  "retired": {
+                    "type": "boolean"
+                  },
+                  "runId": {
+                    "type": "string"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "number"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "detail",
+                  "endedAt",
+                  "parentRunId",
+                  "parentStep",
+                  "pauses",
+                  "result",
+                  "resumesAt",
+                  "retired",
+                  "runId",
+                  "startedAt",
+                  "status",
+                  "title",
+                  "updatedAt",
+                  "version",
+                  "workflow"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "more": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "properties": {
+              "detail": {
+                "type": "null"
+              },
+              "endedAt": {
+                "type": "string"
+              },
+              "parentRunId": {
+                "type": "null"
+              },
+              "parentStep": {
+                "type": "null"
+              },
+              "pauses": {
+                "type": "number"
+              },
+              "result": {
+                "type": "null"
+              },
+              "resumesAt": {
+                "type": "null"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "version": {
+                "type": "number"
+              },
+              "workflow": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail",
+              "endedAt",
+              "parentRunId",
+              "parentStep",
+              "pauses",
+              "result",
+              "resumesAt",
+              "retired",
+              "runId",
+              "startedAt",
+              "status",
+              "title",
+              "updatedAt",
+              "version",
+              "workflow"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "stderr": "More runs follow: pass --before <id> for the next page."
+      }
+    }
+  },
+  "t3 workflow questions": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--kind": "string"
+    },
+    "results": {
+      "asked": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "properties": {
+              "askedAt": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "request": {
+                "properties": {
+                  "choices": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "choices",
+                  "title"
+                ],
+                "type": "object"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "thread": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "askedAt",
+              "name",
+              "request",
+              "runId",
+              "thread"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      }
+    }
+  },
+  "t3 workflow resume": {
+    "arguments": [
+      "run string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean"
+    },
+    "results": {
+      "resumed": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "null"
+                },
+                "endedAt": {
+                  "type": "null"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 workflow show": {
+    "arguments": [
+      "run string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean"
+    },
+    "results": {
+      "waiting": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": "null"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "null"
+                  },
+                  "endedAt": {
+                    "type": "null"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      },
+      "paused": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": "null"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 workflow signal": {
+    "arguments": [
+      "value string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--channel": "string",
+      "--id": "string",
+      "--run": "string",
+      "--wait": "string",
+      "--workflow": "string"
+    },
+    "results": {
+      "delivered": {
+        "exit": 0,
+        "text": "Delivered."
+      },
+      "kept": {
+        "exit": 0,
+        "text": "Kept until a run waits for it."
+      }
+    }
+  },
+  "t3 workflow start": {
+    "arguments": [
+      "workflow string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--input": "string",
+      "--json": "boolean",
+      "--key": "string"
+    },
+    "results": {
+      "started": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "null"
+                },
+                "endedAt": {
+                  "type": "null"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "t3 workflow store delete": {
+    "arguments": [
+      "key string"
+    ],
+    "flags": {
+      "--base-dir": "string"
+    },
+    "results": {
+      "deleted": {
+        "exit": 0,
+        "text": "Deleted k."
+      }
+    }
+  },
+  "t3 workflow store list": {
+    "arguments": [
+      "prefix string"
+    ],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean"
+    },
+    "results": {
+      "listed": {
+        "exit": 0,
+        "json": {
+          "items": {
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "properties": {
+                  "n": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "n"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      }
+    }
+  },
+  "t3 workflow store set": {
+    "arguments": [
+      "key string",
+      "value string"
+    ],
+    "flags": {
+      "--base-dir": "string"
+    },
+    "results": {
+      "set": {
+        "exit": 0,
+        "text": "Set k."
+      }
+    }
+  },
+  "t3 workflow withdraw": {
+    "arguments": [],
+    "flags": {
+      "--base-dir": "string",
+      "--json": "boolean",
+      "--reason": "string",
+      "--run": "string",
+      "--wait": "string"
+    },
+    "results": {
+      "withdrawn": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": "null"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "type": "null"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "null"
+                  },
+                  "endedAt": {
+                    "type": "null"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "null"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        }
+      },
+      "not open": {
+        "exit": 0,
+        "json": {
+          "properties": {
+            "run": {
+              "properties": {
+                "detail": {
+                  "type": "null"
+                },
+                "endedAt": {
+                  "type": "string"
+                },
+                "parentRunId": {
+                  "type": "null"
+                },
+                "parentStep": {
+                  "type": "null"
+                },
+                "pauses": {
+                  "type": "number"
+                },
+                "result": {
+                  "properties": {
+                    "done": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "done"
+                  ],
+                  "type": "object"
+                },
+                "resumesAt": {
+                  "type": "null"
+                },
+                "retired": {
+                  "type": "boolean"
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                },
+                "workflow": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "detail",
+                "endedAt",
+                "parentRunId",
+                "parentStep",
+                "pauses",
+                "result",
+                "resumesAt",
+                "retired",
+                "runId",
+                "startedAt",
+                "status",
+                "title",
+                "updatedAt",
+                "version",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "attempts": {
+                    "type": "number"
+                  },
+                  "detail": {
+                    "type": "string"
+                  },
+                  "endedAt": {
+                    "type": "string"
+                  },
+                  "environmentId": {
+                    "type": "null"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "properties": {
+                      "withdrawn": {
+                        "properties": {
+                          "by": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "null"
+                          }
+                        },
+                        "required": [
+                          "by",
+                          "reason"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "withdrawn"
+                    ],
+                    "type": "object"
+                  },
+                  "said": {
+                    "type": "null"
+                  },
+                  "startedAt": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "attempts",
+                  "detail",
+                  "endedAt",
+                  "environmentId",
+                  "kind",
+                  "name",
+                  "result",
+                  "said",
+                  "startedAt",
+                  "status",
+                  "threadId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "run",
+            "steps"
+          ],
+          "type": "object"
+        },
+        "stderr": "Run <id> has no open question \"go\"; nothing to withdraw."
+      }
+    }
+  }
+}

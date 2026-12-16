@@ -1,0 +1,75 @@
+name: t3code-drift
+
+on:
+  schedule:
+    - cron: "47 14 * * 1" # Mondays, 14:47 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: t3code-drift
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  observe:
+    name: Run and record the latest T3 Code release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # This job runs code downloaded from npm, so it gets no token that can write.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Record the latest stable release
+        working-directory: t3code
+        run: deno task spec:observe "$RUNNER_TEMP/release.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error
+          retention-days: 14
+
+  report:
+    name: Compare the release with the snapshot
+    needs: observe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # required to open or update the drift issue
+    env:
+      REPORT: t3code-drift.md
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      # Only data crosses over: nothing from the release runs in this job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/record
+
+      - name: Compare the record with the snapshot
+        id: check
+        run: ./scripts/spec-drift.sh check t3code "$REPORT" "$RUNNER_TEMP/record/release.json"
+
+      - name: Open or update the drift issue
+        if: steps.check.outputs.drift == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/spec-drift.sh issue t3code "$REPORT"

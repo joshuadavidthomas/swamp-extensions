@@ -1,0 +1,6282 @@
+{
+  "HTTP GET /.well-known/t3/environment": {
+    "success": {
+      "properties": {
+        "alwaysOn": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "properties": {
+            "accessTokenRenewal": {
+              "type": "boolean"
+            },
+            "agentActivityPublishing": {
+              "type": "boolean"
+            },
+            "agentFeedback": {
+              "type": "boolean"
+            },
+            "attachmentUploads": {
+              "type": "boolean"
+            },
+            "cloudVoiceTranscription": {
+              "type": "boolean"
+            },
+            "commandOutputStreaming": {
+              "type": "boolean"
+            },
+            "connectionProbe": {
+              "type": "boolean"
+            },
+            "databaseStorage": {
+              "type": "boolean"
+            },
+            "desktopAppChannelSwitch": {
+              "type": "boolean"
+            },
+            "desktopAppUpdate": {
+              "type": "boolean"
+            },
+            "environmentIcon": {
+              "type": "boolean"
+            },
+            "environmentName": {
+              "type": "boolean"
+            },
+            "environmentThemes": {
+              "type": "boolean"
+            },
+            "fastWorktreeCheckout": {
+              "type": "boolean"
+            },
+            "fileAttachments": {
+              "properties": {
+                "maxUploadBytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "tailscalePeer": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "maxUploadBytes"
+              ],
+              "type": "object"
+            },
+            "freshContext": {
+              "type": "boolean"
+            },
+            "hostPressure": {
+              "type": "boolean"
+            },
+            "htmlPreviewTheme": {
+              "type": "boolean"
+            },
+            "ignoredFileListing": {
+              "type": "boolean"
+            },
+            "ignoredFileSearch": {
+              "type": "boolean"
+            },
+            "inlineMessageContext": {
+              "type": "boolean"
+            },
+            "issueLinkedThreads": {
+              "type": "boolean"
+            },
+            "issueTrackerAccounts": {
+              "type": "boolean"
+            },
+            "issues": {
+              "type": "boolean"
+            },
+            "linkClientPairing": {
+              "type": "boolean"
+            },
+            "linkFence": {
+              "type": "boolean"
+            },
+            "linkPairingForLink": {
+              "type": "boolean"
+            },
+            "linkThreadStream": {
+              "type": "boolean"
+            },
+            "linkedThreadRefreshes": {
+              "type": "boolean"
+            },
+            "localServerStop": {
+              "type": "boolean"
+            },
+            "mcpApprovalCodes": {
+              "type": "boolean"
+            },
+            "mcpHostedApproval": {
+              "type": "boolean"
+            },
+            "mcpModeLimitHeader": {
+              "type": "boolean"
+            },
+            "modelCatalogRefresh": {
+              "type": "boolean"
+            },
+            "npmReleaseLookup": {
+              "type": "boolean"
+            },
+            "oneTimeSchedules": {
+              "type": "boolean"
+            },
+            "otlpEndpointCheck": {
+              "type": "boolean"
+            },
+            "peerLinkPairingCodes": {
+              "type": "boolean"
+            },
+            "peerLinks": {
+              "type": "boolean"
+            },
+            "previewTunnelSetting": {
+              "type": "boolean"
+            },
+            "projectCloneTracking": {
+              "type": "boolean"
+            },
+            "projectOrganization": {
+              "type": "boolean"
+            },
+            "projectProviderInstanceOverrides": {
+              "type": "boolean"
+            },
+            "projectSettingsOverrides": {
+              "type": "boolean"
+            },
+            "projectWorktreeCleanup": {
+              "type": "boolean"
+            },
+            "providerWorkspaceSnapshotsOnDemand": {
+              "type": "boolean"
+            },
+            "pullRequestChecks": {
+              "type": "boolean"
+            },
+            "pullRequestStackActions": {
+              "type": "boolean"
+            },
+            "pullRequests": {
+              "type": "boolean"
+            },
+            "questionAttachments": {
+              "type": "boolean"
+            },
+            "repositoryIdentity": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "requiredWorktreeBootstrap": {
+              "type": "boolean"
+            },
+            "runScopedThreadWait": {
+              "type": "boolean"
+            },
+            "scheduledTaskGateScripts": {
+              "type": "boolean"
+            },
+            "scheduledTaskThreadModes": {
+              "type": "boolean"
+            },
+            "secretSourceCheck": {
+              "type": "boolean"
+            },
+            "serverBrowser": {
+              "type": "boolean"
+            },
+            "serverInstallation": {},
+            "serverResolvedCommandContext": {
+              "type": "boolean"
+            },
+            "serverSelfUpdate": {
+              "enum": [
+                "boot-service",
+                "desktop-managed",
+                "respawn"
+              ],
+              "type": "string"
+            },
+            "serverSelfUpdateProgress": {
+              "type": "boolean"
+            },
+            "serverUpdateStaging": {
+              "type": "boolean"
+            },
+            "serverUpdateThreadContinuation": {
+              "type": "boolean"
+            },
+            "sessionKeyPairing": {
+              "type": "boolean"
+            },
+            "settledWorktreeCleanup": {
+              "type": "boolean"
+            },
+            "shellOlderSettled": {
+              "type": "boolean"
+            },
+            "shellThreadFamilies": {
+              "type": "boolean"
+            },
+            "sideChats": {
+              "type": "boolean"
+            },
+            "storageCleanup": {
+              "type": "boolean"
+            },
+            "storageCleanupRun": {
+              "type": "boolean"
+            },
+            "textGeneratorUpdates": {
+              "type": "boolean"
+            },
+            "threadActiveReorder": {
+              "type": "boolean"
+            },
+            "threadAutoSettleOptOut": {
+              "type": "boolean"
+            },
+            "threadAutoSettlement": {
+              "type": "boolean"
+            },
+            "threadAutoSettlementScope": {
+              "type": "boolean"
+            },
+            "threadForceStop": {
+              "type": "boolean"
+            },
+            "threadGroups": {
+              "type": "boolean"
+            },
+            "threadImport": {
+              "type": "boolean"
+            },
+            "threadPinReorder": {
+              "type": "boolean"
+            },
+            "threadPinning": {
+              "type": "boolean"
+            },
+            "threadProjectFromScratch": {
+              "type": "boolean"
+            },
+            "threadPullRequestLinking": {
+              "type": "boolean"
+            },
+            "threadPullRequestWatch": {
+              "type": "boolean"
+            },
+            "threadPullRequests": {
+              "type": "boolean"
+            },
+            "threadRestartContinuation": {
+              "type": "boolean"
+            },
+            "threadSettlement": {
+              "type": "boolean"
+            },
+            "threadSnooze": {
+              "type": "boolean"
+            },
+            "threadStop": {
+              "type": "boolean"
+            },
+            "threadTitleRegeneration": {
+              "type": "boolean"
+            },
+            "threadVisitedTracking": {
+              "type": "boolean"
+            },
+            "threadWorkspaceMoves": {
+              "type": "boolean"
+            },
+            "triage": {
+              "type": "boolean"
+            },
+            "usageLimitSources": {
+              "type": "boolean"
+            },
+            "usageModelAliases": {
+              "type": "boolean"
+            },
+            "usagePriceOverrides": {
+              "type": "boolean"
+            },
+            "vcsBranchStatus": {
+              "type": "boolean"
+            },
+            "voicePcm16": {
+              "type": "boolean"
+            },
+            "voiceTranscription": {
+              "type": "boolean"
+            },
+            "worktreesDirectory": {
+              "type": "boolean"
+            },
+            "wsAckWindow": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "databaseMigration": {
+          "type": "integer"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "orchestrationProtocolVersion": {
+          "type": "integer"
+        },
+        "platform": {
+          "properties": {
+            "arch": {
+              "enum": [
+                "arm64",
+                "other",
+                "x64"
+              ],
+              "type": "string"
+            },
+            "machine": {},
+            "os": {
+              "enum": [
+                "darwin",
+                "linux",
+                "unknown",
+                "windows"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "arch",
+            "os"
+          ],
+          "type": "object"
+        },
+        "serverVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "capabilities",
+        "environmentId",
+        "label",
+        "platform",
+        "serverVersion"
+      ],
+      "type": "object"
+    }
+  },
+  "HTTP GET /api/voice/status": {
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "success": {
+      "anyOf": [
+        {
+          "properties": {
+            "acceleration": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "auto"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "cpu"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              ]
+            },
+            "benchmarkTier": {
+              "enum": [
+                "accelerated",
+                "cpu"
+              ],
+              "type": "string"
+            },
+            "gpuDevices": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "languages": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "model": {
+              "type": "string"
+            },
+            "modelId": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "modelLoadState": {
+              "enum": [
+                "busy",
+                "loaded",
+                "unloaded"
+              ],
+              "type": "string"
+            },
+            "modelUnloadTimeout": {
+              "enum": [
+                "hour_1",
+                "immediately",
+                "min_10",
+                "min_15",
+                "min_2",
+                "min_5",
+                "never"
+              ],
+              "type": "string"
+            },
+            "size": {
+              "type": "number"
+            },
+            "state": {
+              "enum": [
+                "missing-model",
+                "ready",
+                "transcribing"
+              ],
+              "type": "string"
+            },
+            "supported": {
+              "enum": [
+                true
+              ],
+              "type": "boolean"
+            },
+            "supportsBufferedStreaming": {
+              "type": "boolean"
+            },
+            "supportsConcurrentPreparation": {
+              "type": "boolean"
+            },
+            "supportsLanguageDetection": {
+              "type": "boolean"
+            },
+            "supportsModelLinking": {
+              "type": "boolean"
+            },
+            "supportsStreamPcm16": {
+              "type": "boolean"
+            },
+            "supportsStreaming": {
+              "type": "boolean"
+            },
+            "supportsTranslation": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "acceleration",
+            "gpuDevices",
+            "model",
+            "modelId",
+            "modelUnloadTimeout",
+            "size",
+            "state",
+            "supported",
+            "supportsStreaming",
+            "supportsTranslation"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "supported": {
+              "enum": [
+                false
+              ],
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reason",
+            "supported"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "HTTP POST /api/auth/websocket-ticket": {
+    "success": {
+      "properties": {
+        "expiresAt": {
+          "type": "string"
+        },
+        "ticket": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "ticket"
+      ],
+      "type": "object"
+    }
+  },
+  "HTTP POST /api/voice/transcribe": {
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "success": {
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC device.action": {
+    "payload": {
+      "anyOf": [
+        {
+          "properties": {
+            "appId": {
+              "type": "string"
+            },
+            "decision": {
+              "enum": [
+                "grant",
+                "reset",
+                "revoke"
+              ],
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "permission": {
+              "enum": [
+                "calendar",
+                "camera",
+                "contacts",
+                "faceid",
+                "location",
+                "media-library",
+                "microphone",
+                "motion",
+                "notifications",
+                "photos",
+                "reminders"
+              ],
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "setPermission"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "appId",
+            "decision",
+            "deviceId",
+            "permission",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "appId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "payload": {
+              "anyOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": {
+              "enum": [
+                "sendPush"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "appId",
+            "deviceId",
+            "payload",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "appId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "launchApp"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "appId",
+            "deviceId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "appId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "terminateApp"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "appId",
+            "deviceId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            },
+            "type": {
+              "enum": [
+                "setLocation"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "latitude",
+            "longitude",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "setting": {
+              "enum": [
+                "increaseContrast",
+                "networkEnabled",
+                "reduceMotion",
+                "reduceTransparency",
+                "showBorders",
+                "voiceOver"
+              ],
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "setToggle"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "deviceId",
+            "setting",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "clearLocation"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "openUrl"
+              ],
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "setAppearance"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "dark",
+                "light"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "setColorFilter"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "blue-yellow",
+                "grayscale",
+                "green-red",
+                "none",
+                "red-green"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "setLiquidGlass"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "clear",
+                "tinted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "setOrientation"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "landscape_left",
+                "landscape_right",
+                "portrait",
+                "portrait_upside_down"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "setTextSize"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "default",
+                "extra-large",
+                "large",
+                "small"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "deviceId": {
+              "type": "string"
+            },
+            "hostId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "type": {
+              "enum": [
+                "shake"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "deviceId",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "foregroundApp": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "version": {
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "readAt": {
+          "type": "string"
+        },
+        "settings": {
+          "properties": {
+            "appearance": {
+              "enum": [
+                "dark",
+                "light",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "colorFilter": {
+              "enum": [
+                "blue-yellow",
+                "grayscale",
+                "green-red",
+                "none",
+                "red-green",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "increaseContrast": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "liquidGlass": {
+              "enum": [
+                "clear",
+                "tinted",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "location": {
+              "properties": {
+                "latitude": {
+                  "type": "number"
+                },
+                "longitude": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "latitude",
+                "longitude"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "networkEnabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reduceMotion": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reduceTransparency": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "showBorders": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "textSize": {
+              "enum": [
+                "default",
+                "extra-large",
+                "large",
+                "small",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "voiceOver": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "deviceId",
+        "foregroundApp",
+        "hostId",
+        "readAt",
+        "settings"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC device.close": {
+    "payload": {
+      "properties": {
+        "deviceId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "hostId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "shutdown": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "type": "null"
+    }
+  },
+  "RPC device.detail": {
+    "payload": {
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "foregroundApp": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "version": {
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "readAt": {
+          "type": "string"
+        },
+        "settings": {
+          "properties": {
+            "appearance": {
+              "enum": [
+                "dark",
+                "light",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "colorFilter": {
+              "enum": [
+                "blue-yellow",
+                "grayscale",
+                "green-red",
+                "none",
+                "red-green",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "increaseContrast": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "liquidGlass": {
+              "enum": [
+                "clear",
+                "tinted",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "location": {
+              "properties": {
+                "latitude": {
+                  "type": "number"
+                },
+                "longitude": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "latitude",
+                "longitude"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "networkEnabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reduceMotion": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reduceTransparency": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "showBorders": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "textSize": {
+              "enum": [
+                "default",
+                "extra-large",
+                "large",
+                "small",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "voiceOver": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "deviceId",
+        "foregroundApp",
+        "hostId",
+        "readAt",
+        "settings"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC device.list": {
+    "payload": {
+      "properties": {
+        "inspectOnly": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "retryHostId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updateTool": {
+          "enum": [
+            "agent",
+            "hub",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "agentAccessEnabled": {
+          "type": "boolean"
+        },
+        "bootingDevices": {
+          "items": {
+            "properties": {
+              "booted": {
+                "type": "boolean"
+              },
+              "hostId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "physical": {
+                "type": "boolean"
+              },
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ],
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "booted",
+              "hostId",
+              "id",
+              "name",
+              "physical",
+              "platform",
+              "threadId",
+              "version"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "devices": {
+          "items": {
+            "properties": {
+              "booted": {
+                "type": "boolean"
+              },
+              "hostId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "physical": {
+                "type": "boolean"
+              },
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "booted",
+              "hostId",
+              "id",
+              "name",
+              "physical",
+              "platform",
+              "version"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "easHosts": {
+          "items": {
+            "properties": {
+              "agentDeviceInstalled": {
+                "type": "boolean"
+              },
+              "hubInstalled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "eas"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "platforms": {
+                "items": {
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "platform": {
+                      "enum": [
+                        "android",
+                        "ios"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "available",
+                    "platform"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "toolInspectionError": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "tools": {
+                "properties": {
+                  "agent": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  },
+                  "hub": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "agent",
+                  "hub"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "agentDeviceInstalled",
+              "hubInstalled",
+              "id",
+              "kind",
+              "label",
+              "platforms"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hostStatus": {
+          "enum": [
+            "disabled",
+            "failed",
+            "idle",
+            "installing",
+            "ready",
+            "starting"
+          ],
+          "type": "string"
+        },
+        "hostStatusDetail": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "hostStatuses": {
+          "additionalProperties": {
+            "properties": {
+              "androidDiscoveryIncomplete": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "detail": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "incompletePlatforms": {
+                "items": {
+                  "enum": [
+                    "android",
+                    "ios"
+                  ],
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "disabled",
+                  "failed",
+                  "idle",
+                  "installing",
+                  "ready",
+                  "starting"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "hosts": {
+          "items": {
+            "properties": {
+              "agentDeviceInstalled": {
+                "type": "boolean"
+              },
+              "hubInstalled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "local",
+                  "ssh"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "platforms": {
+                "items": {
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "platform": {
+                      "enum": [
+                        "android",
+                        "ios"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "available",
+                    "platform"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "toolInspectionError": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "tools": {
+                "properties": {
+                  "agent": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  },
+                  "hub": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "agent",
+                  "hub"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "agentDeviceInstalled",
+              "hubInstalled",
+              "id",
+              "kind",
+              "label",
+              "platforms"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "hubBasePath": {
+          "type": "string"
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "sessions": {
+          "items": {
+            "properties": {
+              "deviceId": {
+                "type": "string"
+              },
+              "hostId": {
+                "type": "string"
+              },
+              "openedAs": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "openedAt": {
+                "type": "string"
+              },
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ],
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deviceId",
+              "hostId",
+              "openedAt",
+              "platform",
+              "threadId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "simlockHosts": {
+          "items": {
+            "properties": {
+              "agentDeviceInstalled": {
+                "type": "boolean"
+              },
+              "hubInstalled": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "simlock"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "platforms": {
+                "items": {
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "platform": {
+                      "enum": [
+                        "android",
+                        "ios"
+                      ],
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "available",
+                    "platform"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "toolInspectionError": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "tools": {
+                "properties": {
+                  "agent": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  },
+                  "hub": {
+                    "properties": {
+                      "installedVersions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "requiredVersion": {
+                        "type": "string"
+                      },
+                      "runningVersion": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "installedVersions",
+                      "requiredVersion",
+                      "runningVersion"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "agent",
+                  "hub"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "agentDeviceInstalled",
+              "hubInstalled",
+              "id",
+              "kind",
+              "label",
+              "platforms"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "supportsEasHosts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportsHostRetry": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportsSimlockHosts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportsToolInspection": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "supportsToolUpdate": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentAccessEnabled",
+        "devices",
+        "hostStatus",
+        "hostStatuses",
+        "hosts",
+        "hubBasePath",
+        "onboardingCompleted",
+        "revision",
+        "sessions"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC device.open": {
+    "payload": {
+      "properties": {
+        "boot": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "platform",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "openedAs": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "openedAt": {
+          "type": "string"
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "hostId",
+        "openedAt",
+        "platform",
+        "threadId"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC device.shutdown": {
+    "payload": {
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "platform"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "type": "null"
+    }
+  },
+  "RPC guestShare.create": {
+    "payload": {
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "access:write",
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "$defs": {
+        "Objects_": {
+          "properties": {
+            "actions": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            "bounds": {
+              "properties": {
+                "height": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "width": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "x": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "height",
+                "width",
+                "x",
+                "y"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/Objects_"
+              },
+              "maxItems": 10000,
+              "type": "array"
+            },
+            "description": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "state": {
+              "properties": {
+                "active": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "busy": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "checked": {
+                  "enum": [
+                    "mixed",
+                    "off",
+                    "on",
+                    null
+                  ],
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "editable": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "expanded": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "focused": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "selected": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "visible": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "bounds",
+            "children",
+            "role"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "share": {
+          "properties": {
+            "createdAt": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "guestName": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "host": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "messages": {
+              "items": {
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "fullSizeBytes": {
+                              "maximum": 2147483648,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "sizeBytes": {
+                              "maximum": 2147483648,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "source": {
+                              "properties": {
+                                "_tag": {
+                                  "enum": [
+                                    "pasted-text"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "_tag"
+                              ],
+                              "type": [
+                                "null",
+                                "object"
+                              ]
+                            },
+                            "type": {
+                              "enum": [
+                                "file"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "mimeType",
+                            "name",
+                            "sizeBytes",
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "sizeBytes": {
+                              "maximum": 10485760,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "source": {
+                              "properties": {
+                                "accessibility": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "coordinateSpace": {
+                                          "enum": [
+                                            "captured-image"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "format": {
+                                          "enum": [
+                                            "element-tree"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "imageSize": {
+                                          "properties": {
+                                            "height": {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            },
+                                            "width": {
+                                              "minimum": 1,
+                                              "type": "integer"
+                                            }
+                                          },
+                                          "required": [
+                                            "height",
+                                            "width"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "root": {
+                                          "$ref": "#/$defs/Objects_"
+                                        },
+                                        "truncated": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "coordinateSpace",
+                                        "format",
+                                        "imageSize",
+                                        "root",
+                                        "truncated"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "properties": {
+                                        "format": {
+                                          "enum": [
+                                            "flat-text"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "truncated": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "format",
+                                        "text",
+                                        "truncated"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "accessibleText": {
+                                  "type": [
+                                    "null",
+                                    "string"
+                                  ]
+                                },
+                                "appIconDataUrl": {
+                                  "type": [
+                                    "null",
+                                    "string"
+                                  ]
+                                },
+                                "appIdentifier": {
+                                  "type": [
+                                    "null",
+                                    "string"
+                                  ]
+                                },
+                                "appName": {
+                                  "type": "string"
+                                },
+                                "capturedAt": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "snap-shot"
+                                  ],
+                                  "type": "string"
+                                },
+                                "windowTitle": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "appName",
+                                "capturedAt",
+                                "kind",
+                                "windowTitle"
+                              ],
+                              "type": [
+                                "null",
+                                "object"
+                              ]
+                            },
+                            "type": {
+                              "enum": [
+                                "image"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "mimeType",
+                            "name",
+                            "sizeBytes",
+                            "type"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "mimeType": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "sizeBytes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "mimeType",
+                            "name",
+                            "sizeBytes",
+                            "type"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "dismissed",
+                      "pending",
+                      "sent"
+                    ],
+                    "type": "string"
+                  },
+                  "submittedAt": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "submittedAt",
+                  "text"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "createdAt",
+            "expiresAt",
+            "guestName",
+            "host",
+            "id",
+            "messages"
+          ],
+          "type": "object"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "share",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC orchestration.getFullThreadDiff": {
+    "payload": {
+      "properties": {
+        "ignoreWhitespace": {
+          "type": "boolean"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "toTurnCount": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "threadId",
+        "toTurnCount"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "$defs": {
+        "OrchestrationTurnDiffRange": {
+          "properties": {
+            "diff": {
+              "type": "string"
+            },
+            "fromTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repositories": {
+              "items": {
+                "properties": {
+                  "diff": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "relativePath": {
+                    "type": "string"
+                  },
+                  "repositoryPath": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "diff",
+                  "name",
+                  "relativePath",
+                  "repositoryPath"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "toTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "diff",
+            "fromTurnCount",
+            "threadId",
+            "toTurnCount"
+          ],
+          "type": "object"
+        }
+      },
+      "$ref": "#/$defs/OrchestrationTurnDiffRange"
+    }
+  },
+  "RPC orchestration.getTurnDiff": {
+    "payload": {
+      "$defs": {
+        "OrchestrationTurnDiffRange": {
+          "properties": {
+            "fromTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ignoreWhitespace": {
+              "type": "boolean"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "toTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromTurnCount",
+            "threadId",
+            "toTurnCount"
+          ],
+          "type": "object"
+        }
+      },
+      "$ref": "#/$defs/OrchestrationTurnDiffRange"
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "$defs": {
+        "OrchestrationTurnDiffRange": {
+          "properties": {
+            "diff": {
+              "type": "string"
+            },
+            "fromTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repositories": {
+              "items": {
+                "properties": {
+                  "diff": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "relativePath": {
+                    "type": "string"
+                  },
+                  "repositoryPath": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "diff",
+                  "name",
+                  "relativePath",
+                  "repositoryPath"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "toTurnCount": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "diff",
+            "fromTurnCount",
+            "threadId",
+            "toTurnCount"
+          ],
+          "type": "object"
+        }
+      },
+      "$ref": "#/$defs/OrchestrationTurnDiffRange"
+    }
+  },
+  "RPC preview.close": {
+    "payload": {
+      "properties": {
+        "tabId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "preview:operate"
+    ],
+    "stream": false,
+    "success": {
+      "type": "null"
+    }
+  },
+  "RPC preview.list": {
+    "payload": {
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "serverEpoch": {
+          "type": "string"
+        },
+        "sessions": {
+          "items": {
+            "properties": {
+              "automationOwner": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "canGoBack": {
+                "type": "boolean"
+              },
+              "canGoForward": {
+                "type": "boolean"
+              },
+              "colorScheme": {
+                "enum": [
+                  "dark",
+                  "light",
+                  "system",
+                  null
+                ],
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "headless": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "navStatus": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "Idle"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "LoadFailed"
+                        ],
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "integer"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "download": {
+                        "properties": {
+                          "fileName": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "fileName",
+                          "id"
+                        ],
+                        "type": [
+                          "null",
+                          "object"
+                        ]
+                      },
+                      "title": {
+                        "maxLength": 512,
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "code",
+                      "description",
+                      "title",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "Loading"
+                        ],
+                        "type": "string"
+                      },
+                      "title": {
+                        "maxLength": 512,
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "title",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "Success"
+                        ],
+                        "type": "string"
+                      },
+                      "title": {
+                        "maxLength": 512,
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "title",
+                      "url"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "openerTabId": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "profileId": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "reveal": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "revealRequest": {
+                "properties": {
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "force",
+                  "id"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              },
+              "runtime": {
+                "enum": [
+                  "desktop",
+                  "server",
+                  null
+                ],
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "tabId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "viewport": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "fill"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "freeform"
+                        ],
+                        "type": "string"
+                      },
+                      "height": {
+                        "maximum": 3840,
+                        "minimum": 240,
+                        "type": "integer"
+                      },
+                      "width": {
+                        "maximum": 3840,
+                        "minimum": 240,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "height",
+                      "width"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "_tag": {
+                        "enum": [
+                          "preset"
+                        ],
+                        "type": "string"
+                      },
+                      "height": {
+                        "maximum": 3840,
+                        "minimum": 240,
+                        "type": "integer"
+                      },
+                      "presetId": {
+                        "enum": [
+                          "asus-zenbook-fold",
+                          "desktop-1440x900",
+                          "desktop-1920x1080",
+                          "galaxy-s24",
+                          "galaxy-z-fold-5",
+                          "ipad-air",
+                          "ipad-mini",
+                          "ipad-pro",
+                          "ipad-pro-11",
+                          "iphone-12-pro",
+                          "iphone-14-pro-max",
+                          "iphone-15-pro",
+                          "iphone-se",
+                          "iphone-xr",
+                          "laptop-1280x800",
+                          "laptop-1366x768",
+                          "nest-hub",
+                          "nest-hub-max",
+                          "pixel-7",
+                          "pixel-8",
+                          "samsung-galaxy-a51-71",
+                          "samsung-galaxy-s20-ultra",
+                          "samsung-galaxy-s8-plus",
+                          "surface-duo",
+                          "surface-pro-7"
+                        ],
+                        "type": "string"
+                      },
+                      "width": {
+                        "maximum": 3840,
+                        "minimum": 240,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "height",
+                      "presetId",
+                      "width"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "zoomFactor": {
+                "enum": [
+                  0.25,
+                  0.33,
+                  0.5,
+                  0.67,
+                  0.75,
+                  0.8,
+                  0.9,
+                  1,
+                  1.1,
+                  1.25,
+                  1.5,
+                  1.75,
+                  2,
+                  2.5,
+                  3,
+                  4,
+                  5,
+                  null
+                ],
+                "type": [
+                  "null",
+                  "number"
+                ]
+              }
+            },
+            "required": [
+              "canGoBack",
+              "canGoForward",
+              "navStatus",
+              "tabId",
+              "threadId",
+              "updatedAt"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revision",
+        "serverEpoch",
+        "sessions"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC preview.open": {
+    "payload": {
+      "properties": {
+        "colorScheme": {
+          "enum": [
+            "dark",
+            "light",
+            "system",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reveal": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "runtime": {
+          "enum": [
+            "desktop",
+            "server",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "fill"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "freeform"
+                  ],
+                  "type": "string"
+                },
+                "height": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "_tag",
+                "height",
+                "width"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "preset"
+                  ],
+                  "type": "string"
+                },
+                "height": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                },
+                "presetId": {
+                  "enum": [
+                    "asus-zenbook-fold",
+                    "desktop-1440x900",
+                    "desktop-1920x1080",
+                    "galaxy-s24",
+                    "galaxy-z-fold-5",
+                    "ipad-air",
+                    "ipad-mini",
+                    "ipad-pro",
+                    "ipad-pro-11",
+                    "iphone-12-pro",
+                    "iphone-14-pro-max",
+                    "iphone-15-pro",
+                    "iphone-se",
+                    "iphone-xr",
+                    "laptop-1280x800",
+                    "laptop-1366x768",
+                    "nest-hub",
+                    "nest-hub-max",
+                    "pixel-7",
+                    "pixel-8",
+                    "samsung-galaxy-a51-71",
+                    "samsung-galaxy-s20-ultra",
+                    "samsung-galaxy-s8-plus",
+                    "surface-duo",
+                    "surface-pro-7"
+                  ],
+                  "type": "string"
+                },
+                "width": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "_tag",
+                "height",
+                "presetId",
+                "width"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zoomFactor": {
+          "enum": [
+            0.25,
+            0.33,
+            0.5,
+            0.67,
+            0.75,
+            0.8,
+            0.9,
+            1,
+            1.1,
+            1.25,
+            1.5,
+            1.75,
+            2,
+            2.5,
+            3,
+            4,
+            5,
+            null
+          ],
+          "type": [
+            "null",
+            "number"
+          ]
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "preview:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "automationOwner": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "canGoBack": {
+          "type": "boolean"
+        },
+        "canGoForward": {
+          "type": "boolean"
+        },
+        "colorScheme": {
+          "enum": [
+            "dark",
+            "light",
+            "system",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "headless": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "navStatus": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Idle"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "LoadFailed"
+                  ],
+                  "type": "string"
+                },
+                "code": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "download": {
+                  "properties": {
+                    "fileName": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "fileName",
+                    "id"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
+                "title": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "code",
+                "description",
+                "title",
+                "url"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Loading"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "title",
+                "url"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Success"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "title",
+                "url"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "openerTabId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "profileId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reveal": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "revealRequest": {
+          "properties": {
+            "force": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "force",
+            "id"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "runtime": {
+          "enum": [
+            "desktop",
+            "server",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "tabId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "fill"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "freeform"
+                  ],
+                  "type": "string"
+                },
+                "height": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                },
+                "width": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "_tag",
+                "height",
+                "width"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "preset"
+                  ],
+                  "type": "string"
+                },
+                "height": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                },
+                "presetId": {
+                  "enum": [
+                    "asus-zenbook-fold",
+                    "desktop-1440x900",
+                    "desktop-1920x1080",
+                    "galaxy-s24",
+                    "galaxy-z-fold-5",
+                    "ipad-air",
+                    "ipad-mini",
+                    "ipad-pro",
+                    "ipad-pro-11",
+                    "iphone-12-pro",
+                    "iphone-14-pro-max",
+                    "iphone-15-pro",
+                    "iphone-se",
+                    "iphone-xr",
+                    "laptop-1280x800",
+                    "laptop-1366x768",
+                    "nest-hub",
+                    "nest-hub-max",
+                    "pixel-7",
+                    "pixel-8",
+                    "samsung-galaxy-a51-71",
+                    "samsung-galaxy-s20-ultra",
+                    "samsung-galaxy-s8-plus",
+                    "surface-duo",
+                    "surface-pro-7"
+                  ],
+                  "type": "string"
+                },
+                "width": {
+                  "maximum": 3840,
+                  "minimum": 240,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "_tag",
+                "height",
+                "presetId",
+                "width"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zoomFactor": {
+          "enum": [
+            0.25,
+            0.33,
+            0.5,
+            0.67,
+            0.75,
+            0.8,
+            0.9,
+            1,
+            1.1,
+            1.25,
+            1.5,
+            1.75,
+            2,
+            2.5,
+            3,
+            4,
+            5,
+            null
+          ],
+          "type": [
+            "null",
+            "number"
+          ]
+        }
+      },
+      "required": [
+        "canGoBack",
+        "canGoForward",
+        "navStatus",
+        "tabId",
+        "threadId",
+        "updatedAt"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC scheduledTasks.listWebhookDeliveries": {
+    "payload": {
+      "properties": {
+        "acceptAnyOutcome": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "deliveries": {
+          "items": {
+            "properties": {
+              "bodyBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "contentType": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "error": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "missingFields": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "accepted",
+                      "coalesced",
+                      "disabled",
+                      "dispatch_failed",
+                      "duplicate",
+                      "expired",
+                      "filtered",
+                      "rate_limited",
+                      "rejected_signature"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "pendingWindow": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "receivedAt": {
+                "type": "string"
+              },
+              "signatureVerified": {
+                "type": "boolean"
+              },
+              "taskId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "bodyBytes",
+              "contentType",
+              "error",
+              "id",
+              "method",
+              "missingFields",
+              "outcome",
+              "receivedAt",
+              "signatureVerified",
+              "taskId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "deliveries"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC scheduledTasks.rotateWebhookToken": {
+    "payload": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "orchestration:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "task": {
+          "properties": {
+            "blockedByPolicy": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "createdBy": {
+              "enum": [
+                "agent",
+                "system",
+                "user"
+              ],
+              "type": "string"
+            },
+            "creationSource": {
+              "enum": [
+                "mcp",
+                "mobile",
+                "provider",
+                "server",
+                "web"
+              ],
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "gateScript": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "interactionMode": {
+              "enum": [
+                "default",
+                "plan"
+              ],
+              "type": "string"
+            },
+            "lastRunAt": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "lastRunError": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "lastRunStatus": {
+              "enum": [
+                "failed",
+                "never",
+                "running",
+                "succeeded"
+              ],
+              "type": "string"
+            },
+            "modelSelection": {
+              "properties": {
+                "instanceId": {},
+                "model": {},
+                "options": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "provider": {}
+              },
+              "required": [
+                "model"
+              ],
+              "type": "object"
+            },
+            "nextRunAt": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "runCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "runtimeMode": {
+              "enum": [
+                "approval-required",
+                "auto",
+                "auto-accept-edits",
+                "full-access"
+              ],
+              "type": "string"
+            },
+            "schedule": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "dedupe": {
+                      "properties": {
+                        "coalesceKey": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        },
+                        "coalesceWindowSeconds": {
+                          "maximum": 3600,
+                          "minimum": 10,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "replayKey": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    },
+                    "filters": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "properties": {
+                              "op": {
+                                "enum": [
+                                  "equals",
+                                  "notEquals",
+                                  "startsWith"
+                                ],
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "enum": [
+                                  "exists"
+                                ],
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "properties": {
+                              "op": {
+                                "enum": [
+                                  "in"
+                                ],
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "minItems": 1,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "path",
+                              "value"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "maxItems": 16,
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "maxDeliveryAgeMinutes": {
+                      "maximum": 1440,
+                      "minimum": 1,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "signature": {
+                      "properties": {
+                        "encoding": {
+                          "enum": [
+                            "base64",
+                            "hex"
+                          ],
+                          "type": "string"
+                        },
+                        "header": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "encoding",
+                        "header",
+                        "prefix"
+                      ],
+                      "type": [
+                        "null",
+                        "object"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "webhook"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "signature",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "everyMs": {
+                      "exclusiveMinimum": 0,
+                      "type": "integer"
+                    },
+                    "type": {
+                      "enum": [
+                        "interval"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "everyMs",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "runAt": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "once"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "runAt",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "timeOfDay": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "fixed_time"
+                      ],
+                      "type": "string"
+                    },
+                    "weekdays": {
+                      "items": {
+                        "maximum": 6,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "timeOfDay",
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "threadId": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "threadMode": {
+              "enum": [
+                "continue",
+                "fresh_session",
+                "new_thread",
+                null
+              ],
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "string"
+            },
+            "webhook": {
+              "properties": {
+                "hasSecret": {
+                  "type": "boolean"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                }
+              },
+              "required": [
+                "hasSecret",
+                "path",
+                "url"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "workspaceStrategy": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "baseRef": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "repositories": {
+                      "items": {
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "startFromOrigin": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "worktree"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "baseRef",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "branch": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "existing_worktree"
+                      ],
+                      "type": "string"
+                    },
+                    "worktreePath": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "worktreePath"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "branch": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "root"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "createdAt",
+            "createdBy",
+            "creationSource",
+            "enabled",
+            "id",
+            "interactionMode",
+            "lastRunAt",
+            "lastRunError",
+            "lastRunStatus",
+            "modelSelection",
+            "nextRunAt",
+            "projectId",
+            "prompt",
+            "runCount",
+            "runtimeMode",
+            "schedule",
+            "threadId",
+            "title",
+            "updatedAt",
+            "workspaceStrategy"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC server.getDatabaseStorage": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": true,
+    "success": {
+      "properties": {
+        "canReclaim": {
+          "type": "boolean"
+        },
+        "compactCommand": {
+          "type": "string"
+        },
+        "databaseBytes": {
+          "type": "number"
+        },
+        "incrementalVacuumEnabled": {
+          "type": "boolean"
+        },
+        "reclaimFailure": {
+          "type": "string"
+        },
+        "reclaimableBytes": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "compactCommand",
+        "databaseBytes",
+        "incrementalVacuumEnabled",
+        "reclaimableBytes"
+      ],
+      "type": [
+        "null",
+        "object"
+      ]
+    }
+  },
+  "RPC server.getHostResources": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "orchestration:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "availableMemoryBytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cpuCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cpuUtilization": {
+          "type": [
+            "null",
+            "number"
+          ]
+        },
+        "diskFreeBytes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "diskTotalBytes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disks": {
+          "items": {
+            "properties": {
+              "freeBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "isT3Storage": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string"
+              },
+              "mount": {
+                "type": "string"
+              },
+              "totalBytes": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "freeBytes",
+              "mount",
+              "totalBytes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sampledAt": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalMemoryBytes": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "availableMemoryBytes",
+        "cpuCount",
+        "cpuUtilization",
+        "sampledAt",
+        "totalMemoryBytes"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC server.getTraceDiagnostics": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "diagnostics:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "commonFailures": {
+          "items": {
+            "properties": {
+              "cause": {
+                "type": "string"
+              },
+              "count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lastSeenAt": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "spanId": {
+                "type": "string"
+              },
+              "traceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause",
+              "count",
+              "lastSeenAt",
+              "name",
+              "spanId",
+              "traceId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "None"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Some"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "trace-file-not-found",
+                        "trace-file-read-failed"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "failureCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstSpanAt": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "None"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Some"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "interruptionCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lastSpanAt": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "None"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Some"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "latestFailures": {
+          "items": {
+            "properties": {
+              "cause": {
+                "type": "string"
+              },
+              "durationMs": {
+                "type": "number"
+              },
+              "endedAt": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "spanId": {
+                "type": "string"
+              },
+              "traceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "cause",
+              "durationMs",
+              "endedAt",
+              "name",
+              "spanId",
+              "traceId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "latestWarningAndErrorLogs": {
+          "items": {
+            "properties": {
+              "level": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "seenAt": {
+                "type": "string"
+              },
+              "spanId": {
+                "type": "string"
+              },
+              "spanName": {
+                "type": "string"
+              },
+              "traceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "message",
+              "seenAt",
+              "spanId",
+              "spanName",
+              "traceId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "logLevelCounts": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "parseErrorCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "partialFailure": {
+          "anyOf": [
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "None"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "_tag": {
+                  "enum": [
+                    "Some"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "readAt": {
+          "type": "string"
+        },
+        "recordCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scannedFilePaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "slowSpanCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slowSpanThresholdMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slowestSpans": {
+          "items": {
+            "properties": {
+              "durationMs": {
+                "type": "number"
+              },
+              "endedAt": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "spanId": {
+                "type": "string"
+              },
+              "traceId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "durationMs",
+              "endedAt",
+              "name",
+              "spanId",
+              "traceId"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "topSpansByCount": {
+          "items": {
+            "properties": {
+              "averageDurationMs": {
+                "type": "number"
+              },
+              "count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failureCount": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxDurationMs": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "totalDurationMs": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "averageDurationMs",
+              "count",
+              "failureCount",
+              "maxDurationMs",
+              "name",
+              "totalDurationMs"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "traceFilePath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "commonFailures",
+        "error",
+        "failureCount",
+        "firstSpanAt",
+        "interruptionCount",
+        "lastSpanAt",
+        "latestFailures",
+        "latestWarningAndErrorLogs",
+        "logLevelCounts",
+        "parseErrorCount",
+        "partialFailure",
+        "readAt",
+        "recordCount",
+        "scannedFilePaths",
+        "slowSpanCount",
+        "slowSpanThresholdMs",
+        "slowestSpans",
+        "topSpansByCount",
+        "traceFilePath"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC server.getUsageSummary": {
+    "payload": {
+      "properties": {
+        "awaitRefresh": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ifRevision": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "maxStaleMs": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "modelFilter": {
+          "properties": {
+            "exclude": {
+              "items": {
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "include": {
+              "items": {
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "provisional": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resolution": {
+          "enum": [
+            "day",
+            "hour",
+            null
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "sinceDay": {
+          "type": "string"
+        },
+        "sinceTime": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "timeZone": {
+          "type": "string"
+        },
+        "untilDay": {
+          "type": "string"
+        },
+        "untilTime": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "sinceDay",
+        "timeZone",
+        "untilDay"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "diagnostics:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "accessRequests": {
+          "items": {
+            "anyOf": [
+              {
+                "properties": {
+                  "driver": {
+                    "type": "string"
+                  },
+                  "instanceId": {
+                    "type": "string"
+                  },
+                  "paths": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "provider": {
+                    "enum": [
+                      "antigravity",
+                      "claude",
+                      "codex",
+                      "cursor",
+                      "grok",
+                      "muse",
+                      "opencode",
+                      "pi"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "driver",
+                  "instanceId",
+                  "paths",
+                  "provider"
+                ],
+                "type": "object"
+              },
+              {}
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "buckets": {
+          "items": {
+            "anyOf": [
+              {
+                "properties": {
+                  "cacheSavingsUsd": {
+                    "type": "number"
+                  },
+                  "categoryCostUsd": {
+                    "properties": {
+                      "cacheRead": {
+                        "type": "number"
+                      },
+                      "cacheWrite": {
+                        "type": "number"
+                      },
+                      "input": {
+                        "type": "number"
+                      },
+                      "output": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "cacheRead",
+                      "cacheWrite",
+                      "input",
+                      "output"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
+                  "costSource": {
+                    "enum": [
+                      "modelPriced",
+                      "providerReported",
+                      "unpriced"
+                    ],
+                    "type": "string"
+                  },
+                  "costUsd": {
+                    "type": "number"
+                  },
+                  "day": {
+                    "type": "string"
+                  },
+                  "fastCostUsd": {
+                    "type": [
+                      "null",
+                      "number"
+                    ]
+                  },
+                  "hourStart": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "enum": [
+                      "antigravity",
+                      "claude",
+                      "codex",
+                      "cursor",
+                      "grok",
+                      "muse",
+                      "opencode",
+                      "pi"
+                    ],
+                    "type": "string"
+                  },
+                  "records": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "sessions": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "sourcePath": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "speedPremiumUsd": {
+                    "type": [
+                      "null",
+                      "number"
+                    ]
+                  },
+                  "totals": {
+                    "properties": {
+                      "cacheCreationTokens": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "cachedInputTokens": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "outputTokens": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "reasoningTokens": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "uncachedInputTokens": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "cacheCreationTokens",
+                      "cachedInputTokens",
+                      "outputTokens",
+                      "reasoningTokens",
+                      "uncachedInputTokens"
+                    ],
+                    "type": "object"
+                  },
+                  "ultrafastCostUsd": {
+                    "type": [
+                      "null",
+                      "number"
+                    ]
+                  },
+                  "unpricedRecords": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "unpricedTokens": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "cacheSavingsUsd",
+                  "costSource",
+                  "costUsd",
+                  "day",
+                  "model",
+                  "provider",
+                  "records",
+                  "sessions",
+                  "totals",
+                  "unpricedRecords"
+                ],
+                "type": "object"
+              },
+              {}
+            ]
+          },
+          "type": "array"
+        },
+        "contractVersion": {
+          "type": "number"
+        },
+        "modelFilter": {
+          "properties": {
+            "exclude": {
+              "items": {
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "include": {
+              "items": {
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "notModified": {
+          "enum": [
+            null,
+            true
+          ],
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pricing": {
+          "properties": {
+            "fetchedAt": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "knownModels": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "cached",
+                "fresh",
+                "unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "fetchedAt",
+            "knownModels",
+            "source",
+            "status"
+          ],
+          "type": "object"
+        },
+        "readAt": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "scanDurationMs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sinceDay": {
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "anyOf": [
+              {
+                "properties": {
+                  "distinctSessions": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "fingerprint": {
+                    "properties": {
+                      "hostId": {
+                        "type": "string"
+                      },
+                      "physicalSourceId": {
+                        "type": "string"
+                      },
+                      "provider": {
+                        "enum": [
+                          "antigravity",
+                          "claude",
+                          "codex",
+                          "cursor",
+                          "grok",
+                          "muse",
+                          "opencode",
+                          "pi"
+                        ],
+                        "type": "string"
+                      },
+                      "resolvedHomePath": {
+                        "type": "string"
+                      },
+                      "volumeId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "hostId",
+                      "provider",
+                      "resolvedHomePath",
+                      "volumeId"
+                    ],
+                    "type": "object"
+                  },
+                  "malformedRecords": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "message": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "refreshing": {
+                    "enum": [
+                      true
+                    ],
+                    "type": "boolean"
+                  },
+                  "scannedFiles": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "skippedFiles": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "failed",
+                      "missing",
+                      "ok",
+                      "partial"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "distinctSessions",
+                  "fingerprint",
+                  "malformedRecords",
+                  "message",
+                  "scannedFiles",
+                  "skippedFiles",
+                  "status"
+                ],
+                "type": "object"
+              },
+              {}
+            ]
+          },
+          "type": "array"
+        },
+        "timeZone": {
+          "type": "string"
+        },
+        "untilDay": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "buckets",
+        "contractVersion",
+        "pricing",
+        "readAt",
+        "scanDurationMs",
+        "sinceDay",
+        "sources",
+        "timeZone",
+        "untilDay"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC server.refreshUsageRates": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "diagnostics:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "fetchedAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "knownModels": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "cached",
+            "fresh",
+            "unavailable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "fetchedAt",
+        "knownModels",
+        "source",
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC server.runStorageCleanup": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "settings:write"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "bytesFreed": {
+          "type": [
+            "null",
+            "number"
+          ]
+        },
+        "counts": {
+          "properties": {
+            "failed": {
+              "type": "number"
+            },
+            "kept": {
+              "type": "number"
+            },
+            "removed": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "failed",
+            "kept",
+            "removed"
+          ],
+          "type": "object"
+        },
+        "entries": {
+          "items": {
+            "properties": {
+              "bytes": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "files": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "browser-artifacts",
+                  "logs",
+                  "worktree"
+                ],
+                "type": "string"
+              },
+              "outcome": {
+                "enum": [
+                  "failed",
+                  "kept",
+                  "removed"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "projectPath": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "threadTitle": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "outcome",
+              "path",
+              "reason",
+              "threadId",
+              "threadTitle"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "finishedAt": {
+          "type": "string"
+        },
+        "omittedCount": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "trigger": {
+          "enum": [
+            "automatic",
+            "manual"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "counts",
+        "entries",
+        "finishedAt",
+        "omittedCount",
+        "startedAt",
+        "trigger"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC terminal.close": {
+    "payload": {
+      "properties": {
+        "deleteHistory": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "terminalId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "terminal:operate"
+    ],
+    "stream": false,
+    "success": {
+      "type": "null"
+    }
+  },
+  "RPC terminal.open": {
+    "payload": {
+      "properties": {
+        "cols": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "maxProperties": 128,
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "providerInstanceId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stopOnSettle": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "cwd",
+        "terminalId",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "terminal:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "cols": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "error": {
+          "minLength": 1,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exitSignal": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "history": {
+          "type": "string"
+        },
+        "historySequenceState": {
+          "maximum": 450558,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "incremental": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "label": {
+          "maxLength": 128,
+          "type": "string"
+        },
+        "pid": {
+          "exclusiveMinimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sequence": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionGeneration": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "status": {
+          "enum": [
+            "error",
+            "exited",
+            "running",
+            "starting"
+          ],
+          "type": "string"
+        },
+        "supportsConditionalWrites": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "terminalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "threadId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "cwd",
+        "exitCode",
+        "exitSignal",
+        "history",
+        "label",
+        "pid",
+        "status",
+        "terminalId",
+        "threadId",
+        "updatedAt",
+        "worktreePath"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC terminal.write": {
+    "payload": {
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "bracketedPaste": {
+          "enum": [
+            "abort",
+            "continue",
+            "end",
+            "start"
+          ],
+          "type": "string"
+        },
+        "data": {
+          "maxLength": 65536,
+          "type": "string"
+        },
+        "expectedPid": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        },
+        "plainWrite": {
+          "enum": [
+            "abort",
+            "continue",
+            "end",
+            "start"
+          ],
+          "type": "string"
+        },
+        "reply": {
+          "type": "boolean"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "data",
+        "terminalId",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "terminal:operate"
+    ],
+    "stream": false,
+    "success": {
+      "type": "null"
+    }
+  },
+  "RPC workflows.deleteDefinition": {
+    "payload": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "terminal:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "problems": {
+          "items": {
+            "properties": {
+              "file": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "line": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "changed",
+        "problems"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC workflows.getDefinition": {
+    "payload": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "scopes": [
+      "filesystem:read"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "directory": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "problems": {
+                "items": {
+                  "properties": {
+                    "file": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "line": {
+                      "type": [
+                        "null",
+                        "number"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "source": {
+                "type": "string"
+              },
+              "workflows": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "problems",
+              "source",
+              "workflows"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "problems": {
+          "items": {
+            "properties": {
+              "file": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "line": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "number"
+        },
+        "single": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "directory",
+        "files",
+        "problem",
+        "problems",
+        "revision",
+        "single"
+      ],
+      "type": "object"
+    }
+  },
+  "RPC workflows.saveDefinition": {
+    "payload": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ],
+      "type": "object"
+    },
+    "scopes": [
+      "terminal:operate"
+    ],
+    "stream": false,
+    "success": {
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "problems": {
+          "items": {
+            "properties": {
+              "file": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "line": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "changed",
+        "problems"
+      ],
+      "type": "object"
+    }
+  }
+}
