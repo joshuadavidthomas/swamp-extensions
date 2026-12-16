@@ -264,8 +264,10 @@ const allMethods = Object.entries(allBehaviors).flatMap(
 // argument named like a global one silently takes its value when left out.
 Deno.test("no method argument shares a name with a global argument", () => {
   const shared = allMethods.flatMap(
-    ({ label, globalNames, arguments: { shape } }) =>
-      Object.keys(shape).filter((argument) => globalNames.includes(argument))
+    ({ label, globalNames, arguments: schema }) =>
+      Object.keys(schema.shape).filter((argument) =>
+        globalNames.includes(argument)
+      )
         .map((argument) => `${label} ${argument}`),
   );
   assertEquals(shared, []);
