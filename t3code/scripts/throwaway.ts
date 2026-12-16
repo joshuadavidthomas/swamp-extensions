@@ -53,24 +53,55 @@ interface Command {
   timeoutMs?: number;
 }
 
-/** Run a program to its end with only the environment given. */
-async function run(
+/** Programs that this check started and that have not ended. */
+const running = new Set<Deno.ChildProcess>();
+
+/**
+ * Start a program with only the environment given, in a process group of its
+ * own. `t3` is a launcher for another program, so both must end together.
+ */
+function spawn(
   bin: string,
-  { args, env = {}, cwd, stdin = "", timeoutMs = COMMAND_MS }: Command,
-): Promise<CliResult> {
+  { env, ...options }: Deno.CommandOptions,
+): Deno.ChildProcess {
   const child = new Deno.Command(bin, {
-    args,
-    cwd,
+    ...options,
     env: { PATH: SYSTEM_PATH, LANG: "C", NO_COLOR: "1", ...env },
     clearEnv: true,
+    detached: true,
+  }).spawn();
+  running.add(child);
+  child.status.finally(() => running.delete(child));
+  return child;
+}
+
+/** Signal a started program and everything it started in turn. */
+function signalGroup({ pid }: Deno.ChildProcess, signal: Deno.Signal): void {
+  try {
+    Deno.kill(-pid, signal);
+  } catch (error) {
+    // The whole group has already ended.
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
+/** Run a program to its end with only the environment given. */
+export async function run(
+  bin: string,
+  { args, env, cwd, stdin = "", timeoutMs = COMMAND_MS }: Command,
+): Promise<CliResult> {
+  const child = spawn(bin, {
+    args,
+    cwd,
+    env,
     stdin: "piped",
     stdout: "piped",
     stderr: "piped",
-  }).spawn();
+  });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    child.kill("SIGKILL");
+    signalGroup(child, "SIGKILL");
   }, timeoutMs);
   try {
     const [output] = await Promise.all([
@@ -210,8 +241,11 @@ export class Throwaway {
       await Deno.makeTempDir({ prefix: "t3code-check-" }),
     );
     const server = new Throwaway(root, await which("node"));
+    let removed: Promise<void> | undefined;
+    // An interrupt makes `use` fail too, and both then wait for one removal.
+    const remove = () => removed ??= server.#remove();
     const interrupted = async () => {
-      await server.#stop();
+      await remove();
       Deno.exit(1);
     };
     const signals: Deno.Signal[] = ["SIGINT", "SIGTERM"];
@@ -221,11 +255,10 @@ export class Throwaway {
       await server.#start(version);
       return await use(server);
     } finally {
-      await server.#stop();
+      await remove();
       for (const signal of signals) {
         Deno.removeSignalListener(signal, interrupted);
       }
-      await Deno.remove(root, { recursive: true });
     }
   }
 
@@ -304,7 +337,7 @@ export class Throwaway {
       create: true,
       write: true,
     });
-    this.#server = new Deno.Command(this.#node, {
+    this.#server = spawn(this.#node, {
       args: [
         this.#launcher,
         "serve",
@@ -313,12 +346,11 @@ export class Throwaway {
         `--base-dir=${this.dataDir}`,
       ],
       cwd: this.workDir,
-      env: { PATH: SYSTEM_PATH, LANG: "C", NO_COLOR: "1", ...this.#env },
-      clearEnv: true,
+      env: this.#env,
       stdin: "null",
       stdout: "piped",
       stderr: "null",
-    }).spawn();
+    });
     this.#server.stdout.pipeTo(log.writable).catch(() => undefined);
     let exited: number | undefined;
     this.#server.status.then(({ code }) => exited = code);
@@ -347,22 +379,20 @@ export class Throwaway {
     }
   }
 
-  /** Stop the process this object started, and no other. */
-  async #stop(): Promise<void> {
+  /** Stop what this check started, and nothing else, then remove its files. */
+  async #remove(): Promise<void> {
     const server = this.#server;
-    if (!server) return;
-    this.#server = undefined;
-    const kill = (signal: Deno.Signal) => {
-      try {
-        server.kill(signal);
-      } catch {
-        // It has already exited.
-      }
-    };
-    kill("SIGTERM");
-    // The launcher passes the signal on, and ends what ignores it.
-    const timer = setTimeout(() => kill("SIGKILL"), STOP_MS);
-    await server.status;
-    clearTimeout(timer);
+    for (const child of running) {
+      if (child !== server) signalGroup(child, "SIGKILL");
+    }
+    if (server) {
+      signalGroup(server, "SIGTERM");
+      const timer = setTimeout(() => signalGroup(server, "SIGKILL"), STOP_MS);
+      await server.status;
+      clearTimeout(timer);
+      // Whatever outlived the launcher.
+      signalGroup(server, "SIGKILL");
+    }
+    await Deno.remove(this.#root, { recursive: true });
   }
 }

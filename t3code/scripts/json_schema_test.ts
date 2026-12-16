@@ -127,6 +127,20 @@ Deno.test("null passes only for optional fields, and only when asked", () => {
   ]);
 });
 
+Deno.test("notes in a schema change nothing", () => {
+  const notes = {
+    $comment: "a",
+    deprecated: true,
+    examples: ["b"],
+    readOnly: true,
+    writeOnly: true,
+  };
+  const schema = { ...notes, type: "string" };
+  assertEquals(examples(schema), examples({ type: "string" }));
+  assertEquals(problems(schema, "a"), []);
+  assertEquals(problems(schema, 1), ["value: is not string"]);
+});
+
 Deno.test("a schema this module cannot judge is an error, not a pass", () => {
   const unusable: JsonObject[] = [{ if: {} }, { $ref: "#/$defs/Missing" }];
   for (const schema of unusable) {

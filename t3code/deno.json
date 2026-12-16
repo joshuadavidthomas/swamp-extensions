@@ -19,7 +19,7 @@
     "spec:report": "deno run --frozen --allow-env --allow-net --allow-read --allow-run --allow-write scripts/check_release.ts report",
     "spec:update": "deno run --frozen --allow-env --allow-net --allow-read --allow-run --allow-write scripts/check_release.ts update",
     "spec:observe": "deno run --frozen --allow-env --allow-net --allow-read --allow-run --allow-write scripts/check_release.ts observe",
-    "spec:compare": "deno run --frozen --allow-env --allow-read --allow-write scripts/check_release.ts report",
+    "spec:compare": "deno run --frozen --allow-read scripts/check_release.ts report",
     "test": "deno task verify:contracts && deno test --allow-env --allow-read --allow-write --allow-run extensions/behaviors extensions/webhooks extensions/reports scripts --ignore=extensions/behaviors/_lib/mcp_test.ts,extensions/behaviors/_lib/rpc_test.ts",
     "test:transport": "deno test --allow-net=127.0.0.1 extensions/behaviors/_lib/mcp_test.ts extensions/behaviors/_lib/rpc_test.ts"
   }

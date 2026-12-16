@@ -12,8 +12,13 @@ import {
   MAX_REPORT_BYTES,
   normalizeSpec,
 } from "../../scripts/spec_report.ts";
+import {
+  T3AuthError,
+  T3ToolError,
+  T3TransportError,
+} from "../extensions/behaviors/_lib/errors.ts";
 import { report } from "./check_release.ts";
-import { parseHelp } from "./observe.ts";
+import { parseHelp, wasLetIn } from "./observe.ts";
 import {
   parseSnapshot,
   PARTS,
@@ -23,7 +28,7 @@ import {
   writeRecord,
 } from "./snapshot.ts";
 import { COMMANDS, ROUTES, RPCS, TOOLS } from "./surface.ts";
-import { findRelease, taggedCommit, until } from "./throwaway.ts";
+import { findRelease, run, taggedCommit, until } from "./throwaway.ts";
 
 const committed = await readSnapshot();
 
@@ -69,13 +74,13 @@ Deno.test("the committed snapshot holds no value from the machine it came from",
   );
 });
 
-Deno.test("an unchanged release is not drift", async () => {
+Deno.test("an unchanged release is not drift", () => {
   const newer = { version: "9.9.9", commit: "a".repeat(40) };
   const after = { ...committed, release: newer };
-  assertEquals(await report(committed, after), null);
+  assertEquals(report(committed, after), null);
 });
 
-Deno.test("changes in what the extension uses are drift", async () => {
+Deno.test("changes in what the extension uses are drift", () => {
   const after = altered((snapshot) => {
     delete snapshot.tools.t3_thread_search;
     at(snapshot, "tools", "t3_thread_send", "input", "properties").urgent = {
@@ -88,7 +93,7 @@ Deno.test("changes in what the extension uses are drift", async () => {
     delete run.outcome;
     snapshot.events["thread.archived"] = { type: "object" };
   });
-  const body = await report(committed, after) ?? "";
+  const body = report(committed, after) ?? "";
   for (
     const line of [
       "- Removed `t3_thread_search`",
@@ -104,45 +109,33 @@ Deno.test("changes in what the extension uses are drift", async () => {
   assertMatch(body, /^T3 Code `\d+\.\d+\.\d+` \(`[0-9a-f]{12}`\) differs/);
 });
 
-Deno.test("results count only where the extension reads them", async (t) => {
-  const thread = (snapshot: Snapshot) =>
-    at(
+Deno.test("a change in any field of a result is drift", () => {
+  const after = altered((snapshot) => {
+    const list = at(
       snapshot,
       "tools",
-      "t3_thread_list",
-      "output",
-      "properties",
-      "threads",
-      "items",
+      "t3_pending_request",
+      "recorded",
+      "list",
       "properties",
     );
-  await t.step("a new field that nothing reads is not drift", async () => {
-    const after = altered((snapshot) => {
-      thread(snapshot).mood = { type: "string" };
-    });
-    assertEquals(await report(committed, after), null);
+    list.requests = list.requestIds;
+    delete list.requestIds;
+    at(snapshot, "tools", "t3_thread_list", "output", "properties").mood = {
+      type: "string",
+    };
   });
-  await t.step("but it is named once something else changed", async () => {
-    const after = altered((snapshot) => {
-      thread(snapshot).mood = { type: "string" };
-      delete snapshot.tools.t3_thread_search;
-    });
-    const body = await report(committed, after) ?? "";
-    assertMatch(body, /does not read, which are not shown: `t3_thread_list`\./);
-    assertEquals(body.includes("mood"), false);
-  });
-  await t.step("a field that is read is drift", async () => {
-    const after = altered((snapshot) => {
-      thread(snapshot).threadId = { type: "integer" };
-    });
-    assertStringIncludes(
-      await report(committed, after) ?? "",
-      '+ output.properties.threads.items.properties.threadId.type[]: "integer"',
-    );
-  });
+  const body = report(committed, after) ?? "";
+  for (
+    const line of [
+      '- recorded.list.properties.requestIds.type[]: "array"',
+      '+ recorded.list.properties.requests.type[]: "array"',
+      '+ output.properties.mood.type[]: "string"',
+    ]
+  ) assertStringIncludes(body, line);
 });
 
-Deno.test("text from a release cannot mention people or escape its code block", async () => {
+Deno.test("text from a release cannot mention people or escape its code block", () => {
   const hostile = "\n```\n@octocat <img src=x> [x](http://x)‮";
   const after = altered((snapshot) => {
     at(snapshot, "tools", "t3_thread_send", "input", "properties")[hostile] = {
@@ -153,7 +146,7 @@ Deno.test("text from a release cannot mention people or escape its code block", 
     at(snapshot, "commands", "t3 project add", "results", "added").text =
       hostile;
   });
-  const body = await report(committed, after) ?? "";
+  const body = report(committed, after) ?? "";
   assert(body.includes("octocat"));
   assertEquals(body.match(/@octocat|‮|^\[x\]|^<img/m), null);
   // Fences only open and close: nothing inside one can end it.
@@ -161,7 +154,7 @@ Deno.test("text from a release cannot mention people or escape its code block", 
   assertEquals(fences.filter((line) => !/^ *```(sh|diff)?$/.test(line)), []);
 });
 
-Deno.test("a release that changed everything still fits in an issue", async () => {
+Deno.test("a release that changed everything still fits in an issue", () => {
   const after = altered((snapshot) => {
     for (const [index, name] of Object.keys(snapshot.tools).entries()) {
       if (name.startsWith("(")) continue;
@@ -174,7 +167,7 @@ Deno.test("a release that changed everything still fits in an issue", async () =
       }
     }
   });
-  const body = await report(committed, after) ?? "";
+  const body = report(committed, after) ?? "";
   assert(new TextEncoder().encode(body).length <= MAX_REPORT_BYTES);
   assertStringIncludes(body, "- Changed `write_pull_request_guides`");
 });
@@ -214,9 +207,7 @@ async function runCheck(...args: string[]) {
     args: [
       "run",
       "--no-prompt",
-      "--allow-env",
       "--allow-read",
-      "--allow-write",
       CHECK,
       ...args,
     ],
@@ -249,11 +240,6 @@ Deno.test("the exit status tells drift from a failed check", async (t) => {
     const broken = {
       "a record cut short": '{"release": {',
       "a record without tools": JSON.stringify({ ...committed, tools: {} }),
-      "a schema the check cannot read": JSON.stringify(
-        altered((snapshot) => {
-          at(snapshot, "tools", "t3_thread_list").output = { if: {} };
-        }),
-      ),
     };
     for (const [name, text] of Object.entries(broken)) {
       await t.step(name, async () => {
@@ -305,6 +291,33 @@ Deno.test("waiting ends with an error when nothing comes", async () => {
     Error,
     "Gave up waiting for a reply.",
   );
+});
+
+Deno.test("a program that takes too long ends with all it started", async () => {
+  const started = Date.now();
+  // The inner sleep holds the output open when only the shell is stopped.
+  const args = ["-c", "sleep 20 & echo started; wait"];
+  await assertRejects(
+    () => run("/bin/sh", { args, timeoutMs: 300 }),
+    Error,
+    "sh -c took over 300 ms.",
+  );
+  assert(Date.now() - started < 10_000);
+});
+
+Deno.test("only a request that was let in shows that it needs no scope", () => {
+  const letIn = [
+    new T3ToolError("device.open", "DeviceNotFoundError", "No device d."),
+    new T3TransportError("The audio is empty.", 400),
+  ];
+  const unclear = [
+    new T3AuthError("device.open needs a token with devices:read."),
+    new T3ToolError("device.open", "defect", "T3 Code hit an internal error."),
+    new T3TransportError("T3 Code is unavailable.", 503),
+    new T3TransportError("T3 Code closed the connection."),
+  ];
+  assertEquals(letIn.map(wasLetIn), [true, true]);
+  assertEquals(unclear.filter(wasLetIn), []);
 });
 
 Deno.test("a command's help lists its arguments and flags", () => {

@@ -23,6 +23,7 @@ import {
   T3AuthError,
   T3CodeError,
   T3ToolError,
+  T3TransportError,
 } from "../extensions/behaviors/_lib/errors.ts";
 import {
   MCP_PROTOCOL_VERSION,
@@ -35,7 +36,13 @@ import type { Wanted } from "./dump_contracts.ts";
 import { examples, infer, simplify } from "./json_schema.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { COMMANDS, ROUTES, RPCS, TOOLS } from "./surface.ts";
-import { findRelease, type Release, Throwaway, until } from "./throwaway.ts";
+import {
+  findRelease,
+  type Release,
+  run,
+  Throwaway,
+  until,
+} from "./throwaway.ts";
 
 const LIMITS = { timeoutMs: 30_000, maxResponseBytes: 16_777_216 };
 /** The revision that T3 Code offers events on. */
@@ -680,35 +687,39 @@ async function readContracts(
   let problem = "";
   // Downloads are kept between attempts, so each one gets further.
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const { success, stdout, stderr } = await new Deno.Command(
-      Deno.execPath(),
-      {
-        args: [
-          "run",
-          "--quiet",
-          "--no-config",
-          "--no-lock",
-          "--no-prompt",
-          "--no-check",
-          `--import-map=${importMap}`,
-          new URL("./dump_contracts.ts", import.meta.url).href,
-          JSON.stringify(wanted),
-        ],
-        cwd: server.workDir,
-        env: {
-          HOME: server.workDir,
-          DENO_DIR: `${server.workDir}/deno`,
-          NO_COLOR: "1",
-        },
-        clearEnv: true,
-        signal: AbortSignal.timeout(120_000),
-      },
-    ).output();
-    const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-    if (success) return parseObject(decode(stdout), "The server API's schemas");
-    problem = decode(stderr).slice(-1_000);
+    const { code, stdout, stderr } = await run(Deno.execPath(), {
+      args: [
+        "run",
+        "--quiet",
+        "--no-config",
+        "--no-lock",
+        "--no-prompt",
+        "--no-check",
+        `--import-map=${importMap}`,
+        new URL("./dump_contracts.ts", import.meta.url).href,
+        JSON.stringify(wanted),
+      ],
+      cwd: server.workDir,
+      env: { HOME: server.workDir, DENO_DIR: `${server.workDir}/deno` },
+      timeoutMs: 120_000,
+    });
+    if (code === 0) return parseObject(stdout, "The server API's schemas");
+    problem = stderr.slice(-1_000);
   }
   throw new Error(`Could not read the server API's schemas: ${problem}`);
+}
+
+/**
+ * Whether T3 Code let a failed request in and then could not do what it asked.
+ * A defect does not tell: T3 Code also answers with one when it cannot read the
+ * request, which it does before it looks at the scope.
+ */
+export function wasLetIn(error: T3CodeError): boolean {
+  if (error instanceof T3ToolError) {
+    return !["defect", "interrupted"].includes(error.code);
+  }
+  return error instanceof T3TransportError &&
+    [400, 415, 422].includes(error.status ?? 0);
 }
 
 /** The RPC that checks more than its first missing scope. */
@@ -741,6 +752,7 @@ async function recordServerApi(
     try {
       await request();
     } catch (error) {
+      if (error instanceof T3CodeError && wasLetIn(error)) return;
       if (!(error instanceof T3AuthError)) throw error;
       const scope = error.message.match(/needs (?:a token with )?([\w:-]+)/);
       if (scope) return scope[1];

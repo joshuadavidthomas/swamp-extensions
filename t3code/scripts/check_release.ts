@@ -31,7 +31,6 @@ import {
   writeRecord,
   writeSnapshot,
 } from "./snapshot.ts";
-import { usedParts } from "./usage.ts";
 
 const HEADINGS = {
   tools: "MCP tools",
@@ -73,42 +72,22 @@ function items(snapshot: Snapshot): Items {
 }
 
 /** Differences between two snapshots. */
-export function changes(before: Snapshot, after: Snapshot): Change[] {
+function changes(before: Snapshot, after: Snapshot): Change[] {
   return compareItems(items(before), items(after), GROUPS);
-}
-
-/** Name records that changed only where the extension does not look. */
-function unused(all: Change[], used: Change[]): string {
-  const known = new Set(used.map(({ label }) => label));
-  const others = all.filter(({ label }) => !known.has(label))
-    .map(({ label }) => `\`${inert(label)}\``);
-  if (!others.length) return "";
-  return `\nResults also changed in fields that the extension does not read, which are not shown: ${
-    others.join(", ")
-  }.\n`;
 }
 
 const name = ({ release }: Snapshot): string =>
   `\`${inert(release.version)}\` (\`${inert(release.commit.slice(0, 12))}\`)`;
 
-/**
- * Render what changed in what the extension uses as an issue body, or null when
- * nothing did.
- */
-export async function report(
-  before: Snapshot,
-  after: Snapshot,
-): Promise<string | null> {
-  const [usedBefore, usedAfter] = await usedParts(before, after);
-  const found = changes(usedBefore, usedAfter);
+/** Render what changed as an issue body, or null when nothing did. */
+export function report(before: Snapshot, after: Snapshot): string | null {
+  const found = changes(before, after);
   if (!found.length) return null;
   const intro = `T3 Code ${
     name(after)
   } differs from the snapshot in \`t3code/spec/\`, taken from ${
     name(before)
-  }, in what the \`t3code\` extension uses.\n${
-    unused(changes(before, after), found)
-  }${INSTRUCTIONS}`;
+  }. Both cover only the tools, commands, server API calls and events that the \`t3code\` extension uses, with every field of each.\n${INSTRUCTIONS}`;
   return renderReport(intro, [{ name: "Changes", found }], GROUPS);
 }
 
@@ -138,7 +117,7 @@ async function main([mode, ...args]: string[]): Promise<number> {
   if (mode === "report" && args.length < 2) {
     const before = await readSnapshot();
     const after = await take(args[0]);
-    const body = await report(before, after);
+    const body = report(before, after);
     console.log(
       body ??
         `T3 Code ${after.release.version} matches the snapshot of ${before.release.version}.`,

@@ -48,3 +48,20 @@ Deno.test("null elsewhere is still a problem, named as T3 Code sent it", () => {
     assertEquals(issue.message.includes(message), true, issue.message);
   }
 });
+
+Deno.test("a null under a name T3 Code chose counts as left out", () => {
+  const Sizes = z.object({ sizes: z.record(z.string(), z.number()) });
+  assertEquals(
+    parseReply(Sizes, { sizes: { a: 1, b: null } }).data,
+    { sizes: { a: 1 } },
+  );
+});
+
+Deno.test("a null inside a choice of schemas is still a problem", () => {
+  const Choice = z.object({
+    by: z.union([z.object({ name: z.string().optional() }), z.string()]),
+  });
+  const [issue] = parseReply(Choice, { by: { name: null } }).error?.issues ??
+    [];
+  assertEquals(issue.path, ["by"]);
+});

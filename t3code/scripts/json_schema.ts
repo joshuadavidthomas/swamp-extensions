@@ -113,13 +113,19 @@ export function simplify(schema: Json): Json {
   return joined;
 }
 
+/** Keywords that hold definitions or notes, and limit no value. */
 const ANNOTATIONS = new Set([
+  "$comment",
   "$defs",
   "$schema",
   "default",
+  "deprecated",
   "description",
+  "examples",
+  "readOnly",
   "sensitive",
   "title",
+  "writeOnly",
 ]);
 const KEYWORDS = new Set([
   "$ref",
@@ -152,7 +158,7 @@ const KEYWORDS = new Set([
 ]);
 
 /** Follow a local `$ref`, and refuse keywords this module would overlook. */
-export function resolve(
+function resolve(
   schema: Json | undefined,
   root: JsonObject,
 ): JsonObject {

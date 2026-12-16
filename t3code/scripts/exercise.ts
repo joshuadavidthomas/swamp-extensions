@@ -3,9 +3,8 @@
  * Runs the extension's methods against a snapshot instead of a server.
  *
  * Replies are made from the snapshot's schemas, so a run shows what the
- * extension sends, whether it can use what T3 Code returns, and which fields it
- * reads. The contract tests judge the first two, and the report uses the third
- * to leave out changes that do not matter here.
+ * extension sends and whether it can use what T3 Code returns. The contract
+ * tests judge both.
  * @module
  */
 import { z } from "npm:zod@4";
@@ -35,7 +34,6 @@ import { behavior as schedule } from "../extensions/behaviors/schedule.ts";
 import { behavior as thread } from "../extensions/behaviors/thread.ts";
 import { behavior as widget } from "../extensions/behaviors/widget.ts";
 import { behavior as workflow } from "../extensions/behaviors/workflow.ts";
-import { webhook } from "../extensions/webhooks/t3code_events.ts";
 import { examples, problems, SchemaError } from "./json_schema.ts";
 import type { Snapshot } from "./snapshot.ts";
 import { COMMANDS } from "./surface.ts";
@@ -139,38 +137,6 @@ export const MINIMAL = new Map(Object.entries<JsonObject>({
 
 // Replies
 
-/**
- * Paths a method read, such as `output.threads[].title`, and whether it asked
- * for the field by name. Otherwise it only copied every field there was.
- */
-export type Reads = Map<string, boolean>;
-
-/** Note every field read from a value, and from the values inside it. */
-function watch<T>(value: T, path: string, reads: Reads): T {
-  if (!(value instanceof Object)) return value;
-  const listed = new Set<PropertyKey>();
-  return new Proxy(value, {
-    // Listing fields looks each one up here before reading it.
-    getOwnPropertyDescriptor(target, key) {
-      listed.add(key);
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    get(target, key, receiver) {
-      const found = Reflect.get(target, key, receiver);
-      const name = String(key);
-      // Methods and symbols are the language's, not T3 Code's.
-      if (found instanceof Function || name.startsWith("Symbol(")) return found;
-      if (Array.isArray(target)) {
-        return name === "length" ? found : watch(found, `${path}[]`, reads);
-      }
-      const next = `${path}.${name}`;
-      const named = !listed.delete(key);
-      reads.set(next, named || reads.get(next) === true);
-      return watch(found, next, reads);
-    },
-  });
-}
-
 /** Parts of a reply that a method needs before it does anything else. */
 const FIXED = new Map<string, JsonObject>([
   // Otherwise a wait asks again until its time is up.
@@ -243,46 +209,20 @@ export interface Sent {
   schema: Json;
 }
 
-/** Output that commands printed, with how to watch what is parsed from it. */
-type Printed = Map<string, Map<string, <T>(value: T) => T>>;
-
 /** Everything seen while methods ran. */
-export class Trace {
+class Trace {
   readonly sent: Sent[] = [];
-  constructor(
-    /** Fields read, by `part/label`, as paths within that record. */
-    readonly reads: Map<string, Reads> = new Map(),
-    private readonly printed: Printed = new Map(),
-  ) {}
   /** Most replies that any one request could get. */
   replies = 1;
 
-  readsOf(item: string): Reads {
-    const found = this.reads.get(item) ?? new Map();
-    this.reads.set(item, found);
-    return found;
+  /** Reply number `index` for a schema. */
+  reply(schema: Json, index: number): Json {
+    return this.choose(isObject(schema) ? repliesTo(schema) : [], index);
   }
-
-  /** Note what is read from a command's output once it is parsed. */
-  prints(item: string, path: string, text: string): void {
-    const known = this.printed.get(text) ?? new Map();
-    this.printed.set(text, known);
-    known.set(
-      `${item} ${path}`,
-      <T>(value: T) => watch(value, path, this.readsOf(item)),
-    );
-  }
-
-  /** Reply number `index` for a schema, noting what is read from it. */
-  reply(item: string, path: string, schema: Json, index: number): Json {
-    const replies = isObject(schema) ? repliesTo(schema) : [];
-    return this.choose(item, path, replies, index);
-  }
-  choose(item: string, path: string, all: Json[], index: number): Json {
+  choose(all: Json[], index: number): Json {
     this.replies = Math.max(this.replies, all.length);
-    const reads = this.readsOf(item);
     // An RPC whose reply is not described returns nothing of use.
-    return watch(all[index % all.length] ?? null, path, reads);
+    return all[index % all.length] ?? null;
   }
 }
 
@@ -312,14 +252,11 @@ function fakeTools(
         schema: isObject(entry) ? entry.input : null,
       });
       if (!isObject(entry)) return Promise.reject(new NotOffered(name));
-      const path = entry.recorded === undefined ? "output" : "recorded";
       const found = toolReplies(entry, String(args.action ?? ""));
       const replies = (found.length ? found : [{}]).map((reply) =>
         isObject(reply) ? { ...reply, ...FIXED.get(name) } : reply
       );
-      return Promise.resolve(
-        trace.choose(`tools/${name}`, path, replies, index),
-      );
+      return Promise.resolve(trace.choose(replies, index));
     },
     close: () => Promise.resolve(),
   };
@@ -339,10 +276,7 @@ function fakeServer(
       schema: isObject(entry) ? entry.payload : null,
     });
     if (!isObject(entry)) return Promise.reject(new NotOffered(tag));
-    const item = `api/RPC ${tag}`;
-    return Promise.resolve(
-      trace.reply(item, "success", entry.success, index),
-    );
+    return Promise.resolve(trace.reply(entry.success, index));
   };
   return {
     call: ask,
@@ -356,14 +290,7 @@ function fakeServer(
         value: body ? [...body] : null,
         schema: {},
       });
-      return Promise.resolve(
-        trace.reply(
-          `api/HTTP ${route}`,
-          "success",
-          entry.success,
-          index,
-        ),
-      );
+      return Promise.resolve(trace.reply(entry.success, index));
     },
   };
 }
@@ -469,48 +396,24 @@ function fakeCommands(
     if (!isObject(entry)) return Promise.reject(new NotOffered(label));
     // Only a command that waits reports on a run that failed.
     const waits = args.includes("--wait");
-    const all = Object.entries(child(entry, "results")).flatMap(
-      ([name, result]) => {
+    const all = Object.values(child(entry, "results")).flatMap(
+      (result) => {
         if (!isObject(result) || (result.exit !== 0) !== waits) return [];
         const texts = result.json === undefined
           ? [undefined]
           : examples(settled(label, result.json));
-        return texts.map((json) => ({ name, result, json }));
+        return texts.map((json) => ({ result, json }));
       },
     );
     if (!all.length) throw new Error(`${label} has no recorded result.`);
     trace.replies = Math.max(trace.replies, all.length);
-    const { name: result, result: { exit, text, stderr }, json } =
-      all[index % all.length];
-    const stdout = json === undefined ? fill(text) : JSON.stringify(json);
-    if (json !== undefined) {
-      trace.prints(`commands/${label}`, `results.${result}.json`, stdout);
-    }
+    const { result: { exit, text, stderr }, json } = all[index % all.length];
     return Promise.resolve({
       code: Number(exit),
-      stdout,
+      stdout: json === undefined ? fill(text) : JSON.stringify(json),
       stderr: fill(stderr),
     });
   };
-}
-
-/**
- * Watch values parsed from a command's output while `run` works. A command's
- * reply is text, so what is read from it shows only once it is parsed.
- */
-async function watchingOutput<T>(
-  printed: Printed,
-  run: () => Promise<T>,
-): Promise<T> {
-  const parse = JSON.parse;
-  JSON.parse = (text, ...rest) =>
-    [...printed.get(text)?.values() ?? []]
-      .reduce((value, watched) => watched(value), parse(text, ...rest));
-  try {
-    return await run();
-  } finally {
-    JSON.parse = parse;
-  }
 }
 
 // Running methods
@@ -553,13 +456,15 @@ export const argumentsFor = ({ label }: Method): JsonObject => ({
   ...NEEDED.get(label),
 });
 
-/** Arguments that only work in place of others, or name a file that exists. */
+/** Arguments that need others changed with them, or name a file that exists. */
 const INSTEAD = new Map(
   Object.entries<{ without?: string[]; set: JsonObject }>({
     files: { set: { files: [FILE] } },
     promptFile: { without: ["prompt"], set: { promptFile: FILE } },
     sourceFile: { without: ["source"], set: { sourceFile: FILE } },
     waitTimeoutMs: { set: { waitTimeoutMs: 200 } },
+    // Left out, it makes the method look for an open request itself.
+    "thread.answerPending requestId": { without: ["requestId"], set: {} },
     "schedule.create scheduledTaskId": {
       without: ["projectId"],
       set: { scheduledTaskId: "x" },
@@ -644,9 +549,7 @@ async function exercise(
         schema: {},
       });
       return Promise.resolve(
-        Response.json(
-          trace.reply("tools/(workflow webhook)", "", entry, index),
-        ),
+        Response.json(trace.reply(entry, index)),
       );
     },
   };
@@ -690,31 +593,6 @@ async function exercise(
   await method.execute(parsed, { ...ctx, t3Client });
 }
 
-/** Hand every event the release sends to the webhook handler. */
-function exerciseEvents({ events }: Snapshot, trace: Trace): void {
-  const handler = webhook.createHandler({});
-  const receive = (item: string, changes: JsonObject, index = 0) => {
-    const body = trace.reply(
-      `events/${item}`,
-      "body",
-      child(events[item], "body"),
-      index,
-    );
-    handler.respond({
-      body: handler.transform({ ...body as JsonObject, ...changes }, {}),
-    });
-  };
-  receive("(handshake)", { type: "verification" });
-  for (const [name, payload] of Object.entries(events)) {
-    if (name.startsWith("(")) continue;
-    trace.replies = 1;
-    for (let index = 0; index < trace.replies; index++) {
-      const data = trace.reply(`events/${name}`, "", payload, index);
-      receive("(delivery)", { name, data });
-    }
-  }
-}
-
 /** What one method did with one set of arguments and one set of replies. */
 export interface Outcome extends Required<Run> {
   /** The argument that differs from the method's usual ones, if any does. */
@@ -722,15 +600,9 @@ export interface Outcome extends Required<Run> {
   sent: Sent[];
   error?: unknown;
 }
-export interface Survey {
-  outcomes: Outcome[];
-  reads: Trace["reads"];
-}
 
 /** Run every method with every argument it takes and every reply it can get. */
-export async function survey(snapshot: Snapshot): Promise<Survey> {
-  const reads: Trace["reads"] = new Map();
-  const printed: Printed = new Map();
+export async function survey(snapshot: Snapshot): Promise<Outcome[]> {
   const all = allMethods.flatMap((method) =>
     variants(method).flatMap((variant) =>
       (method.usesServer ? [false] : [false, true])
@@ -738,7 +610,7 @@ export async function survey(snapshot: Snapshot): Promise<Survey> {
     )
   );
   const runAll = async ({ changed, ...run }: typeof all[number]) => {
-    const trace = new Trace(reads, printed);
+    const trace = new Trace();
     const outcomes: Outcome[] = [];
     for (let index = 0; index < trace.replies; index++) {
       const start = trace.sent.length;
@@ -755,10 +627,5 @@ export async function survey(snapshot: Snapshot): Promise<Survey> {
     return outcomes;
   };
   // Side by side, so that methods that wait do so at the same time.
-  const outcomes = await watchingOutput(
-    printed,
-    () => Promise.all(all.map(runAll)),
-  );
-  exerciseEvents(snapshot, new Trace(reads));
-  return { outcomes: outcomes.flat(), reads };
+  return (await Promise.all(all.map(runAll))).flat();
 }

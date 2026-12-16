@@ -2,6 +2,7 @@
 import {
   assertEquals,
   assertNotEquals,
+  assertObjectMatch,
   assertRejects,
 } from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4";
@@ -65,7 +66,7 @@ const _handlersMatch: [AnyMismatch] extends [never] ? true : AnyMismatch = true;
 
 /** What every method sends, and what it makes of each reply, on this release. */
 const snapshot = await readSnapshot();
-const { outcomes } = await survey(snapshot);
+const outcomes = await survey(snapshot);
 
 const unique = (items: string[]) => [...new Set(items)].sort();
 const errorText = ({ method, error }: Outcome) =>
@@ -337,7 +338,7 @@ Deno.test("the webhook handler knows every event T3 Code sends", () => {
     [...events, "gap", "terminated"].sort(),
   );
 
-  const { requiredHeaders, transform } = webhook.createHandler({});
+  const { requiredHeaders, transform, respond } = webhook.createHandler({});
   for (const name of ["(handshake)", "(delivery)"]) {
     const { signed, headers } = child(snapshot.events, name);
     assertEquals(signed, true);
@@ -348,10 +349,19 @@ Deno.test("the webhook handler knows every event T3 Code sends", () => {
       [],
     );
   }
+  const bodyOf = (name: string) =>
+    JsonObject.parse(examples(child(snapshot.events[name], "body"))[0]);
+  const handshake = { ...bodyOf("(handshake)"), type: "verification" };
+  assertEquals(respond({ body: transform(handshake, {}) })?.body, {
+    challenge: "x",
+  });
+  const delivery = bodyOf("(delivery)");
+  const { eventId, timestamp, cursor } = delivery;
   for (const name of events) {
     for (const data of examples(snapshot.events[name])) {
-      const event = transform({ name, data }, {});
+      const event = transform({ ...delivery, name, data }, {});
       assertEquals(event?.event, name);
+      assertObjectMatch(event!, { eventId, timestamp, cursor });
       // Without one, a workflow could not tell what happened.
       const status = event && "status" in event ? event.status : null;
       assertNotEquals(status, null, name);
