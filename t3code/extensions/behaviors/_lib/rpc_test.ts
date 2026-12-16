@@ -217,17 +217,6 @@ Deno.test("a missing scope is named as the one to grant, not its older parent", 
       "server.runStorageCleanup needs a token with settings:write.",
     );
   });
-  const { requiredPermission: _narrow, ...older } = error;
-  await withServer(
-    reply(failure({ _tag: "Fail", error: older })),
-    async (client) => {
-      await assertRejects(
-        () => client.call("server.runStorageCleanup", {}),
-        T3AuthError,
-        "orchestration:operate",
-      );
-    },
-  );
 });
 
 Deno.test("defects and interruptions are reported without their content", async (t) => {

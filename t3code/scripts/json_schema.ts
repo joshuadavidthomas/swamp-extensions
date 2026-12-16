@@ -338,17 +338,18 @@ function typeMatches(type: Json, value: Json): boolean {
 const same = (a: Json, b: Json): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** How a number or text breaks the limits a schema sets. */
+/** How a value breaks the limits a schema sets on its size. */
 function limitProblems(node: JsonObject, value: Json): string[] {
   const found: string[] = [];
   const limit = (
     key: string,
     broken: (limit: number) => boolean,
     problem: string,
+    unit = "",
   ) => {
     const set = node[key];
     if (set !== undefined && broken(Number(set))) {
-      found.push(`${problem} ${set}`);
+      found.push(`${problem} ${set}${unit}`);
     }
   };
   const number = z.number().safeParse(value).data;
@@ -367,7 +368,77 @@ function limitProblems(node: JsonObject, value: Json): string[] {
       pattern !== undefined && !new RegExp(String(pattern), "u").test(text)
     ) found.push(`does not match ${pattern}`);
   }
+  if (Array.isArray(value)) {
+    const { length } = value;
+    limit("minItems", (least) => length < least, "has under", " items");
+    limit("maxItems", (most) => length > most, "has over", " items");
+  }
+  if (isObject(value)) {
+    const { length } = Object.keys(value);
+    limit("maxProperties", (most) => length > most, "has over", " fields");
+  }
   return found;
+}
+
+/** Says how a part of a value breaks its own schema. */
+type Check = (schema: Json, value: Json, path: string) => string[];
+
+/** How the value as a whole breaks the choices a schema lists. */
+function choiceProblems(
+  node: JsonObject,
+  value: Json,
+  path: string,
+  check: Check,
+): string[] {
+  const unmet = [node.anyOf, node.oneOf].flatMap((choices) => {
+    if (choices === undefined) return [];
+    const results = list(choices).map((choice) => check(choice, value, path));
+    // The closest choice explains the mismatch best.
+    return results.every((result) => result.length)
+      ? results.sort((a, b) => a.length - b.length)[0]
+      : [];
+  });
+  const parts = list(node.allOf).flatMap((part) => check(part, value, path));
+  return [...unmet, ...parts];
+}
+
+function itemProblems(
+  node: JsonObject,
+  items: Json[],
+  path: string,
+  check: Check,
+): string[] {
+  const first = list(node.prefixItems);
+  return items.flatMap((item, index) => {
+    const part = first[index] ?? node.items;
+    return part === undefined ? [] : check(part, item, `${path}[${index}]`);
+  });
+}
+
+function fieldProblems(
+  node: JsonObject,
+  value: JsonObject,
+  path: string,
+  check: Check,
+  optionalNulls: boolean,
+): string[] {
+  const required = list(node.required).map(String);
+  const fields = child(node, "properties");
+  const others = node.additionalProperties;
+  const closed = others === false || Object.keys(fields).length > 0;
+  const missing = required.filter((name) => !(name in value))
+    .map((name) => `${path || "value"}: has no ${name}`);
+  const wrong = Object.entries(value).flatMap(([name, item]) => {
+    const next = path ? `${path}.${name}` : name;
+    if (name in fields) {
+      const omitted = optionalNulls && item === null &&
+        !required.includes(name);
+      return omitted ? [] : check(fields[name], item, next);
+    }
+    if (isObject(others)) return check(others, item, next);
+    return closed ? [`${next}: is not a known field`] : [];
+  });
+  return [...missing, ...wrong];
 }
 
 /**
@@ -391,74 +462,33 @@ export function problems(
 ): string[] {
   const node = resolve(schema, root);
   const at = path || "value";
-  const check = (part: Json, item: Json, next = path) =>
-    problems(part, item, { optionalNulls, root, path: next });
-  const found: string[] = [];
-  const fail = (problem: string) => found.push(`${at}: ${problem}`);
+  const check: Check = (part, item, path) =>
+    problems(part, item, { optionalNulls, root, path });
 
   const types = typesOf(node);
   if (types.length && !types.some((type) => typeMatches(type, value))) {
     return [`${at}: is not ${types.join(" or ")}`];
   }
+  const own: string[] = [];
   if (node.const !== undefined && !same(node.const, value)) {
-    fail(`is not ${JSON.stringify(node.const)}`);
+    own.push(`is not ${JSON.stringify(node.const)}`);
   }
-  if (node.enum !== undefined) {
-    if (!list(node.enum).some((item) => same(item, value))) {
-      fail(`is ${JSON.stringify(value)}, not one of the listed values`);
-    }
+  if (
+    node.enum !== undefined &&
+    !list(node.enum).some((item) => same(item, value))
+  ) {
+    own.push(`is ${JSON.stringify(value)}, not one of the listed values`);
   }
-  if (isObject(node.not) && !check(node.not, value).length) {
-    fail("is a value the schema excludes");
+  if (isObject(node.not) && !check(node.not, value, path).length) {
+    own.push("is a value the schema excludes");
   }
-  for (const choices of [node.anyOf, node.oneOf]) {
-    if (choices === undefined) continue;
-    const results = list(choices).map((choice) => check(choice, value));
-    if (results.every((result) => result.length)) {
-      // The closest choice explains the mismatch best.
-      found.push(...results.sort((a, b) => a.length - b.length)[0]);
-    }
-  }
-  for (const part of list(node.allOf)) found.push(...check(part, value));
-
-  for (const problem of limitProblems(node, value)) fail(problem);
-  if (Array.isArray(value)) {
-    if (node.minItems !== undefined && value.length < Number(node.minItems)) {
-      fail(`has under ${node.minItems} items`);
-    }
-    if (node.maxItems !== undefined && value.length > Number(node.maxItems)) {
-      fail(`has over ${node.maxItems} items`);
-    }
-    const first = list(node.prefixItems);
-    value.forEach((item, index) => {
-      const part = first[index] ?? node.items;
-      if (part !== undefined) {
-        found.push(...check(part, item, `${path}[${index}]`));
-      }
-    });
-  }
-  if (isObject(value)) {
-    const required = list(node.required);
-    for (const name of required) {
-      if (!(String(name) in value)) fail(`has no ${name}`);
-    }
-    const most = node.maxProperties;
-    if (most !== undefined && Object.keys(value).length > Number(most)) {
-      fail(`has over ${most} fields`);
-    }
-    const fields = child(node, "properties");
-    const others = node.additionalProperties;
-    for (const [name, item] of Object.entries(value)) {
-      const omitted = item === null && name in fields &&
-        !required.includes(name);
-      if (optionalNulls && omitted) continue;
-      const next = path ? `${path}.${name}` : name;
-      if (name in fields) found.push(...check(fields[name], item, next));
-      else if (isObject(others)) found.push(...check(others, item, next));
-      else if (others === false || Object.keys(fields).length) {
-        found.push(`${next}: is not a known field`);
-      }
-    }
-  }
-  return found;
+  own.push(...limitProblems(node, value));
+  return [
+    ...own.map((problem) => `${at}: ${problem}`),
+    ...choiceProblems(node, value, path, check),
+    ...(Array.isArray(value) ? itemProblems(node, value, path, check) : []),
+    ...(isObject(value)
+      ? fieldProblems(node, value, path, check, optionalNulls)
+      : []),
+  ];
 }

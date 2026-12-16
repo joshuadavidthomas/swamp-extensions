@@ -275,60 +275,66 @@ function bytes(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/** Name every change under its group, as far as the summary has room. */
+function renderSummary(sections: Section[], groups: string[]): string {
+  let body = "";
+  let room = MAX_SUMMARY_BYTES;
+  const fits = (line: string) => (room -= bytes(line)) >= 0;
+  for (const { name, source, found } of sections) {
+    body += `\n## ${name}\n`;
+    if (source) body += `\nSource: ${source}\n`;
+    for (const group of groups) {
+      const lines = found.filter((change) => change.group === group)
+        .map(({ kind, label }) => `- ${kind} \`${inert(label)}\`\n`);
+      if (!lines.length) continue;
+      const cut = lines.findIndex((line) => !fits(line));
+      const shown = cut < 0 ? lines : lines.slice(0, cut);
+      const rest = lines.length - shown.length;
+      body += `\n### ${group}\n\n${shown.join("")}`;
+      if (rest) body += `- and ${rest} more\n`;
+    }
+  }
+  return body;
+}
+
+function renderChange({ kind, label, lines }: Change): string {
+  const shown = lines.slice(0, MAX_LINES_PER_ITEM).map(inert).join("\n");
+  const rest = lines.length - MAX_LINES_PER_ITEM;
+  const note = rest > 0 ? `\n${rest} more lines not shown.\n` : "";
+  return `\n### ${kind} \`${
+    inert(label)
+  }\`\n\n\`\`\`diff\n${shown}\n\`\`\`\n${note}`;
+}
+
+/** Show what changed line by line, skipping each change that `room` is too small for. */
+function renderDetails(found: Change[], room: number): string {
+  const details = found
+    .filter(({ lines, kind }) => lines.length || kind === "Changed")
+    .sort((a, b) => Number(a.kind === "Added") - Number(b.kind === "Added"));
+  if (!details.length) return "";
+  const blocks = details.map(renderChange).filter((block) => {
+    const size = bytes(block);
+    if (size > room) return false;
+    room -= size;
+    return true;
+  });
+  const hidden = details.length - blocks.length;
+  const note = hidden
+    ? `\nDetails of ${hidden} more changes do not fit here. Run \`deno task spec:update\` and read the diff.\n`
+    : "";
+  return `\n## Details\n${blocks.join("")}${note}`;
+}
+
 /** Render changes below `intro`, within the size GitHub accepts. */
 export function renderReport(
   intro: string,
   sections: Section[],
   groups: string[],
 ): string {
-  let body = intro;
-  let summaryBytes = 0;
-  for (const { name, source, found } of sections) {
-    body += `\n## ${name}\n`;
-    if (source) body += `\nSource: ${source}\n`;
-    for (const group of groups) {
-      const members = found.filter((change) => change.group === group);
-      if (!members.length) continue;
-      body += `\n### ${group}\n\n`;
-      let shown = 0;
-      for (const { kind, label } of members) {
-        const line = `- ${kind} \`${inert(label)}\`\n`;
-        summaryBytes += bytes(line);
-        if (summaryBytes > MAX_SUMMARY_BYTES) break;
-        body += line;
-        shown++;
-      }
-      if (shown < members.length) {
-        body += `- and ${members.length - shown} more\n`;
-      }
-    }
-  }
-
-  const details = sections.flatMap(({ found }) => found)
-    .filter(({ lines, kind }) => lines.length || kind === "Changed")
-    .sort((a, b) => Number(a.kind === "Added") - Number(b.kind === "Added"));
-  let size = bytes(body);
-  let hidden = 0;
-  const blocks: string[] = [];
-  for (const { kind, label, lines } of details) {
-    const rest = lines.length - MAX_LINES_PER_ITEM;
-    const block = `\n### ${kind} \`${inert(label)}\`\n\n\`\`\`diff\n${
-      lines.slice(0, MAX_LINES_PER_ITEM).map(inert).join("\n")
-    }\n\`\`\`\n${rest > 0 ? `\n${rest} more lines not shown.\n` : ""}`;
-    // Leave room for the heading and the closing note.
-    if (size + bytes(block) > MAX_REPORT_BYTES - 500) {
-      hidden++;
-      continue;
-    }
-    size += bytes(block);
-    blocks.push(block);
-  }
-  if (details.length) body += `\n## Details\n${blocks.join("")}`;
-  if (hidden) {
-    body +=
-      `\nDetails of ${hidden} more changes do not fit here. Run \`deno task spec:update\` and read the diff.\n`;
-  }
-  return body;
+  const body = intro + renderSummary(sections, groups);
+  // Leave room for the heading and the closing note.
+  const room = MAX_REPORT_BYTES - 500 - bytes(body);
+  return body + renderDetails(sections.flatMap(({ found }) => found), room);
 }
 
 // Sources

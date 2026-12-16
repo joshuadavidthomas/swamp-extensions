@@ -461,11 +461,11 @@ async function outcome(call: () => Promise<unknown>): Promise<Json> {
   }
 }
 
-async function recordTools(
+/** Ask for every tool the server lists to an outside client. */
+async function listTools(
   server: Throwaway,
   token: string,
-  { projectId, threadId }: { projectId: string; threadId: string },
-): Promise<JsonObject> {
+): Promise<{ protocolVersion: Json; listed: Map<string, JsonObject> }> {
   const { result, session } = await mcpRequest(server, token, {
     method: "initialize",
     params: {
@@ -495,7 +495,15 @@ async function recordTools(
     cursor = page.nextCursor ?? undefined;
   } while (cursor !== undefined);
   if (!listed.size) throw new Error("T3 Code listed no MCP tools.");
+  return { protocolVersion: result.protocolVersion, listed };
+}
 
+async function recordTools(
+  server: Throwaway,
+  token: string,
+  { projectId, threadId }: { projectId: string; threadId: string },
+): Promise<JsonObject> {
+  const { protocolVersion, listed } = await listTools(server, token);
   const http = { ...LIMITS, url: `${server.origin}/mcp` };
   const mcp = new McpClient({ ...http, token });
   const client = new T3Client(mcp, undefined, http);
@@ -545,7 +553,7 @@ async function recordTools(
     return {
       ...items,
       "(connection)": {
-        protocolVersion: result.protocolVersion,
+        protocolVersion,
         failure: await call("t3_thread_read", { threadId: "missing" }),
         // The header caps what this client may ask for.
         "T3-Mode-Limit": await launch(limited),
@@ -722,6 +730,43 @@ export function wasLetIn(error: T3CodeError): boolean {
     [400, 415, 422].includes(error.status ?? 0);
 }
 
+/** The scope a refused request asks for, or nothing when it was let in. */
+async function missingScope(
+  request: () => Promise<unknown>,
+): Promise<string | undefined> {
+  try {
+    await request();
+  } catch (error) {
+    if (error instanceof T3CodeError && wasLetIn(error)) return;
+    const scope = error instanceof T3AuthError &&
+      error.message.match(/needs (?:a token with )?([\w:-]+)/);
+    if (!scope) throw error;
+    return scope[1];
+  }
+}
+
+/** Connect to the server API with a token that has only these scopes. */
+async function connect(
+  server: Throwaway,
+  scopes: string[],
+): Promise<RpcClient> {
+  const { code, stdout } = await server.t3([
+    "auth",
+    "session",
+    "issue",
+    "--token-only",
+    "--ttl=10m",
+    `--base-dir=${server.dataDir}`,
+    ...scopes.map((scope) => `--scope=${scope}`),
+  ]);
+  if (code !== 0) throw new Error("T3 Code issued no session token.");
+  return new RpcClient({
+    ...LIMITS,
+    url: server.origin,
+    token: stdout.trim(),
+  });
+}
+
 /** The RPC that checks more than its first missing scope. */
 const SEVERAL_SCOPES = "guestShare.create";
 
@@ -730,70 +775,48 @@ async function recordServerApi(
   server: Throwaway,
 ): Promise<JsonObject> {
   const contracts = await readContracts(release, server);
-  const grant = async (scopes: string[]): Promise<RpcClient> => {
-    const { code, stdout } = await server.t3([
-      "auth",
-      "session",
-      "issue",
-      "--token-only",
-      "--ttl=10m",
-      `--base-dir=${server.dataDir}`,
-      ...scopes.map((scope) => `--scope=${scope}`),
-    ]);
-    if (code !== 0) throw new Error("T3 Code issued no session token.");
-    return new RpcClient({
-      ...LIMITS,
-      url: server.origin,
-      token: stdout.trim(),
-    });
+  // A token that can open the connection and do nothing else.
+  const powerless = await connect(server, ["relay:read"]);
+
+  const rpcScopes = async (tag: string, payload: Json): Promise<string[]> => {
+    // A payload without fields has a schema that says nothing about it.
+    const [example = {}] = examples(payload) as JsonObject[];
+    const ask = (client: RpcClient) =>
+      missingScope(() => client.call(tag, example));
+    const first = await ask(powerless);
+    if (!first) return [];
+    const second = tag === SEVERAL_SCOPES &&
+      await ask(await connect(server, [first]));
+    return second ? [first, second].sort() : [first];
   };
-  /** The scope a refused request asks for, or nothing when it was let in. */
-  const missing = async (request: () => Promise<unknown>) => {
-    try {
-      await request();
-    } catch (error) {
-      if (error instanceof T3CodeError && wasLetIn(error)) return;
-      if (!(error instanceof T3AuthError)) throw error;
-      const scope = error.message.match(/needs (?:a token with )?([\w:-]+)/);
-      if (scope) return scope[1];
-      throw error;
-    }
+  const routeScopes = async (route: string): Promise<string[]> => {
+    const [method, path] = route.split(" ");
+    const scope = await missingScope(() =>
+      powerless.httpJson(
+        path,
+        method === "POST" ? { method, body: new Uint8Array(8) } : {},
+      )
+    );
+    return scope ? [scope] : [];
   };
 
-  // A token that can open the connection and do nothing else.
-  const powerless = await grant(["relay:read"]);
   const items: JsonObject = {};
   for (const tag of RPCS) {
     const contract = contracts[tag];
     if (!isObject(contract)) continue;
-    contract.payload = simplify(contract.payload);
-    contract.success = simplify(contract.success);
-    // A payload without fields has a schema that says nothing about it.
-    const [payload = {}] = examples(contract.payload) as JsonObject[];
-    const ask = (client: RpcClient) => missing(() => client.call(tag, payload));
-    const scopes: string[] = [];
-    const first = await ask(powerless);
-    if (first) scopes.push(first);
-    if (first && tag === SEVERAL_SCOPES) {
-      const second = await ask(await grant([first]));
-      if (second) scopes.push(second);
-    }
-    items[`RPC ${tag}`] = { ...contract, scopes: scopes.sort() };
+    const payload = simplify(contract.payload);
+    items[`RPC ${tag}`] = {
+      ...contract,
+      payload,
+      success: simplify(contract.success),
+      scopes: await rpcScopes(tag, payload),
+    };
   }
   for (const route of ROUTES) {
     const contract = contracts[route];
     if (!isObject(contract)) continue;
     const item: JsonObject = { success: simplify(contract.success) };
-    if (route.includes("/voice/")) {
-      const [method, path] = route.split(" ");
-      const scope = await missing(() =>
-        powerless.httpJson(
-          path,
-          method === "POST" ? { method, body: new Uint8Array(8) } : {},
-        )
-      );
-      item.scopes = scope ? [scope] : [];
-    }
+    if (route.includes("/voice/")) item.scopes = await routeScopes(route);
     items[`HTTP ${route}`] = item;
   }
   return items;
