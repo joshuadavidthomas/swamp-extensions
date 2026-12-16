@@ -11,10 +11,12 @@ import {
   McpClient,
   postToServer,
 } from "./mcp.ts";
+import { parseReply } from "./reply.ts";
 import {
   CliWaitResult,
   type Connection,
   type JsonRecord,
+  type JsonValue,
   LaunchResult,
   ReadResult,
   type RunOutcome,
@@ -145,7 +147,7 @@ export class T3Client {
     schema: S,
   ): Promise<z.output<S>> {
     const raw = await this.backend.callTool(tool, this.#target(tool, args));
-    const parsed = schema.safeParse(raw);
+    const parsed = parseReply(schema, raw as JsonValue);
     if (parsed.success) return parsed.data;
     throw new T3TransportError(
       `${tool} returned an unexpected result: ${parsed.error.message}`,

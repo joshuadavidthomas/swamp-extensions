@@ -27,9 +27,20 @@ const REQUEST_ID = "1";
 /** A name or code that is safe to repeat in an error. */
 const SafeCode = z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/).optional()
   .catch(undefined);
+/**
+ * The scope a refused request needed. `requiredScope` can name a broader scope,
+ * which T3 Code keeps for clients that predate the narrower one.
+ */
+const MissingScope = { requiredScope: SafeCode, requiredPermission: SafeCode };
+const missingScope = (
+  { requiredScope, requiredPermission }: z.output<
+    z.ZodObject<typeof MissingScope>
+  >,
+): string | undefined => requiredPermission ?? requiredScope;
+
 /** Why the server refused a request, from the fixed codes in its error body. */
 const HttpFailure = z.object({
-  requiredScope: SafeCode,
+  ...MissingScope,
   code: SafeCode,
   credentialFailureReason: SafeCode,
   reason: SafeCode,
@@ -37,7 +48,7 @@ const HttpFailure = z.object({
 /** A failure an RPC declares. */
 const RpcFailure = z.object({
   _tag: SafeCode,
-  requiredScope: SafeCode,
+  ...MissingScope,
   message: LenientText,
   detail: LenientText,
   reason: LenientText,
@@ -108,7 +119,7 @@ export interface ServerBackend {
 function describeHttpError(text: string): string {
   const body = HttpFailure.safeParse(parseJson(text)).data;
   if (!body) return "";
-  const scope = body.requiredScope;
+  const scope = missingScope(body);
   const codes = [
     body.code,
     body.credentialFailureReason ?? body.reason,
@@ -137,7 +148,7 @@ function declaredFailure(
   if (code !== "EnvironmentAuthorizationError") {
     return new T3ToolError(tag, code, failureDetail(error, secrets));
   }
-  const scope = error.requiredScope ?? "another scope";
+  const scope = missingScope(error) ?? "another scope";
   return new T3AuthError(
     `${tag} needs a token with ${scope}. Issue one with t3 auth session issue.`,
   );

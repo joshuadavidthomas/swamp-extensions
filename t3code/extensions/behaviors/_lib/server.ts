@@ -5,6 +5,7 @@ import type { BehaviorContext, DataHandle, MethodResult } from "./behavior.ts";
 import { now } from "./behavior.ts";
 import { T3CodeError, T3TransportError } from "./errors.ts";
 import { slugify } from "./prompts.ts";
+import { parseReply } from "./reply.ts";
 import { RpcClient, type RpcReply, type ServerBackend } from "./rpc.ts";
 import { JsonObject, type JsonRecord } from "./schemas.ts";
 
@@ -66,7 +67,7 @@ export function keepDeclared<T extends JsonRecord>(
 ): T {
   const parsedReply = JsonObject.safeParse(reply);
   const record = parsedReply.success ? parsedReply.data : {};
-  const parsed = schema.safeParse({ ...record, updatedAt: now() });
+  const parsed = parseReply(schema, { ...record, updatedAt: now() });
   if (parsed.success) return parsed.data;
   throw new T3TransportError(
     `${source} returned an unexpected result: ${parsed.error.message}`,

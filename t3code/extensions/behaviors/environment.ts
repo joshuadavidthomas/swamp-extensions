@@ -21,8 +21,8 @@ import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 
 const Preferences = z.object({
   defaultThreadEnvMode: z.string().nullish(),
-  newWorktreesStartFromOrigin: z.boolean(),
-  enableProviderUpdateChecks: z.boolean(),
+  newWorktreesStartFromOrigin: z.boolean().optional(),
+  enableProviderUpdateChecks: z.boolean().optional(),
   backgroundActivity: z.object({ profile: z.string() }),
   sourceControlWritingStyle: z.object({
     mode: z.string(),
@@ -93,7 +93,8 @@ const McpServersResult = z.object({
 });
 const ThemeResult = z.object({
   current: z.string(),
-  sidebarRowLayout: z.record(z.string(), z.array(z.string())),
+  // Releases up to 0.1.16 do not return it.
+  sidebarRowLayout: z.record(z.string(), z.array(z.string())).optional(),
   builtIn: z.array(z.string()),
   published: z.array(z.object({
     id: z.string(),

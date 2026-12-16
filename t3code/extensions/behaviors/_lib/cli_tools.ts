@@ -503,6 +503,12 @@ async function withSchemaFile<T>(
   }
 }
 
+/** A tool call's arguments and the command that stands in for it. */
+interface PreparedCall {
+  args: Args;
+  command: Translation;
+}
+
 /** Tool backend that drives the `t3` command on this machine. */
 export class CliBackend {
   readonly kind = "cli";
@@ -511,9 +517,10 @@ export class CliBackend {
 
   /** Run the command equivalent to a tool call. */
   async callTool(tool: string, rawArgs: JsonRecord): Promise<unknown> {
-    const args = CliArgsSchema.parse(rawArgs);
-    if (tool === "t3_thread_wait") return await this.#poll(args);
-    const command = this.#translate(tool, args);
+    if (tool === "t3_thread_wait") {
+      return await this.#poll(CliArgsSchema.parse(rawArgs));
+    }
+    const { args, command } = this.#translate(tool, rawArgs);
     const label = `t3 ${command.command.slice(0, 2).join(" ")}`;
     const result = await this.#execute(command, args.outputSchema);
     assertSuccess(label, result);
@@ -526,8 +533,7 @@ export class CliBackend {
     rawArgs: JsonRecord,
     timeoutMs: number,
   ): Promise<unknown> {
-    const args = CliArgsSchema.parse(rawArgs);
-    const command = this.#translate(tool, args);
+    const { args, command } = this.#translate(tool, rawArgs);
     const result = await this.#execute({
       ...command,
       flags: ["--wait", ...command.flags ?? []],
@@ -541,12 +547,18 @@ export class CliBackend {
     return Promise.resolve();
   }
 
-  #translate(tool: string, args: Args): Translation {
+  #translate(
+    tool: string,
+    rawArgs: JsonRecord,
+  ): PreparedCall {
     const translate = translations.get(tool);
-    if (translate) return translate(args);
-    throw new T3CodeError(
-      `The local t3 command has no equivalent of ${tool}. Set url and token to use MCP.`,
-    );
+    if (!translate) {
+      throw new T3CodeError(
+        `The local t3 command has no equivalent of ${tool}. Set url and token to use MCP.`,
+      );
+    }
+    const args = CliArgsSchema.parse(rawArgs);
+    return { args, command: translate(args) };
   }
 
   #execute(

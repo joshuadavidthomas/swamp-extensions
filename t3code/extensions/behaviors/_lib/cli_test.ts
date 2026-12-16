@@ -192,6 +192,8 @@ Deno.test("settings the command cannot apply are refused", async (t) => {
     ["t3_mcp_server_update", { name: "a", server: null }, "no equivalent"],
     ["schedule_task", {}, "no equivalent"],
     ["link_pull_request", {}, "no equivalent"],
+    // Its cursor is text, unlike those of the tools that t3 can stand in for.
+    ["list_thread_pull_requests", { cursor: "c" }, "no equivalent"],
   ];
   for (const [tool, args, message] of cases) {
     await t.step(`${tool}: ${message}`, async () => {
