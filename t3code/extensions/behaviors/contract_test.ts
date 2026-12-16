@@ -125,7 +125,8 @@ const FORWARDED = {
   ],
   t3_environment_read: [environment.methods.read, "environmentId"],
   t3_environment_links: [environment.methods.listLinks, ""],
-  t3_environment_unlink: [environment.methods.unlink, "environmentId"],
+  // unlink sends linkedEnvironmentId as environmentId.
+  t3_environment_unlink: [environment.methods.unlink, "linkedEnvironmentId"],
   t3_environment_preferences_update: [
     environment.methods.updatePreferences,
     "environmentId defaultThreadEnvMode newWorktreesStartFromOrigin enableProviderUpdateChecks backgroundActivity sourceControlWritingStyle",
@@ -143,14 +144,15 @@ const FORWARDED = {
     environment.methods.setTheme,
     "themeId theme appearance sidebarRowLayout",
   ],
+  // Methods that take prUrl send it as url.
   link_pull_request: [
     forge.methods.linkPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   link_pull_requests: [forge.methods.linkPrs, "environmentId threadId urls"],
   unlink_pull_request: [
     forge.methods.unlinkPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   unlink_pull_requests: [
     forge.methods.unlinkPrs,
@@ -162,15 +164,15 @@ const FORWARDED = {
   ],
   watch_pull_request: [
     forge.methods.watchPr,
-    "environmentId threadId url repository number host until",
+    "environmentId threadId prUrl repository number host until",
   ],
   unwatch_pull_request: [
     forge.methods.unwatchPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   read_pull_request_guide: [
     forge.methods.readPrGuide,
-    "environmentId url repository number host",
+    "environmentId prUrl repository number host",
   ],
   write_pull_request_guides: [
     forge.methods.writePrGuides,
@@ -238,11 +240,24 @@ Deno.test("later behaviors forward only arguments T3 Code accepts", () => {
 
 Deno.test("linked environments are offered exactly where T3 Code routes", () => {
   for (const [tool, [, names]] of Object.entries(FORWARDED)) {
-    // Here the environment is the one to forget, not where to act.
-    const routes = tool !== "t3_environment_unlink" &&
-      names.split(" ").includes("environmentId");
+    const routes = names.split(" ").includes("environmentId");
     assertEquals(ENVIRONMENT_TOOLS.has(tool), routes, tool);
   }
+});
+
+// Swamp validates `{ ...globalArguments, ...methodArguments }`, so a method
+// argument named like a global one silently takes its value when left out.
+Deno.test("no method argument shares a name with a global argument", () => {
+  const shared = Object.entries(allBehaviors).flatMap(
+    ([name, { globalArguments, methods }]) =>
+      Object.entries<{ arguments: z.ZodObject }>(methods).flatMap(
+        ([method, { arguments: schema }]) =>
+          Object.keys(schema.shape)
+            .filter((argument) => argument in globalArguments.shape)
+            .map((argument) => `${name}.${method} ${argument}`),
+      ),
+  );
+  assertEquals(shared, []);
 });
 
 const propertiesOf = (schema: z.ZodObject) =>

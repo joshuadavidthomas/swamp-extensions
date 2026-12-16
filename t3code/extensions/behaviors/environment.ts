@@ -132,6 +132,23 @@ function storeUnlink(
   return ctx.writeResource("unlink", name, { ...result, updatedAt: now() });
 }
 
+const forgetEnvironment = callAndStore(
+  "t3_environment_unlink",
+  UnlinkResult,
+  storeUnlink,
+);
+
+/**
+ * Forget a linked environment. Swamp fills in an omitted argument from a global
+ * argument of the same name, so this one is not called `environmentId`.
+ */
+function unlink(
+  { linkedEnvironmentId }: { linkedEnvironmentId: string },
+  ctx: BehaviorContext,
+): Promise<MethodResult> {
+  return forgetEnvironment({ environmentId: linkedEnvironmentId }, ctx);
+}
+
 /**
  * Describe a server without its values. T3 Code returns any value saved as
  * plain text, and a command's arguments or a URL's path can hold a key too.
@@ -339,11 +356,11 @@ export const behavior = {
       description: "Forget a linked environment",
       kind: "action",
       arguments: z.object({
-        environmentId: z.string().min(1).describe(
+        linkedEnvironmentId: z.string().min(1).describe(
           "The environment to forget, from listLinks.",
         ),
       }),
-      execute: callAndStore("t3_environment_unlink", UnlinkResult, storeUnlink),
+      execute: unlink,
     },
     updatePreferences: {
       description: "Change preferences; omitted ones stay as they are",

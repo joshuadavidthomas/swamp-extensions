@@ -23,8 +23,8 @@ import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 interface ThreadTarget {
   threadId: string;
 }
-type Method = (
-  args: ThreadTarget & PullRequestAddress,
+type Method<Address> = (
+  args: ThreadTarget & Address,
   ctx: BehaviorContext,
 ) => Promise<MethodResult>;
 
@@ -96,7 +96,7 @@ const GuidesResult = z.object({
   })),
 });
 
-/** The ways to name a pull request. */
+/** The ways to name a pull request in a list, with the names T3 Code uses. */
 const PullRequestAddress = z.object({
   url: z.url({ protocol: /^https?$/ }).optional().describe(
     "The pull request's web address. A custom host also needs repository and number.",
@@ -106,10 +106,18 @@ const PullRequestAddress = z.object({
   host: z.string().trim().min(1).optional(),
 });
 type PullRequestAddress = z.output<typeof PullRequestAddress>;
+/**
+ * The ways to name a method's one pull request. Swamp fills in an omitted
+ * argument from a global argument of the same name, so `url` would become the
+ * T3 Code server's address.
+ */
+type PullRequestArguments = Omit<PullRequestAddress, "url"> & {
+  prUrl?: string;
+};
 /** Arguments of methods about one pull request on one thread. */
 const ThreadPullRequest = z.object({
   threadId: z.string().min(1),
-  url: z.url({ protocol: /^https?$/ }).optional().describe(
+  prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
     "The pull request's web address. A custom host also needs repository and number.",
   ),
   repository: z.string().trim().min(1).optional(),
@@ -123,23 +131,33 @@ function pullRequestName(
   return slugify(`${host}-${repository}-${number}`, 128);
 }
 
+/** Give a method's pull request URL the name T3 Code uses. */
+function toAddress<A extends PullRequestArguments>(
+  { prUrl, ...rest }: A,
+): Omit<A, "prUrl"> & { url?: string } {
+  return { ...rest, url: prUrl };
+}
+
 /** Outside a thread, only a full address names a pull request by itself. */
 function assertAddress(
   { url, host, repository, number }: PullRequestAddress,
+  urlArgument: "url" | "prUrl",
 ): void {
   if (url || (host && repository && number)) return;
   throw new T3CodeError(
-    "Name each pull request by url, or by host, repository, and number.",
+    `Name each pull request by ${urlArgument}, or by host, repository, and number.`,
   );
 }
 
 /** Check that a pull request is named before calling T3 Code. */
-function onPullRequest(call: Method): Method {
+function onPullRequest(
+  call: Method<PullRequestAddress>,
+): Method<PullRequestArguments> {
   return async (args, ctx) => {
-    if (!args.url && !args.number) {
-      throw new T3CodeError("Set url, or number, to name the pull request.");
+    if (!args.prUrl && !args.number) {
+      throw new T3CodeError("Set prUrl, or number, to name the pull request.");
     }
-    return await call(args, ctx);
+    return await call(toAddress(args), ctx);
   };
 }
 
@@ -266,18 +284,19 @@ const writeGuides = callAndStore(
 );
 
 async function readPrGuide(
-  args: PullRequestAddress,
+  args: PullRequestArguments,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
-  assertAddress(args);
-  return await readGuide(args, ctx);
+  const address = toAddress(args);
+  assertAddress(address, "prUrl");
+  return await readGuide(address, ctx);
 }
 
 async function writePrGuides(
   args: { pullRequests: PullRequestAddress[] },
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
-  args.pullRequests.forEach(assertAddress);
+  for (const address of args.pullRequests) assertAddress(address, "url");
   return await writeGuides(args, ctx);
 }
 
@@ -440,7 +459,7 @@ export const behavior = {
       kind: "action",
       arguments: z.object({
         threadId: z.string().min(1),
-        url: z.url({ protocol: /^https?$/ }).optional().describe(
+        prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
           "The pull request's web address. A custom host also needs repository and number.",
         ),
         repository: z.string().trim().min(1).optional(),
@@ -465,7 +484,14 @@ export const behavior = {
     readPrGuide: {
       description: "Record a pull request's review guide, if one exists",
       kind: "read",
-      arguments: PullRequestAddress,
+      arguments: z.object({
+        prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
+          "The pull request's web address. A custom host also needs repository and number.",
+        ),
+        repository: z.string().trim().min(1).optional(),
+        number: z.number().int().positive().optional(),
+        host: z.string().trim().min(1).optional(),
+      }),
       execute: readPrGuide,
     },
     writePrGuides: {

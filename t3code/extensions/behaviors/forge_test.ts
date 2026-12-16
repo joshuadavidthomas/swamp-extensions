@@ -34,7 +34,7 @@ const listed = {
 };
 
 Deno.test("each method stores what its tool returns", async (t) => {
-  const target = { threadId: "t-1", url };
+  const target = { threadId: "t-1", prUrl: url };
   const cases = [
     ["linkPr", "link_pull_request", "link", target, {
       ...pr,
@@ -86,7 +86,7 @@ Deno.test("each method stores what its tool returns", async (t) => {
       ...watch,
       watching: false,
     }],
-    ["readPrGuide", "read_pull_request_guide", "guide", { url }, guide],
+    ["readPrGuide", "read_pull_request_guide", "guide", { prUrl: url }, guide],
   ] as const;
   for (const [method, tool, spec, args, reply] of cases) {
     await t.step(method, async () => {
@@ -94,7 +94,9 @@ Deno.test("each method stores what its tool returns", async (t) => {
       // deno-lint-ignore no-explicit-any
       const { arguments: schema, execute } = methods[method] as any;
       await execute(schema.parse(args), ctx);
-      assertEquals(backend.calls, [{ tool, args }]);
+      const { prUrl: _sentAsUrl, ...rest } = { prUrl: undefined, ...args };
+      const sent = "prUrl" in args ? { ...rest, url } : rest;
+      assertEquals(backend.calls, [{ tool, args: sent }]);
       const [{ specName, data }] = written();
       assertEquals(specName, spec);
       resources[spec].schema.parse(data);
@@ -119,14 +121,51 @@ Deno.test("link records say whether anything changed", async () => {
 Deno.test("a pull request must be named before any call", async () => {
   const { ctx, backend } = setup({});
   const partial = { repository: "acme/billing", number: 42 };
-  const calls = [
-    () => methods.linkPr.execute({ threadId: "t-1" }, ctx),
-    () => methods.watchPr.execute({ threadId: "t-1", host: "x" }, ctx),
-    () => methods.readPrGuide.execute(partial, ctx),
-    () => methods.writePrGuides.execute({ pullRequests: [partial] }, ctx),
+  const calls: [call: () => Promise<unknown>, message: string][] = [
+    [() => methods.linkPr.execute({ threadId: "t-1" }, ctx), "Set prUrl, or"],
+    [
+      () => methods.watchPr.execute({ threadId: "t-1", host: "x" }, ctx),
+      "Set prUrl, or",
+    ],
+    [() => methods.readPrGuide.execute(partial, ctx), "by prUrl, or"],
+    [
+      () => methods.writePrGuides.execute({ pullRequests: [partial] }, ctx),
+      "by url, or",
+    ],
   ];
-  for (const call of calls) await assertRejects(call, T3CodeError, "url, or");
+  for (const [call, message] of calls) {
+    await assertRejects(call, T3CodeError, message);
+  }
   assertEquals(backend.calls, []);
+});
+
+Deno.test("the server's address is never sent as a pull request's", async (t) => {
+  // Swamp merges global arguments into a method's before validating them.
+  const globals = { url: "https://t3.example.com/mcp", token: "test-token" };
+  const named = { host: pr.host, repository: pr.repository, number: 42 };
+  const onThread = { threadId: "t-1", ...named };
+  const cases = [
+    ["linkPr", "link_pull_request", onThread, { ...pr, alreadyLinked: false }],
+    ["unlinkPr", "unlink_pull_request", onThread, { ...pr, wasLinked: true }],
+    ["watchPr", "watch_pull_request", onThread, watch],
+    ["unwatchPr", "unwatch_pull_request", onThread, watch],
+    ["readPrGuide", "read_pull_request_guide", named, guide],
+  ] as const;
+  for (const [method, tool, args, reply] of cases) {
+    await t.step(method, async () => {
+      const { ctx, backend } = setup({ [tool]: [reply] }, { globals });
+      // deno-lint-ignore no-explicit-any
+      const { arguments: schema, execute } = methods[method] as any;
+      await execute(schema.parse({ ...globals, ...args }), ctx);
+      await assertRejects(
+        async () =>
+          await execute(schema.parse({ ...globals, threadId: "t-1" }), ctx),
+        T3CodeError,
+        "prUrl, or",
+      );
+      assertEquals(backend.calls, [{ tool, args }]);
+    });
+  }
 });
 
 Deno.test("links T3 Code could not make fail after the rest are stored", async () => {

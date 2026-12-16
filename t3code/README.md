@@ -251,7 +251,7 @@ swamp behavior run workstation updateMcpServer --input '{
 
 The stored record says only where each value comes from: `stored`, `missing`, `variable`, or `literal`. It leaves out values, command arguments, and everything in the URL after the host.
 
-`unlink` takes the `environmentId` to forget. To change another environment's settings, set the global argument `environmentId` instead.
+`unlink` takes the environment to forget as `linkedEnvironmentId`. To change another environment's settings, set the global argument `environmentId` instead.
 
 ## Pull requests
 
@@ -261,14 +261,16 @@ swamp behavior create @josh/t3code/forge prs \
   --global-arg 'token=${{ vault.get("t3code-secrets", "MCP_TOKEN") }}'
 swamp behavior run prs watchPr --input '{
   "threadId": "THREAD_ID",
-  "url": "https://github.com/acme/billing/pull/42",
+  "prUrl": "https://github.com/acme/billing/pull/42",
   "until": "merged"
 }'
 swamp behavior run prs writePrGuides \
   --input '{"pullRequests": [{"url": "https://github.com/acme/billing/pull/42"}]}'
 swamp behavior run prs readPrGuide \
-  --input url=https://github.com/acme/billing/pull/42
+  --input prUrl=https://github.com/acme/billing/pull/42
 ```
+
+Methods about one pull request take its address as `prUrl`, because `url` is the T3 Code server. Each entry of `pullRequests` in `writePrGuides` uses `url`.
 
 `watchPr` wakes the thread's agent when checks fail or pass, when someone comments or reviews, and when the pull request closes. Guides take minutes to write and must be turned on in T3 Code.
 
