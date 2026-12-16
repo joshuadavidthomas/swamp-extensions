@@ -204,6 +204,21 @@ Deno.test("a missing scope is an auth error that names it", async () => {
   });
 });
 
+Deno.test("a missing scope is named as the one to grant, not its older parent", async () => {
+  const missing = {
+    requiredScope: "orchestration:operate",
+    requiredPermission: "settings:write",
+  };
+  const error = { _tag: "EnvironmentAuthorizationError", ...missing };
+  await withServer(reply(failure({ _tag: "Fail", error })), async (client) => {
+    await assertRejects(
+      () => client.call("server.runStorageCleanup", {}),
+      T3AuthError,
+      "server.runStorageCleanup needs a token with settings:write.",
+    );
+  });
+});
+
 Deno.test("defects and interruptions are reported without their content", async (t) => {
   const cases: [string, unknown, string][] = [
     ["die", failure({ _tag: "Die", defect: "/private/path" }), "defect"],

@@ -32,10 +32,10 @@ jobs:
 
       - name: Compare the specs with the snapshots
         id: check
-        run: ./scripts/sprites-drift.sh check "$REPORT"
+        run: ./scripts/spec-drift.sh check sprites "$REPORT"
 
       - name: Open or update the drift issue
         if: steps.check.outputs.drift == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./scripts/sprites-drift.sh issue "$REPORT"
+        run: ./scripts/spec-drift.sh issue sprites "$REPORT"

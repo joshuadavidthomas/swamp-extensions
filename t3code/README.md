@@ -12,6 +12,13 @@ swamp extension pull @josh/t3code
 
 The extension needs Swamp 20261026.182207.0 or newer. Older releases load only models, not behaviors.
 
+It supports the latest stable release of T3 Code, and was last tested with 0.1.16. Older releases may lack tools or arguments that it uses. These features need a release newer than 0.1.16, and T3 Code refuses them until then:
+
+- Every method of `widget`
+- `refresh` on `runner` `capabilities`
+- `sendMode` on `schedule` `create`
+- `sidebarRowLayout` on `environment` `setTheme`
+
 It also needs a vault for some methods: see [Secrets](#secrets). `swamp repo init` creates one.
 
 ## Connect to T3 Code

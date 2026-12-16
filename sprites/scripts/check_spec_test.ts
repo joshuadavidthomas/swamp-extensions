@@ -11,13 +11,15 @@ import {
   apiVersions,
   changes,
   fetchSpecs,
-  type JsonObject,
-  MAX_REPORT_BYTES,
   normalize,
   readSnapshots,
   report,
   type Specs,
 } from "./check_spec.ts";
+import {
+  type JsonObject,
+  MAX_REPORT_BYTES,
+} from "../../scripts/spec_report.ts";
 
 const VERSION = "2026-01-09";
 const versionHeader = (version: string): JsonObject => ({

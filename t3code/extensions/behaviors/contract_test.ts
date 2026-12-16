@@ -1,35 +1,45 @@
 // SPDX-License-Identifier: MIT
-import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
-import { report } from "../reports/t3code_summary.ts";
+import {
+  assertEquals,
+  assertNotEquals,
+  assertObjectMatch,
+  assertRejects,
+} from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4";
+import {
+  allBehaviors,
+  allMethods,
+  MINIMAL,
+  NotOffered,
+  type Outcome,
+  requestProblems,
+  serverBehaviors,
+  survey,
+  toolBehaviors,
+} from "../../scripts/exercise.ts";
+import { examples } from "../../scripts/json_schema.ts";
+import { readSnapshot } from "../../scripts/snapshot.ts";
+import { COMMANDS, ROUTES, RPCS, TOOLS } from "../../scripts/surface.ts";
+import { child } from "../../../scripts/spec_report.ts";
+import { report } from "../reports/t3code_summary.ts";
+import { webhook } from "../webhooks/t3code_events.ts";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
-import { T3CodeError } from "./_lib/errors.ts";
+import { T3CodeError, T3TransportError } from "./_lib/errors.ts";
 import { ConnectionSchema, JsonObject, ReviewSchema } from "./_lib/schemas.ts";
 import { ServerConnectionSchema } from "./_lib/server.ts";
-import { behavior as environment } from "./environment.ts";
-import { behavior as forge } from "./forge.ts";
-import { behavior as host } from "./host.ts";
-import { behavior as ops } from "./ops.ts";
-import { behavior as project } from "./project.ts";
-import { behavior as runner } from "./runner.ts";
-import { behavior as schedule } from "./schedule.ts";
-import { behavior as thread } from "./thread.ts";
-import { behavior as widget } from "./widget.ts";
-import { behavior as workflow } from "./workflow.ts";
 
-const behaviors = {
+const {
   environment,
   forge,
+  host,
+  ops,
   project,
   runner,
   schedule,
   thread,
   widget,
   workflow,
-};
-/** Behaviors that use the environment API instead of MCP tools. */
-const serverBehaviors = { host, ops };
-const allBehaviors = { ...behaviors, ...serverBehaviors };
+} = allBehaviors;
 
 /** Methods whose handler would reject arguments its own schema produces. */
 type Mismatched<M> = {
@@ -54,211 +64,119 @@ type AnyMismatch =
 // Fails to compile, naming the methods, when any mismatch.
 const _handlersMatch: [AnyMismatch] extends [never] ? true : AnyMismatch = true;
 
-/**
- * Argument names each tool accepts, from pingdotgg/t3code at
- * 54595428c8000663ee8dccff523de0dbf646606b. T3 Code refuses any other name.
- */
-const TOOL_ARGUMENTS = {
-  launch:
-    "environmentId projectId scratch title generateTitle modelSelection runtimeMode interactionMode workspaceStrategy message attachments outputSchema clientRequestId notifyOnCompletion",
-  send:
-    "environmentId threadId message mode freshContext outputSchema clientRequestId",
-  capabilities: "environmentId search refresh",
-  list:
-    "environmentId projectId allProjects statuses titleContains settled snoozed includeSubagents cursor limit",
-  search: "environmentId query limit projectId",
-  read:
-    "environmentId threadId itemId textOffset view afterPosition beforePosition limit runLimit maxCharsPerItem",
-  wait:
-    "environmentId threadId runId timeoutMs untilDelegatedWorkSettled untilOutput",
-  interrupt: "environmentId threadId runId reason stop clientRequestId",
-  forceStop: "environmentId threadId runId",
-  organize: "environmentId threadId action snoozedUntil",
-  configure: "environmentId threadId modelSelection",
-  queue:
-    "action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit",
-  widgetSet: "id title elements",
-  widgetDelete: "id",
-  workflow:
-    "action workflow input idempotencyKey runId status tag subject kind wait key channel value signalId reason before limit",
-};
+/** What every method sends, and what it makes of each reply, on this release. */
+const snapshot = await readSnapshot();
+const outcomes = await survey(snapshot);
+
+const unique = (items: string[]) => [...new Set(items)].sort();
+const errorText = ({ method, error }: Outcome) =>
+  `${method.label}: ${String((error as Error).message).replace(/\s+/g, " ")}`;
 
 /**
- * Arguments of the tools each later method forwards to, from pingdotgg/t3code
- * at 5f99511697c2eec72ab57a700d6a4f24269caf28.
+ * What methods offer that the recorded release does not have. T3 Code answers
+ * each with an error that names it. Take a line out once a release has it, here
+ * and in the README's list under Installation.
  */
-const FORWARDED = {
-  t3_project_list: [project.methods.list, "environmentId cursor limit"],
-  t3_project_read: [project.methods.read, "environmentId projectId"],
-  t3_project_create: [
-    project.methods.create,
-    "environmentId title workspaceRoot createWorkspaceRootIfMissing defaultModelSelection scripts trackedFolders",
-  ],
-  t3_project_update: [
-    project.methods.update,
-    "environmentId projectId title workspaceRoot defaultModelSelection autoPull projectIcon faviconPath defaultThreadEnvMode scripts trackedFolders pinned archived",
-  ],
-  t3_project_delete: [project.methods.delete, "environmentId projectId force"],
-  t3_project_clone: [
-    project.methods.clone,
-    "environmentId provider repository remoteUrl destinationPath protocol",
-  ],
-  t3_worktree_list: [
-    project.methods.listWorktrees,
-    "environmentId threadId query cursor limit refKind includeMatchingRemoteRefs",
-  ],
-  schedule_task: [
-    schedule.methods.create,
-    "environmentId projectId prompt schedule title enabled bindToCurrentThread freshSession sendMode clientRequestId scheduledTaskId",
-  ],
-  list_scheduled_tasks: [
-    schedule.methods.list,
-    "environmentId projectId scheduledTaskId",
-  ],
-  delete_scheduled_task: [
-    schedule.methods.delete,
-    "environmentId scheduledTaskId",
-  ],
-  // runNow sends scheduledTaskId as taskId, the name this one tool uses.
-  run_scheduled_task_now: [
-    schedule.methods.runNow,
-    "environmentId scheduledTaskId",
-  ],
-  t3_environment_read: [environment.methods.read, "environmentId"],
-  t3_environment_links: [environment.methods.listLinks, ""],
-  // unlink sends linkedEnvironmentId as environmentId.
-  t3_environment_unlink: [environment.methods.unlink, "linkedEnvironmentId"],
-  t3_environment_preferences_update: [
-    environment.methods.updatePreferences,
-    "environmentId defaultThreadEnvMode newWorktreesStartFromOrigin enableProviderUpdateChecks backgroundActivity sourceControlWritingStyle",
-  ],
-  t3_mcp_servers_read: [
-    environment.methods.listMcpServers,
-    "environmentId projectId",
-  ],
-  t3_mcp_server_update: [
-    environment.methods.updateMcpServer,
-    "environmentId projectId name server",
-  ],
-  t3_theme_read: [environment.methods.readTheme, "themeId"],
-  t3_theme_set: [
-    environment.methods.setTheme,
-    "themeId theme appearance sidebarRowLayout",
-  ],
-  // Methods that take prUrl send it as url.
-  link_pull_request: [
-    forge.methods.linkPr,
-    "environmentId threadId prUrl repository number host",
-  ],
-  link_pull_requests: [forge.methods.linkPrs, "environmentId threadId urls"],
-  unlink_pull_request: [
-    forge.methods.unlinkPr,
-    "environmentId threadId prUrl repository number host",
-  ],
-  unlink_pull_requests: [
-    forge.methods.unlinkPrs,
-    "environmentId threadId states",
-  ],
-  list_thread_pull_requests: [
-    forge.methods.listThreadPrs,
-    "environmentId threadId states cursor",
-  ],
-  watch_pull_request: [
-    forge.methods.watchPr,
-    "environmentId threadId prUrl repository number host until",
-  ],
-  unwatch_pull_request: [
-    forge.methods.unwatchPr,
-    "environmentId threadId prUrl repository number host",
-  ],
-  read_pull_request_guide: [
-    forge.methods.readPrGuide,
-    "environmentId prUrl repository number host",
-  ],
-  write_pull_request_guides: [
-    forge.methods.writePrGuides,
-    "environmentId pullRequests",
-  ],
-} satisfies Record<string, [{ arguments: z.ZodObject }, accepted: string]>;
+const NEWER_THAN_RELEASE = [
+  "orchestrator_capabilities refresh: is not a known field",
+  "schedule_task sendMode: is not a known field",
+  "t3_theme_set sidebarRowLayout: is not a known field",
+  "t3_widget_delete is not offered",
+  "t3_widget_list is not offered",
+  "t3_widget_set is not offered",
+];
+/** Arguments that are free text here, and checked against a list by T3 Code. */
+const CHECKED_THERE = [
+  't3_project_update projectIcon.color: is "x", not one of the listed values',
+];
 
-/** Arguments this extension consumes instead of forwarding. */
-const LOCAL = new Set(
-  "name prompt promptFile variables files extraNotes wait waitTimeoutMs failOnQuestion failOnReject rebind"
-    .split(" "),
-);
-
-function unknownArguments(
-  method: { arguments: z.ZodObject },
-  tool: keyof typeof TOOL_ARGUMENTS,
-): string[] {
-  const accepted = new Set(TOOL_ARGUMENTS[tool].split(" "));
-  return Object.keys(method.arguments.shape)
-    .filter((name) =>
-      !accepted.has(name) && (tool === "workflow" || !LOCAL.has(name))
-    );
-}
-
-Deno.test("forwarded arguments all exist in T3 Code", () => {
-  const { triggerHook: _local, ...workflowMethods } = workflow.methods;
-  const unknown = [
-    unknownArguments(runner.methods.run, "launch"),
-    unknownArguments(runner.methods.review, "launch"),
-    unknownArguments(runner.methods.send, "send"),
-    unknownArguments(runner.methods.capabilities, "capabilities"),
-    unknownArguments(runner.methods.list, "list"),
-    unknownArguments(runner.methods.search, "search"),
-    unknownArguments(thread.methods.start, "launch"),
-    unknownArguments(thread.methods.send, "send"),
-    unknownArguments(thread.methods.wait, "wait"),
-    unknownArguments(thread.methods.read, "read"),
-    unknownArguments(thread.methods.configure, "configure"),
-    unknownArguments(thread.methods.interrupt, "interrupt"),
-    unknownArguments(thread.methods.forceStop, "forceStop"),
-    unknownArguments(thread.methods.organize, "organize"),
-    unknownArguments(thread.methods.queue, "queue"),
-    unknownArguments(widget.methods.set, "widgetSet"),
-    unknownArguments(widget.methods.delete, "widgetDelete"),
-    ...Object.values(workflowMethods)
-      .map((method) => unknownArguments(method, "workflow")),
-  ];
-  assertEquals(unknown.flat(), []);
+Deno.test("T3 Code accepts everything the methods send", () => {
+  const wrong = outcomes.flatMap(({ sent }) =>
+    sent.flatMap((request) =>
+      requestProblems(request).map((problem) => `${request.name} ${problem}`)
+    )
+  );
+  assertEquals(
+    unique(wrong),
+    [...NEWER_THAN_RELEASE, ...CHECKED_THERE].sort(),
+  );
 });
 
-Deno.test("later behaviors forward only arguments T3 Code accepts", () => {
-  for (const [tool, [method, names]] of Object.entries(FORWARDED)) {
-    const accepted = new Set(names.split(" "));
-    const unknown = Object.keys(method.arguments.shape)
-      .filter((name) => !accepted.has(name));
-    assertEquals(unknown, [], tool);
-  }
-  const covered = Object.values(FORWARDED).map(([method]) => method);
-  for (const { methods } of [environment, forge, project, schedule]) {
-    for (const [name, method] of Object.entries(methods)) {
-      assertEquals(covered.includes(method), true, name);
+/** Arguments that change what a method does with a reply, not what it sends. */
+const LOCAL = {
+  "host.terminalOpen": ["includeHistory"],
+  "host.transcribe": ["name"],
+  "ops.getWorkflowDef": ["name"],
+  "runner.review": ["failOnQuestion", "failOnReject", "name", "variables"],
+  "runner.run": ["failOnQuestion", "name", "variables"],
+  "runner.send": ["failOnQuestion", "name", "variables"],
+  "thread.lookup": ["rebind"],
+  "thread.send": ["failOnQuestion", "variables"],
+  "thread.start": ["failOnQuestion", "rebind", "variables"],
+  "thread.wait": ["failOnQuestion"],
+  "workflow.triggerHook": ["hook", "workflow"],
+};
+
+Deno.test("every argument changes what is sent, unless it is used here", () => {
+  const usual = new Map<string, string>();
+  const same = new Map<string, Map<string, boolean>>();
+  for (const { method: { label }, changed, index, local, sent } of outcomes) {
+    if (local) continue;
+    const key = `${label} ${index}`;
+    const text = JSON.stringify(sent.map(({ name, value }) => [name, value]));
+    if (!changed) usual.set(key, text);
+    else {
+      const known = same.get(label) ?? new Map();
+      const unchanged = !usual.has(key) || usual.get(key) === text;
+      known.set(changed, unchanged && known.get(changed) !== false);
+      same.set(label, known);
     }
   }
+  const unsent = [...same].map((
+    [label, known],
+  ) => [label, [...known].flatMap(([name, same]) => same ? [name] : []).sort()])
+    .filter(([, names]) => names.length);
+  assertEquals(Object.fromEntries(unsent), LOCAL);
+});
+
+/** T3 Code's schema allows a task without a webhook, which has no token. */
+const WITHOUT_WEBHOOK =
+  /^ops\.rotateWebhookToken: .* returned an unexpected result: .*received undefined/;
+
+Deno.test("every reply T3 Code can give is readable", () => {
+  const unreadable = outcomes.filter(({ error }) =>
+    error && !(error instanceof NotOffered) &&
+    (!(error instanceof T3CodeError) || error instanceof T3TransportError)
+  ).map(errorText).filter((text) => !WITHOUT_WEBHOOK.test(text));
+  assertEquals(unique(unreadable), []);
+});
+
+Deno.test("the recorded surface is what the methods use", () => {
+  const used = (via: string) =>
+    unique(
+      outcomes.flatMap(({ sent }) =>
+        sent.filter((request) => request.via === via).map(({ name }) => name)
+      ),
+    );
+  assertEquals(used("tool"), TOOLS);
+  assertEquals(used("command"), COMMANDS);
+  assertEquals(used("rpc"), RPCS);
+  // The RPC client asks for a ticket itself, and workflows name their webhooks.
+  assertEquals(
+    unique([...used("http"), "POST /api/auth/websocket-ticket"]),
+    unique([...ROUTES, "POST /x"]),
+  );
 });
 
 Deno.test("linked environments are offered exactly where T3 Code routes", () => {
-  for (const [tool, [, names]] of Object.entries(FORWARDED)) {
-    const routes = names.split(" ").includes("environmentId");
-    assertEquals(ENVIRONMENT_TOOLS.has(tool), routes, tool);
-  }
+  // Their environmentId names the environment to change or to go to.
+  const own = ["t3_environment_unlink", "t3_thread_handoff"];
+  const routed = Object.entries(snapshot.tools).filter(([name, tool]) =>
+    "environmentId" in child(child(tool, "input"), "properties") &&
+    !own.includes(name)
+  ).map(([name]) => name);
+  assertEquals([...ENVIRONMENT_TOOLS].sort(), routed.sort());
 });
-
-interface AnyMethod {
-  arguments: z.ZodObject;
-  // deno-lint-ignore no-explicit-any
-  execute: (args: any, ctx: any) => Promise<unknown>;
-}
-const allMethods = Object.entries(allBehaviors).flatMap(
-  ([name, { globalArguments, methods }]) =>
-    Object.entries<AnyMethod>(methods).map(([method, definition]) => ({
-      label: `${name}.${method}`,
-      globalNames: Object.keys(globalArguments.shape),
-      ...definition,
-    })),
-);
 
 // Swamp validates `{ ...globalArguments, ...methodArguments }`, so a method
 // argument named like a global one silently takes its value when left out.
@@ -285,64 +203,6 @@ const GLOBAL_VALUES = {
   maxResponseBytes: 65_536,
   threadId: "t-1",
 };
-/** The smallest valid arguments of each method that requires some. */
-const MINIMAL = new Map<string, object>(Object.entries({
-  "environment.unlink": { linkedEnvironmentId: "e" },
-  "environment.updateMcpServer": { name: "tracker", server: null },
-  "forge.linkPr": { threadId: "t" },
-  "forge.linkPrs": { threadId: "t", urls: ["u"] },
-  "forge.unlinkPr": { threadId: "t" },
-  "forge.unlinkPrs": { threadId: "t", states: ["open"] },
-  "forge.listThreadPrs": { threadId: "t" },
-  "forge.watchPr": { threadId: "t" },
-  "forge.unwatchPr": { threadId: "t" },
-  "forge.writePrGuides": { pullRequests: [{ number: 1 }] },
-  "host.previewList": { threadId: "t" },
-  "host.previewOpen": { threadId: "t" },
-  "host.previewClose": { threadId: "t" },
-  "host.deviceDetail": { deviceId: "d" },
-  "host.deviceOpen": { threadId: "t", deviceId: "d", platform: "ios" },
-  "host.deviceClose": { threadId: "t" },
-  "host.deviceShutdown": { deviceId: "d", platform: "ios" },
-  "host.deviceAction": { deviceId: "d", action: { type: "shake" } },
-  "host.terminalOpen": { threadId: "t", cwd: "/" },
-  "host.terminalWrite": { threadId: "t", data: "ls" },
-  "host.terminalClose": { threadId: "t" },
-  "host.transcribe": { audio: "AAAA" },
-  "ops.usageSummary": { sinceDay: "2026-12-01", untilDay: "2026-12-02" },
-  "ops.createGuestShare": { threadId: "t" },
-  "ops.turnDiff": { threadId: "t", fromTurnCount: 0, toTurnCount: 1 },
-  "ops.threadDiff": { threadId: "t", toTurnCount: 1 },
-  "ops.saveWorkflowDef": { name: "w" },
-  "ops.deleteWorkflowDef": { name: "w" },
-  "ops.webhookDeliveries": { scheduledTaskId: "s" },
-  "ops.rotateWebhookToken": { scheduledTaskId: "s" },
-  "project.read": { projectId: "p" },
-  "project.create": { title: "P" },
-  "project.update": { projectId: "p" },
-  "project.delete": { projectId: "p" },
-  "project.clone": { destinationPath: "/p" },
-  "project.listWorktrees": { threadId: "t" },
-  "runner.send": { threadId: "t" },
-  "runner.search": { query: "slow" },
-  "schedule.delete": { scheduledTaskId: "s" },
-  "schedule.runNow": { scheduledTaskId: "s" },
-  "thread.attach": { files: [{ path: "a" }] },
-  "thread.forceStop": { runId: "r" },
-  "thread.organize": { action: "pin" },
-  "thread.queue": { action: "list" },
-  "widget.set": { title: "W", elements: [{ type: "text", text: "Hi" }] },
-  "widget.delete": { id: "w" },
-  "workflow.start": { workflow: "w", idempotencyKey: "i" },
-  "workflow.read": { runId: "r" },
-  "workflow.signal": { value: 1 },
-  "workflow.withdraw": { runId: "r", wait: "w" },
-  "workflow.resume": { runId: "r" },
-  "workflow.cancel": { runId: "r" },
-  "workflow.storeSet": { key: "k", value: 1 },
-  "workflow.storeDelete": { key: "k" },
-  "workflow.triggerHook": { workflow: "w" },
-}));
 
 Deno.test("every method works with Swamp's merged global arguments and rejects unknown ones", async (t) => {
   for (const method of allMethods) {
@@ -437,7 +297,7 @@ const propertiesOf = (schema: z.ZodObject) =>
 
 Deno.test("every behavior takes the shared connection arguments", () => {
   const shared = propertiesOf(ConnectionSchema);
-  for (const { globalArguments } of Object.values(behaviors)) {
+  for (const { globalArguments } of Object.values(toolBehaviors)) {
     const { threadId: _own, ...properties } = propertiesOf(globalArguments);
     assertEquals(properties, shared);
     assertEquals(shared.token, { ...shared.token as object, sensitive: true });
@@ -452,51 +312,61 @@ Deno.test("environment API behaviors take the same connection arguments", () => 
   assertEquals((shared.token as { sensitive: boolean }).sensitive, true);
 });
 
-/** Scopes from RpcAuthorization.ts and clientRpcPermissions.ts at f2a767ef. */
-const SCOPES = new Map<string, Record<string, string>>([
-  ["host", {
-    previewList: "orchestration:read",
-    previewOpen: "preview:operate",
-    previewClose: "preview:operate",
-    deviceList: "orchestration:read",
-    deviceDetail: "orchestration:read",
-    deviceOpen: "orchestration:operate",
-    deviceClose: "orchestration:operate",
-    deviceShutdown: "orchestration:operate",
-    deviceAction: "orchestration:operate",
-    terminalOpen: "terminal:operate",
-    terminalWrite: "terminal:operate",
-    terminalClose: "terminal:operate",
-    voiceStatus: "orchestration:operate",
-    transcribe: "orchestration:operate",
-  }],
-  ["ops", {
-    usageSummary: "diagnostics:read",
-    refreshUsageRates: "diagnostics:read",
-    hostResources: "orchestration:read",
-    databaseStorage: "orchestration:read",
-    traceDiagnostics: "diagnostics:read",
-    storageCleanup: "settings:write",
-    createGuestShare: "access:write and orchestration:read",
-    turnDiff: "orchestration:read",
-    threadDiff: "orchestration:read",
-    getWorkflowDef: "filesystem:read",
-    saveWorkflowDef: "terminal:operate",
-    deleteWorkflowDef: "terminal:operate",
-    webhookDeliveries: "orchestration:operate",
-    rotateWebhookToken: "orchestration:operate",
-  }],
-]);
-
 Deno.test("every environment API method names the scope it needs", () => {
-  for (const [name, { methods }] of Object.entries(serverBehaviors)) {
-    const named = Object.entries(methods)
-      .filter(([method]) => method !== "serverInfo")
-      .map(([method, { description }]) => [
-        method,
-        description.match(/ Needs (.+)$/)?.[1],
-      ]);
-    assertEquals(Object.fromEntries(named), SCOPES.get(name));
+  for (const { label, description, usesServer } of allMethods) {
+    if (!usesServer) continue;
+    const called = outcomes.filter(({ method }) => method.label === label)
+      .flatMap(({ sent }) => sent);
+    const scopes = called.flatMap(({ via, name }) => {
+      const found = child(snapshot.api, `${via.toUpperCase()} ${name}`).scopes;
+      return Array.isArray(found) ? found.map(String) : [];
+    });
+    assertEquals(
+      description.match(/ Needs (.+)$/)?.[1] ?? "",
+      unique(scopes).join(" and "),
+      label,
+    );
+  }
+});
+
+Deno.test("the webhook handler knows every event T3 Code sends", () => {
+  const events = Object.keys(snapshot.events)
+    .filter((name) => !name.startsWith("("));
+  const { eventTypes } = webhook.configSchema.shape;
+  // Control messages are not listed as events.
+  assertEquals(
+    eventTypes.unwrap().element.options.toSorted(),
+    [...events, "gap", "terminated"].sort(),
+  );
+
+  const { requiredHeaders, transform, respond } = webhook.createHandler({});
+  for (const name of ["(handshake)", "(delivery)"]) {
+    const { signed, headers } = child(snapshot.events, name);
+    assertEquals(signed, true);
+    assertEquals(
+      requiredHeaders.filter((header) =>
+        !(headers as string[]).includes(header)
+      ),
+      [],
+    );
+  }
+  const bodyOf = (name: string) =>
+    JsonObject.parse(examples(child(snapshot.events[name], "body"))[0]);
+  const handshake = { ...bodyOf("(handshake)"), type: "verification" };
+  assertEquals(respond({ body: transform(handshake, {}) })?.body, {
+    challenge: "x",
+  });
+  const delivery = bodyOf("(delivery)");
+  const { eventId, timestamp, cursor } = delivery;
+  for (const name of events) {
+    for (const data of examples(snapshot.events[name])) {
+      const event = transform({ ...delivery, name, data }, {});
+      assertEquals(event?.event, name);
+      assertObjectMatch(event!, { eventId, timestamp, cursor });
+      // Without one, a workflow could not tell what happened.
+      const status = event && "status" in event ? event.status : null;
+      assertNotEquals(status, null, name);
+    }
   }
 });
 
@@ -670,6 +540,14 @@ Deno.test("records never use the old name for when they were stored", () => {
       assertEquals("observedAt" in schema.shape, false, `${name} ${spec}`);
     }
   }
+});
+
+Deno.test("the README names the recorded release as the one tested", async () => {
+  const readme = await Deno.readTextFile(
+    new URL("../../README.md", import.meta.url),
+  );
+  const [, tested] = readme.match(/last tested with ([\d.]+\d)\./) ?? [];
+  assertEquals(tested, snapshot.release.version);
 });
 
 Deno.test("versions and entry points match the manifest", async () => {

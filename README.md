@@ -45,6 +45,16 @@ Run `deno task fmt` to format the source. Transport tests require `openssl` and 
 
 From `sprites/`, run `deno task spec:report` to print the differences (exit status 10) and `deno task spec:update` to refresh the snapshots. Commit refreshed snapshots together with the client changes they call for.
 
+### T3 Code releases
+
+`t3code/spec/` records what one stable T3 Code release accepts and returns where the `t3code` extension uses it: MCP tools, `t3` commands, the server API, and webhook events. Each Monday the `t3code-drift` workflow runs the latest release on npm in a temporary folder, records it the same way, and opens or updates one issue when any of it differs, including fields that the extension does not read. A failed run means that the comparison could not be made.
+
+From `t3code/`, run `deno task spec:report` to print the differences (exit status 10) and `deno task spec:update` to refresh the snapshot; add a version such as `0.1.15` to use that release. Both need `git`, `node`, and `npm`, and take about a minute. They use their own home, data folder, and port, so they leave a T3 Code installation on the same machine alone.
+
+The contract tests run every method against the snapshot, so `deno task test` shows what a refreshed snapshot breaks. Features that the extension offers ahead of the recorded release are listed in `NEWER_THAN_RELEASE` in `contract_test.ts` and in the extension's README, which also names the recorded release as the one tested.
+
+The extension supports only the latest stable release. Add a T3 Code feature once a stable release has it.
+
 ## License
 
 swamp-extensions is licensed under the MIT license. See the [`LICENSE`](LICENSE) file for more information.

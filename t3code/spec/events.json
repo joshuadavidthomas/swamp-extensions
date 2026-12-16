@@ -1,0 +1,1354 @@
+{
+  "(delivery)": {
+    "body": {
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "data": {
+          "properties": {
+            "actor": {
+              "properties": {
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "id": {
+              "type": "string"
+            },
+            "isSubagentChild": {
+              "type": "boolean"
+            },
+            "occurredAt": {
+              "type": "string"
+            },
+            "parentThreadId": {
+              "type": "null"
+            },
+            "parentWorkflowRunId": {
+              "type": "null"
+            },
+            "projectId": {
+              "type": "null"
+            },
+            "runTitle": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "null"
+            },
+            "type": {
+              "type": "string"
+            },
+            "workflow": {
+              "type": "string"
+            },
+            "workflowRunId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actor",
+            "id",
+            "isSubagentChild",
+            "occurredAt",
+            "parentThreadId",
+            "parentWorkflowRunId",
+            "projectId",
+            "runTitle",
+            "threadId",
+            "type",
+            "workflow",
+            "workflowRunId"
+          ],
+          "type": "object"
+        },
+        "eventId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cursor",
+        "data",
+        "eventId",
+        "name",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "headers": [
+      "webhook-id",
+      "webhook-signature",
+      "webhook-timestamp",
+      "x-mcp-subscription-id"
+    ],
+    "signed": true
+  },
+  "(handshake)": {
+    "body": {
+      "properties": {
+        "challenge": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "challenge",
+        "type"
+      ],
+      "type": "object"
+    },
+    "headers": [
+      "webhook-id",
+      "webhook-signature",
+      "webhook-timestamp",
+      "x-mcp-subscription-id"
+    ],
+    "signed": true
+  },
+  "pr.watch_wake": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "cancelled",
+          "completed",
+          "failed",
+          "unknown",
+          "updated"
+        ],
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "pullRequests": {
+        "items": {
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "number": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "number",
+            "repository"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "pr.watch_wake"
+        ],
+        "type": "string"
+      },
+      "watchEnded": {
+        "type": "boolean"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "outcome",
+      "parentThreadId",
+      "projectId",
+      "pullRequests",
+      "summary",
+      "threadId",
+      "type",
+      "watchEnded"
+    ],
+    "type": "object"
+  },
+  "thread.guest_request": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "guestMessageId": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "shareId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "thread.guest_request"
+        ],
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "guestMessageId",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "projectId",
+      "shareId",
+      "threadId",
+      "type"
+    ],
+    "type": "object"
+  },
+  "thread.guest_request_resolved": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "guestMessageId": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "resolution": {
+        "enum": [
+          "closed",
+          "dismissed",
+          "sent"
+        ],
+        "type": "string"
+      },
+      "shareId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "thread.guest_request_resolved"
+        ],
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "guestMessageId",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "projectId",
+      "resolution",
+      "shareId",
+      "threadId",
+      "type"
+    ],
+    "type": "object"
+  },
+  "thread.input_resolved": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "kind": {
+        "enum": [
+          "approval",
+          "user_input"
+        ],
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "requestId": {
+        "type": "string"
+      },
+      "resolution": {
+        "enum": [
+          "cancelled",
+          "expired",
+          "resolved"
+        ],
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "thread.input_resolved"
+        ],
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "kind",
+      "occurredAt",
+      "parentThreadId",
+      "projectId",
+      "requestId",
+      "resolution",
+      "threadId",
+      "type"
+    ],
+    "type": "object"
+  },
+  "thread.needs_input": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "kind": {
+        "enum": [
+          "approval",
+          "user_input"
+        ],
+        "type": "string"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "requestId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "thread.needs_input"
+        ],
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "kind",
+      "occurredAt",
+      "parentThreadId",
+      "projectId",
+      "requestId",
+      "threadId",
+      "type"
+    ],
+    "type": "object"
+  },
+  "thread.run_settled": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "cancelled",
+          "completed",
+          "failed",
+          "interrupted"
+        ],
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "runId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "thread.run_settled"
+        ],
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "outcome",
+      "parentThreadId",
+      "projectId",
+      "runId",
+      "threadId",
+      "type"
+    ],
+    "type": "object"
+  },
+  "workflow.input_resolved": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "resolution": {
+        "enum": [
+          "answered",
+          "cancelled",
+          "expired",
+          "withdrawn"
+        ],
+        "type": "string"
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.input_resolved"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "resolution",
+      "runTitle",
+      "step",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  },
+  "workflow.needs_input": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "question": {
+        "type": "string"
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.needs_input"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "question",
+      "runTitle",
+      "step",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  },
+  "workflow.run_ended": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "detail": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "cancelled",
+          "completed",
+          "skipped",
+          "stopped"
+        ],
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.run_ended"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "detail",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "outcome",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "runTitle",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  },
+  "workflow.run_paused": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.run_paused"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "reason",
+      "runTitle",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  },
+  "workflow.run_resumed": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.run_resumed"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "runTitle",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  },
+  "workflow.run_started": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "agent",
+              "guest",
+              "system",
+              "user"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "id": {
+        "type": "string"
+      },
+      "isSubagentChild": {
+        "type": "boolean"
+      },
+      "occurredAt": {
+        "type": "string"
+      },
+      "parentThreadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "parentWorkflowRunId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "projectId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "runTitle": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "type": {
+        "enum": [
+          "workflow.run_started"
+        ],
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflowRunId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "actor",
+      "id",
+      "isSubagentChild",
+      "occurredAt",
+      "parentThreadId",
+      "parentWorkflowRunId",
+      "projectId",
+      "runTitle",
+      "threadId",
+      "type",
+      "workflow",
+      "workflowRunId"
+    ],
+    "type": "object"
+  }
+}

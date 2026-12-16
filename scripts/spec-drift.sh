@@ -1,43 +1,69 @@
 #!/usr/bin/env bash
-# scripts/sprites-drift.sh check|issue REPORT: weekly Sprites API spec check.
+# scripts/spec-drift.sh: weekly check of what an extension depends on.
 #
-#   check REPORT   Compare the published specs with sprites/spec/. On drift,
+#   check PACKAGE REPORT [RECORD]
+#                  Compare what the provider publishes with PACKAGE/spec/, or
+#                  compare RECORD when an earlier job recorded it. On drift,
 #                  write the Markdown report to REPORT and `drift=true` to
 #                  $GITHUB_OUTPUT. Fails when the comparison could not be made.
-#   issue REPORT   Open an issue with REPORT as its body, or update the one
+#   issue PACKAGE REPORT
+#                  Open an issue with REPORT as its body, or update the one
 #                  already open. Needs GH_TOKEN and GITHUB_REPOSITORY.
 #
-# REPORT holds text from outside this repository: pass it only as a file.
+# PACKAGE is sprites or t3code. REPORT and RECORD hold text from outside this
+# repository: pass them only as files.
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/sprites-drift.sh check|issue REPORT" >&2
+  echo "usage: scripts/spec-drift.sh check PACKAGE REPORT [RECORD] | issue PACKAGE REPORT" >&2
   exit 2
 }
 
-[[ $# -eq 2 ]] || usage
+[[ $# -eq 3 || ($# -eq 4 && $1 == check) ]] || usage
 cmd=$1
-report=$2
+package=$2
+report=$3
+record=${4:-}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# Exit status of `deno task spec:report` when the specs differ.
+# The open issue is found by its title, so changing one starts a new issue.
+case "$package" in
+  sprites)
+    title="Sprites API spec changed"
+    failed="Sprites spec check failed"
+    subject="The published specs"
+    ;;
+  t3code)
+    title="T3 Code release changed what t3code uses"
+    failed="T3 Code release check failed"
+    subject="The latest release"
+    ;;
+  *) usage ;;
+esac
+
+# Exit status of a package's `spec:report` and `spec:compare` on drift.
 drift_status=10
 
 case "$cmd" in
   check)
+    task=(spec:report)
+    if [ -n "$record" ]; then
+      # The task runs in the package's folder.
+      task=(spec:compare "$(cd "$(dirname "$record")" && pwd)/$(basename "$record")")
+    fi
     status=0
-    deno task --cwd "$root/sprites" spec:report > "$report" || status=$?
+    deno task --cwd "$root/$package" "${task[@]}" > "$report" || status=$?
 
     case "$status" in
       0) drift=false ;;
       "$drift_status") drift=true ;;
       *)
-        echo "::error title=Sprites spec check failed::The published specs could not be compared. This says nothing about drift; see the log."
+        echo "::error title=$failed::$subject could not be compared. This says nothing about drift; see the log."
         exit 1
         ;;
     esac
     if [ ! -s "$report" ]; then
-      echo "::error title=Sprites spec check failed::The spec check printed no result."
+      echo "::error title=$failed::The spec check printed no result."
       exit 1
     fi
 
@@ -52,7 +78,7 @@ case "$cmd" in
 
   issue)
     [ -s "$report" ] || { echo "::error::No report at $report"; exit 1; }
-    export ISSUE_TITLE="Sprites API spec changed"
+    export ISSUE_TITLE="$title"
 
     # Only this workflow's own issue counts; anyone can open one with its title.
     numbers=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/issues" \
