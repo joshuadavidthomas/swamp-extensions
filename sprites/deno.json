@@ -11,12 +11,14 @@
     }
   },
   "tasks": {
-    "check": "deno check extensions/models/**/*.ts",
+    "check": "deno check extensions/models/**/*.ts scripts/check_spec.ts scripts/check_spec_test.ts",
     "lint": "deno lint extensions/models scripts",
     "fmt": "deno fmt extensions/models scripts",
     "fmt:check": "deno fmt --check extensions/models scripts",
     "verify:contracts": "deno run --no-lock --allow-env --allow-read=extensions/models,node_modules scripts/verify_model_contracts.ts",
-    "test": "deno task verify:contracts && deno test --allow-env extensions/models --ignore=extensions/models/_lib/transport_test.ts",
+    "spec:report": "deno run --frozen --allow-net=api.sprites.dev,docs.fly.io --allow-read=spec scripts/check_spec.ts report",
+    "spec:update": "deno run --frozen --allow-net=api.sprites.dev,docs.fly.io --allow-read=spec --allow-write=spec scripts/check_spec.ts update",
+    "test": "deno task verify:contracts && deno test --allow-env --allow-read=spec extensions/models scripts --ignore=extensions/models/_lib/transport_test.ts",
     "test:transport": "deno test --allow-net=127.0.0.1 --allow-env --allow-read --allow-write --allow-run=openssl extensions/models/_lib/transport_test.ts"
   }
 }
