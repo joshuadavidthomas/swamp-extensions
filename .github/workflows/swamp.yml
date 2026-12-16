@@ -1,0 +1,73 @@
+name: swamp
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: swamp-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  discover:
+    name: Discover extensions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      extensions: ${{ steps.find.outputs.extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Discover extensions
+        id: find
+        run: ./scripts/discover-extensions.sh all
+
+  swamp:
+    name: Swamp (${{ matrix.extension }})
+    needs: discover
+    if: ${{ needs.discover.outputs.extensions != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.discover.outputs.extensions) }}
+    env:
+      EXTENSION: ${{ matrix.extension }}
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+      SWAMP_NO_INBOX_NOTICE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Swamp credentials
+        id: auth
+        run: ./scripts/swamp.sh check-auth optional "$EXTENSION"
+
+      - name: Install Swamp CLI
+        if: steps.auth.outputs.available == 'true'
+        run: ./scripts/swamp.sh install
+
+      - name: Check extension formatting and lint
+        if: steps.auth.outputs.available == 'true'
+        run: ./scripts/swamp.sh fmt "$EXTENSION"
+
+      - name: Run extension quality checks
+        if: steps.auth.outputs.available == 'true'
+        run: ./scripts/swamp.sh quality "$EXTENSION"
+
+      - name: Dry-run extension push
+        if: steps.auth.outputs.available == 'true'
+        run: ./scripts/swamp.sh dry-run "$EXTENSION"

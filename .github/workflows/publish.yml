@@ -1,0 +1,127 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/manifest.yaml"
+  workflow_dispatch:
+    inputs:
+      extensions:
+        description: "Space-separated extension directories to publish (e.g. 'sprites'). Leave empty to check all extensions."
+        required: false
+        default: ""
+      dry_run:
+        description: "Run push in --dry-run mode without uploading"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  detect:
+    name: Detect extensions to publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      extensions: ${{ steps.find.outputs.extensions }}
+      deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find extensions with version changes
+        id: find
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          MANUAL_EXTENSIONS: ${{ inputs.extensions }}
+        run: ./scripts/discover-extensions.sh changed
+
+  lint:
+    name: Lint
+    needs: detect
+    if: ${{ needs.detect.outputs.extensions != '[]' }}
+    permissions:
+      contents: read
+    uses: $/.github/workflows/lint.yml
+    with:
+      no_cache: true
+
+  test:
+    name: Test
+    needs: detect
+    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
+    permissions:
+      contents: read
+    uses: $/.github/workflows/test.yml
+    with:
+      extensions: ${{ needs.detect.outputs.deno_extensions }}
+      no_cache: true
+
+  publish:
+    name: Publish (${{ matrix.extension }})
+    needs:
+      - detect
+      - lint
+      - test
+    if: >-
+      always()
+      && needs.detect.result == 'success'
+      && needs.detect.outputs.extensions != '[]'
+      && needs.lint.result == 'success'
+      && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: publish
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        extension: ${{ fromJson(needs.detect.outputs.extensions) }}
+    env:
+      EXTENSION: ${{ matrix.extension }}
+      DRY_RUN: ${{ inputs.dry_run || false }}
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+      SWAMP_NO_INBOX_NOTICE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Swamp credentials
+        run: ./scripts/swamp.sh check-auth required "$EXTENSION"
+
+      - name: Install Swamp CLI
+        run: ./scripts/swamp.sh install
+
+      - name: Check registry version
+        id: version
+        run: ./scripts/swamp.sh check-version "$EXTENSION"
+
+      - name: Check extension formatting and lint
+        if: steps.version.outputs.should_publish == 'true'
+        run: ./scripts/swamp.sh fmt "$EXTENSION"
+
+      - name: Run extension quality checks
+        if: steps.version.outputs.should_publish == 'true'
+        run: ./scripts/swamp.sh quality "$EXTENSION"
+
+      - name: Publish extension
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          EXT_NAME: ${{ steps.version.outputs.name }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+        run: ./scripts/swamp.sh publish "$EXTENSION"
