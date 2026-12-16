@@ -16,3 +16,8 @@ repos:
     rev: v0.6.0
     hooks:
       - id: typescript
+
+  - repo: https://github.com/woodruffw/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor

@@ -1,0 +1,338 @@
+name: Publish
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**/manifest.yaml"
+  workflow_dispatch:
+    inputs:
+      extensions:
+        description: "Space-separated extension directories to publish (e.g. 'sprites'). Leave empty to check all extensions."
+        required: false
+        default: ""
+      dry_run:
+        description: "Run push in --dry-run mode without uploading"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  detect:
+    name: Detect extensions to publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      extensions: ${{ steps.find.outputs.extensions }}
+      deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find extensions with version changes
+        id: find
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          MANUAL_EXTENSIONS: ${{ inputs.extensions }}
+        run: |
+          set -euo pipefail
+
+          extract_version() {
+            sed -nE 's/^version:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n 1
+          }
+
+          candidates=()
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$MANUAL_EXTENSIONS" ]; then
+              read -r -a requested <<< "$MANUAL_EXTENSIONS"
+              for dir in "${requested[@]}"; do
+                dir="${dir%/}"
+                if [[ "$dir" = /* || "$dir" = *..* || ! -f "$dir/manifest.yaml" ]]; then
+                  echo "::error::Invalid or missing extension manifest: $dir/manifest.yaml"
+                  exit 1
+                fi
+                candidates+=("$dir")
+              done
+            else
+              mapfile -t candidates < <(
+                find . -mindepth 2 -name manifest.yaml \
+                  -not -path './.*' \
+                  -not -path '*/.*/*' \
+                  -not -path '*/node_modules/*' \
+                  | sed 's|^\./||; s|/manifest\.yaml$||' \
+                  | LC_ALL=C sort
+              )
+            fi
+          else
+            base="$BEFORE_SHA"
+            if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                base=$(git rev-parse HEAD~1)
+              else
+                base=""
+              fi
+            fi
+
+            if [ -n "$base" ]; then
+              mapfile -t changed_manifests < <(
+                git diff --name-only --diff-filter=AM "$base" HEAD -- '*/manifest.yaml' | LC_ALL=C sort
+              )
+            else
+              mapfile -t changed_manifests < <(
+                find . -mindepth 2 -name manifest.yaml \
+                  -not -path './.*' \
+                  -not -path '*/.*/*' \
+                  -not -path '*/node_modules/*' \
+                  | sed 's|^\./||' \
+                  | LC_ALL=C sort
+              )
+            fi
+
+            if [ "${#changed_manifests[@]}" -gt 0 ]; then
+              for manifest in "${changed_manifests[@]}"; do
+                new_ver=$(extract_version < "$manifest")
+                old_ver=""
+                if [ -n "$base" ] && git cat-file -e "${base}:${manifest}" 2>/dev/null; then
+                  old_ver=$(git show "${base}:${manifest}" | extract_version)
+                fi
+
+                if [ -z "$new_ver" ]; then
+                  echo "::warning::No version found in $manifest, skipping"
+                  continue
+                fi
+
+                if [ "$new_ver" != "$old_ver" ]; then
+                  dir=$(dirname "$manifest")
+                  echo "Version changed in $manifest: ${old_ver:-<new>} -> $new_ver"
+                  candidates+=("$dir")
+                else
+                  echo "Skipping $manifest: version unchanged ($new_ver)"
+                fi
+              done
+            fi
+          fi
+
+          extensions_json="[]"
+          deno_extensions_json="[]"
+
+          if [ "${#candidates[@]}" -gt 0 ]; then
+            mapfile -t unique_candidates < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u)
+            for ext in "${unique_candidates[@]}"; do
+              extensions_json=$(jq -c --arg ext "$ext" '. + [$ext]' <<< "$extensions_json")
+              if [ -f "$ext/deno.json" ]; then
+                entry=$(jq -c --arg path "$ext" '
+                  {
+                    path: $path,
+                    has_check: ((.tasks // {}) | has("check")),
+                    has_lint: ((.tasks // {}) | has("lint")),
+                    has_fmt_check: ((.tasks // {}) | has("fmt:check")),
+                    has_test: ((.tasks // {}) | has("test")),
+                    has_test_transport: ((.tasks // {}) | has("test:transport"))
+                  }
+                ' "$ext/deno.json")
+                deno_extensions_json=$(jq -c --argjson entry "$entry" '. + [$entry]' <<< "$deno_extensions_json")
+              fi
+            done
+          fi
+
+          echo "extensions=$extensions_json" >> "$GITHUB_OUTPUT"
+          echo "deno_extensions=$deno_extensions_json" >> "$GITHUB_OUTPUT"
+          echo "Extensions to publish: $extensions_json"
+          echo "Deno extensions to test: $deno_extensions_json"
+
+  test:
+    name: Test (${{ matrix.extension.path }})
+    needs: detect
+    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.detect.outputs.deno_extensions) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.extension.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+          cache: false
+
+      - name: Type check
+        if: ${{ matrix.extension.has_check }}
+        run: deno task check
+
+      - name: Lint
+        if: ${{ matrix.extension.has_lint }}
+        run: deno task lint
+
+      - name: Format check
+        if: ${{ matrix.extension.has_fmt_check }}
+        run: deno task fmt:check
+
+      - name: Unit tests
+        if: ${{ matrix.extension.has_test }}
+        run: deno task test
+
+      - name: Transport tests
+        if: ${{ matrix.extension.has_test_transport }}
+        run: deno task test:transport
+
+  publish:
+    name: Publish (${{ matrix.extension }})
+    needs:
+      - detect
+      - test
+    if: >-
+      always()
+      && needs.detect.result == 'success'
+      && needs.detect.outputs.extensions != '[]'
+      && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: publish
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        extension: ${{ fromJson(needs.detect.outputs.extensions) }}
+    env:
+      EXTENSION: ${{ matrix.extension }}
+      MANIFEST: ${{ matrix.extension }}/manifest.yaml
+      DRY_RUN: ${{ inputs.dry_run || false }}
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+      SWAMP_NO_INBOX_NOTICE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Swamp credentials
+        run: |
+          if [ -z "${SWAMP_API_KEY:-}" ]; then
+            echo "::error::SWAMP_API_KEY secret is not configured in the 'publish' environment."
+            exit 1
+          fi
+
+      - name: Install Swamp CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://swamp.club/install.sh | sh -s -- -d "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Show Swamp version
+        run: swamp --version
+
+      - name: Check registry version
+        id: version
+        run: |
+          set -euo pipefail
+          local_version=$(sed -nE 's/^version:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' "$MANIFEST" | head -n 1)
+          if [ -z "$local_version" ]; then
+            echo "::error::Could not determine version from $MANIFEST"
+            exit 1
+          fi
+
+          version_json=$(swamp extension version --manifest "$MANIFEST" --json)
+          echo "$version_json"
+
+          ext_name=$(jq -r '.extensionName' <<< "$version_json")
+          published=$(jq -r '.currentPublished // ""' <<< "$version_json")
+
+          echo "name=$ext_name" >> "$GITHUB_OUTPUT"
+          echo "local_version=$local_version" >> "$GITHUB_OUTPUT"
+          echo "published_version=$published" >> "$GITHUB_OUTPUT"
+
+          if [ "$local_version" = "$published" ]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Already published::$ext_name@$local_version is already published; skipping."
+            {
+              echo "### Skipped \`$ext_name@$local_version\`"
+              echo ""
+              echo "Version \`$local_version\` is already published in the Swamp registry."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check extension formatting and lint
+        if: steps.version.outputs.should_publish == 'true'
+        run: swamp extension fmt "$MANIFEST" --check --json
+
+      - name: Run extension quality checks
+        if: steps.version.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          swamp extension quality "$MANIFEST" --json | tee "$out"
+          {
+            echo "### Swamp quality: \`$EXTENSION\`"
+            echo ""
+            jq -r '
+              "- **Score:** \(.earnedPoints)/\(.maxEarnablePoints) (\(.percentage)%), Grade **\(.grade)**"
+              + (if .ifProvisionalEarned != null then " (+\(.provisionalPoints) provisional → \(.ifProvisionalEarned.percentage)%, Grade **\(.ifProvisionalEarned.grade)**)" else "" end),
+              "- **Registry scorable:** \(.registryScorable)",
+              "- **Archive size:** \(.archiveSize) bytes",
+              "- **Content hash:** `\(.cacheHash)`"
+            ' "$out"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish extension
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          EXT_NAME: ${{ steps.version.outputs.name }}
+          LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+        run: |
+          set -euo pipefail
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+
+          if [ "$DRY_RUN" = "true" ]; then
+            swamp extension push "$MANIFEST" --dry-run --json | tee "$out"
+            {
+              echo ""
+              echo "### Dry-run publish: \`$EXT_NAME@$LOCAL_VERSION\`"
+              echo ""
+              jq -r '
+                (.registryChecks // [])
+                | .[]
+                | "- **\(.name):** `\(.status)` — \(.message)"
+              ' "$out"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            swamp extension push "$MANIFEST" --yes --json | tee "$out"
+            {
+              echo ""
+              echo "### Published \`$EXT_NAME@$LOCAL_VERSION\`"
+              echo ""
+              jq -r --arg local_version "$LOCAL_VERSION" '
+                "- **Version:** `\(.version // $local_version)`",
+                (if .visibility != null then "- **Visibility:** `\(.visibility)`" else empty end),
+                (if .contentHash != null then "- **Content hash:** `\(.contentHash)`" else empty end)
+              ' "$out"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

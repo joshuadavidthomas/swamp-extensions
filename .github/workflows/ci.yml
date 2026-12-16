@@ -1,0 +1,305 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.59.0"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-dependency-glob: .pre-commit-config.yaml
+
+      - name: Run repository lint checks
+        run: just lint
+
+  discover:
+    name: Discover extensions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      extensions: ${{ steps.find.outputs.extensions }}
+      deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Discover extensions and Deno tasks
+        id: find
+        run: |
+          set -euo pipefail
+
+          mapfile -t manifests < <(
+            find . -mindepth 2 -name manifest.yaml \
+              -not -path './.*' \
+              -not -path '*/.*/*' \
+              -not -path '*/node_modules/*' \
+              | sed 's|^\./||; s|/manifest\.yaml$||' \
+              | LC_ALL=C sort
+          )
+
+          extensions_json="[]"
+          deno_extensions_json="[]"
+
+          if [ "${#manifests[@]}" -gt 0 ]; then
+            for ext in "${manifests[@]}"; do
+              extensions_json=$(jq -c --arg ext "$ext" '. + [$ext]' <<< "$extensions_json")
+              if [ -f "$ext/deno.json" ]; then
+                entry=$(jq -c --arg path "$ext" '
+                  {
+                    path: $path,
+                    has_check: ((.tasks // {}) | has("check")),
+                    has_lint: ((.tasks // {}) | has("lint")),
+                    has_fmt_check: ((.tasks // {}) | has("fmt:check")),
+                    has_test: ((.tasks // {}) | has("test")),
+                    has_test_transport: ((.tasks // {}) | has("test:transport"))
+                  }
+                ' "$ext/deno.json")
+                deno_extensions_json=$(jq -c --argjson entry "$entry" '. + [$entry]' <<< "$deno_extensions_json")
+              fi
+            done
+          fi
+
+          echo "extensions=$extensions_json" >> "$GITHUB_OUTPUT"
+          echo "deno_extensions=$deno_extensions_json" >> "$GITHUB_OUTPUT"
+          echo "Discovered extensions: $extensions_json"
+          echo "Discovered Deno extensions: $deno_extensions_json"
+
+  test:
+    name: Test (${{ matrix.extension.path }})
+    needs: discover
+    if: ${{ needs.discover.outputs.deno_extensions != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.discover.outputs.deno_extensions) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.extension.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+          cache: true
+
+      - name: Type check
+        if: ${{ matrix.extension.has_check }}
+        run: deno task check
+
+      - name: Lint
+        if: ${{ matrix.extension.has_lint }}
+        run: deno task lint
+
+      - name: Format check
+        if: ${{ matrix.extension.has_fmt_check }}
+        run: deno task fmt:check
+
+      - name: Unit tests
+        if: ${{ matrix.extension.has_test }}
+        run: deno task test
+
+      - name: Transport tests
+        if: ${{ matrix.extension.has_test_transport }}
+        run: deno task test:transport
+
+  swamp:
+    name: Swamp (${{ matrix.extension }})
+    needs: discover
+    if: ${{ needs.discover.outputs.extensions != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.discover.outputs.extensions) }}
+    env:
+      EXTENSION: ${{ matrix.extension }}
+      MANIFEST: ${{ matrix.extension }}/manifest.yaml
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+      SWAMP_NO_INBOX_NOTICE: "1"
+    steps:
+      - name: Check Swamp credentials
+        id: auth
+        run: |
+          if [ -n "${SWAMP_API_KEY:-}" ] || [ -n "${SWAMP_SIGNIN_TOKEN:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Swamp checks skipped::SWAMP_API_KEY secret is not available in this run. Configure SWAMP_API_KEY (and optionally SWAMP_SIGNIN_TOKEN) in repository secrets to enable Swamp extension checks."
+            {
+              echo "### Swamp checks skipped for \`$EXTENSION\`"
+              echo ""
+              echo "Swamp CLI requires a Swamp Club credential (\`SWAMP_API_KEY\`, plus optional \`SWAMP_SIGNIN_TOKEN\`)."
+              echo "Configure \`SWAMP_API_KEY\` in repository secrets to enable \`swamp extension fmt\`, \`quality\`, and \`push --dry-run\` on pushes and same-repo pull requests. (Repository secrets are not exposed to fork PRs.)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.auth.outputs.available == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Install Swamp CLI
+        if: steps.auth.outputs.available == 'true'
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://swamp.club/install.sh | sh -s -- -d "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Show Swamp version
+        if: steps.auth.outputs.available == 'true'
+        run: swamp --version
+
+      - name: Check extension formatting and lint
+        if: steps.auth.outputs.available == 'true'
+        run: swamp extension fmt "$MANIFEST" --check --json
+
+      - name: Run extension quality checks
+        if: steps.auth.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          swamp extension quality "$MANIFEST" --json | tee "$out"
+          {
+            echo "### Swamp quality: \`$EXTENSION\`"
+            echo ""
+            jq -r '
+              "- **Score:** \(.earnedPoints)/\(.maxEarnablePoints) (\(.percentage)%), Grade **\(.grade)**"
+              + (if .ifProvisionalEarned != null then " (+\(.provisionalPoints) provisional → \(.ifProvisionalEarned.percentage)%, Grade **\(.ifProvisionalEarned.grade)**)" else "" end),
+              "- **Registry scorable:** \(.registryScorable)",
+              "- **Archive size:** \(.archiveSize) bytes",
+              "- **Content hash:** `\(.cacheHash)`"
+            ' "$out"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dry-run extension push
+        if: steps.auth.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          out=$(mktemp)
+          err=$(mktemp)
+          trap 'rm -f "$out" "$err"' EXIT
+
+          set +e
+          swamp extension push "$MANIFEST" --dry-run --json >"$out" 2>"$err"
+          status=$?
+          set -e
+
+          cat "$out"
+
+          if [ "$status" -ne 0 ]; then
+            if jq -e '
+              .status == "dry_run"
+              and ((.registryChecks // []) | length > 0)
+              and (((.registryChecks // []) | map(select(.status == "failed" or (.status == "not-run" and .cause == "registry-unavailable")))) | length > 0)
+              and (((.registryChecks // []) | map(select(.status == "failed" or (.status == "not-run" and .cause == "registry-unavailable"))) | all(.name == "version-exists" and .status == "failed")))
+            ' "$out" >/dev/null 2>&1; then
+              version_msg=$(jq -r '.registryChecks[] | select(.name == "version-exists") | .message' "$out")
+              err_msg=$(jq -r '.error // empty' "$err" 2>/dev/null || true)
+              if [ -z "$err_msg" ] || [ "$err_msg" = "$version_msg" ]; then
+                echo "::notice title=Version already published::$version_msg"
+              else
+                cat "$err" >&2
+                exit "$status"
+              fi
+            else
+              cat "$err" >&2
+              exit "$status"
+            fi
+          fi
+
+          jq -r '
+            (.unresolvedWarnings // [])
+            | map(select(.ruleId != "adversarial-review-report"))
+            | .[]
+            | "::warning title=\(.ruleId)::\(.message)"
+          ' "$out"
+
+          {
+            echo ""
+            echo "#### Dry-run registry checks"
+            echo ""
+            jq -r '
+              (.registryChecks // [])
+              | .[]
+              | "- **\(.name):** `\(.status)` — \(.message)"
+            ' "$out"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  checks:
+    name: Checks
+    needs:
+      - lint
+      - discover
+      - test
+      - swamp
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required checks
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          SWAMP_RESULT: ${{ needs.swamp.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if [ "$LINT_RESULT" != "success" ]; then
+            echo "::error::lint job ended with status: $LINT_RESULT"
+            failed=1
+          fi
+          if [ "$DISCOVER_RESULT" != "success" ]; then
+            echo "::error::discover job ended with status: $DISCOVER_RESULT"
+            failed=1
+          fi
+          if [ "$TEST_RESULT" != "success" ] && [ "$TEST_RESULT" != "skipped" ]; then
+            echo "::error::test job ended with status: $TEST_RESULT"
+            failed=1
+          fi
+          if [ "$SWAMP_RESULT" != "success" ] && [ "$SWAMP_RESULT" != "skipped" ]; then
+            echo "::error::swamp job ended with status: $SWAMP_RESULT"
+            failed=1
+          fi
+
+          exit "$failed"
