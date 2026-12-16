@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { assertEquals } from "jsr:@std/assert@1.0.14";
+import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.14";
 import { report } from "../reports/t3code_summary.ts";
 import { z } from "npm:zod@4";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
+import { T3CodeError } from "./_lib/errors.ts";
 import { ConnectionSchema, JsonObject, ReviewSchema } from "./_lib/schemas.ts";
 import { ServerConnectionSchema } from "./_lib/server.ts";
 import { behavior as environment } from "./environment.ts";
@@ -125,7 +126,8 @@ const FORWARDED = {
   ],
   t3_environment_read: [environment.methods.read, "environmentId"],
   t3_environment_links: [environment.methods.listLinks, ""],
-  t3_environment_unlink: [environment.methods.unlink, "environmentId"],
+  // unlink sends linkedEnvironmentId as environmentId.
+  t3_environment_unlink: [environment.methods.unlink, "linkedEnvironmentId"],
   t3_environment_preferences_update: [
     environment.methods.updatePreferences,
     "environmentId defaultThreadEnvMode newWorktreesStartFromOrigin enableProviderUpdateChecks backgroundActivity sourceControlWritingStyle",
@@ -143,14 +145,15 @@ const FORWARDED = {
     environment.methods.setTheme,
     "themeId theme appearance sidebarRowLayout",
   ],
+  // Methods that take prUrl send it as url.
   link_pull_request: [
     forge.methods.linkPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   link_pull_requests: [forge.methods.linkPrs, "environmentId threadId urls"],
   unlink_pull_request: [
     forge.methods.unlinkPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   unlink_pull_requests: [
     forge.methods.unlinkPrs,
@@ -162,15 +165,15 @@ const FORWARDED = {
   ],
   watch_pull_request: [
     forge.methods.watchPr,
-    "environmentId threadId url repository number host until",
+    "environmentId threadId prUrl repository number host until",
   ],
   unwatch_pull_request: [
     forge.methods.unwatchPr,
-    "environmentId threadId url repository number host",
+    "environmentId threadId prUrl repository number host",
   ],
   read_pull_request_guide: [
     forge.methods.readPrGuide,
-    "environmentId url repository number host",
+    "environmentId prUrl repository number host",
   ],
   write_pull_request_guides: [
     forge.methods.writePrGuides,
@@ -238,10 +241,194 @@ Deno.test("later behaviors forward only arguments T3 Code accepts", () => {
 
 Deno.test("linked environments are offered exactly where T3 Code routes", () => {
   for (const [tool, [, names]] of Object.entries(FORWARDED)) {
-    // Here the environment is the one to forget, not where to act.
-    const routes = tool !== "t3_environment_unlink" &&
-      names.split(" ").includes("environmentId");
+    const routes = names.split(" ").includes("environmentId");
     assertEquals(ENVIRONMENT_TOOLS.has(tool), routes, tool);
+  }
+});
+
+interface AnyMethod {
+  arguments: z.ZodObject;
+  // deno-lint-ignore no-explicit-any
+  execute: (args: any, ctx: any) => Promise<unknown>;
+}
+const allMethods = Object.entries(allBehaviors).flatMap(
+  ([name, { globalArguments, methods }]) =>
+    Object.entries<AnyMethod>(methods).map(([method, definition]) => ({
+      label: `${name}.${method}`,
+      globalNames: Object.keys(globalArguments.shape),
+      ...definition,
+    })),
+);
+
+// Swamp validates `{ ...globalArguments, ...methodArguments }`, so a method
+// argument named like a global one silently takes its value when left out.
+Deno.test("no method argument shares a name with a global argument", () => {
+  const shared = allMethods.flatMap(
+    ({ label, globalNames, arguments: schema }) =>
+      Object.keys(schema.shape).filter((argument) =>
+        globalNames.includes(argument)
+      )
+        .map((argument) => `${label} ${argument}`),
+  );
+  assertEquals(shared, []);
+});
+
+const GLOBAL_VALUES = {
+  transport: "mcp",
+  url: "https://t3.example.com/mcp",
+  token: "test-token",
+  environmentId: "env-1",
+  modeLimit: "auto/default",
+  t3Bin: "t3",
+  baseDir: "/t3",
+  timeoutMs: 60_000,
+  maxResponseBytes: 65_536,
+  threadId: "t-1",
+};
+/** The smallest valid arguments of each method that requires some. */
+const MINIMAL = new Map<string, object>(Object.entries({
+  "environment.unlink": { linkedEnvironmentId: "e" },
+  "environment.updateMcpServer": { name: "tracker", server: null },
+  "forge.linkPr": { threadId: "t" },
+  "forge.linkPrs": { threadId: "t", urls: ["u"] },
+  "forge.unlinkPr": { threadId: "t" },
+  "forge.unlinkPrs": { threadId: "t", states: ["open"] },
+  "forge.listThreadPrs": { threadId: "t" },
+  "forge.watchPr": { threadId: "t" },
+  "forge.unwatchPr": { threadId: "t" },
+  "forge.writePrGuides": { pullRequests: [{ number: 1 }] },
+  "host.previewList": { threadId: "t" },
+  "host.previewOpen": { threadId: "t" },
+  "host.previewClose": { threadId: "t" },
+  "host.deviceDetail": { deviceId: "d" },
+  "host.deviceOpen": { threadId: "t", deviceId: "d", platform: "ios" },
+  "host.deviceClose": { threadId: "t" },
+  "host.deviceShutdown": { deviceId: "d", platform: "ios" },
+  "host.deviceAction": { deviceId: "d", action: { type: "shake" } },
+  "host.terminalOpen": { threadId: "t", cwd: "/" },
+  "host.terminalWrite": { threadId: "t", data: "ls" },
+  "host.terminalClose": { threadId: "t" },
+  "host.transcribe": { audio: "AAAA" },
+  "ops.usageSummary": { sinceDay: "2026-12-01", untilDay: "2026-12-02" },
+  "ops.createGuestShare": { threadId: "t" },
+  "ops.turnDiff": { threadId: "t", fromTurnCount: 0, toTurnCount: 1 },
+  "ops.threadDiff": { threadId: "t", toTurnCount: 1 },
+  "ops.saveWorkflowDef": { name: "w" },
+  "ops.deleteWorkflowDef": { name: "w" },
+  "ops.webhookDeliveries": { scheduledTaskId: "s" },
+  "ops.rotateWebhookToken": { scheduledTaskId: "s" },
+  "project.read": { projectId: "p" },
+  "project.create": { title: "P" },
+  "project.update": { projectId: "p" },
+  "project.delete": { projectId: "p" },
+  "project.clone": { destinationPath: "/p" },
+  "project.listWorktrees": { threadId: "t" },
+  "runner.send": { threadId: "t" },
+  "runner.search": { query: "slow" },
+  "schedule.delete": { scheduledTaskId: "s" },
+  "schedule.runNow": { scheduledTaskId: "s" },
+  "thread.attach": { files: [{ path: "a" }] },
+  "thread.forceStop": { runId: "r" },
+  "thread.organize": { action: "pin" },
+  "thread.queue": { action: "list" },
+  "widget.set": { title: "W", elements: [{ type: "text", text: "Hi" }] },
+  "widget.delete": { id: "w" },
+  "workflow.start": { workflow: "w", idempotencyKey: "i" },
+  "workflow.read": { runId: "r" },
+  "workflow.signal": { value: 1 },
+  "workflow.withdraw": { runId: "r", wait: "w" },
+  "workflow.resume": { runId: "r" },
+  "workflow.cancel": { runId: "r" },
+  "workflow.storeSet": { key: "k", value: 1 },
+  "workflow.storeDelete": { key: "k" },
+  "workflow.triggerHook": { workflow: "w" },
+}));
+
+Deno.test("every method works with Swamp's merged global arguments and rejects unknown ones", async (t) => {
+  for (const method of allMethods) {
+    await t.step(method.label, async () => {
+      const { arguments: schema, execute, globalNames, label } = method;
+      const declared = Object.keys(schema.shape);
+      const globalArgs = Object.fromEntries(
+        Object.entries(GLOBAL_VALUES)
+          .filter(([name]) => globalNames.includes(name)),
+      );
+      assertEquals(Object.keys(globalArgs).sort(), globalNames.toSorted());
+      const merged = { ...globalArgs, ...MINIMAL.get(label) };
+
+      const accepted = schema.safeParse(merged);
+      assertEquals(accepted.error?.issues, undefined);
+      const received = Object.keys(accepted.data ?? {});
+      assertEquals(received.filter((name) => !declared.includes(name)), []);
+
+      const { error } = schema.safeParse({ ...merged, misspelled: "value" });
+      assertEquals(
+        error?.issues.map((issue) =>
+          issue.code === "unrecognized_keys" ? issue.keys : issue.code
+        ),
+        [["misspelled"]],
+      );
+      assertEquals(error?.message.includes(GLOBAL_VALUES.token), false);
+
+      // A context without a client: it is refused before any request.
+      const replaced = schema.parse({ ...merged, token: "other-token" });
+      const refused = await assertRejects(
+        () => execute(replaced, { globalArgs }),
+        T3CodeError,
+        'Unrecognized arguments: "token"',
+      );
+      assertEquals(refused.message.includes("other-token"), false);
+
+      const described = z.toJSONSchema(schema, { io: "input" });
+      assertEquals(described.additionalProperties, false);
+      assertEquals(Object.keys(described.properties ?? {}), declared);
+    });
+  }
+});
+
+/** Argument objects whose field names the caller chooses. */
+const OPEN_ARGUMENTS = [
+  "answers",
+  "colors",
+  "dark",
+  "env",
+  "headers",
+  "light",
+  "options",
+  "outputSchema",
+  "payload",
+  "sidebarRowLayout",
+  "variables",
+];
+
+Deno.test("nested argument objects reject unknown fields unless they are free-form", () => {
+  const open = allMethods.flatMap(({ arguments: schema }) =>
+    openObjects(z.toJSONSchema(schema, { io: "input" }))
+  );
+  assertEquals([...new Set(open)].sort(), OPEN_ARGUMENTS);
+
+  const cases = [
+    [forge.methods.writePrGuides, {
+      pullRequests: [{ prUrl: "https://example.com/1" }],
+    }],
+    [runner.methods.run, {
+      modelSelection: { instanceId: "i", model: "m", effort: "high" },
+    }],
+    [thread.methods.start, {
+      workspaceStrategy: { type: "worktree", base: "main" },
+    }],
+    [widget.methods.set, {
+      title: "W",
+      elements: [{ type: "text", text: "Hi", colour: "red" }],
+    }],
+    [environment.methods.updateMcpServer, {
+      name: "tracker",
+      server: { command: "npx", environment: {} },
+    }],
+  ] as const;
+  for (const [{ arguments: schema }, args] of cases) {
+    const issues = schema.safeParse(args).error?.issues;
+    assertEquals(issues?.map(({ code }) => code), ["unrecognized_keys"]);
   }
 });
 
@@ -352,6 +539,30 @@ Deno.test("environment API secrets are stored only as secrets", () => {
 
 const SchemaNode = z.union([JsonObject, z.array(z.unknown())]);
 type SchemaNode = z.output<typeof SchemaNode>;
+
+/** Names of the fields that hold an object with undeclared keys. */
+function openObjects(node: SchemaNode, name = ""): string[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((child) => {
+      const nested = SchemaNode.safeParse(child);
+      return nested.success ? openObjects(nested.data, name) : [];
+    });
+  }
+  const isOpen = node.type === "object" && node.additionalProperties !== false;
+  const properties = JsonObject.safeParse(node.properties).data ?? {};
+  const children = [
+    ...Object.entries(properties),
+    ...["items", "anyOf", "oneOf", "allOf", "additionalProperties"]
+      .map((key) => [name, node[key]] as const),
+  ];
+  return [
+    ...(isOpen ? [name] : []),
+    ...children.flatMap(([key, child]) => {
+      const nested = SchemaNode.safeParse(child);
+      return nested.success ? openObjects(nested.data, key) : [];
+    }),
+  ];
+}
 
 /** Paths of every schema node marked sensitive. */
 function sensitivePaths(

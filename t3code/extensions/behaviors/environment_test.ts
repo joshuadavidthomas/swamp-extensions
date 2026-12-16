@@ -61,11 +61,6 @@ Deno.test("results are stored under the fields they declare", async (t) => {
       links: [link],
       notListed: "Ask.",
     }],
-    ["unlink", "t3_environment_unlink", "unlink", { environmentId: "env-2" }, {
-      environmentId: "env-2",
-      removed: true,
-      endedThere: false,
-    }],
     [
       "updatePreferences",
       "t3_environment_preferences_update",
@@ -94,6 +89,24 @@ Deno.test("results are stored under the fields they declare", async (t) => {
       resources[spec].schema.parse(data);
     });
   }
+});
+
+Deno.test("unlink forgets only the environment it is given", async () => {
+  const reply = { environmentId: "env-2", removed: true, endedThere: false };
+  const { ctx, backend, written } = setup({ t3_environment_unlink: [reply] });
+  const { arguments: schema, execute } = methods.unlink;
+  await execute(schema.parse({ linkedEnvironmentId: "env-2" }), ctx);
+  assertEquals(backend.calls, [
+    { tool: "t3_environment_unlink", args: { environmentId: "env-2" } },
+  ]);
+  const [{ specName, data }] = written();
+  assertEquals(specName, "unlink");
+  resources.unlink.schema.parse(data);
+  // Swamp merges global arguments into a method's before validating them.
+  const merged = schema.safeParse({ environmentId: "env-1" });
+  assertEquals(merged.error?.issues.map(({ path }) => path), [
+    ["linkedEnvironmentId"],
+  ]);
 });
 
 Deno.test("updateMcpServer sends values but stores only their source", async () => {
@@ -195,7 +208,7 @@ Deno.test("changes that would do nothing are refused before any call", async () 
 Deno.test("links and themes never act on the wrong environment", async () => {
   const { ctx, backend } = setup({}, { globals: { environmentId: "env-2" } });
   const calls = [
-    () => methods.unlink.execute({ environmentId: "env-3" }, ctx),
+    () => methods.unlink.execute({ linkedEnvironmentId: "env-3" }, ctx),
     () => methods.listLinks.execute({}, ctx),
     () => methods.setTheme.execute({ themeId: "t3" }, ctx),
   ];
