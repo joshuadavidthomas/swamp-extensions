@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@josh/t3code"
-version: "2026.12.15.1"
+version: "2026.12.16.1"
 license: MIT
 minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
@@ -13,12 +13,17 @@ description: |
   runs, schedule tasks, manage projects and environment settings, track pull
   requests, and publish phone Home Screen widgets. Read server usage and health,
   and drive its preview browser, devices, terminals, and speech recognition.
+  Includes a skill for your coding agent.
 
   ## Installation
 
   ```sh
   swamp extension pull @josh/t3code
   ```
+
+  This also installs the `t3code` skill, which tells your coding agent which
+  behavior to use, how to connect it, and what to do when an agent asks a
+  question.
 
   ## Usage
 
@@ -124,6 +129,9 @@ behaviors:
 
 webhooks:
   - extensions/webhooks/t3code_events.ts
+
+skills:
+  - t3code
 
 reports:
   - extensions/reports/t3code_summary.ts

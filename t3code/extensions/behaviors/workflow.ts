@@ -78,7 +78,9 @@ const SignalResult = z.object({
 const HookReply = z.object({ runId: z.string() });
 
 /** Arguments of methods that act on one run. */
-const RunTarget = z.object({ runId: z.string().min(1) });
+const RunTarget = z.object({
+  runId: z.string().min(1).describe("Run id, from start or list."),
+});
 
 /** Call one workflow action and store a record built from its result. */
 function perform<S extends z.ZodType, A extends object>(
@@ -244,7 +246,14 @@ function triggerHook(
 /** Starts, inspects, and steers durable T3 Code workflow runs. */
 export const behavior = {
   type: "@josh/t3code/workflow",
-  version: "2026.12.15.1",
+  version: "2026.12.16.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.16.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
@@ -270,7 +279,7 @@ export const behavior = {
     timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
       .describe("Limit for each request or command, not for a whole wait."),
     maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
+      .default(16_777_216).describe("Largest response to accept, in bytes."),
   }),
   resources: {
     run: {
@@ -367,17 +376,23 @@ export const behavior = {
   },
   methods: {
     start: {
-      description: "Start a run; the same idempotencyKey returns the same run",
+      description:
+        "Start a run of a T3 Code workflow. The same idempotencyKey returns the same run",
       kind: "create",
       arguments: z.object({
-        workflow: z.string().min(1),
-        input: z.unknown().optional(),
-        idempotencyKey: z.string().min(1),
+        workflow: z.string().min(1).describe(
+          "Name of the T3 Code workflow definition.",
+        ),
+        input: z.unknown().optional().describe("The workflow's own input."),
+        idempotencyKey: z.string().min(1).describe(
+          "Names this start. Use a new key for a new run.",
+        ),
       }),
       execute: perform("start", RunResult, storeRun),
     },
     list: {
-      description: "List runs, one page at a time",
+      description:
+        "List T3 Code workflow runs, newest first, one page at a time",
       kind: "list",
       arguments: z.object({
         status: z.enum([
@@ -388,13 +403,17 @@ export const behavior = {
           "stopped",
           "skipped",
           "cancelled",
-        ]).optional(),
-        tag: z.string().min(1).optional(),
-        subject: z.string().min(1).optional(),
+        ]).optional().describe("Keep runs with this status."),
+        tag: z.string().min(1).optional().describe("Keep runs with this tag."),
+        subject: z.string().min(1).optional().describe(
+          "Keep runs about this web address or thread id.",
+        ),
         before: z.string().min(1).optional().describe(
           "The last run id of the previous page.",
         ),
-        limit: z.number().int().min(1).max(500).default(100),
+        limit: z.number().int().min(1).max(500).default(100).describe(
+          "Most runs in one page.",
+        ),
       }),
       execute: perform("list", RunsResult, storeRuns),
     },
@@ -405,24 +424,36 @@ export const behavior = {
       execute: perform("read", RunResult, storeRun),
     },
     questions: {
-      description: "List questions waiting for a person",
+      description:
+        "List questions that runs are asking a person. Answer them with signal",
       kind: "list",
       arguments: z.object({
-        kind: z.string().min(1).optional(),
+        kind: z.string().min(1).optional().describe(
+          "Keep questions of this kind, which the workflow sets.",
+        ),
       }),
       execute: perform("questions", QuestionsResult, storeListing("questions")),
     },
     signal: {
-      description: "Wake a waiting run or answer its question",
+      description:
+        "Answer a run's question, or wake a waiting run. Use runId and wait, or workflow and channel",
       kind: "action",
       arguments: z.object({
         value: z.unknown().describe(
           "A question takes {choice, reason?}.",
         ),
-        runId: z.string().min(1).optional(),
-        wait: z.string().min(1).optional(),
-        workflow: z.string().min(1).optional(),
-        channel: z.string().min(1).optional(),
+        runId: z.string().min(1).optional().describe(
+          "Run to wake, together with wait.",
+        ),
+        wait: z.string().min(1).optional().describe(
+          "Name of the wait or question, from questions or read.",
+        ),
+        workflow: z.string().min(1).optional().describe(
+          "Workflow to signal, together with channel, when you do not know the run.",
+        ),
+        channel: z.string().min(1).optional().describe(
+          "Channel the workflow listens on.",
+        ),
         signalId: z.string().min(1).optional().describe(
           "Reuse it to retry the same signal.",
         ),
@@ -430,12 +461,15 @@ export const behavior = {
       execute: signal,
     },
     withdraw: {
-      description: "End an open question unanswered",
+      description:
+        "End an open question unanswered. The run goes on as if it timed out",
       kind: "action",
       arguments: z.object({
-        runId: z.string().min(1),
-        wait: z.string().min(1),
-        reason: z.string().optional(),
+        runId: z.string().min(1).describe("Run that asked, from questions."),
+        wait: z.string().min(1).describe(
+          "Name of the question, from questions.",
+        ),
+        reason: z.string().optional().describe("Why, for the run's record."),
       }),
       execute: perform("withdraw", RunResult, storeRun),
     },
@@ -449,19 +483,20 @@ export const behavior = {
       description: "Cancel a run",
       kind: "action",
       arguments: z.object({
-        runId: z.string().min(1),
-        reason: z.string().optional(),
+        runId: z.string().min(1).describe("Run id, from start or list."),
+        reason: z.string().optional().describe("Why, for the run's record."),
       }),
       execute: perform("cancel", RunResult, storeRun),
     },
     hooks: {
-      description: "Record webhook paths, storing each path in a vault",
+      description:
+        "Record the webhooks that start workflows, storing each path in a vault",
       kind: "action",
       arguments: z.object({}),
       execute: perform("hooks", HooksResult, storeHooks),
     },
     storeList: {
-      description: "List stored values",
+      description: "List the values that workflows keep between runs",
       kind: "list",
       arguments: z.object({
         key: z.string().min(1).optional().describe("Key prefix."),
@@ -469,33 +504,39 @@ export const behavior = {
       execute: perform("store", StoreResult, storeListing("entries")),
     },
     storeSet: {
-      description: "Set a stored value",
+      description: "Set a value that workflows keep between runs",
       kind: "update",
       arguments: z.object({
-        key: z.string().min(1),
-        value: z.unknown(),
+        key: z.string().min(1).describe("The exact key."),
+        value: z.unknown().describe("Any JSON value. Replaces the old one."),
       }),
       execute: perform("store_set", JsonObject, storeChange(false)),
     },
     storeDelete: {
-      description: "Delete a stored value",
+      description: "Delete a value that workflows keep between runs",
       kind: "action",
       arguments: z.object({
-        key: z.string().min(1),
+        key: z.string().min(1).describe("The exact key."),
       }),
       execute: perform("store_delete", JsonObject, storeChange(true)),
     },
     triggerHook: {
-      description: "Start a run through its webhook",
+      description: "Start a run by sending its webhook a request",
       kind: "action",
       arguments: z.object({
-        workflow: z.string().min(1),
+        workflow: z.string().min(1).describe(
+          "Name of the T3 Code workflow definition.",
+        ),
         hook: z.string().min(1).optional().describe(
           "Needed when the workflow has several hooks.",
         ),
-        payload: z.unknown().default({}),
+        payload: z.unknown().default({}).describe(
+          "JSON body of the webhook request.",
+        ),
         headers: z.record(z.string(), z.string()).meta({ sensitive: true })
-          .default({}),
+          .default({}).describe(
+            "Extra request headers, such as a signature the workflow checks.",
+          ),
       }),
       execute: triggerHook,
     },

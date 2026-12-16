@@ -168,6 +168,41 @@ Deno.test("the recorded surface is what the methods use", () => {
   );
 });
 
+/** Methods and arguments that no local command can stand in for. */
+function needsMcp(): string[] {
+  const works = new Map<string, boolean>();
+  for (const { method: { label }, changed, local, error } of outcomes) {
+    if (!local) continue;
+    const refused = error instanceof T3CodeError &&
+      error.message.startsWith("The local t3 command");
+    const key = changed ? `${label} ${changed}` : label;
+    works.set(key, works.get(key) || !refused);
+  }
+  return [...works].flatMap(([key, possible]) => {
+    const [label, argument] = key.split(" ");
+    return possible || (argument && !works.get(label)) ? [] : [key];
+  });
+}
+
+Deno.test("descriptions say MCP only exactly where the local command cannot help", () => {
+  const isMarked = (text = "") => text.includes("MCP only");
+  const marked = Object.entries(toolBehaviors).flatMap(([name, { methods }]) =>
+    Object.entries<{ description: string; arguments: z.ZodObject }>(methods)
+      .flatMap(([method, { description, arguments: schema }]) => {
+        const label = `${name}.${method}`;
+        if (isMarked(description)) return [label];
+        return Object.entries(propertiesOf(schema)).filter(([, property]) =>
+          isMarked(
+            z.string().optional().parse(
+              JsonObject.parse(property).description,
+            ),
+          )
+        ).map(([argument]) => `${label} ${argument}`);
+      })
+  );
+  assertEquals(marked.sort(), needsMcp().sort());
+});
+
 Deno.test("linked environments are offered exactly where T3 Code routes", () => {
   // Their environmentId names the environment to change or to go to.
   const own = ["t3_environment_unlink", "t3_thread_handoff"];
@@ -380,6 +415,20 @@ Deno.test("launch arguments agree wherever a thread is started", () => {
   const { wait: _wait, outputSchema: _run, ...shared } = run;
   const own = ["name", "failOnReject", "outputSchema"];
   assertEquals(pick(runner.methods.review.arguments, own), shared);
+});
+
+Deno.test("every argument says what it is for", () => {
+  const silent = Object.entries(allBehaviors).flatMap(([name, behavior]) =>
+    Object.entries<{ arguments: z.ZodObject }>({
+      ...behavior.methods,
+      globalArguments: { arguments: behavior.globalArguments },
+    }).flatMap(([method, { arguments: schema }]) =>
+      Object.entries(propertiesOf(schema))
+        .filter(([, property]) => !JsonObject.parse(property).description)
+        .map(([argument]) => `${name} ${method} ${argument}`)
+    )
+  );
+  assertEquals(silent, []);
 });
 
 Deno.test("stored reviews keep the fields agents are asked for", () => {

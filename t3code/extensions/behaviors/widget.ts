@@ -129,7 +129,14 @@ async function storeDeletion(
 /** Creates, lists, and deletes phone Home Screen widgets. */
 export const behavior = {
   type: "@josh/t3code/widget",
-  version: "2026.12.15.1",
+  version: "2026.12.16.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.16.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -154,7 +161,7 @@ export const behavior = {
     timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
       .describe("Limit for each request or command, not for a whole wait."),
     maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
+      .default(16_777_216).describe("Largest response to accept, in bytes."),
   }),
   resources: {
     widget: {
@@ -178,12 +185,19 @@ export const behavior = {
   },
   methods: {
     set: {
-      description: "Create a widget, or replace the one named by id",
+      description:
+        "Create a phone Home Screen widget, or replace the one named by id. Run list first: replacing it undoes what people ticked or counted on the phone. MCP only",
       kind: "update",
       arguments: z.object({
-        id: z.string().min(1).optional(),
-        title: z.string().trim().min(1).max(60),
-        elements: z.array(WidgetElement).min(1).max(12),
+        id: z.string().min(1).optional().describe(
+          "Widget to replace, from list. Omit to create one.",
+        ),
+        title: z.string().trim().min(1).max(60).describe(
+          "Title shown on the widget.",
+        ),
+        elements: z.array(WidgetElement).min(1).max(12).describe(
+          "What the widget shows, from top to bottom: text, gauge, list, row, button, or counter.",
+        ),
       }),
       execute: perform(
         "t3_widget_set",
@@ -196,7 +210,8 @@ export const behavior = {
       ),
     },
     list: {
-      description: "Record every widget with its current content",
+      description:
+        "Record every widget with its current content, including changes made on the phone. MCP only",
       kind: "list",
       arguments: z.object({}),
       execute: perform(
@@ -210,11 +225,11 @@ export const behavior = {
       ),
     },
     delete: {
-      description: "Delete a widget",
+      description: "Remove a widget from T3 Code. MCP only",
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
       arguments: z.object({
-        id: z.string().min(1),
+        id: z.string().min(1).describe("Widget id, from set or list."),
       }),
       execute: perform("t3_widget_delete", DeleteResult, storeDeletion),
     },

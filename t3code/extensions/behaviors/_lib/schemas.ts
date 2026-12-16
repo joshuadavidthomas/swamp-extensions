@@ -48,7 +48,7 @@ export const ConnectionSchema = z.object({
   timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
     .describe("Limit for each request or command, not for a whole wait."),
   maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-    .default(16_777_216),
+    .default(16_777_216).describe("Largest response to accept, in bytes."),
 });
 /** Parsed connection settings. */
 export type Connection = z.output<typeof ConnectionSchema>;

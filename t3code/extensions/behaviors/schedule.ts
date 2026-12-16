@@ -197,7 +197,14 @@ function runNow(
 /** Creates, lists, deletes, and runs scheduled tasks. */
 export const behavior = {
   type: "@josh/t3code/schedule",
-  version: "2026.12.15.1",
+  version: "2026.12.16.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.16.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
       "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -222,7 +229,7 @@ export const behavior = {
     timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
       .describe("Limit for each request or command, not for a whole wait."),
     maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
+      .default(16_777_216).describe("Largest response to accept, in bytes."),
   }),
   resources: {
     task: {
@@ -268,7 +275,8 @@ export const behavior = {
   },
   methods: {
     create: {
-      description: "Schedule a task, or update the one scheduledTaskId names",
+      description:
+        "Create a scheduled or webhook-started agent task, or change the one scheduledTaskId names. MCP only",
       kind: "create",
       arguments: z.object({
         scheduledTaskId: z.string().min(1).optional().describe(
@@ -333,7 +341,9 @@ export const behavior = {
             ])).max(16).optional(),
           }),
         ]).optional().describe("Needed for a new task."),
-        title: z.string().trim().min(1).max(512).optional(),
+        title: z.string().trim().min(1).max(512).optional().describe(
+          "Name shown in T3 Code.",
+        ),
         enabled: z.boolean().optional().describe("Set false to pause."),
         freshSession: z.boolean().optional().describe(
           "Keep one thread, but start each run in a new session.",
@@ -341,7 +351,9 @@ export const behavior = {
         bindToCurrentThread: z.literal(false).optional().describe(
           "Set false to detach a task from its thread. Only an agent inside T3 Code can attach one.",
         ),
-        sendMode: z.enum(["queue", "auto"]).optional(),
+        sendMode: z.enum(["queue", "auto"]).optional().describe(
+          "What a run does when its thread is busy: queue waits for the turn, auto steers it. Needs T3 Code newer than 0.1.16.",
+        ),
         clientRequestId: z.string().trim().min(1).max(256).optional().describe(
           "Reuse it to retry creating the same task.",
         ),
@@ -349,10 +361,13 @@ export const behavior = {
       execute: create,
     },
     list: {
-      description: "Record scheduled tasks",
+      description:
+        "Record scheduled tasks, with when each runs next and how its last run ended. MCP only",
       kind: "list",
       arguments: z.object({
-        projectId: z.string().min(1).optional(),
+        projectId: z.string().min(1).optional().describe(
+          "List only this project's tasks.",
+        ),
         scheduledTaskId: z.string().min(1).optional().describe(
           "Record only this task, with its prompt.",
         ),
@@ -360,11 +375,13 @@ export const behavior = {
       execute: callAndStore("list_scheduled_tasks", ListResult, storeTasks),
     },
     delete: {
-      description: "Delete a scheduled task",
+      description: "Delete a scheduled task. MCP only",
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
       arguments: z.object({
-        scheduledTaskId: z.string().min(1),
+        scheduledTaskId: z.string().min(1).describe(
+          "Scheduled task id, from create or list.",
+        ),
       }),
       execute: callAndStore(
         "delete_scheduled_task",
@@ -373,10 +390,13 @@ export const behavior = {
       ),
     },
     runNow: {
-      description: "Start a scheduled task now, without waiting for it",
+      description:
+        "Start a scheduled task now, without waiting for it. MCP only",
       kind: "action",
       arguments: z.object({
-        scheduledTaskId: z.string().min(1),
+        scheduledTaskId: z.string().min(1).describe(
+          "Scheduled task id, from create or list.",
+        ),
       }),
       execute: runNow,
     },

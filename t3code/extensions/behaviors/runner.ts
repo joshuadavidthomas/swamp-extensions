@@ -264,7 +264,14 @@ function search(
 /** Dispatches agent runs, reviews, and messages across T3 Code threads. */
 export const behavior = {
   type: "@josh/t3code/runner",
-  version: "2026.12.15.1",
+  version: "2026.12.16.1",
+  upgrades: [
+    {
+      toVersion: "2026.12.16.1",
+      description: "Version bump, no schema changes",
+      upgradeAttributes: <T>(old: T): T => old,
+    },
+  ],
   reports: ["@josh/t3code-summary"],
   globalArguments: z.object({
     transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
@@ -290,7 +297,7 @@ export const behavior = {
     timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
       .describe("Limit for each request or command, not for a whole wait."),
     maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
+      .default(16_777_216).describe("Largest response to accept, in bytes."),
   }),
   resources: {
     run: {
@@ -341,13 +348,16 @@ export const behavior = {
   },
   methods: {
     run: {
-      description: "Start an agent in a new thread and record its result",
+      description:
+        "Start an agent in a new thread, wait for it, and record its result",
       kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread title.",
         ),
-        prompt: z.string().optional().describe("Message template."),
+        prompt: z.string().optional().describe(
+          "Message for the agent. May hold {{name}} placeholders.",
+        ),
         promptFile: z.string().min(1).optional().describe(
           "Template file, relative to the Swamp repository. Use instead of prompt.",
         ),
@@ -358,32 +368,49 @@ export const behavior = {
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
         ),
-        extraNotes: z.string().optional(),
+        extraNotes: z.string().optional().describe(
+          "Text to add after the message and files, under a Notes heading.",
+        ),
         projectId: z.string().min(1).optional().describe(
-          "Project id. The local t3 command also accepts a folder.",
+          "Project id. The local t3 command also accepts a project's folder.",
         ),
         scratch: z.boolean().optional().describe(
-          "Start in a new scratch folder instead of a project.",
+          "Start in a new scratch folder instead of a project. MCP only.",
         ),
         title: z.string().min(1).max(512).optional().describe(
           "Thread title. Defaults to the first line of the message.",
         ),
-        generateTitle: z.boolean().optional(),
-        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
-        runtimeMode: z.enum(RUNTIME_MODES).optional(),
-        interactionMode: z.enum(["default", "plan"]).optional(),
+        generateTitle: z.boolean().optional().describe(
+          "Let T3 Code write the title from the message.",
+        ),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional()
+          .describe(
+            "Provider instance, model, and options, from runner capabilities. Defaults to the project's model.",
+          ),
+        runtimeMode: z.enum(RUNTIME_MODES).optional().describe(
+          "What the agent may do without a person's approval, from approval-required to full-access. MCP only.",
+        ),
+        interactionMode: z.enum(["default", "plan"]).optional().describe(
+          "plan has the agent propose changes instead of making them. MCP only.",
+        ),
         workspaceStrategy: z.discriminatedUnion(
           "type",
           WorkspaceStrategySchema.options,
-        ).optional(),
+        ).optional().describe(
+          "Where the agent works. root, the default, is the project folder. worktree is a new checkout of baseRef, without uncommitted changes.",
+        ),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "JSON Schema for data the agent must return.",
         ),
         clientRequestId: z.string().min(1).max(256).optional().describe(
-          "Reuse it to retry the same call without starting a second run.",
+          "Reuse it to retry the same call without starting a second run. MCP only.",
         ),
-        wait: z.boolean().default(true),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000),
+        wait: z.boolean().default(true).describe(
+          "Set false to return once the run has started.",
+        ),
+        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
+          "Limit for the whole wait. The method then fails, but the agent keeps working.",
+        ),
         failOnQuestion: z.boolean().default(false).describe(
           "Fail when the run needs an answer instead of recording it.",
         ),
@@ -391,13 +418,16 @@ export const behavior = {
       execute: run,
     },
     review: {
-      description: "Run a reviewing agent and record its verdict and findings",
+      description:
+        "Run a reviewing agent in a new thread and record its verdict and findings. It can still edit files: see interactionMode",
       kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread title.",
         ),
-        prompt: z.string().optional().describe("Message template."),
+        prompt: z.string().optional().describe(
+          "Message for the agent. May hold {{name}} placeholders.",
+        ),
         promptFile: z.string().min(1).optional().describe(
           "Template file, relative to the Swamp repository. Use instead of prompt.",
         ),
@@ -408,31 +438,46 @@ export const behavior = {
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
         ),
-        extraNotes: z.string().optional(),
+        extraNotes: z.string().optional().describe(
+          "Text to add after the message and files, under a Notes heading.",
+        ),
         projectId: z.string().min(1).optional().describe(
-          "Project id. The local t3 command also accepts a folder.",
+          "Project id. The local t3 command also accepts a project's folder.",
         ),
         scratch: z.boolean().optional().describe(
-          "Start in a new scratch folder instead of a project.",
+          "Start in a new scratch folder instead of a project. MCP only.",
         ),
         title: z.string().min(1).max(512).optional().describe(
           "Thread title. Defaults to the first line of the message.",
         ),
-        generateTitle: z.boolean().optional(),
-        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional(),
-        runtimeMode: z.enum(RUNTIME_MODES).optional(),
-        interactionMode: z.enum(["default", "plan"]).optional(),
+        generateTitle: z.boolean().optional().describe(
+          "Let T3 Code write the title from the message.",
+        ),
+        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional()
+          .describe(
+            "Provider instance, model, and options, from runner capabilities. Defaults to the project's model.",
+          ),
+        runtimeMode: z.enum(RUNTIME_MODES).optional().describe(
+          "What the agent may do without a person's approval, from approval-required to full-access. MCP only.",
+        ),
+        interactionMode: z.enum(["default", "plan"]).optional().describe(
+          "plan has the agent propose changes instead of making them. MCP only.",
+        ),
         workspaceStrategy: z.discriminatedUnion(
           "type",
           WorkspaceStrategySchema.options,
-        ).optional(),
+        ).optional().describe(
+          "Where the agent works. root, the default, is the project folder. worktree is a new checkout of baseRef, without uncommitted changes.",
+        ),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "Replaces the default review schema.",
         ),
         clientRequestId: z.string().min(1).max(256).optional().describe(
-          "Reuse it to retry the same call without starting a second run.",
+          "Reuse it to retry the same call without starting a second run. MCP only.",
         ),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000),
+        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
+          "Limit for the whole wait. The method then fails, but the agent keeps working.",
+        ),
         failOnQuestion: z.boolean().default(false).describe(
           "Fail when the run needs an answer instead of recording it.",
         ),
@@ -443,14 +488,19 @@ export const behavior = {
       execute: review,
     },
     send: {
-      description: "Send a message to any thread and record its result",
+      description:
+        "Send a message to any thread by id, wait for the reply, and record it",
       kind: "action",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
           "Name the stored result. Defaults to the thread id.",
         ),
-        threadId: z.string().min(1),
-        prompt: z.string().optional().describe("Message template."),
+        threadId: z.string().min(1).describe(
+          "Thread id, from runner or thread.",
+        ),
+        prompt: z.string().optional().describe(
+          "Message for the agent. May hold {{name}} placeholders.",
+        ),
         promptFile: z.string().min(1).optional().describe(
           "Template file, relative to the Swamp repository. Use instead of prompt.",
         ),
@@ -461,17 +511,27 @@ export const behavior = {
         files: z.array(z.string().min(1)).optional().describe(
           "Text files to include in the message.",
         ),
-        extraNotes: z.string().optional(),
-        mode: z.enum(["auto", "queue", "steer", "restart"]).optional(),
-        freshContext: z.boolean().optional(),
+        extraNotes: z.string().optional().describe(
+          "Text to add after the message and files, under a Notes heading.",
+        ),
+        mode: z.enum(["auto", "queue", "steer", "restart"]).optional().describe(
+          "auto starts an idle thread and steers or queues in a busy one; queue waits for the turn to end; steer adds to it; restart interrupts it. t3 only queues.",
+        ),
+        freshContext: z.boolean().optional().describe(
+          "Start a new agent session that does not know the earlier messages. MCP only.",
+        ),
         outputSchema: z.record(z.string(), z.unknown()).optional().describe(
           "JSON Schema for data the agent must return.",
         ),
         clientRequestId: z.string().min(1).max(256).optional().describe(
-          "Reuse it to retry the same call without starting a second run.",
+          "Reuse it to retry the same call without starting a second run. MCP only.",
         ),
-        wait: z.boolean().default(true),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000),
+        wait: z.boolean().default(true).describe(
+          "Set false to return once the run has started.",
+        ),
+        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
+          "Limit for the whole wait. The method then fails, but the agent keeps working.",
+        ),
         failOnQuestion: z.boolean().default(false).describe(
           "Fail when the run needs an answer instead of recording it.",
         ),
@@ -479,20 +539,30 @@ export const behavior = {
       execute: send,
     },
     capabilities: {
-      description: "List providers, models, and modes",
+      description:
+        "Record the providers, models, and model options agents can use. MCP only",
       kind: "read",
       arguments: z.object({
-        search: z.string().min(1).max(200).optional(),
-        refresh: z.boolean().optional(),
+        search: z.string().min(1).max(200).optional().describe(
+          "Return models whose id or name matches, instead of the short list.",
+        ),
+        refresh: z.boolean().optional().describe(
+          "Ask each provider for its current models first. Needs T3 Code newer than 0.1.16.",
+        ),
       }),
       execute: capabilities,
     },
     list: {
-      description: "List threads, one page at a time",
+      description:
+        "List the threads of one project, or of all with allProjects, one page at a time",
       kind: "list",
       arguments: z.object({
-        projectId: z.string().min(1).optional(),
-        allProjects: z.boolean().optional(),
+        projectId: z.string().min(1).optional().describe(
+          "List this project's threads. MCP needs this or allProjects.",
+        ),
+        allProjects: z.boolean().optional().describe(
+          "List threads in every project. MCP only.",
+        ),
         statuses: z.array(z.enum([
           "idle",
           "preparing",
@@ -505,23 +575,44 @@ export const behavior = {
           "failed",
           "cancelled",
           "rolled_back",
-        ])).max(10).optional(),
-        titleContains: z.string().min(1).max(256).optional(),
-        settled: z.boolean().optional(),
-        snoozed: z.boolean().optional(),
-        includeSubagents: z.boolean().optional(),
-        cursor: z.number().int().min(0).optional(),
-        limit: z.number().int().min(1).max(100).optional(),
+        ])).max(10).optional().describe(
+          "Keep threads whose latest run has one of these statuses. MCP only.",
+        ),
+        titleContains: z.string().min(1).max(256).optional().describe(
+          "Keep threads with this text in the title, in any letter case. MCP only.",
+        ),
+        settled: z.boolean().optional().describe(
+          "true keeps only settled threads, false only unsettled ones. MCP only.",
+        ),
+        snoozed: z.boolean().optional().describe(
+          "true keeps only snoozed threads, false only the others. MCP only.",
+        ),
+        includeSubagents: z.boolean().optional().describe(
+          "Set false to leave out threads that agents started for subtasks. MCP only.",
+        ),
+        cursor: z.number().int().min(0).optional().describe(
+          "nextCursor from the previous page.",
+        ),
+        limit: z.number().int().min(1).max(100).optional().describe(
+          "Most results in one page.",
+        ),
       }),
       execute: list,
     },
     search: {
-      description: "Search active threads by title and message text",
+      description:
+        "Find active threads by text in their titles and messages. MCP only",
       kind: "list",
       arguments: z.object({
-        query: z.string().trim().min(2),
-        projectId: z.string().min(1).optional(),
-        limit: z.number().int().min(1).max(50).default(20),
+        query: z.string().trim().min(2).describe(
+          "Text to find in thread titles and messages.",
+        ),
+        projectId: z.string().min(1).optional().describe(
+          "Search only this project.",
+        ),
+        limit: z.number().int().min(1).max(50).default(20).describe(
+          "Most matches to return.",
+        ),
       }),
       execute: search,
     },
