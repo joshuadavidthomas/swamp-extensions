@@ -1,8 +1,33 @@
 #!/bin/bash
 # Starts the worker. Everything is configured through swamp's own variables:
 # SWAMP_ORCHESTRATOR_URL, SWAMP_WORKER_TOKEN, SWAMP_SERVER_TOKEN,
-# SWAMP_WORKER_LABELS, SWAMP_WORKER_MAX_DISPATCHES and SWAMP_WORKER_IDLE_TIMEOUT.
-set -eu
+# SWAMP_WORKER_LABELS, SWAMP_WORKER_MAX_DISPATCHES, SWAMP_WORKER_IDLE_TIMEOUT
+# and SWAMP_SERVE_EXTRA_HEADERS.
+#
+# A worker that could not start exits with one of the codes in `fail` below.
+# They are the only thing the pool app learns about it: see app/src/exits.ts.
+set -u
+
+fail() {
+  echo "worker-entrypoint: $2" >&2
+  case $1 in
+    not_isolated) exit 101 ;;
+    serve_unreachable) exit 102 ;;
+    not_a_serve) exit 103 ;;
+    serve_without_auth) exit 104 ;;
+    serve_behind_login) exit 105 ;;
+    token_refused) exit 106 ;;
+    label_conflict) exit 107 ;;
+    protocol_mismatch) exit 108 ;;
+    *) exit 109 ;;
+  esac
+}
+
+# Only for subshells: the worker must be the process that gets the signals.
+as_worker() {
+  exec setpriv --reuid swamp --regid swamp --init-groups \
+    --inh-caps=-all --ambient-caps=-all "$@"
+}
 
 # Hands a token over through a pipe that is gone once it has been read, so it
 # is in no file and in no environment but root's.
@@ -13,7 +38,49 @@ hand_over() {
   ( (printf '%s\n' "$2" > "$pipe" && rm "$pipe") & )
 }
 
-mkdir --mode 711 /run/swamp-worker
+# Prints the status serve answers with, or 000.
+ask_serve() {
+  curl --silent --show-error --output "$answer" --max-time 10 \
+    --write-out '%{http_code}' --header @- "$serve$1" \
+    <<< "${SWAMP_SERVE_EXTRA_HEADERS:-}" 2> "$answer.error"
+}
+
+# A worker's tokens work once, so a second start has nothing to do. `wrangler
+# dev` tries one after every failure, until it sees success.
+if ! mkdir --mode 711 /run/swamp-worker 2> /dev/null; then
+  echo "worker-entrypoint: this container has run before" >&2
+  exit 0
+fi
+
+if ! problem=$(as_worker /usr/local/libexec/check-isolation swamp) ||
+  ! problem=$(as_worker sudo -n /usr/local/libexec/run-as-agent --check); then
+  fail not_isolated "agents could read this worker's secrets here: ${problem:-no sudo}"
+fi
+
+# The worker would try a wrong address for five minutes.
+serve=${SWAMP_ORCHESTRATOR_URL%/}
+serve=http${serve#ws}
+answer=$(mktemp)
+for pause in 1 2 4 8 0; do
+  status=$(ask_serve /health)
+  case $status in 000 | 502 | 503 | 504 | 530) sleep "$pause" ;; *) break ;; esac
+done
+case $status in
+  200) ;;
+  000) fail serve_unreachable "cannot reach $serve: $(cat "$answer.error")" ;;
+  502 | 503 | 504 | 530) fail serve_unreachable "$serve answers HTTP $status" ;;
+  30? | 401 | 403) fail serve_behind_login "$serve answers HTTP $status before swamp does" ;;
+  *) fail not_a_serve "$serve answers HTTP $status" ;;
+esac
+if ! grep -q '"status":"ok"' "$answer"; then
+  fail not_a_serve "$serve does not answer like swamp serve"
+fi
+status=$(ask_serve /api/v1/health)
+if [ "$status" = 200 ]; then
+  fail serve_without_auth "$serve accepts anyone as an administrator"
+fi
+rm -f "$answer" "$answer.error"
+
 options=(--token-file /run/swamp-worker/token)
 hand_over token "$SWAMP_WORKER_TOKEN"
 if [ -n "${SWAMP_SERVER_TOKEN:-}" ]; then
@@ -22,6 +89,36 @@ if [ -n "${SWAMP_SERVER_TOKEN:-}" ]; then
 fi
 unset SWAMP_WORKER_TOKEN SWAMP_SERVER_TOKEN
 
+# Passes the worker's output on, and keeps why it could not enroll.
+mkfifo /run/swamp-worker/output
+perl -ne '
+  BEGIN { $| = 1 }
+  print;
+  $enrolled ||= /Enrolled as/;
+  next if $reason;
+  $reason = "label_conflict" if /label_conflict|label.*(?:bound|reserved|conflict)/i;
+  $reason ||= "protocol_mismatch" if /protocol.?version|protocol_mismatch/i;
+  $reason ||= "token_refused" if /token.*(?:revoked|expired|not exist|not found|not match|invalid)|allowance exhausted|already bound|unauthorized|status code: 40[13]/i;
+  END { print STDERR $enrolled ? "enrolled" : $reason || "not_enrolled" }
+' < /run/swamp-worker/output 2> /run/swamp-worker/result &
+reader=$!
+
 export HOME=/home/swamp USER=swamp
-exec setpriv --reuid swamp --regid swamp --init-groups \
-  swamp worker connect "${options[@]}" "$@"
+as_worker swamp worker connect "${options[@]}" "$@" \
+  > /run/swamp-worker/output 2>&1 &
+worker=$!
+trap 'kill -TERM "$worker" 2> /dev/null' TERM INT
+wait "$worker"
+status=$?
+# A signal interrupts `wait`; the worker then still has to finish.
+while kill -0 "$worker" 2> /dev/null; do
+  wait "$worker"
+  status=$?
+done
+wait "$reader"
+
+result=$(cat /run/swamp-worker/result)
+if [ "$status" -ne 0 ] && [ "$result" != enrolled ]; then
+  fail "$result" "the worker could not enroll"
+fi
+exit "$status"

@@ -26,7 +26,7 @@ sub label {
   return "init" if $pid == 1;
   return "worker" if "@args" =~ /swamp worker connect/;
   return "runner" if "@args" =~ /exec-dispatch/;
-  return "codex" if $args[0] =~ m{/codex$};
+  return "agent" if $args[0] =~ m{^/opt/(codex|claude)/};
   return;
 }
 

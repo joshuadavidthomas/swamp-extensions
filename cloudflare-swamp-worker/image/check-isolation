@@ -1,0 +1,23 @@
+#!/bin/bash
+# Fails if the user it runs as has powers that make the users meaningless.
+# Usage: check-isolation swamp|agent
+set -u
+
+if [ "$(id -un)" != "$1" ]; then
+  echo "runs as $(id -un) instead of $1"
+  exit 1
+fi
+while IFS=$':\t' read -r name value; do
+  case $name in
+    CapInh | CapPrm | CapEff | CapAmb)
+      if [[ $value =~ [^0] ]]; then
+        echo "user $1 has capabilities: $name $value"
+        exit 1
+      fi
+      ;;
+  esac
+done < /proc/self/status
+if cat /etc/shadow > /dev/null 2>&1 || cat /proc/1/environ > /dev/null 2>&1; then
+  echo "user $1 can read root's files"
+  exit 1
+fi

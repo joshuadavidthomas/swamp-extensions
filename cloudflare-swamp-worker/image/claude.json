@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "cat /run/claude-key",
+  "env": {
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "86400000",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_UPDATES": "1"
+  },
+  "permissions": { "deny": ["Read(//proc/**)"] },
+  "allowManagedHooksOnly": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": []
+}

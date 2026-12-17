@@ -1,10 +1,13 @@
 /**
- * A scripted stand-in for a model behind the OpenAI Responses API.
+ * A scripted stand-in for a model behind the OpenAI Responses API, for Codex,
+ * and the Anthropic Messages API, for Claude Code.
  *
  * Each agent run gets the same two turns: first a call to the shell tool the
  * client offers, then, once the client sends the command's output back, a
  * closing message. The client runs the command for real.
  */
+
+import { messages } from "./messages_api.ts";
 
 interface Tool {
   type: string;
@@ -24,26 +27,35 @@ export interface ModelServer {
    * model refuses the request.
    */
   command: string;
+  /**
+   * Files Claude's own Read tool is told to open before that. Codex has no such
+   * tool: it reads files with commands.
+   */
+  reads: string[];
   /** What each executed command printed, oldest first. */
   readonly outputs: string[];
-  /** The Authorization header of every request. */
+  /** What each of Claude's reads returned. */
+  readonly contents: string[];
+  /** The key or Authorization header of every request. */
   readonly authorizations: (string | null)[];
   stop(): Promise<void>;
 }
 
-const MESSAGE = "Edited the files.";
+export const MESSAGE = "Edited the files.";
 
 export function startModelServer(command: string): ModelServer {
   const outputs: string[] = [];
+  const contents: string[] = [];
   const authorizations: (string | null)[] = [];
 
   const server = Deno.serve(
     { port: 0, hostname: "127.0.0.1", onListen: () => {} },
     async (request) => {
-      if (
-        request.method !== "POST" ||
-        !new URL(request.url).pathname.endsWith("/responses")
-      ) {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST" && pathname.endsWith("/messages")) {
+        return await messages(request, model);
+      }
+      if (request.method !== "POST" || !pathname.endsWith("/responses")) {
         await request.body?.cancel();
         return new Response("not found", { status: 404 });
       }
@@ -95,7 +107,9 @@ export function startModelServer(command: string): ModelServer {
   const model: ModelServer = {
     port: (server.addr as Deno.NetAddr).port,
     command,
+    reads: [],
     outputs,
+    contents,
     authorizations,
     stop: () => server.shutdown(),
   };
