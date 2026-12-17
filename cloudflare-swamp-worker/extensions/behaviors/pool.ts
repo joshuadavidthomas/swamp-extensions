@@ -57,30 +57,36 @@ async function remove(
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   const deployment = new AppDeployment(ctx);
-  if (!force) {
+  try {
+    // Resolve credentials first, so a login problem fails before anything else.
+    await deployment.ready();
+    if (!force) {
+      const [last] = await ctx.readModelData(ctx.definition.name, "deployment");
+      const record = DeploymentSchema.safeParse(last?.attributes).data;
+      // An app this behavior already deleted has no workers to ask about.
+      if (record?.status !== "deleted") await assertIdle(ctx);
+    }
+    const existed = await deployment.delete();
+    if (!existed) {
+      ctx.logger.info("There is no app {name} in this account", {
+        name: ctx.globalArgs.appName,
+      });
+    }
     const [last] = await ctx.readModelData(ctx.definition.name, "deployment");
     const record = DeploymentSchema.safeParse(last?.attributes).data;
-    // An app this behavior already deleted has no workers to ask about.
-    if (record?.status !== "deleted") await assertIdle(ctx);
+    if (!record) return { dataHandles: [] };
+    return {
+      dataHandles: [
+        await ctx.writeResource("deployment", "deployment", {
+          ...record,
+          status: "deleted",
+          updatedAt: now(),
+        }),
+      ],
+    };
+  } finally {
+    await deployment.close();
   }
-  const existed = await deployment.delete();
-  if (!existed) {
-    ctx.logger.info("There is no app {name} in this account", {
-      name: ctx.globalArgs.appName,
-    });
-  }
-  const [last] = await ctx.readModelData(ctx.definition.name, "deployment");
-  const record = DeploymentSchema.safeParse(last?.attributes).data;
-  if (!record) return { dataHandles: [] };
-  return {
-    dataHandles: [
-      await ctx.writeResource("deployment", "deployment", {
-        ...record,
-        status: "deleted",
-        updatedAt: now(),
-      }),
-    ],
-  };
 }
 
 /** Refuse to delete an app that has workers, or that does not answer. */
@@ -186,11 +192,11 @@ export const behavior = {
       "Vault that holds each worker's tokens while it runs.",
     ),
     accountId: z.string().regex(/^[0-9a-f]{32}$/).optional().describe(
-      "Cloudflare account. Only deploy and delete need it.",
+      "Cloudflare account. Only deploy and delete need it. Defaults to CLOUDFLARE_ACCOUNT_ID or the Wrangler login's only account.",
     ),
     apiToken: z.string().regex(/^[\x21-\x7e]{20,}$/).optional()
       .meta({ sensitive: true }).describe(
-        "Cloudflare API token that can edit Workers Scripts and Containers. Only deploy and delete need it.",
+        "Cloudflare API token that can edit Workers Scripts and Containers. Only deploy and delete need it. Without it, Wrangler's own login is used.",
       ),
     timeoutMs: z.number().int().min(1_000).max(600_000).default(30_000)
       .describe("Limit for each request."),

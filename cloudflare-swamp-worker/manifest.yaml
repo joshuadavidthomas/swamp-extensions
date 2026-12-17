@@ -18,6 +18,9 @@ description: |
   The extension needs a Cloudflare account on the Workers Paid plan, Docker and
   Node 22.19 or newer on the machine that runs `deploy`, and a `swamp serve`
   that Cloudflare can reach with an empty dispatch environment allow-list.
+  `deploy` and `delete` use `accountId` and `apiToken` when set; without
+  `apiToken`, Wrangler's own login is used, and without `accountId` the login
+  must have only one account or `CLOUDFLARE_ACCOUNT_ID` must be set.
 
   ## Usage
 

@@ -18,7 +18,10 @@ const PER_PAGE = 100;
 export interface CloudflareOptions {
   baseUrl: string;
   accountId: string;
-  apiToken: string;
+  /** A bearer token. Give this or `apiKey`. */
+  apiToken?: string;
+  /** A global API key and the email it belongs to. Give this or `apiToken`. */
+  apiKey?: { key: string; email: string };
   timeoutMs: number;
   signal: AbortSignal;
 }
@@ -112,7 +115,13 @@ export class CloudflareClient {
     path: string,
     schema: S,
   ): Promise<z.output<S> | undefined> {
-    const { baseUrl, accountId, apiToken, timeoutMs, signal } = this.options;
+    const { baseUrl, accountId, apiToken, apiKey, timeoutMs, signal } =
+      this.options;
+    const headers: Record<string, string> = apiToken
+      ? { Authorization: `Bearer ${apiToken}` }
+      : apiKey
+      ? { "X-Auth-Email": apiKey.email, "X-Auth-Key": apiKey.key }
+      : {};
     const what = `${method} ${path.replace(/\?.*/, "")}`;
     let status: number, text: string;
     try {
@@ -120,7 +129,7 @@ export class CloudflareClient {
         `${baseUrl}/accounts/${accountId}${path}`,
         {
           method,
-          headers: { Authorization: `Bearer ${apiToken}` },
+          headers,
           redirect: "manual",
           signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
         },
@@ -155,7 +164,14 @@ export class CloudflareClient {
   }
 
   #clean(text: string): string {
-    return text.replaceAll(this.options.apiToken, "[redacted]").slice(0, 500);
+    const secrets = [
+      this.options.apiToken,
+      this.options.apiKey?.key,
+    ].filter((secret): secret is string => secret !== undefined);
+    return secrets.reduce(
+      (clean, secret) => clean.replaceAll(secret, "[redacted]"),
+      text,
+    ).slice(0, 500);
   }
 }
 

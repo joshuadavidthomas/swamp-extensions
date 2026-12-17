@@ -27,6 +27,8 @@ export const TOKEN = "test-pool-token-0123456789-abcdef";
 export const ACCOUNT = "0123456789abcdef0123456789abcdef";
 /** A test Cloudflare API token: long enough for the behavior's schema. */
 export const API_TOKEN = "test-api-token-0123456789-abcdef";
+/** A test token that Wrangler's login returns. */
+export const LOGIN_TOKEN = "test-login-token-0123456789-abcdef";
 /** A serve address the behavior accepts. */
 export const SERVE_URL = "wss://swamp.example.com";
 /** Versions the fake app and serve agree on. */
@@ -416,6 +418,10 @@ export class FakeCommands {
   workerUrl = "https://app.example.com";
   versionId = "version-1";
   nodeVersion = "v22.19.0";
+  /** What `wrangler auth token --json` says it signs in with. */
+  loginToken = LOGIN_TOKEN;
+  /** Accounts that `wrangler whoami --json` lists. */
+  loginAccounts: string[] = [ACCOUNT];
 
   constructor(private readonly cloudflare?: FakeCloudflare) {}
 
@@ -473,6 +479,20 @@ export class FakeCommands {
   }
 
   async #wrangler(args: string[], command: Command): Promise<string> {
+    if (args[0] === "auth" && args[1] === "token") {
+      if (!args.includes("--json")) {
+        throw new CommandError("fake auth token needs --json");
+      }
+      return JSON.stringify({ type: "oauth", token: this.loginToken });
+    }
+    if (args[0] === "whoami") {
+      if (!args.includes("--json")) {
+        throw new CommandError("fake whoami needs --json");
+      }
+      return JSON.stringify({
+        accounts: this.loginAccounts.map((id) => ({ id })),
+      });
+    }
     if (args[0] === "deploy") {
       const at = args.indexOf("--secrets-file");
       const secretsPath = at >= 0 ? args[at + 1] : undefined;

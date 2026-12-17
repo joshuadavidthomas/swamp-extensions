@@ -2,9 +2,8 @@
 /**
  * Deploys the app and its image with a pinned Wrangler, and removes them.
  *
- * Wrangler runs in a temporary copy of the app. It sees neither the operator's
- * Wrangler login nor their Docker credentials, and takes everything from its
- * environment and from files that are deleted afterwards.
+ * Wrangler runs in a temporary copy of the app. It uses its own login unless
+ * apiToken is given; Docker credentials are kept in the temporary directory.
  *
  * @module
  */
@@ -88,6 +87,59 @@ const ImagesSchema = z.array(
   z.object({ name: z.string(), tags: z.array(z.string()) }),
 );
 
+/** What `wrangler auth token --json` says it signs in with. */
+const AuthSchema = z.union([
+  z.object({ type: z.enum(["api_token", "oauth"]), token: z.string() }),
+  z.object({ type: z.literal("api_key"), key: z.string(), email: z.string() }),
+]);
+const WhoamiSchema = z.looseObject({
+  accounts: z.array(z.looseObject({ id: z.string() })),
+});
+
+/** The operator's login configuration and network settings for Wrangler. */
+const LOGIN_ENV = [
+  ...["HOME", "USER", "LOGNAME", "LANG", "LC_ALL"],
+  ...["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "WRANGLER_HOME"],
+  ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"],
+  ...["http_proxy", "https_proxy", "no_proxy"],
+  ...["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"],
+  ...["CLOUDFLARE_API_BASE_URL", "CLOUDFLARE_CONTAINER_REGISTRY"],
+  ...["CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL"],
+] as const;
+
+/** How to authenticate to Cloudflare. */
+type Auth =
+  | { type: "token"; token: string }
+  | { type: "key"; key: string; email: string };
+
+/** One account and the credentials for it. */
+interface Account {
+  accountId: string;
+  auth: Auth;
+  /** `apiToken` was given on the behavior, not taken from Wrangler's login. */
+  given: boolean;
+}
+
+interface Connection {
+  account: Account;
+  api: CloudflareClient;
+  /** Wrangler's temporary workshop, when the login was needed to resolve. */
+  workshop?: Workshop;
+}
+
+const authSecrets = (auth: Auth): string[] =>
+  auth.type === "token" ? [auth.token] : [auth.key];
+
+function parseWranglerJson(stdout: string): unknown {
+  const start = stdout.search(/^[[{]/m);
+  if (start < 0) return undefined;
+  try {
+    return JSON.parse(stdout.slice(start));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The container application's name, which its images' names start with. */
 export const containerName = (appName: string): string =>
   `${appName}-workercontainer`;
@@ -102,34 +154,92 @@ export interface DeployOptions {
 /** One app in one Cloudflare account. */
 export class AppDeployment {
   readonly #outside: Outside;
-  readonly #api: CloudflareClient;
-  readonly #account: { accountId: string; apiToken: string };
+  #connection: Promise<Connection> | undefined;
 
   constructor(
     private readonly ctx: BehaviorContext,
     outside: Partial<Outside> = {},
   ) {
     this.#outside = { ...defaultOutside, ...outside };
-    const { accountId, apiToken, timeoutMs } = ctx.globalArgs;
-    if (!accountId || !apiToken) {
-      throw new PoolError(
-        "Set accountId and apiToken on the behavior to deploy or delete the app.",
-      );
+  }
+
+  /** Resolve credentials and the account before touching anything else. */
+  async ready(): Promise<void> {
+    await this.#connect();
+  }
+
+  /** Dispose any temporary Wrangler workshop created to read the login. */
+  async close(): Promise<void> {
+    const connection = this.#connection;
+    this.#connection = undefined;
+    const resolved = await connection?.catch(() => undefined);
+    if (resolved?.workshop) {
+      await resolved.workshop[Symbol.asyncDispose]();
     }
-    this.#account = { accountId, apiToken };
-    this.#api = new CloudflareClient({
+  }
+
+  #connect(): Promise<Connection> {
+    if (!this.#connection) {
+      this.#connection = this.#establish().catch((error) => {
+        this.#connection = undefined;
+        throw error;
+      });
+    }
+    return this.#connection;
+  }
+
+  async #establish(): Promise<Connection> {
+    const { accountId: givenId, apiToken: givenToken } = this.ctx.globalArgs;
+    const host = this.#outside.host;
+    const hostId = host.env("CLOUDFLARE_ACCOUNT_ID") || undefined;
+    const knownId = givenId ?? hostId;
+    if (givenToken && knownId) {
+      const account: Account = {
+        accountId: knownId,
+        auth: { type: "token", token: givenToken },
+        given: true,
+      };
+      return { account, api: this.#client(account) };
+    }
+    const workshop = new Workshop(
+      this.ctx,
+      this.#outside,
+      await Deno.makeTempDir({ prefix: "swamp-worker-pool-" }),
+    );
+    try {
+      await workshop.prepare();
+      const accountId = knownId ?? await workshop.loginAccount();
+      const auth: Auth = givenToken
+        ? { type: "token", token: givenToken }
+        : await workshop.authToken();
+      const account: Account = {
+        accountId,
+        auth,
+        given: givenToken !== undefined,
+      };
+      return { account, api: this.#client(account), workshop };
+    } catch (error) {
+      await workshop[Symbol.asyncDispose]();
+      throw error;
+    }
+  }
+
+  #client(account: Account): CloudflareClient {
+    return new CloudflareClient({
       baseUrl: this.#outside.apiUrl,
-      accountId,
-      apiToken,
-      timeoutMs,
-      signal: ctx.signal,
+      accountId: account.accountId,
+      timeoutMs: this.ctx.globalArgs.timeoutMs,
+      signal: this.ctx.signal,
+      ...(account.auth.type === "token"
+        ? { apiToken: account.auth.token }
+        : { apiKey: { key: account.auth.key, email: account.auth.email } }),
     });
   }
 
   /** Refuse to touch a Worker that is not a pool app. */
-  async #owned(): Promise<boolean> {
+  async #owned(api: CloudflareClient): Promise<boolean> {
     const { appName } = this.ctx.globalArgs;
-    const ownership = await this.#api.ownership(appName);
+    const ownership = await api.ownership(appName);
     if (ownership === "foreign") {
       throw new PoolError(
         `The account has a Worker called "${appName}" that is not a pool app. Choose another appName.`,
@@ -149,40 +259,51 @@ export class AppDeployment {
     if (!swampVersion) {
       throw new PoolError("Cannot tell serve's version. Give swampVersion.");
     }
-    await this.#owned();
-    await using workshop = await this.#workshop();
-    await workshop.docker();
-    const config = ConfigSchema.parse(
-      JSON.parse(await Deno.readTextFile(`${workshop.app}/wrangler.json`)),
-    );
-    const { vars } = config;
-    await Deno.writeTextFile(
-      `${workshop.app}/wrangler.json`,
-      JSON.stringify(
-        configure(config, { appName, maxWorkers, swampVersion }),
-      ),
-    );
-    const secrets = `${workshop.root}/secrets.json`;
-    await Deno.writeTextFile(secrets, JSON.stringify({ POOL_TOKEN: token }), {
-      mode: 0o600,
-    });
-    await workshop.wrangler([
-      "deploy",
-      "--config",
-      "wrangler.json",
-      "--secrets-file",
-      secrets,
-      "--strict",
-    ], { log: true });
-    const { url, versionId } = await workshop.deployed();
-    const wanted = {
-      swampVersion,
-      codexVersion: vars.CODEX_VERSION,
-      claudeVersion: vars.CLAUDE_VERSION,
-      maxWorkers,
-    };
-    await this.#answers(this.ctx.globalArgs.url ?? url, wanted);
-    return { appName, url, status: "deployed", versionId, ...wanted };
+    const connection = await this.#connect();
+    let own: Workshop | undefined;
+    try {
+      await this.#owned(connection.api);
+      const workshop = connection.workshop ?? (own = await this.#workshop());
+      await workshop.docker();
+      const config = ConfigSchema.parse(
+        JSON.parse(await Deno.readTextFile(`${workshop.app}/wrangler.json`)),
+      );
+      const { vars } = config;
+      await Deno.writeTextFile(
+        `${workshop.app}/wrangler.json`,
+        JSON.stringify(
+          configure(config, { appName, maxWorkers, swampVersion }),
+        ),
+      );
+      const secrets = `${workshop.root}/secrets.json`;
+      await Deno.writeTextFile(secrets, JSON.stringify({ POOL_TOKEN: token }), {
+        mode: 0o600,
+      });
+      await workshop.wrangler(
+        [
+          "deploy",
+          "--config",
+          "wrangler.json",
+          "--secrets-file",
+          secrets,
+          "--strict",
+        ],
+        connection.account,
+        { log: true },
+      );
+      const { url, versionId } = await workshop.deployed();
+      const wanted = {
+        swampVersion,
+        codexVersion: vars.CODEX_VERSION,
+        claudeVersion: vars.CLAUDE_VERSION,
+        maxWorkers,
+      };
+      await this.#answers(this.ctx.globalArgs.url ?? url, wanted);
+      return { appName, url, status: "deployed", versionId, ...wanted };
+    } finally {
+      if (own) await own[Symbol.asyncDispose]();
+      await this.close();
+    }
   }
 
   /** Wait until the new version answers: a new address takes a moment. */
@@ -217,60 +338,68 @@ export class AppDeployment {
   async delete(): Promise<boolean> {
     const { appName } = this.ctx.globalArgs;
     const { logger } = this.ctx;
-    if (!await this.#owned()) return false;
-    for (const { id, name } of await this.#api.applications(appName)) {
-      await this.#api.deleteApplication(id);
-      logger.info("Deleted the container application {name}", { name });
-    }
-    await using workshop = await this.#workshop();
-    const listImages = async () =>
-      ImagesSchema.parse(
-        JSON.parse(
+    const connection = await this.#connect();
+    let own: Workshop | undefined;
+    try {
+      const { api, account } = connection;
+      if (!await this.#owned(api)) return false;
+      for (const { id, name } of await api.applications(appName)) {
+        await api.deleteApplication(id);
+        logger.info("Deleted the container application {name}", { name });
+      }
+      const workshop = connection.workshop ?? (own = await this.#workshop());
+      const listImages = async () =>
+        ImagesSchema.parse(
+          JSON.parse(
+            await workshop.wrangler([
+              "containers",
+              "images",
+              "list",
+              "--json",
+            ], account),
+          ),
+        ).filter(({ name }) => name === `${containerName(appName)}-worker`);
+      const attempted = new Set<string>();
+      for (;;) {
+        // List again after each deletion, since one tag's deletion may take
+        // another tag with the same digest away too.
+        const image = (await listImages()).find(({ name, tags }) =>
+          tags.some((tag) => !attempted.has(`${name}:${tag}`))
+        );
+        if (!image) break;
+        const reference = `${image.name}:${
+          image.tags.find((tag) => !attempted.has(`${image.name}:${tag}`))
+        }`;
+        try {
           await workshop.wrangler([
             "containers",
             "images",
-            "list",
-            "--json",
-          ]),
-        ),
-      ).filter(({ name }) => name === `${containerName(appName)}-worker`);
-    const attempted = new Set<string>();
-    for (;;) {
-      // List again after each deletion, since one tag's deletion may take
-      // another tag with the same digest away too.
-      const image = (await listImages()).find(({ name, tags }) =>
-        tags.some((tag) => !attempted.has(`${name}:${tag}`))
-      );
-      if (!image) break;
-      const reference = `${image.name}:${
-        image.tags.find((tag) => !attempted.has(`${image.name}:${tag}`))
-      }`;
-      try {
-        await workshop.wrangler([
-          "containers",
-          "images",
-          "delete",
-          reference,
-          "--skip-confirmation",
-        ]);
-      } catch (error) {
-        // A tag that was listed but is already gone counts as deleted.
-        if (
-          !(error instanceof CommandError) ||
-          !/\b404\b|not found/i.test(error.message)
-        ) {
-          throw error;
+            "delete",
+            reference,
+            "--skip-confirmation",
+          ], account);
+        } catch (error) {
+          // A tag that was listed but is already gone counts as deleted.
+          if (
+            !(error instanceof CommandError) ||
+            !/\b404\b|not found/i.test(error.message)
+          ) {
+            throw error;
+          }
         }
+        attempted.add(reference);
+        logger.info("Deleted the image {name}:{tag}", {
+          name: image.name,
+          tag: reference.slice(image.name.length + 1),
+        });
       }
-      attempted.add(reference);
-      logger.info("Deleted the image {name}:{tag}", {
-        name: image.name,
-        tag: reference.slice(image.name.length + 1),
-      });
+      await api.deleteWorker(appName);
+      logger.info("Deleted the Worker {name}", { name: appName });
+      return true;
+    } finally {
+      if (own) await own[Symbol.asyncDispose]();
+      await this.close();
     }
-    await this.#api.deleteWorker(appName);
-    logger.info("Deleted the Worker {name}", { name: appName });
-    return true;
   }
 
   /** A temporary copy of the app, with Wrangler installed. */
@@ -278,7 +407,6 @@ export class AppDeployment {
     const workshop = new Workshop(
       this.ctx,
       this.#outside,
-      this.#account,
       await Deno.makeTempDir({ prefix: "swamp-worker-pool-" }),
     );
     try {
@@ -328,11 +456,11 @@ class Workshop implements AsyncDisposable {
   readonly app: string;
   readonly #output: string;
   readonly #env: Record<string, string>;
+  #disposed = false;
 
   constructor(
     private readonly ctx: BehaviorContext,
     private readonly outside: Outside,
-    private readonly account: { accountId: string; apiToken: string },
     readonly root: string,
   ) {
     this.app = `${root}/app`;
@@ -420,26 +548,88 @@ class Workshop implements AsyncDisposable {
     await this.#run({ program: "docker", args: ["version"] });
   }
 
+  /** The only account Wrangler's login has, or a clear refusal. */
+  async loginAccount(): Promise<string> {
+    const stdout = await this.#wrangler(["whoami", "--json"], undefined);
+    const parsed = WhoamiSchema.safeParse(parseWranglerJson(stdout));
+    if (!parsed.success) {
+      throw new PoolError(
+        "Wrangler did not say which accounts it is logged in to.",
+      );
+    }
+    const { accounts } = parsed.data;
+    if (accounts.length === 1) return accounts[0].id;
+    throw new PoolError(
+      `The Wrangler login has ${accounts.length} Cloudflare accounts. Set accountId to the one to use.`,
+    );
+  }
+
+  /** The credential Wrangler's login uses, from `wrangler auth token`. */
+  async authToken(): Promise<Auth> {
+    const stdout = await this.#wrangler(
+      ["auth", "token", "--json"],
+      undefined,
+    );
+    const parsed = AuthSchema.safeParse(parseWranglerJson(stdout));
+    if (!parsed.success) {
+      throw new PoolError(
+        "Wrangler did not say how it signs in. Run wrangler login or set apiToken.",
+      );
+    }
+    const auth = parsed.data;
+    return auth.type === "api_key"
+      ? { type: "key", key: auth.key, email: auth.email }
+      : { type: "token", token: auth.token };
+  }
+
   async wrangler(
     args: string[],
+    account: Account,
     { log = false }: { log?: boolean } = {},
+  ): Promise<string> {
+    return await this.#wrangler(args, account, log);
+  }
+
+  async #wrangler(
+    args: string[],
+    account: Account | undefined,
+    log = false,
   ): Promise<string> {
     return await this.#run({
       program: "node",
       args: ["node_modules/wrangler/bin/wrangler.js", ...args],
       cwd: this.app,
       log,
-      env: {
-        ...this.#env,
-        CLOUDFLARE_ACCOUNT_ID: this.account.accountId,
-        CLOUDFLARE_API_TOKEN: this.account.apiToken,
-        WRANGLER_LOG_PATH: `${this.root}/logs`,
-        WRANGLER_OUTPUT_FILE_PATH: this.#output,
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_SEND_ERROR_REPORTS: "false",
-        ...this.outside.env,
-      },
-    });
+      env: this.#wranglerEnv(account),
+    }, account ? authSecrets(account.auth) : []);
+  }
+
+  #wranglerEnv(account: Account | undefined): Record<string, string> {
+    const login: Record<string, string> = {};
+    for (const name of LOGIN_ENV) {
+      const value = this.outside.host.env(name);
+      if (value !== undefined) login[name] = value;
+    }
+    const token: Record<string, string> = account?.given
+      ? account.auth.type === "token"
+        ? { CLOUDFLARE_API_TOKEN: account.auth.token }
+        : {
+          CLOUDFLARE_API_KEY: account.auth.key,
+          CLOUDFLARE_EMAIL: account.auth.email,
+        }
+      : {};
+    return {
+      ...this.#env,
+      ...login,
+      ...(account
+        ? { CLOUDFLARE_ACCOUNT_ID: account.accountId, ...token }
+        : {}),
+      WRANGLER_LOG_PATH: `${this.root}/logs`,
+      WRANGLER_OUTPUT_FILE_PATH: this.#output,
+      WRANGLER_SEND_METRICS: "false",
+      WRANGLER_SEND_ERROR_REPORTS: "false",
+      ...this.outside.env,
+    };
   }
 
   /** What Wrangler says it deployed, for programs. */
@@ -462,8 +652,9 @@ class Workshop implements AsyncDisposable {
 
   async #run(
     command: Omit<Command, "env"> & { env?: Record<string, string> },
+    extraSecrets: (string | undefined)[] = [],
   ): Promise<string> {
-    const secrets = [this.account.apiToken, this.ctx.globalArgs.token];
+    const secrets = [...extraSecrets, this.ctx.globalArgs.token];
     return await this.outside.run(
       { env: this.#env, secrets, ...command },
       this.ctx,
@@ -471,7 +662,11 @@ class Workshop implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    await Deno.remove(this.root, { recursive: true });
+    if (this.#disposed) return;
+    this.#disposed = true;
+    await Deno.remove(this.root, { recursive: true }).catch((error) => {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    });
   }
 }
 

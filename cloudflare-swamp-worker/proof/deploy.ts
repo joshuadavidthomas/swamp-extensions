@@ -85,34 +85,70 @@ export async function proveDeploy() {
     }
     return await run(command, ctx);
   };
-  const deployment = (signal = new AbortController().signal) => {
-    const log = (message: string, values?: object) => {
-      lines.push(`${message} ${JSON.stringify(values ?? {})}`);
-    };
-    // Only what a deployment uses.
-    const ctx = {
-      globalArgs: {
-        appName: APP_NAME,
-        token: POOL_TOKEN,
-        url: `http://127.0.0.1:${app.addr.port}`,
-        accountId: ACCOUNT,
-        apiToken: API_TOKEN,
-        timeoutMs: 30_000,
-      },
-      signal,
-      logger: { info: log, warning: log },
-      extensionFile: (path: string) => ROOT + path,
-    } as Partial<BehaviorContext> as BehaviorContext;
-    return new AppDeployment(ctx, {
+  const baseEnv = {
+    CLOUDFLARE_API_BASE_URL: cloudflare.apiUrl,
+    CLOUDFLARE_CONTAINER_REGISTRY: cloudflare.registry,
+    NODE_EXTRA_CA_CERTS: `${work}/cert.pem`,
+  };
+  const log = (message: string, values?: object) => {
+    lines.push(`${message} ${JSON.stringify(values ?? {})}`);
+  };
+  const context = (signal: AbortSignal, login: boolean) => ({
+    globalArgs: {
+      appName: APP_NAME,
+      token: POOL_TOKEN,
+      url: `http://127.0.0.1:${app.addr.port}`,
+      ...(login ? {} : { accountId: ACCOUNT, apiToken: API_TOKEN }),
+      timeoutMs: 30_000,
+    },
+    signal,
+    logger: { info: log, warning: log },
+    extensionFile: (path: string) => ROOT + path,
+  } as Partial<BehaviorContext> as BehaviorContext);
+  const deployment = (signal = new AbortController().signal) =>
+    new AppDeployment(context(signal, false), {
       run: recorded,
       apiUrl: cloudflare.apiUrl,
-      env: {
-        CLOUDFLARE_API_BASE_URL: cloudflare.apiUrl,
-        CLOUDFLARE_CONTAINER_REGISTRY: cloudflare.registry,
-        NODE_EXTRA_CA_CERTS: `${work}/cert.pem`,
-      },
+      env: baseEnv,
     });
+
+  // Wrangler's own login, answered by a fake so no real login is read.
+  const loginHome = `${work}/login-home`;
+  await Deno.mkdir(loginHome);
+  const loginRequests: string[] = [];
+  const loginRun: Run = async (command, ctx) => {
+    const wrangler = command.program === "node" &&
+      command.args[0] === "node_modules/wrangler/bin/wrangler.js";
+    if (wrangler && command.args[1] === "whoami") {
+      loginRequests.push("whoami");
+      return JSON.stringify({ accounts: [{ id: ACCOUNT }] });
+    }
+    if (
+      wrangler && command.args[1] === "auth" && command.args[2] === "token"
+    ) {
+      loginRequests.push("auth token");
+      return JSON.stringify({ type: "oauth", token: API_TOKEN });
+    }
+    return await recorded(command, ctx);
   };
+  const realHome = Deno.env.get("HOME") ?? "";
+  const dockerHome = Deno.env.get("DOCKER_CONFIG") ?? `${realHome}/.docker`;
+  const loginDeployment = (signal = new AbortController().signal) =>
+    new AppDeployment(context(signal, true), {
+      run: loginRun,
+      host: {
+        args: [],
+        env: (name) => {
+          if (name === "HOME") return loginHome;
+          // Docker still finds this machine's plugins and endpoint.
+          if (name === "DOCKER_CONFIG") return dockerHome;
+          return Deno.env.get(name) ?? undefined;
+        },
+      },
+      apiUrl: cloudflare.apiUrl,
+      // Real Wrangler still needs a token to reach the fake Cloudflare.
+      env: { ...baseEnv, CLOUDFLARE_API_TOKEN: API_TOKEN },
+    });
   const temporary = async () => {
     const root = Deno.env.get("TMPDIR") ?? "/tmp";
     return (await Array.fromAsync(Deno.readDir(root)))
@@ -208,6 +244,23 @@ export async function proveDeploy() {
     check(
       await deployment().delete() === false,
       "deleting again finds nothing to delete",
+    );
+
+    const loginDeployed = await loginDeployment().deploy(options);
+    check(
+      loginDeployed.status === "deployed" && cloudflare.workers.size === 1 &&
+        cloudflare.applications.size === 1 &&
+        loginRequests.join() === "whoami,auth token",
+      "with no accountId or apiToken, deploy reads the fake Wrangler login's account and token",
+      loginRequests,
+    );
+    const loginDeleted = await loginDeployment().delete();
+    check(
+      loginDeleted && cloudflare.workers.size === 0 &&
+        cloudflare.applications.size === 0 && cloudflare.tags.size === 0 &&
+        loginRequests.join() === "whoami,auth token,whoami,auth token",
+      "delete uses the fake Wrangler login too",
+      loginRequests,
     );
 
     cloudflare.workers.set(APP_NAME, {

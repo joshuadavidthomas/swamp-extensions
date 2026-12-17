@@ -30,8 +30,11 @@ The extension needs Swamp 20261026.182207.0 or newer.
 
 - A Cloudflare account on the Workers Paid plan, because Containers require it.
 - Docker and Node.js 22.19 or newer on the machine that runs `deploy`.
-- A Cloudflare API token that can edit Workers Scripts and Containers, plus
-  the account id. Only `deploy` and `delete` need them.
+- A Cloudflare login that Wrangler uses, or an API token that can edit Workers
+  Scripts and Containers passed as `apiToken`. Only `deploy` and `delete` need
+  Cloudflare credentials. Without `accountId`, they use
+  `CLOUDFLARE_ACCOUNT_ID` or the login's only account; a login with several
+  accounts needs `accountId`. Use a vault reference for `apiToken`.
 - A Swamp vault for the app's control token and for each worker's tokens.
   `swamp repo init` creates one.
 - A `swamp serve` that Cloudflare can reach at an HTTPS/WSS address, such as
@@ -61,8 +64,9 @@ such as a Cloudflare Access service token. The worker's first check of
 
 ## Deploy
 
-Store the app's control password and the Cloudflare API token in a vault. Both
-`swamp vault put` commands prompt for the value:
+Store the app's control password in a vault. If you do not use Wrangler's own
+login, store a Cloudflare API token there too. `swamp vault put` prompts for
+the value:
 
 ```sh
 swamp vault put default POOL_TOKEN
@@ -70,7 +74,9 @@ swamp vault put default CLOUDFLARE_API_TOKEN
 ```
 
 Make up `POOL_TOKEN` with at least 32 printable characters without spaces. The
-app refuses every request without it. Then create a `pool` behavior and deploy:
+app refuses every request without it. Then create a `pool` behavior and deploy.
+Give `accountId` and `apiToken`, or omit them to use Wrangler's login and its
+only account:
 
 ```sh
 swamp behavior create @josh/cloudflare-swamp-worker/pool pool \
@@ -199,8 +205,10 @@ Delete the app, its container application, and all of its images:
 swamp behavior run pool delete
 ```
 
-`delete` needs `accountId` and `apiToken`. It refuses if workers are running or
-if the app does not answer; pass `force: true` to delete anyway. It removes the
+`delete` uses the same credentials as `deploy`: `apiToken` when set, otherwise
+Wrangler's login, and `accountId` when set or the login's only account. It
+refuses if workers are running or if the app does not answer; pass
+`force: true` to delete anyway. It removes the
 container application and its images, then the Worker last. `wrangler delete`
 leaves the container application behind, so `delete` calls the Cloudflare API
 to remove the application as well. It deletes every image under the app's
@@ -220,8 +228,8 @@ Methods refuse arguments they do not take.
 | `serveUrl` | Required | Address of this `swamp serve` for the workers. Must be WSS without credentials, query, or fragment; plain WS works only for `host.docker.internal`. |
 | `serveHeaders` | None | Headers the workers send to serve. Up to 100 characters per header name, printable values up to 4096 characters. Use vault references for secrets. |
 | `tokenVault` | `default` | Vault that holds each worker's tokens while it runs. |
-| `accountId` | None | Cloudflare account id: 32 lowercase hex characters. Only `deploy` and `delete` need it. |
-| `apiToken` | None | Cloudflare API token, 20 or more printable characters without spaces, that can edit Workers Scripts and Containers. Only `deploy` and `delete` need it. |
+| `accountId` | None | Cloudflare account id: 32 lowercase hex characters. Only `deploy` and `delete` need it. Without it, they use `CLOUDFLARE_ACCOUNT_ID`, or the Wrangler login's only account; a login with several accounts needs it. |
+| `apiToken` | None | Cloudflare API token, 20 or more printable characters without spaces, that can edit Workers Scripts and Containers. Only `deploy` and `delete` need it. Without it, Wrangler's own login is used. |
 | `timeoutMs` | `30000` | Limit for each request, in milliseconds. Between 1000 and 600000. |
 
 ### Methods
