@@ -9,6 +9,7 @@ const root = new URL("..", import.meta.url);
 
 const manifest = z.object({
   behaviors: z.array(z.string()),
+  workflows: z.array(z.string()),
   dependencies: z.array(z.string()),
   additionalFiles: z.array(z.string()),
 }).parse(parse(await Deno.readTextFile(new URL("manifest.yaml", root))));
@@ -19,7 +20,13 @@ Deno.test("the manifest depends on the package of the extended type", () => {
 });
 
 Deno.test("every file in the manifest exists", async () => {
-  for (const path of [...manifest.behaviors, ...manifest.additionalFiles]) {
+  for (
+    const path of [
+      ...manifest.behaviors,
+      ...manifest.workflows,
+      ...manifest.additionalFiles,
+    ]
+  ) {
     assert((await Deno.stat(new URL(path, root))).isFile, path);
   }
 });

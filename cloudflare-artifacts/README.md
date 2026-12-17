@@ -54,6 +54,73 @@ swamp data query 'behavior("code") && name == "result-my-task"' \
 
 Run the last command in the top folder of the checkout. If your Swamp repository is another folder, add `--repo-dir <folder>`. If you changed the same files since `sendCheckout`, `git apply` refuses the whole patch and changes nothing.
 
+## Round trip with @josh/cloudflare-agents
+
+The workflow `@josh/cloudflare-artifacts/code-task` does the whole round trip in
+one run: creates the repo, sends the checkout, makes a write token, has an agent
+work on it, and records the agent's branch as a patch.
+
+It needs:
+
+- this extension and `@josh/cloudflare-agents` (which installs the `runner`
+  behavior), plus `@swamp/cloudflare/artifacts`, which came with this one
+- a deployed Cloudflare Agents SDK app (see `@josh/cloudflare-agents`), or a
+  local `wrangler dev` app, ready to take prompts
+- a Cloudflare API token with Artifacts: Edit, and the app's `AGENT_TOKEN`, in a
+  vault
+- two behavior definitions: one for the Artifacts methods (default name `code`)
+  and one for the runner (default name `agent`)
+
+Create the definitions (use other names if you like and pass them as inputs):
+
+```sh
+swamp vault put default CLOUDFLARE_API_TOKEN
+swamp vault put default AGENT_TOKEN
+
+swamp behavior create @swamp/cloudflare/artifacts/namespaces code \
+  --global-arg name=code \
+  --global-arg account_id=<your account id> \
+  --global-arg namespace=default \
+  --global-arg 'apiToken=${{ vault.get("default", "CLOUDFLARE_API_TOKEN") }}'
+
+swamp behavior create @josh/cloudflare-agents/runner agent \
+  --global-arg url=https://swamp-agents.example.workers.dev \
+  --global-arg 'token=${{ vault.get("default", "AGENT_TOKEN") }}'
+```
+
+Run the workflow with the repo name, the checkout's top folder, and the prompt.
+`code` and `agent` default to the behavior names above. The agent is the runner
+behavior's `provider` (Pi unless set; `claude` and `codex` need an app deployed
+with containers).
+
+```sh
+swamp workflow run @josh/cloudflare-artifacts/code-task \
+  --input repo=my-task \
+  --input "path=$PWD" \
+  --input 'prompt=In greet.py, make greet() end its result with an exclamation mark. Also create CHANGES.md with one line that says: greet is louder.'
+```
+
+The run leaves `snapshot-my-task`, `token-my-task-write`, `run-my-task`, and
+`result-my-task` in Swamp data. The write token reaches the `agent` step only as
+its `codeToken` input; `createToken` keeps it in a vault and its record refers
+to it. Read the result, then read the patch and apply it in the top folder of
+the checkout:
+
+```sh
+swamp data query 'behavior("code") && name == "result-my-task"' \
+  --select content --single --json
+
+swamp data query 'behavior("code") && name == "result-my-task"' \
+  --repo-dir <swamp repo> --select content.raw --single --json \
+  | jq -j . > result.patch
+git apply --check result.patch
+git apply result.patch
+```
+
+If your Swamp repository is the checkout itself, `--repo-dir` can be left out.
+If the files changed in the checkout since `sendCheckout`, `git apply` refuses
+the whole patch and changes nothing. Read the patch before applying it.
+
 ## Methods
 
 | Method | Arguments | Does |

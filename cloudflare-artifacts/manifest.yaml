@@ -44,6 +44,9 @@ description: |
 behaviors:
   - extensions/behaviors/artifacts.ts
 
+workflows:
+  - workflows/code-task.yaml
+
 dependencies:
   - "@swamp/cloudflare/artifacts"
 

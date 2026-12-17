@@ -1,0 +1,91 @@
+id: 27c4c36f-e2f1-4e7b-8619-58313e2d9f02
+name: "@josh/cloudflare-artifacts/code-task"
+description: Send a local checkout to the agent and record its work as a patch.
+inputs:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Name of the Cloudflare Artifacts repo for this task.
+    path:
+      type: string
+      description: Absolute path of the local checkout's top folder.
+    prompt:
+      type: string
+      description: What the agent should do in the checkout.
+    code:
+      type: string
+      default: code
+      description: Name of the @swamp/cloudflare/artifacts/namespaces behavior.
+    agent:
+      type: string
+      default: agent
+      description: Name of the @josh/cloudflare-agents/runner behavior.
+  required: [repo, path, prompt]
+jobs:
+  - name: task
+    description: Send the checkout, run the prompt, and record the result as a patch.
+    steps:
+      - name: repo
+        description: Create the Artifacts repo, or adopt the one with that name.
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: createRepo
+          inputs:
+            repo: ${{ inputs.repo }}
+      - name: send
+        description: Send the checkout, including uncommitted and untracked files.
+        dependsOn:
+          - step: repo
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: sendCheckout
+          inputs:
+            repo: ${{ inputs.repo }}
+            path: ${{ inputs.path }}
+      - name: token
+        description: Make a write token for the repo, kept in a vault.
+        dependsOn:
+          - step: send
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: createToken
+          inputs:
+            repo: ${{ inputs.repo }}
+            scope: write
+      - name: agent
+        description: Have the agent work on the checkout and push its result.
+        dependsOn:
+          - step: token
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.agent }}
+          methodName: run
+          inputs:
+            name: ${{ inputs.repo }}
+            prompt: ${{ inputs.prompt }}
+            codeRemote: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.remote }}
+            codeCommit: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.commit }}
+            codeBranch: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.resultBranch }}
+            codeToken: ${{ data.latest(inputs.code, "token-" + inputs.repo + "-write").attributes.token }}
+      - name: fetch
+        description: Turn the agent's result branch into a patch.
+        dependsOn:
+          - step: agent
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: fetchResult
+          inputs:
+            repo: ${{ inputs.repo }}

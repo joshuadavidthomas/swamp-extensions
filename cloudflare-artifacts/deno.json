@@ -16,6 +16,7 @@
     "fmt:check": "deno fmt --check extensions/behaviors scripts simulator/src ../scripts/verify_behavior_contracts.ts",
     "verify:contracts": "deno run --no-lock --allow-env --allow-read ../scripts/verify_behavior_contracts.ts",
     "test": "deno task verify:contracts && deno test --allow-env --allow-read --allow-write --allow-run --allow-net=127.0.0.1 extensions/behaviors scripts",
-    "acceptance": "deno run --allow-env --allow-net=127.0.0.1 --allow-read --allow-write --allow-run scripts/acceptance.ts"
+    "acceptance": "deno run --allow-env --allow-net=127.0.0.1 --allow-read --allow-write --allow-run scripts/acceptance.ts",
+    "example": "deno run --allow-env --allow-net=127.0.0.1 --allow-read --allow-write --allow-run scripts/example.ts"
   }
 }
