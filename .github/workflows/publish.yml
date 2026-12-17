@@ -111,6 +111,16 @@ jobs:
         id: version
         run: ./scripts/swamp.sh check-version "$EXTENSION"
 
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: steps.version.outputs.should_publish == 'true'
+        with:
+          deno-version: v2.x
+          cache: false
+
+      - name: Prepare source for publishing
+        if: steps.version.outputs.should_publish == 'true'
+        run: ./scripts/swamp.sh prepare "$EXTENSION"
+
       - name: Check extension formatting and lint
         if: steps.version.outputs.should_publish == 'true'
         run: ./scripts/swamp.sh fmt "$EXTENSION"

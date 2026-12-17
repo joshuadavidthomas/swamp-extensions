@@ -2,8 +2,8 @@
 /**
  * Method arguments that several behaviors take, each written once.
  *
- * Swamp's registry lists arguments by reading a behavior's own source file, so
- * it leaves these out. An installed behavior describes all of them.
+ * Swamp's registry only finds arguments written in a behavior's own file, so
+ * scripts/write_out_arguments.ts puts these back there before publishing.
  * @module
  */
 import { z } from "npm:zod@4";
