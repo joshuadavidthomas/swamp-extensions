@@ -60,27 +60,48 @@ function topLevelConstants(source: ts.SourceFile): Constants {
   return new Map(declarations.map((item) => [item.name.getText(), item]));
 }
 
-/** The schemas Swamp reads from source text. */
-function contractExpressions(
-  behavior: ts.ObjectLiteralExpression,
+function methodExpressions(
+  methods: ts.ObjectLiteralExpression,
 ): ContractExpression[] {
-  const methods = objectLiteral(namedValue(behavior, "methods"), "methods");
-  return [
-    {
-      label: "globalArguments",
-      expression: namedValue(behavior, "globalArguments"),
-    },
-    ...methods.properties.map((entry) => {
-      const label = `methods.${literalName(entry)}`;
-      const value = ts.isPropertyAssignment(entry)
-        ? entry.initializer
-        : undefined;
-      return {
-        label: `${label}.arguments`,
-        expression: namedValue(objectLiteral(value, label), "arguments"),
-      };
-    }),
-  ];
+  return methods.properties.map((entry) => {
+    const label = `methods.${literalName(entry)}`;
+    const value = ts.isPropertyAssignment(entry)
+      ? entry.initializer
+      : undefined;
+    return {
+      label: `${label}.arguments`,
+      expression: namedValue(objectLiteral(value, label), "arguments"),
+    };
+  });
+}
+
+/** The schemas Swamp reads from source text. */
+function contractExpressions(constants: Constants): ContractExpression[] {
+  const behavior = constants.get("behavior")?.initializer;
+  if (behavior) {
+    const object = objectLiteral(behavior, "behavior");
+    return [
+      {
+        label: "globalArguments",
+        expression: namedValue(object, "globalArguments"),
+      },
+      ...methodExpressions(
+        objectLiteral(namedValue(object, "methods"), "methods"),
+      ),
+    ];
+  }
+  // An extension adds lists of methods to a type that has its own arguments.
+  const extension = objectLiteral(
+    constants.get("extension")?.initializer,
+    "behavior or extension",
+  );
+  const lists = namedValue(extension, "methods");
+  if (!ts.isArrayLiteralExpression(lists)) {
+    throw new Error("The methods of an extension must be an array literal.");
+  }
+  return lists.elements.flatMap((methods) =>
+    methodExpressions(objectLiteral(resolve(methods, constants), "methods"))
+  );
 }
 
 /** The fields of a `z.object({ ... })` call, or undefined for anything else. */
@@ -155,11 +176,7 @@ async function verify(fileName: string): Promise<string[]> {
     ts.ScriptKind.TS,
   );
   const constants = topLevelConstants(source);
-  const behavior = objectLiteral(
-    constants.get("behavior")?.initializer,
-    "behavior",
-  );
-  return contractExpressions(behavior)
+  return contractExpressions(constants)
     .flatMap((contract) => problems(contract, constants))
     .map((problem) => `${fileName} ${problem}`);
 }

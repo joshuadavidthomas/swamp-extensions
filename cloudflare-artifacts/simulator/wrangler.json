@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "artifacts-simulator",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "artifacts": [
+    { "binding": "ARTIFACTS", "namespace": "default", "remote": false }
+  ],
+  "secrets": { "required": ["API_TOKEN"] }
+}
