@@ -15,14 +15,23 @@ import {
 } from "./errors.ts";
 import {
   AGENT_PATHS,
+  type AppInfo,
+  AppInfoSchema,
+  DeletedReplySchema,
+  type Effort,
   EnvelopeSchema,
+  INFO_PATH,
+  type JsonRecord,
   type JsonValue,
+  MADE_BY,
+  type Messages,
   type Operation,
   OperationReplySchema,
   PROTOCOL_VERSION,
   type Provider,
   type Receipt,
   SubmitReplySchema,
+  TranscriptReplySchema,
 } from "./schemas.ts";
 
 const MAX_RESPONSE_BYTES = 8_388_608;
@@ -39,10 +48,14 @@ export interface ClientOptions {
   signal: AbortSignal;
 }
 
-/** Where one operation lives in the app. */
-export interface OperationAddress {
+/** Where one session lives in the app. */
+export interface SessionAddress {
   provider: Provider;
   session: string;
+}
+
+/** Where one operation lives in the app. */
+export interface OperationAddress extends SessionAddress {
   operationId: string;
 }
 
@@ -51,11 +64,22 @@ export interface CodeSource {
   remote: string;
   token: string;
   commit: string;
-  branch: string;
+  /** Without one, the agent can only read. */
+  branch?: string;
+}
+
+/** A prompt, as the app takes it. */
+export interface Submission {
+  prompt: string;
+  model?: string;
+  effort?: Effort;
+  outputSchema?: JsonRecord;
+  code?: CodeSource;
 }
 
 interface AppRequest {
   path: string;
+  method?: "GET" | "POST" | "DELETE";
   body?: object;
   /** Time the app was asked to wait before it answers. */
   waitMs?: number;
@@ -80,19 +104,22 @@ export class AppClient {
     this.#base = options.url.replace(/\/+$/, "");
   }
 
+  /** Say which version of the app answers, and what it can run. */
+  async info(): Promise<AppInfo> {
+    const info = await this.#request({ path: INFO_PATH }, AppInfoSchema);
+    if (info.app !== MADE_BY) throw this.#unexpected();
+    return info;
+  }
+
   /** Send a prompt. Sending the same operation again starts nothing new. */
   async submit(
     address: OperationAddress,
-    { prompt, model, code }: {
-      prompt: string;
-      model?: string;
-      code?: CodeSource;
-    },
+    submission: Submission,
   ): Promise<Receipt> {
     const { operationId } = address;
     return await this.#receipt(address, {
       path: pathOf(address),
-      body: { operationId, prompt, model, code },
+      body: { operationId, ...submission },
     });
   }
 
@@ -115,11 +142,45 @@ export class AppClient {
 
   /** Read an operation; the app answers sooner than `waitMs` once it settles. */
   async read(address: OperationAddress, waitMs: number): Promise<Operation> {
-    const { operationId } = address;
-    const { operation } = await this.#request({
-      path: `${pathOf(address)}/${operationId}?waitMs=${waitMs}`,
+    return await this.#operation(address, {
+      path: `${pathOf(address)}/${address.operationId}?waitMs=${waitMs}`,
       waitMs,
-    }, OperationReplySchema);
+    });
+  }
+
+  /** Stop an operation; one that is over stays as it is. */
+  async abort(address: OperationAddress): Promise<Operation> {
+    return await this.#operation(address, {
+      path: `${pathOf(address)}/${address.operationId}/abort`,
+      method: "POST",
+    });
+  }
+
+  /** Read a session's messages. */
+  async messages(address: SessionAddress): Promise<Messages> {
+    const { messages } = await this.#request({
+      path: `${sessionPathOf(address)}/transcript`,
+    }, TranscriptReplySchema);
+    return messages;
+  }
+
+  /** Delete a finished session with everything in it. */
+  async deleteSession(
+    address: SessionAddress,
+    discardChanges: boolean,
+  ): Promise<void> {
+    const query = discardChanges ? "?discardChanges=true" : "";
+    await this.#request({
+      path: sessionPathOf(address) + query,
+      method: "DELETE",
+    }, DeletedReplySchema);
+  }
+
+  async #operation(
+    { operationId }: OperationAddress,
+    request: AppRequest,
+  ): Promise<Operation> {
+    const { operation } = await this.#request(request, OperationReplySchema);
     if (operation.operationId !== operationId) throw this.#unexpected();
     return operation;
   }
@@ -137,7 +198,7 @@ export class AppClient {
   }
 
   async #send(
-    { path, body, waitMs = 0 }: AppRequest,
+    { path, body, method = body ? "POST" : "GET", waitMs = 0 }: AppRequest,
   ): Promise<AppResponse> {
     const { token, timeoutMs, signal } = this.options;
     signal.throwIfAborted();
@@ -146,7 +207,7 @@ export class AppClient {
     if (body) headers.set("Content-Type", "application/json");
     try {
       const response = await fetch(`${this.#base}${path}`, {
-        method: body ? "POST" : "GET",
+        method,
         headers,
         body: body && JSON.stringify(body),
         // A redirect could send the prompt somewhere else.
@@ -256,6 +317,7 @@ export class AppClient {
   }
 }
 
-function pathOf({ provider, session }: OperationAddress): string {
-  return `/v2/agents/${AGENT_PATHS[provider]}/${session}/operations`;
-}
+const sessionPathOf = ({ provider, session }: SessionAddress): string =>
+  `/v3/agents/${AGENT_PATHS[provider]}/${session}`;
+const pathOf = (address: SessionAddress): string =>
+  `${sessionPathOf(address)}/operations`;

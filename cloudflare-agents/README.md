@@ -1,24 +1,21 @@
-# Cloudflare Agents
+# @josh/cloudflare-agents
 
-Run prompts on a
-[Cloudflare Agents SDK](https://developers.cloudflare.com/agents/) app from
-Swamp. The package has two parts:
+[Swamp](https://github.com/swamp-club/swamp) behaviors for a
+[Cloudflare Agents SDK](https://developers.cloudflare.com/agents/) app. The
+extension ships:
 
-- `app/`, a Worker you deploy to your own Cloudflare account. It runs the
-  [Pi](https://pi.dev) agent on Workers AI, with each conversation in its own
-  Durable Object.
-- `@josh/cloudflare-agents/runner`, a behavior that sends prompts to the app and
-  records the answers.
+- `app/`, a Cloudflare Worker that runs three agents in their own Durable
+  Objects: Pi on Workers AI (`PiAgent`), and Claude Code (`ClaudeAgent`) and
+  Codex (`CodexAgent`) in Cloudflare Containers through the SDK's
+  `ContainerHarness`.
+- `@josh/cloudflare-agents/deployment`, a behavior that deploys the app with
+  Wrangler, reports its status, and deletes it.
+- `@josh/cloudflare-agents/runner`, a behavior that sends prompts, code work,
+  and reviews to the app and records the results.
 
-The app keeps a run going by itself. Stop or kill Swamp at any moment, and a
-later call picks the run up without asking the model again.
-
-The agent can also work on code: give it a commit in a Git repository, and it
-edits files there and pushes its changes to a branch. It cannot run anything, so
-tests and builds are yours to run.
-
-This is an early version. It has one agent, Pi. You deploy and update the app by
-hand.
+A run continues inside the app, so it outlives the Swamp process that started
+it, and any later call can collect its result. The app speaks HTTP protocol 3
+with the runner.
 
 ## Installation
 
@@ -26,267 +23,494 @@ hand.
 swamp extension pull @josh/cloudflare-agents
 ```
 
-The extension needs Swamp 20261026.182207.0 or newer. The app needs Node.js
-22.19 or newer to build, and a Cloudflare account with Workers AI.
+The extension needs Swamp 20261026.182207.0 or newer. `swamp repo init` creates
+the vault that stores the app's token, the Cloudflare API token, and the model
+and Git tokens.
+
+## Requirements
+
+- A Cloudflare account. Pi uses Workers AI. Claude Code and Codex containers
+  need the Workers Paid plan.
+- Node.js 22.19 or newer (`app/package.json` declares `>=22.19.0`) where
+  `deployment` runs and for `deno task test:app`.
+- Docker on the machine that runs `deploy` with containers. `deploy` checks
+  Docker before contacting Cloudflare. The `WRANGLER_DOCKER_BIN`, `DOCKER_HOST`,
+  and `DOCKER_CONTEXT` variables are passed through.
+- A Cloudflare login that Wrangler uses, or an API token that can edit Workers
+  (and Containers) passed as `apiToken`. Use a vault reference for the token.
+- A Swamp vault for `AGENT_TOKEN`, the Cloudflare API token, any model keys or
+  AI Gateway token, and the Git token for code work.
 
 ## Deploy the app
 
-Copy the app out of the extension, so that an update does not replace your
-changes:
+Store the tokens in the vault (`swamp vault put <vault> <NAME>` prompts for the
+value), then create a `deployment` behavior and run `deploy`:
 
 ```sh
-cp -R .swamp/pulled-extensions/@josh/cloudflare-agents/files/app agent-app
-cd agent-app
-npm ci
+swamp vault put default AGENT_TOKEN
+swamp vault put default CLOUDFLARE_API_TOKEN
+swamp vault put default ANTHROPIC_API_KEY
+swamp vault put default OPENAI_API_KEY
+
+swamp behavior create @josh/cloudflare-agents/deployment app \
+  --global-arg 'agentToken=${{ vault.get("default", "AGENT_TOKEN") }}' \
+  --global-arg 'apiToken=${{ vault.get("default", "CLOUDFLARE_API_TOKEN") }}' \
+  --global-arg containers=claude,codex \
+  --global-arg 'anthropicApiKey=${{ vault.get("default", "ANTHROPIC_API_KEY") }}' \
+  --global-arg 'openaiApiKey=${{ vault.get("default", "OPENAI_API_KEY") }}'
+
+swamp behavior run app deploy
+swamp behavior run app status
 ```
 
-The copy has no `.gitignore`. Before you commit it, ignore `node_modules/`,
-`.wrangler/`, `.dev.vars*`, and `.env*`.
+`AGENT_TOKEN` must have 16 or more printable characters without spaces. The app
+refuses every request unless its `AGENT_TOKEN` is set. Use the same token in the
+runner.
 
-Then make a token, deploy the app with it, and give it to Swamp. Wrangler reads
-the token from a file, which you delete afterwards:
+### Container agents and model access
 
-```sh
-(umask 077; echo "AGENT_TOKEN=$(openssl rand -hex 32)" > .env.deploy)
-npx wrangler deploy --secrets-file .env.deploy
-cd ..
-sed 's/^AGENT_TOKEN=//' agent-app/.env.deploy | tr -d '\n' | swamp vault put default AGENT_TOKEN
-rm agent-app/.env.deploy
-```
+`containers` defaults to `none`, which deploys only Pi. Use `claude`, `codex`,
+or `claude,codex` to add the agents that run in containers. Each container agent
+needs a way to reach its model:
 
-Wrangler refuses the first deploy without the token. Later deploys keep it, so
-they need only `npx wrangler deploy`. The app refuses every request unless its
-`AGENT_TOKEN` has 16 or more characters.
+- Claude Code needs `anthropicApiKey`, or `anthropicBaseUrl` set to an AI
+  Gateway together with `aiGatewayToken`.
+- Codex needs `openaiApiKey`, or `openaiBaseUrl` set to an AI Gateway together
+  with `aiGatewayToken`.
+- `aiGatewayToken` is accepted only with a base URL, and is refused when a
+  container agent is on but no base URL is set. With it, the agent needs no key
+  of its own.
 
-`PI_MODEL` in `wrangler.json` is the model for prompts that name none. It takes
-the id of a
-[Workers AI model](https://developers.cloudflare.com/workers-ai/models/) that Pi
-knows.
+The key or Gateway token becomes a Worker secret and is added to the container's
+outgoing model requests by the egress. Containers never see a key or token.
+Codex cannot use Workers AI: its Responses endpoint serves only gpt-oss and only
+without streaming, and there is no Anthropic-compatible one. Use OpenAI's own
+API or an AI Gateway.
 
-To try the app without deploying it, put `AGENT_TOKEN=...` in `.dev.vars` and
-run `npx wrangler dev`. Workers AI always runs in your account, so prompts cost
-the same there.
+`containerSize` chooses `lite`, `standard-1`, `standard-2`, `standard-3`, or
+`standard-4`; the default is `standard-1`. Each session gets its own container
+instance, which sleeps after 10 idle minutes. `agentInternet` defaults to
+`false`: commands in the containers cannot reach the Internet, and only the
+model API route leaves a container. Set it to `true` to let container commands
+reach the Internet.
+
+Model defaults: `piModel` sets the Workers AI model for Pi; `claudeModel` and
+`codexModel` set the default models for the container agents. Each defaults to
+the app's value when omitted. A run can name its own model, but a session keeps
+the model it started with.
+
+### What a deploy creates and changes
+
+With both containers on, a deploy creates:
+
+- The Worker on `workers.dev`, as a new version each deploy. The deploy record
+  stores its address, version id, protocol, ready state, and provider list. The
+  deploy is ready only when `/v3/info` answers with the same version id and the
+  configured token. A `foreign` Worker, one this behavior did not make, is left
+  alone unless `takeOver` is true.
+- Worker secrets `AGENT_TOKEN` plus `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or
+  `AI_GATEWAY_TOKEN` as given. The model keys and Gateway token are removed on
+  a later deploy when the new settings no longer set them; `AGENT_TOKEN` and
+  secrets added to the Worker by hand are never removed. Each removal creates
+  one more Worker version, so the record's `versionId` is the version after the
+  removals.
+- SQLite Durable Object namespaces `PiAgent`, `ClaudeAgent`, and `CodexAgent`.
+- Container applications `<worker>-claude` and `<worker>-codex`.
+- One image repository in Cloudflare's registry. The account's registry has a
+  50 GB cap.
+
+No KV namespace, R2 bucket, AI Gateway, or route is created.
+
+Turning a container agent off on an existing Worker is refused unless
+`dropContainers` is true. Its Durable Object class stays bound without a
+container, its container application is deleted, unfinished runs fail, and its
+conversations remain readable.
+
+### Delete
+
+`delete` requires `deleteConversations: true`. It removes the container
+applications, every image tag of the app, and then the Worker. It is safe to
+repeat. If the Worker is already gone but this behavior's record names it,
+`delete` still removes its orphaned container applications and image tags.
+Listing applications in that case needs Containers read/write on the API token;
+without `apiToken`, a Wrangler login with several accounts needs `accountId` or
+`CLOUDFLARE_ACCOUNT_ID`. `delete` refuses a Worker this behavior did not make.
+Old image tags pile up until `delete`.
+
+### Deployment global arguments
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `workerName` | `swamp-agents` | Worker name and first part of its address. Up to 54 lowercase letters, digits, and dashes. |
+| `agentToken` | Required | Token every caller must send. 16 or more printable characters without spaces; use a vault reference. |
+| `accountId` | None | Cloudflare account id, 32 lowercase hex characters. Needed when the login has several accounts. |
+| `apiToken` | None | Cloudflare API token. Without it, Wrangler's own login is used. |
+| `url` | None | Address of the app if it is not the `workers.dev` address, such as a custom domain. HTTPS without credentials, query, or fragment. |
+| `piModel` | App's value | Workers AI model id for Pi when a prompt names none. |
+| `containers` | `none` | Container agents: `none`, `claude`, `codex`, or `claude,codex`. |
+| `containerSize` | `standard-1` | Container size: `lite`, `standard-1` to `standard-4`. |
+| `agentInternet` | `false` | Let commands in the containers reach the Internet, not only the model. |
+| `anthropicApiKey` | None | Anthropic API key as a Worker secret; use a vault reference. |
+| `anthropicBaseUrl` | None | Anthropic API address other than Anthropic's, such as an AI Gateway. |
+| `claudeModel` | App's value | Claude Code model when a prompt names none. |
+| `openaiApiKey` | None | OpenAI API key as a Worker secret; use a vault reference. |
+| `openaiBaseUrl` | None | OpenAI API address other than OpenAI's, such as an AI Gateway. |
+| `codexModel` | App's value | Codex model when a prompt names none. |
+| `aiGatewayToken` | None | Token of an authenticated AI Gateway at the base URLs; use a vault reference. |
+
+### Deployment methods
+
+| Method | Arguments |
+| --- | --- |
+| `deploy` | `takeOver`: boolean, default `false`, replaces a Worker of this name that this behavior did not make. `dropContainers`: boolean, default `false`, turns off container agents whose containers run now, deleting their containers, unfinished runs, and unpushed changes. `readyTimeoutMs`: integer 1 to 3,600,000, default `180000`, how long the new version may take to answer. |
+| `status` | No arguments. Reads the Worker and asks the app without changing anything. Saves `deployed`, `missing`, or `foreign`. |
+| `delete` | `deleteConversations`: boolean, default `false`; must be `true`. Deletes the app, containers, images, conversations, unfinished runs, and unpushed changes. |
+
+Deploy writes a `deployment` resource on each call, including an unready record
+when a deploy is uploaded but does not become ready. Container applications and
+secrets removed on redeploy are recorded.
 
 ## Run prompts
+
+Create a `runner` behavior with the app's URL and token:
 
 ```sh
 swamp behavior create @josh/cloudflare-agents/runner agent \
   --global-arg url=https://swamp-agents.example.workers.dev \
   --global-arg 'token=${{ vault.get("default", "AGENT_TOKEN") }}'
+
 swamp behavior run agent run \
   --input name=haiku --input 'prompt=Write a haiku about queues.'
 swamp data query 'behavior("agent") && name == "run-haiku"' --select content
 ```
 
-| Method   | Does                                                                 |
-| -------- | -------------------------------------------------------------------- |
-| `run`    | Sends a prompt and waits for its result.                             |
-| `submit` | Sends a prompt and returns once the app has stored it.               |
-| `wait`   | Collects the result of a run by `name`, or of the one recorded last. |
-
-| Global argument | Meaning                                                                                                                         |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `url`           | Address of the app. It must be HTTPS, except on this machine (`localhost`), because HTTP would expose the token.                |
-| `token`         | The app's `AGENT_TOKEN`.                                                                                                        |
-| `provider`      | The agent. Only `pi` for now.                                                                                                   |
-| `defaultModel`  | Model for prompts without a `model`. Without it, the app's `PI_MODEL` applies.                                                  |
-| `timeoutMs`     | Limit for one request, 30 seconds by default. `waitTimeoutMs` on `run` and `wait` limits the whole wait, 30 minutes by default. |
-
-A behavior runs one method at a time, so use `submit` to start several prompts
-before you wait for the first.
-
-Every run starts a new conversation, unless you give it a `session`: the
-`sessionId` of an earlier result. The agent then sees what was said before. A
-session keeps the model of its first prompt.
-
-## Work on code
-
-Any Git repository with an HTTPS address works. Push what the agent should start
-from to a branch there, and name the commit:
+To start a prompt and collect it later, use `submit` and `wait`. A behavior runs
+one method at a time, so use separate behaviors or `submit`/`wait` to overlap
+prompts.
 
 ```sh
-swamp behavior run agent run \
-  --input name=fix-typo \
-  --input 'prompt=Fix the typo in the first heading of README.md.' \
-  --input codeRemote=https://git.example.com/me/project.git \
-  --input 'codeToken=${{ vault.get("default", "GIT_TOKEN") }}' \
-  --input codeCommit=0123456789abcdef0123456789abcdef01234567
+swamp behavior run agent submit --input name=jobs --input 'prompt=List three kinds of queue.'
+swamp behavior run agent wait --input name=jobs
 ```
 
-| Argument     | Meaning                                                                                                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `codeRemote` | Address of the repository, without credentials in it.                                                                      |
-| `codeToken`  | Token that can read the repository and push to it. Make it short-lived and for this one repository.                        |
-| `codeCommit` | Full id of the commit to start from. A branch there must have it.                                                          |
-| `codeBranch` | Branch for the result, `agent/<operation id>` by default. It must not exist yet, or be at `codeCommit`. Nothing is forced. |
+### Runner global arguments
 
-The app clones the commit, lets the agent work, and pushes all changes as one
-commit on top of `codeCommit`. A run is finished only when the push is. `code`
-in the result then has:
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `url` | Required | App address. HTTPS without credentials, query, or fragment; plain HTTP works only on this machine (`localhost`, `127.x.x.x`, `[::1]`). |
+| `token` | Required | The app's `AGENT_TOKEN`. 16 or more printable characters without spaces; use a vault reference. |
+| `provider` | `pi` | Agent that runs prompts: `pi`, `claude`, or `codex`. `claude` and `codex` need an app deployed with containers. |
+| `defaultModel` | App's value | Model for prompts that name none: a Workers AI id for `pi`, or the provider's own id for `claude` and `codex`. |
+| `timeoutMs` | `30000` | Limit for each request, 1,000 to 600,000 ms, not for a whole wait. |
 
-- `changed`: whether the agent changed anything. If not, nothing is pushed. That
-  is not an error.
-- `startCommit`, `branch`, and `commit`: where the changes are. For a diff,
-  fetch the branch and run `git diff <startCommit> <commit>`.
-- `changedFiles` and `changedFileCount`.
+### Runner methods
 
-If the agent stops without an answer, the method fails, but what it changed
-until then is still pushed.
+| Method | Arguments |
+| --- | --- |
+| `run` | Starts a prompt and waits for its result. Arguments below, plus `waitTimeoutMs`. |
+| `submit` | Starts a prompt and returns once the app has stored it. Same arguments as `run` without `waitTimeoutMs`. |
+| `wait` | Collects a recorded result: `name`, `session`, `codeToken`, `waitTimeoutMs`. Without `name`, the run recorded last. |
+| `review` | Reviews a diff or files and records a verdict. Arguments below. |
+| `abort` | Stops a run: `name`, `session`, `waitTimeoutMs` (default `600000`). A clone is finished first. |
+| `messages` | Reads a session's messages: `name` or `session`. Writes a `transcript-<session>` resource. |
+| `deleteSession` | Deletes a finished session: `name` or `session`, and `discardChanges` (default `false`). Writes a `session-<session>` resource. |
 
-For a follow-up on the same work, give the `sessionId` as `session` and the last
-result's `code.commit` as `codeCommit`. `codeBranch` can stay the same. The app
-deletes the files after each run and clones again, so you can also commit in
-between. A session is either for code or not, and works on one run at a time.
+Prompt arguments for `run` and `submit`:
 
-### What the agent can do
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `name` | Made from the prompt | Run and result name, up to 64 lowercase letters, digits, and dashes. The same name continues an unfinished run; a different prompt, session, code, or options on an unfinished name is refused. |
+| `prompt` | Required | Prompt text. |
+| `model` | `defaultModel` | Model for this prompt. A session keeps the model it started with. |
+| `effort` | None | `low`, `medium`, `high`, `xhigh`, or `max`. Models differ in what they support. With Pi, a session keeps the effort it started with. |
+| `outputSchema` | None | JSON Schema the answer must match; `output` is then JSON text. Only for `claude` and `codex`. Pi refuses it. |
+| `session` | New session | Session to continue: the `sessionId` of an earlier result. By default each run has its own session. |
+| `codeRemote` | None | Git repository to work on. HTTPS without credentials, query, or fragment; plain HTTP works only on this machine. Needs `codeToken` and `codeCommit`. |
+| `codeToken` | None | Token that can read and push to `codeRemote`. 8 or more printable characters without spaces. Swamp does not store it; use a vault reference. |
+| `codeCommit` | None | Full 40-character lowercase commit id to start from. A branch on `codeRemote` must have it. |
+| `codeBranch` | `agent/<operation id>` | Branch for the result. It must not exist yet or be at `codeCommit`. Nothing is forced. |
+| `readOnly` | `false` | The agent can read the code but not change it, and nothing is pushed. Requires `codeRemote`, `codeToken`, and `codeCommit`, and no `codeBranch`. |
+| `waitTimeoutMs` | `1800000` | Limit for the whole wait, up to 2,147,483,647 ms. Applies to `run`, not `submit`. |
 
-It has tools to read, list, find, search, write, edit, and delete files in the
-repository. It has no shell, so it cannot run tests, builds, package managers,
-or Git, and it cannot rename files or make them executable. It writes a move as
-a new file and a deletion. That would take a container next to the app, which
-this version does not have.
+`readOnly` defaults to `false` here, unlike `@swamp/agent-runner`, where it
+defaults to `true`.
 
-It also cannot:
+A behavior's methods reject arguments they do not declare. Global arguments
+are set on the behavior, not on a method.
 
-- open symbolic links, or write more than 2 MiB to a file at once.
-- see other branches or the history, only the files of the one commit.
-- see the content of submodules and Git LFS files. They stay as they are.
-- return new files that `.gitignore` excludes.
-- take more than 200 turns in one run.
+### Code work
 
-A repository can talk the agent into things, for example with instructions in a
-file. The worst it can do is change files on the result branch. Read the diff
-before you use it, above all changes to scripts and build files.
+Give all three of `codeRemote`, `codeToken`, and `codeCommit`, or none. In
+`readOnly` mode the agent only reads the checkout and nothing is pushed; for a
+review on code the app forces read-only work.
 
-### Limits
+The app clones the start commit, lets the agent work, commits all changed files
+as one commit on top of `codeCommit`, and pushes it to the result branch. A run
+is finished only after the push. Pi has file tools and no shell, so it cannot
+run commands, tests, builds, or Git. Claude Code and Codex run in a container
+with their CLIs, a shell, and a checkout at `/workspace`; the Durable Object
+stages their changed files, writes the one commit itself, and pushes it. In both
+cases `code` in the result reports `remote`, `startCommit`, `branch`, `changed`,
+`commit`, `changedFiles` (at most 1,000), and `changedFileCount`. If nothing
+changed, nothing is pushed; that is not an error.
 
-The app downloads at most 10 MiB for a commit, which is its size as Git packs
-it, without history. Above that, a run fails with `clone_too_large`. The largest
-one tested had 9.2 MiB, with 1,496 files of 44 MB in total. One of 4,000 files
-and 29 MB needed 4 seconds for everything but the model. Both ran in
-`wrangler dev`, not at Cloudflare. The limit is there because a Durable Object
-has 128 MB of memory, and Git needs about four times the download.
+For a follow-up on the same work, pass the previous result's `sessionId` as
+`session` and its `code.commit` as `codeCommit`. A session is either plain,
+code, or review, fixed by its first prompt, and works on one code run at a time.
+A session whose changes could not be pushed keeps them until retried or
+discarded.
 
-Only repositories with SHA-1 ids work, which nearly all have.
+The `codeToken` is never stored in Swamp. The app stores it encrypted while the
+run needs it and deletes it when the run ends. Give it again when a prompt that
+was never sent is resumed with `wait`, or when a failed code step is retried.
+`wait` accepts `codeToken` for that.
 
-### The Git token
+Failure of a code step appears in the result as `status: "failed"` with `reason`
+`<step>_<cause>` (`step` is `clone`, `run`, `commit`, or `push`; `cause` is
+`failed`, `too_large`, `commit_not_found`, `branch_exists`, `token_refused`,
+`token_missing`, `workspace_lost`, or `interrupted`). The app answers an
+operation with a `failure` object with `step`, `reason`, and `message`.
+Transient failures are retried up to 5 times before the step fails. A failed
+operation can go on from the failed step with `wait` and `codeToken`; a run
+whose container was lost with unpushed work cannot be retried.
 
-- **In Swamp** it is never stored. A vault reference is recorded as a reference.
-- **In the app** it is stored encrypted while the run needs it, and deleted when
-  the run ends in any way. The key comes from `AGENT_TOKEN`.
-- **The agent** never sees it. Its tools reach only the checked-out files, and
-  Git's own folder is out of their reach too.
-- The app sends it only to `codeRemote`, and follows no redirect. It refuses
-  addresses that are not HTTPS, contain credentials, or point to an IP address
-  or a private name.
+### Reviews
 
-Since nothing keeps the token, you give it again when a run has to send it
-again:
+`review` takes instructions as `prompt` or `promptFile` (exactly one), and what
+to review as `diff` or `files` (exactly one). `files` are paths in the code at
+`codeCommit` and need `codeRemote`, `codeToken`, and `codeCommit`; a diff needs
+no code. A review on code is read-only. Other arguments are `name`, `model`,
+`effort`, and `waitTimeoutMs` (default `1800000`).
 
-| What happened                               | What to do                                                                                 |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Swamp was stopped, and the app has the run  | `wait`, without a token. The app has it.                                                   |
-| Swamp was stopped before it sent the prompt | Repeat the same `run`. If the operation is on record, `wait` also works, with `codeToken`. |
-| Cloning or pushing failed                   | `wait` with `codeToken`, or the same `run`. The agent is not asked again.                  |
+The result is stored as `review-<name>` with `reviewResult` fields: `verdict`,
+`body`, `findings` (each with `severity` of `critical`, `high`, `medium`, or
+`low`, `file`, optional `line`, `description`, optional `example`, optional
+`suggestion`), and `highestSeverity` (`critical`, `high`, `medium`, `low`, or
+`none`), plus the run fields. Claude Code and Codex are held to a JSON Schema
+for this shape; Pi is given the same format in the prompt and refuses
+`outputSchema`.
 
-After `kill -9`, a run with a `session` needs that `session` on `wait` too.
+The verdict and `highestSeverity` follow the findings whatever the agent wrote:
+a `critical` or `high` finding always fails the review. An answer that is not a
+valid structured review fails with a critical `N/A` finding. A review that stops
+on a usage limit, rate limit, or overloaded API is recorded as failed with
+`capacityStop` true, verdict `fail`, no findings, and does not throw. Other
+unanswered runs are recorded and then fail the method.
 
-## Results
+### Abort, messages, and deleting a session
 
-Each run has two records:
+`abort` stops a run and records how it ended (`unanswered` with reason
+`aborted` if stopped; a finished run stays as it is). A run whose prompt never
+reached the app is recorded as aborted without sending it. Aborting a refused or
+lost run fails.
 
-- `operation-<name>` has the prompt and how far it has come.
-- `run-<name>` has the result. `output`, `exitCode`, `sessionId`, `usage`, and
-  `capacityStop` mean the same as in `@swamp/agent-runner`. `operationId`,
-  `status`, `reason`, `error`, `truncated`, and `model` say more about how it
-  ended. `code` says what happened to the code.
+`messages` reads a session's messages, oldest first, into
+`transcript-<session>`: fields `sessionId`, `provider`, `messages` (each with
+`id`, `role`, `text`, optional `operationId`, `stopReason`, `error`), and
+`updatedAt`. Name a run to read its session, or give `session` directly (then
+the behavior's `provider` is used).
 
-Prompts and answers are stored as plain text in Swamp's data, and in the app's
-Durable Objects, which nothing deletes yet. `usage.costUsd` is an estimate from
-Pi's price list, not your bill.
+`deleteSession` deletes a finished session from the app for good and records
+`session-<session>` with `status: "deleted"`. It needs a `name` or `session`,
+and refuses while a run in it is unfinished or has an uncollected result unless
+`discardChanges` is true. `discardChanges` also deletes changes that could not
+be pushed and results that were not collected. Container snapshots are not
+removed by `deleteSession`.
 
-## When something goes wrong
+### Results and usage
 
-A run's `name` is what makes it safe to repeat. While a run is unfinished, the
-same name and prompt continue it. Once it has finished, they start a new one.
-Without a `name`, one is made from the prompt and the model.
+Each run stores an `operation-<name>` record (prompt, options, state and
+status) and a result: `run-<name>` (`runResult`) or `review-<name>`
+(`reviewResult`). Operation statuses are `recorded` (not confirmed by the app),
+`submitted`, `queued`, `running`, `done`, `unanswered`, `failed` (code could not
+be cloned or pushed), `refused` (the app rejected it), and `lost` (the app no
+longer knows it).
 
-| What happens                                                         | What the method does                                                                                         |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| The run ends without an answer                                       | It stores the result, with `exitCode: 1` and the `reason`, and then fails.                                   |
-| The code cannot be cloned or pushed                                  | It stores the result, with the agent's answer if there is one, and then fails. See below.                    |
-| The wait runs out of time                                            | It fails. The run carries on: use `wait`.                                                                    |
-| The method is cancelled                                              | It stops waiting. The run carries on: use `wait`.                                                            |
-| The network or the app fails while waiting                           | It tries again until `waitTimeoutMs` is over.                                                                |
-| The network or the app fails while sending                           | It tries 5 times, then fails. `wait` sends the prompt again. The app runs it only once.                      |
-| The network or the app fails when `wait` is called on a finished run | It tries 5 times, then fails, because the app may have a newer run. The old result is still in Swamp's data. |
-| 401 or 403                                                           | It fails at once. Fix `token`, then use `wait`.                                                              |
-| 404, another protocol version, or a reply that is not the app's      | It fails at once. Fix `url` or deploy the app that came with this version, then use `wait`.                  |
-| The app refuses the prompt, for example for an unknown model         | It fails and marks the run `refused`. Run it again with other arguments.                                     |
-| The app no longer has a run that it accepted                         | It fails and marks the run `lost`. It does not run the prompt again by itself.                               |
-| `url` changed while a run was unfinished                             | It does not send the prompt to the new app. Set `url` back to finish the run.                                |
+`runResult` has `output` (empty when unanswered; JSON text when `outputSchema`
+was given), `exitCode` (`0` when answered and any code is pushed, otherwise
+`1`), `sessionId`, `effort`, `usage`, `capacityStop`, `name`, `operationId`,
+`status` (`done`, `unanswered`, or `failed`), `reason`, `error`, `truncated`,
+`provider`, `model`, `code`, and `updatedAt`.
 
-### Problems with code
+`usage` is per prompt: both CLIs report per session, and the app computes the
+difference from the previous prompt. Fields are `inputTokens`, `outputTokens`,
+`cacheReadTokens`, `cacheWriteTokens`, `reasoningOutputTokens`, `costUsd`, and
+`numTurns`; `usage` also carries `model`. `costUsd` is an estimate from list
+prices, not a bill, and only some agents and models report one. `capacityStop`
+is true when the run ended on a rate limit or an overloaded provider.
+`truncated` is true when the answer stopped at the model's output limit.
 
-`reason` in the result names the step and what went wrong. After each of these,
-`wait` with `codeToken` goes on from the failed step:
+## What survives
 
-| `reason`                                       | Meaning                                                                                                                |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `clone_commit_not_found`                       | No branch of the repository has `codeCommit`. Push it first.                                                           |
-| `clone_too_large`                              | The commit is over the [limit](#limits).                                                                               |
-| `clone_branch_exists`                          | `codeBranch` exists and is not at `codeCommit`. Use another branch, in a new `run`.                                    |
-| `push_branch_exists`                           | Somebody pushed to `codeBranch` during the run. It is left as it is. Delete it or move it away, and then go on.        |
-| `clone_token_refused`, `push_token_refused`    | The token expired, or does not allow this.                                                                             |
-| `clone_failed`, `commit_failed`, `push_failed` | Something else, which `error` describes. If it looked temporary, such as a server that is down, the app tried 5 times. |
-| `..._interrupted`                              | The app was stopped again and again in this step, for example because the repository takes too much memory.            |
-| `..._token_missing`                            | The app no longer has the token, for example because `AGENT_TOKEN` was changed during the run.                         |
+### A killed Swamp process
 
-A run whose changes were not pushed keeps them in its session, which takes no
-other prompt until the push has worked. To give up on it, start a `run` without
-that `session`.
-
-### After a killed process
-
-Swamp's default datastore saves what a method wrote only when the method ends.
-If the process is killed outright, for example by `kill -9` or a power cut, the
-records of that call are gone, but the run is still in the app. Give its name to
-find it:
+A method records an operation before sending it, and its id is computed from
+data already committed, so a later process computes the same id. If Swamp is
+killed by `kill -9` or a power cut, the app keeps running the operation. Use the
+same `name` (and the `session` if the prompt was given one) with `wait`:
 
 ```sh
 swamp behavior run agent wait --input name=haiku
 ```
 
-If `wait` reports that there is no such run, the prompt was never sent. Repeat
-the same `run` to send it. Repeating `run` also works if the prompt was sent: it
-continues the run that the app has.
+`wait` finds an unrecorded run in the app and collects it. If the app does not
+have it, the prompt was never sent: repeat `run` with the same name to send it.
+Repeating `run` when the app already has it continues that run instead of
+asking the model again. A prompt on code needs `codeToken` again if `wait` has
+to send or retry it. `submit` then `wait` in a workflow saves the first step's
+record before the second starts, so `wait` knows the name.
 
-`wait` without a name cannot see such a run, and returns the newest one on
-record. In a Swamp workflow, use `submit` and `wait` as two steps: the first
-step's records are saved before the second starts.
+If the app accepted an operation and no longer knows it (for example its
+storage was deleted), the result is recorded as `lost` and the prompt is not
+rerun automatically.
 
-The app knows a run by the behavior's id, the name, and the runs recorded before
-it. A second copy of a repository with the same behavior but without its data
-can therefore get the answer of a run that the first copy made under the same
-name and prompt.
+### A stopped Durable Object
 
-## The app's HTTP API
+The app keeps each session's state in its Durable Object's SQLite storage and
+uses the SDK's durability features. A stopped or restarted Durable Object
+resumes unfinished work: Pi's loop and container operations continue, and code
+operations skip completed clone, commit, and push steps. A step that is stopped
+5 times fails with `..._interrupted`; `wait` with `codeToken` can retry it from
+there. A waiting Swamp process retries unreachable or transient server errors
+until `waitTimeoutMs` runs out and then fails, leaving the run in the app for a
+later `wait`.
 
-Every request needs `Authorization: Bearer <AGENT_TOKEN>`, and every response is
-JSON with `protocol: 2`. Failures have an `error` with a `code` and a `message`.
+### A lost container
 
-| Request                                                                                                         | Response                                                                                                                                                                                                                                |
-| --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v2/info`                                                                                                  | The app's name, agents, and default models.                                                                                                                                                                                             |
-| `POST /v2/agents/pi-agent/<session>/operations` with `operationId`, `prompt`, and optionally `model` and `code` | 202 with a `receipt` once the prompt is stored, before the model runs. Sending it again returns 200 with `accepted: false`.                                                                                                             |
-| `GET /v2/agents/pi-agent/<session>/operations/<operationId>?waitMs=25000`                                       | The `operation`, whose `status` is `queued`, `running`, `done`, `unanswered`, or `failed`. It answers after `waitMs` at the latest, which can be at most 25 seconds. An unknown operation is a 404 with the code `operation_not_found`. |
-| `POST /v2/agents/pi-agent/<session>/operations/<operationId>/retry` with `token`                                | A `receipt`. A `failed` operation goes on from the step that failed, with this token. A running one uses the token from now on. A finished one is left as it is.                                                                        |
-| `GET /v2/agents/pi-agent/<session>/transcript`                                                                  | The conversation's `messages`.                                                                                                                                                                                                          |
+If a container is lost, its run fails. For a run on code whose unpushed changes
+were only in the container, the failure is `<step>_workspace_lost`; there is
+nothing to retry, so start a new run. A new run or retry starts a new container
+when needed. Containers sleep after 10 idle minutes.
 
-`code` has `remote`, `token`, `commit`, and `branch`. An operation on code has a
-`code` too, with its `phase` while it runs and the result afterwards, and a
-`failure` with `step`, `reason`, and `message` if it failed. The app has no
-WebSocket routes.
+## Security
 
-A Git server on your own machine works only with
-`npx wrangler dev --var ALLOW_LOCAL_REMOTES:true`. Never deploy with it.
+- **No credentials in the containers.** The model key or AI Gateway token is a
+  Worker secret. The SDK's container egress adds it outside the container to the
+  model requests; the app's `ModelEgress` passes only the model API routes:
+  `POST /v1/messages` and `POST /v1/messages/count_tokens` on the Anthropic
+  placeholder host, and `POST /responses`, `POST /responses/compact`, and
+  `GET /models` on the OpenAI placeholder host. Everything else gets a 403. With
+  `agentInternet` false (the default), container commands cannot reach the
+  Internet, and browser/search tools are disabled. With `agentInternet` true,
+  commands can reach the Internet, but the keys are still not in the container.
+- **The Git token never reaches the agent.** The Durable Object does all Git
+  talking: it fetches the start commit, places it in the workspace without the
+  token, takes the agent's changed files, writes the one commit itself, and
+  pushes it. For Pi, the repository's `.git` directory is hidden out of the
+  agent's reach while it works. The app sends the token only to `codeRemote`,
+  refuses redirects, refuses non-public addresses unless local development
+  allows them, and stores it encrypted while a run needs it. Swamp never stores
+  it.
+- **Caller auth.** Every app request needs `Authorization: Bearer <AGENT_TOKEN>`;
+  the app compares digests in constant time. The runner redacts the app token
+  and Git token from app replies and error messages.
+- **Data.** Prompts and answers are stored as plain text in Swamp data and in
+  the app's Durable Objects. Container snapshots are kept by Cloudflare (see
+  below).
+
+## HTTP contract
+
+Other callers can use the app's HTTP API. Every response is JSON with
+`protocol: 3` and `Cache-Control: no-store`; failures carry
+`error: { code, message }`. Every request needs `Authorization: Bearer
+<AGENT_TOKEN>`. Request bodies are at most 1,048,576 bytes (413
+`request_too_large`). WebSocket routes are not supported (400
+`websocket_not_supported`).
+
+Agent paths use `pi-agent`, `claude-agent`, or `codex-agent`:
+
+| Request | Response |
+| --- | --- |
+| `GET /v3/info` | `app`, `version`, `protocol`, and `providers` with each enabled agent's `defaultModel`. |
+| `POST /v3/agents/<agent>/<session>/operations` | Body `operationId`, `prompt`, optional `model`, `effort`, `outputSchema`, and `code` (`remote`, `token`, `commit`, optional `branch`). 202 with `receipt` (`operationId`, `session`, `accepted: true`) once stored, before the model runs; repeating the same operation returns 200 with `accepted: false`. |
+| `POST /v3/agents/<agent>/<session>/operations/<operationId>/retry` | Body `token`. Returns a `receipt`. For a code operation, a failed one goes on from the failed step, a running one uses the new token from then on, and a finished successful one is unchanged. An operation without code returns 404 `operation_not_found`. |
+| `POST /v3/agents/<agent>/<session>/operations/<operationId>/abort` | Returns `operation`. A stopped operation ends as `unanswered` with reason `aborted`; an already finished one is unchanged. |
+| `GET /v3/agents/<agent>/<session>/operations/<operationId>?waitMs=<ms>` | Returns `operation`, waiting up to `waitMs` (0 to 25,000) for it to settle. An unknown operation is 404 `operation_not_found`. |
+| `GET /v3/agents/<agent>/<session>/transcript` | Returns `messages`, oldest first; empty until the session has operations. |
+| `DELETE /v3/agents/<agent>/<session>?discardChanges=true` | Deletes a finished session and returns `{ deleted: true }`. Without `discardChanges=true`, refuses (409 `session_busy`) while an operation is unfinished or changes could not be pushed. |
+
+An operation has `operationId`, `session`, `status` (`queued`, `running`,
+`done`, `unanswered`, or `failed`), and as applicable `text`, `reason`, `model`,
+`usage`, `error`, `truncated`, `capacityStop`, `code` (with `phase` while
+running and the result once committed), and `failure` (`step`, `reason`,
+`message`). Session and operation ids match
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`. A branch name must be Git-safe and at most
+200 characters.
+
+A session's kind is fixed by its first prompt: `code` when `code` has a branch,
+`review` when it has `code` without a branch, and `plain` without code. Mixing
+kinds, changing a session's model (or Pi's effort), or starting another prompt
+while a session's code is busy returns 409 (`session_kind_fixed`,
+`session_model_fixed`, `session_effort_fixed`, `session_busy`). Other refusals
+include 409 `operation_conflict` (same id with another prompt or options), 409
+`provider_off` (agent not deployed), 400 `invalid_request`, `invalid_remote`,
+`not_supported`, `unknown_model`, `effort_not_supported`, and 401
+`unauthorized`. A missing or too-short `AGENT_TOKEN` secret returns 500
+`token_not_configured`.
+
+## Known limits
+
+- Codex cannot use Workers AI. Use the provider's own API or an AI Gateway.
+- Container snapshots live up to 30 days and have no delete call, so
+  `deleteSession` does not remove them.
+- Old image tags pile up until `delete` removes every tag.
+- The default Pi model accepts only the efforts `high` and `max`; other efforts
+  are refused with the list of supported ones. Pi refuses `outputSchema`.
+- `readOnly` defaults to `false` (unlike `@swamp/agent-runner`, where it is
+  `true`).
+- A review's verdict and `highestSeverity` are forced to follow its findings. A
+  review that stops on a limit is recorded as failed with `capacityStop`.
+- Usage is per prompt, computed by the app as the difference of session totals.
+- Pi code runs download at most 10 MiB (the app object has 128 MB of memory)
+  and allow at most 200 turns; Pi has no shell and cannot rename files or make
+  them executable. Container code fetches and pushes accept remote answers up to
+  500 MiB and limit each request to 8 minutes; an agent's changed files may take
+  at most 100 MiB as a Git pack. `changedFiles` lists at most 1,000 files while
+  `changedFileCount` counts all.
+- Nothing in this extension has been deployed to real Cloudflare yet. Tests and
+  acceptance use local `wrangler dev`, local Docker, and a fake Cloudflare API.
+  Unconfirmed until a real deploy: whether Cloudflare accepts a Durable Object
+  class kept without its container, and whether deleting one image tag removes
+  other tags of the same image (the code works either way).
+
+## Development
+
+Run these from `cloudflare-agents/`:
+
+| Task | Does |
+| --- | --- |
+| `deno task check` | Type-checks behaviors, scripts, and the shared contract script. |
+| `deno task lint` | Lints behaviors, scripts, app source, tests, and containers. |
+| `deno task fmt` | Formats the same files. |
+| `deno task fmt:check` | Checks formatting without changing files. |
+| `deno task verify:contracts` | Checks that Swamp can read the behavior's argument schemas. |
+| `deno task test` | Runs the contract check and the behavior and script tests. |
+| `deno task test:app` | Installs the app's npm dependencies with `npm ci`, type-checks Worker and container code, and runs the app's Vitest tests. Needs Node.js 22.19 or newer. |
+| `deno task pack` | Rewrites `app/packages.json`, a copy of the app's npm files, because Swamp leaves files with npm's names out of a published extension. Run it after any change to `app/package.json`, `app/package-lock.json`, `app/container/package.json`, or `app/container/package-lock.json`. |
+| `deno task acceptance [steps]` | Runs end-to-end acceptance steps against the real app, real model where noted, and real `swamp` command. |
+
+`deno task acceptance` without arguments runs every step; pass step names to
+run only those. The steps are in four groups:
+
+- `auth run kill unsent restart alarm` — Pi on Workers AI.
+- `code codekill coderetry` — Pi on Workers AI, with code.
+- `agents cage boxcode boxkill boxlost boxretry boxreview boxabort boxlarge` —
+  Claude Code and Codex in local Docker containers against a scripted model.
+- `deploy` — Wrangler against a fake Cloudflare account.
+
+A full run sends nine small Workers AI prompts: five in the first group (`auth`
+sends none) and four in the second (`coderetry` sends two). A prompt on code
+takes a few model turns, and `restart`, `alarm`, and `codekill` kill the app
+while the model answers, so the model is asked for that turn again. The
+container steps use a scripted model on this machine, and `deploy` holds its
+one prompt before it reaches the app, so they cost nothing.
+
+Acceptance needs `npm ci` in `app/`, a signed-in `swamp`, Git, a Wrangler login
+with Workers AI for the Pi steps, and Docker for the container and deploy steps.
+The app runs in `wrangler dev` and code comes from a Git server on this machine;
+nothing is deployed to Cloudflare. Acceptance does not run in CI.
+
+`PROTOCOL_VERSION` appears in both the app and the behavior. Raise it in both,
+and change the `/v3` path prefix with it, when a change would break older copies
+of the app that people deploy themselves. The app needs Swamp's minimum version
+above to load behaviors.

@@ -2,7 +2,10 @@
 /** The Pi agent: Pi's loop in a Durable Object, on Workers AI. @module */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  createModels,
+  getSupportedThinkingLevels,
+} from "@earendil-works/pi-ai/models";
 import {
   type AgentChange,
   createRegistry,
@@ -14,13 +17,15 @@ import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { createAI } from "agents/models/pi-ai";
 import { z } from "zod";
-import { SessionAgent } from "./agent.ts";
+import { type Ask, SessionAgent } from "./agent.ts";
 import {
   ApiError,
-  type OperationDetails,
+  type Outcome,
   type SubmitRequest,
+  SubmitSchema,
   type TranscriptMessage,
 } from "./protocol.ts";
+import { CodeWorkspace } from "./workspace.ts";
 
 /** Transcript entry of a submitted prompt. It says whose prompt it is. */
 const PROMPT_KIND = "swamp.prompt";
@@ -29,6 +34,10 @@ const PromptData = z.object({ operationId: z.string() });
 const CODE_EXTENSION = "swamp.code";
 /** Ends an agent that goes round in circles on code; each round costs tokens. */
 const MAX_CODE_TURNS = 200;
+/** The efforts that a caller can name; Pi has two more. */
+const EFFORTS: ReadonlySet<string> = new Set(
+  SubmitSchema.shape.effort.unwrap().options,
+);
 const PAGE = 100;
 const MAX_ERROR_LENGTH = 2_000;
 
@@ -60,7 +69,7 @@ function stoppedOnCapacity(message: AssistantMessage): boolean {
 }
 
 /** Add up what the model reported; nothing when it reported no tokens. */
-function usageOf(messages: AssistantMessage[]): OperationDetails["usage"] {
+function usageOf(messages: AssistantMessage[]): Outcome["usage"] {
   const sum = (pick: (usage: AssistantMessage["usage"]) => number) =>
     messages.reduce((total, { usage }) => total + pick(usage), 0);
   if (sum((usage) => usage.totalTokens) === 0) return undefined;
@@ -80,7 +89,7 @@ function usageOf(messages: AssistantMessage[]): OperationDetails["usage"] {
   };
 }
 
-/** Pi, at `/v2/agents/pi-agent/<session>`. */
+/** Pi, at `/v3/agents/pi-agent/<session>`. */
 export class PiAgent extends SessionAgent {
   readonly ai = createAI({ binding: this.env.AI });
   readonly models = createModels();
@@ -89,7 +98,7 @@ export class PiAgent extends SessionAgent {
   readonly harness = new PiHarness({
     harness: ({ storage, context, instrument }) => {
       this.models.setProvider(this.ai.provider);
-      if (this.worksOnCode) this.#codeExtension();
+      if (this.kind && this.kind !== "plain") this.#codeExtension();
       return Harness.open(
         storage,
         instrument({
@@ -108,23 +117,87 @@ export class PiAgent extends SessionAgent {
   readonly lifecycle = Lifecycle.install(this).use(this.harness)
     .use(this.code.tasks);
 
+  #workspace?: CodeWorkspace;
+  protected place(): CodeWorkspace {
+    return this.#workspace ??= new CodeWorkspace(this.ctx.storage);
+  }
+
   /** Install the file tools, and return them for a new session to select. */
   #codeExtension(): Extension {
-    const extension = this.workspace.extension(CODE_EXTENSION);
+    const readOnly = this.kind === "review";
+    const extension = this.place().extension(CODE_EXTENSION, readOnly);
     this.registry.install(extension);
     return extension;
   }
 
-  protected async prepare({ model, code }: SubmitRequest): Promise<void> {
-    const tools = code
-      ? { extensions: [this.#codeExtension()], maxTurns: MAX_CODE_TURNS }
-      : undefined;
-    if (model !== undefined) await this.#useModel(model, tools);
-    else if (tools) await this.harness.root({ agent: tools });
+  /**
+   * Pi keeps the model and the effort with the session, and prompts already
+   * queued would switch too. So both are chosen when the session is created,
+   * and only then.
+   */
+  protected async prepare(
+    { model: id, effort, outputSchema, code }: SubmitRequest,
+  ): Promise<void> {
+    if (outputSchema) {
+      throw new ApiError(
+        400,
+        "not_supported",
+        "Pi cannot hold an answer to an outputSchema. Ask for JSON in the prompt, or use Claude Code or Codex.",
+      );
+    }
+    const choice: AgentChange = {
+      ...(id && { model: this.#modelOf(id) }),
+      ...(effort && { thinkingLevel: effort }),
+      ...(code &&
+        { extensions: [this.#codeExtension()], maxTurns: MAX_CODE_TURNS }),
+    };
+    if (effort) {
+      // For a session that exists already, the check below says more.
+      const model = this.ai.provider.getModels()
+        .find((each) => each.id === (id ?? this.env.PI_MODEL));
+      const levels = model ? getSupportedThinkingLevels(model) : [effort];
+      if (!levels.includes(effort)) {
+        const offered = levels.filter((level) => EFFORTS.has(level));
+        throw new ApiError(
+          400,
+          "effort_not_supported",
+          `The model has no effort ${effort}. It has: ${
+            offered.join(", ") || "none"
+          }.`,
+        );
+      }
+    }
+    if (Object.keys(choice).length === 0) return;
+    const { created } = await this.harness.root({ agent: choice });
+    if (created || (!id && !effort)) return;
+    const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
+    const now = await root.agent(BACKGROUND_CONTEXT);
+    if (id && now.model?.modelId !== id) {
+      throw new ApiError(
+        409,
+        "session_model_fixed",
+        `This session already uses ${now.model?.modelId}. Start a new session for ${id}.`,
+      );
+    }
+    if (effort && now.thinkingLevel !== effort) {
+      throw new ApiError(
+        409,
+        "session_effort_fixed",
+        "This session already has another effort, which Pi keeps. Start a new session for this one.",
+      );
+    }
+  }
+
+  #modelOf(id: string): { provider: string; modelId: string } {
+    const model = this.ai.provider.getModels().find((item) => item.id === id);
+    if (!model) {
+      throw new ApiError(400, "unknown_model", `Unknown model ${id}.`);
+    }
+    return { provider: model.provider, modelId: model.id };
   }
 
   protected async start(
-    { operationId, prompt }: Pick<SubmitRequest, "operationId" | "prompt">,
+    { operationId, prompt }: Ask,
   ): Promise<{ accepted: boolean }> {
     return await this.harness.submit(prompt, {
       operationId,
@@ -132,32 +205,12 @@ export class PiAgent extends SessionAgent {
     });
   }
 
-  /**
-   * Pi keeps the model with the session, and prompts already queued would
-   * switch too. So a model is chosen when the session is created, and only then.
-   */
-  async #useModel(id: string, agent?: AgentChange): Promise<void> {
-    const model = this.ai.provider.getModels().find((item) => item.id === id);
-    if (!model) {
-      throw new ApiError(400, "unknown_model", `Unknown model ${id}.`);
-    }
-    const ref = { provider: model.provider, modelId: model.id };
-    const { created } = await this.harness.root({
-      agent: { ...agent, model: ref },
-    });
-    if (created) return;
-    const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
-    const current = (await root.agent(BACKGROUND_CONTEXT)).model?.modelId;
-    if (current !== id) {
-      throw new ApiError(
-        409,
-        "session_model_fixed",
-        `This session already uses ${current}. Start a new session for ${id}.`,
-      );
-    }
+  protected async outcome(operationId: string): Promise<Outcome> {
+    const { status, reason, text } = await this.harness.wait(operationId);
+    return { status, reason, text, ...await this.#details(operationId) };
   }
 
-  protected async details(operationId: string): Promise<OperationDetails> {
+  async #details(operationId: string): Promise<Partial<Outcome>> {
     const messages = (await this.#runOf(operationId))
       .flatMap((entry) => entry.model ?? []).filter(isAssistant);
     const last = messages.at(-1);

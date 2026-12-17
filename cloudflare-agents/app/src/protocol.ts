@@ -6,12 +6,12 @@ import { z } from "zod";
  * Raise this with any change an older runner could misread, and change the
  * path prefix with it. Every JSON response carries it.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Path of the app info route. */
-export const INFO_PATH = "/v2/info";
-/** Prefix of every agent route: `/v2/agents/<agent>/<session>/...`. */
-export const AGENTS_PREFIX = "v2/agents";
+export const INFO_PATH = "/v3/info";
+/** Prefix of every agent route: `/v3/agents/<agent>/<session>/...`. */
+export const AGENTS_PREFIX = "v3/agents";
 
 /** Longest a read may wait before it answers, so no request is held for long. */
 export const MAX_WAIT_MS = 25_000;
@@ -39,8 +39,12 @@ export const CodeSchema = z.strictObject({
   token: GitTokenSchema,
   /** Full id of the commit to start from. */
   commit: z.string().regex(/^[0-9a-f]{40}$/),
-  /** Result branch. The app makes it, or moves it on from `commit`. */
-  branch: BranchSchema,
+  /**
+   * Result branch. The app makes it, or moves it on from `commit`. Without one
+   * the agent only reads: its tools cannot change a file, and nothing is ever
+   * pushed.
+   */
+  branch: BranchSchema.optional(),
 });
 export type CodeSource = z.output<typeof CodeSchema>;
 
@@ -48,7 +52,10 @@ export type CodeSource = z.output<typeof CodeSchema>;
 export const SubmitSchema = z.strictObject({
   operationId: IdSchema,
   prompt: z.string().min(1),
-  model: z.string().min(1).max(256).optional(),
+  model: z.string().max(256).regex(/^[A-Za-z0-9@][^\s\p{Cc}]*$/u).optional(),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  /** JSON Schema that the answer must match. */
+  outputSchema: z.record(z.string(), z.json()).optional(),
   code: CodeSchema.optional(),
 });
 export type SubmitRequest = z.output<typeof SubmitSchema>;
@@ -67,19 +74,31 @@ export interface Receipt {
   accepted: boolean;
 }
 
-/** Tokens an operation used, named as in `@swamp/agent-runner`. */
+/**
+ * Tokens an operation used, named as in `@swamp/agent-runner`. What an agent
+ * does not report is left out.
+ */
 export interface Usage {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
+  /** Without what came from a cache. */
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   reasoningOutputTokens?: number;
   costUsd?: number;
-  numTurns: number;
+  numTurns?: number;
 }
 
-/** What a harness can say about an operation beyond its outcome. */
-export interface OperationDetails {
+/** How an agent ended an operation. */
+export interface Outcome {
+  status: "done" | "unanswered";
+  /** The final answer. */
+  text?: string;
+  /**
+   * Why there is no answer: `aborted`, `container_lost`, or another word of the
+   * SDK's. `error` says more if the agent did.
+   */
+  reason?: string;
   model?: string;
   usage?: Usage;
   /** The last error of an unanswered operation, in the provider's words. */
@@ -103,7 +122,8 @@ export const MAX_CHANGED_FILES = 1_000;
 export interface CodeState {
   remote: string;
   startCommit: string;
-  branch: string;
+  /** Missing when the agent only reads. */
+  branch?: string;
   /** Only while it is unfinished. */
   phase?: "cloning" | "working" | "pushing";
   /** This and the rest are set once the agent's work is committed. */
@@ -125,13 +145,15 @@ export type Failure = {
     | "token_refused"
     /** The token is gone, so it has to be sent again. */
     | "token_missing"
+    /** The container is gone, and the agent's changes with it. */
+    | "workspace_lost"
     /** The app was stopped in the middle and could not go on. */
     | "interrupted";
   message: string;
 };
 
 /** One operation's state. An unknown one is a 404 `operation_not_found`. */
-export interface Operation extends OperationDetails {
+export interface Operation extends Omit<Outcome, "status"> {
   operationId: string;
   session: string;
   /**
@@ -139,10 +161,6 @@ export interface Operation extends OperationDetails {
    * still has its answer if the agent gave one, and a retry does only the rest.
    */
   status: "queued" | "running" | "done" | "unanswered" | "failed";
-  /** Why the agent gave no answer, in the harness's words. */
-  reason?: string;
-  /** The final answer. */
-  text?: string;
   code?: CodeState;
   failure?: Failure;
 }
@@ -156,6 +174,14 @@ export interface TranscriptMessage {
   operationId?: string;
   stopReason?: string;
   error?: string;
+}
+
+/** The agents an app can have. */
+export type Provider = "pi" | "claude" | "codex";
+
+export interface ProviderInfo {
+  /** Model of a session that names none. */
+  defaultModel: string;
 }
 
 /** A failure with a stable code, sent as JSON. */
@@ -172,7 +198,12 @@ export class ApiError extends Error {
 /** What a response can hold. Fields that are undefined are left out of it. */
 export interface ReplyBody {
   app?: string;
-  providers?: { pi: { defaultModel: string } };
+  /** Id of the Worker version that answers. */
+  version?: string;
+  /** The agents that this app runs. */
+  providers?: Partial<Record<Provider, ProviderInfo>>;
+  /** Set once a session is deleted. */
+  deleted?: boolean;
   receipt?: Receipt;
   operation?: Operation;
   messages?: TranscriptMessage[];

@@ -9,7 +9,8 @@
  *
  * @module
  */
-import { AppClient } from "./client.ts";
+import { AppClient, type SessionAddress } from "./client.ts";
+import type { BaseContext, DataHandle } from "./context.ts";
 import {
   CloudflareAgentsError,
   CodeFailedError,
@@ -20,11 +21,16 @@ import {
   UnknownOperationError,
 } from "./errors.ts";
 import { pause } from "./pause.ts";
+import { reviewOf } from "./reviews.ts";
 import {
+  type Effort,
   type JsonRecord,
+  type Messages,
   type OperationRecord,
   OperationRecordSchema,
   type Provider,
+  type ReviewResult,
+  ReviewResultSchema,
   type RunResult,
   RunResultSchema,
   type SettledOperation,
@@ -38,17 +44,6 @@ const MAX_RETRY_MS = 15_000;
 /** Attempts at a request that nothing else retries. */
 const ATTEMPTS = 5;
 
-/** Reference to stored data. */
-export interface DataHandle {
-  name: string;
-  version?: number;
-}
-
-/** What a method returns to Swamp. */
-export interface MethodResult {
-  dataHandles: DataHandle[];
-}
-
 /** The behavior's configuration. */
 export interface Globals {
   url: string;
@@ -58,25 +53,8 @@ export interface Globals {
   timeoutMs: number;
 }
 
-/** The parts of Swamp's method context this behavior uses. */
-export interface BehaviorContext {
-  globalArgs: Globals;
-  definition: { id: string; name: string };
-  signal: AbortSignal;
-  logger: {
-    info(message: string, properties?: JsonRecord): void;
-    warning(message: string, properties?: JsonRecord): void;
-  };
-  writeResource(
-    spec: string,
-    name: string,
-    data: JsonRecord,
-  ): Promise<DataHandle>;
-  readModelData(
-    behavior: string,
-    spec: string,
-  ): Promise<{ attributes: unknown }[]>;
-}
+/** Swamp's method context, as a runner uses it. */
+export type BehaviorContext = BaseContext<Globals>;
 
 /** An operation and the record it was just stored in. */
 export interface StoredOperation {
@@ -91,8 +69,18 @@ export interface Prompt {
   model?: string;
   /** Session to continue; without one the prompt gets its own. */
   session?: string;
+  effort?: Effort;
+  outputSchema?: JsonRecord;
+  /** Read the answer as a review. */
+  isReview?: boolean;
   /** Code to work on, without the remote's token. */
-  code?: { remote: string; commit: string; branch?: string };
+  code?: {
+    remote: string;
+    commit: string;
+    branch?: string;
+    /** The agent can only read it, and nothing is pushed. */
+    readOnly?: boolean;
+  };
 }
 
 const now = (): string => new Date().toISOString();
@@ -100,8 +88,27 @@ const trimUrl = (url: string): string => url.replace(/\/+$/, "");
 const retryDelay = (failures: number): number =>
   Math.min(500 * 2 ** (failures - 1), MAX_RETRY_MS);
 
-const isFinished = ({ status }: OperationRecord): boolean =>
-  ["done", "unanswered", "refused", "lost"].includes(status);
+/** Set when the container was lost with the agent's work: nothing to retry. */
+const isGone = (
+  { status, reason }: Pick<OperationRecord, "status" | "reason">,
+) => status === "failed" && reason?.endsWith("_workspace_lost") === true;
+
+/** Whether the next run of this name is a new one. */
+const isFinished = (operation: OperationRecord): boolean =>
+  ["done", "unanswered", "refused", "lost"].includes(operation.status) ||
+  isGone(operation);
+
+/** Whether a recorded run is on this code. Its branch may go unnamed. */
+const isSameCode = (
+  recorded: OperationRecord["code"],
+  given: Prompt["code"],
+): boolean =>
+  recorded?.remote === given?.remote && recorded?.commit === given?.commit &&
+  (recorded?.branch === undefined) === (!given || given.readOnly === true) &&
+  (!given?.branch || given.branch === recorded?.branch);
+
+const isSameJson = (a: unknown, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 async function hash(...parts: (string | undefined)[]): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(parts));
@@ -161,6 +168,7 @@ export class Operations {
             commit: code.startCommit,
             branch: code.branch,
           },
+        isReview: recorded?.isReview,
         status: seen,
       };
     } catch (error) {
@@ -176,17 +184,22 @@ export class Operations {
   async record(request: Prompt): Promise<OperationRecord> {
     const { provider, defaultModel } = this.ctx.globalArgs;
     const { prompt, model = defaultModel, session, code } = request;
+    const { effort, outputSchema, isReview } = request;
     const parts = [provider, model, prompt];
     if (session || code) parts.push(session, code?.remote, code?.commit);
+    if (effort || outputSchema || code?.readOnly) {
+      parts.push(effort, JSON.stringify(outputSchema), String(code?.readOnly));
+    }
     const name = request.name ??
       `prompt-${(await hash(...parts)).slice(0, 12)}`;
     const previous = await this.#recorded(name);
     const isSame = previous?.prompt === prompt && previous.model === model &&
-      previous.provider === provider &&
+      previous.provider === provider && previous.effort === effort &&
+      previous.isReview === isReview &&
+      isSameJson(previous.outputSchema, outputSchema) &&
       (session ?? previous.operationId) === previous.session &&
-      previous.code?.remote === code?.remote &&
-      previous.code?.commit === code?.commit &&
-      (code?.branch ?? previous.code?.branch) === previous.code?.branch;
+      isSameCode(previous.code, code);
+    const given = { prompt, model, effort, outputSchema, isReview };
     if (
       !previous || isFinished(previous) ||
       // A failed run is there to be retried, but it holds up nothing else.
@@ -195,8 +208,7 @@ export class Operations {
       const next = await this.#next(name, previous, session);
       const operation = {
         ...next,
-        prompt,
-        model,
+        ...given,
         code: targetOf(code, next.operationId),
       };
       await this.#save(operation);
@@ -206,8 +218,7 @@ export class Operations {
       // Only the app knows its prompt; sending this one compares them.
       return {
         ...previous,
-        prompt,
-        model,
+        ...given,
         code: targetOf(code, previous.operationId),
         status: "recorded",
       };
@@ -219,7 +230,8 @@ export class Operations {
 
   /** Make sure the app has the operation. Safe to repeat: it has an id. */
   async send(operation: OperationRecord): Promise<StoredOperation> {
-    const { name, prompt, model, code, status, reason } = operation;
+    const { name, prompt, model, effort, outputSchema, code, status, reason } =
+      operation;
     if (status === "refused" || status === "lost") {
       throw new CloudflareAgentsError(
         `"${name}" has no result: the app ${
@@ -246,6 +258,8 @@ export class Operations {
         this.#client.submit(operation, {
           prompt,
           model,
+          effort,
+          outputSchema,
           code: code && { ...code, token: token! },
         })
       );
@@ -266,6 +280,8 @@ export class Operations {
           ...operation,
           prompt: undefined,
           model: undefined,
+          effort: undefined,
+          outputSchema: undefined,
           code: undefined,
           status: "submitted",
         });
@@ -279,7 +295,10 @@ export class Operations {
   /** Let a sent operation go on if it failed and there is a token for it. */
   async #resume(operation: OperationRecord): Promise<StoredOperation> {
     const token = this.codeToken;
-    if (token === undefined) return await this.#save(operation);
+    // A lost workspace has nothing to go on from: the next run is a new one.
+    if (token === undefined || isGone(operation)) {
+      return await this.#save(operation);
+    }
     try {
       const { status } = await this.#retry(() =>
         this.#client.read(operation, 0)
@@ -307,20 +326,13 @@ export class Operations {
     operation: OperationRecord,
     waitTimeoutMs: number,
   ): Promise<DataHandle> {
-    const result = await this.#recordedResult(operation) ??
-      resultOf(operation, await this.#follow(operation, waitTimeoutMs));
-    // The result first: an interruption here leaves the operation unfinished.
-    const handle = await this.ctx.writeResource(
-      "runResult",
-      `run-${operation.name}`,
-      result,
-    );
-    if (operation.status !== result.status) {
-      await this.#update(operation, result.status, result.reason);
-    }
+    const { result, handle } = await this.#settle(operation, waitTimeoutMs);
     const { name } = operation;
-    const { status, reason, error, output, code } = result;
+    const { status, reason, error, code } = result;
+    const isAnswered = "output" in result && result.output !== "";
     if (status === "unanswered") {
+      // A review says itself that it stopped on a limit.
+      if (operation.isReview && result.capacityStop) return handle;
       throw new UnansweredError(sentences(
         `"${name}" ended without an answer (${reason}).`,
         code?.changed && `What it changed is on ${code.branch}.`,
@@ -331,9 +343,118 @@ export class Operations {
       throw new CodeFailedError(sentences(
         `"${name}" is not finished (${reason}).`,
         error,
-        output && "The agent's answer is recorded.",
-        "Call wait with codeToken to go on from there.",
+        isAnswered && "The agent's answer is recorded.",
+        !isGone(result) && "Call wait with codeToken to go on from there.",
       ));
+    }
+    return handle;
+  }
+
+  /** Stop an operation and record how it ended, whatever that is. */
+  async abort(
+    operation: OperationRecord,
+    waitTimeoutMs: number,
+  ): Promise<DataHandle> {
+    if (this.#moved(operation)) {
+      throw new CloudflareAgentsError(
+        `"${operation.name}" was sent to ${operation.url}. Set url back to stop it there.`,
+      );
+    }
+    if (!isFinished(operation)) {
+      try {
+        await this.#retry(() => this.#client.abort(operation));
+      } catch (error) {
+        if (!(error instanceof UnknownOperationError)) throw error;
+        // The app had it and no longer does: as wait records it.
+        if (operation.status !== "recorded") return await this.#lose(operation);
+        // It never got there, and now it never will.
+        const { operationId, session, model } = operation;
+        const aborted = {
+          ...{ operationId, session, model },
+          status: "unanswered" as const,
+          reason: "aborted",
+        };
+        return await this.#saveResult(operation, resultOf(operation, aborted));
+      }
+    } else if (operation.status === "refused" || operation.status === "lost") {
+      throw new CloudflareAgentsError(
+        `"${operation.name}" is not running: the app ${
+          operation.status === "lost" ? "lost" : "refused"
+        } it.`,
+      );
+    }
+    return (await this.#settle(operation, waitTimeoutMs)).handle;
+  }
+
+  /** Whether an operation is over, and what it ended with is recorded. */
+  hasResult(operation: OperationRecord): boolean {
+    return isFinished(operation) || operation.status === "failed";
+  }
+
+  /** A recorded operation in this session whose result is not recorded. */
+  async uncollected(
+    { provider, session }: SessionAddress,
+  ): Promise<OperationRecord | undefined> {
+    return (await this.#read("operation"))
+      .map((record) => OperationRecordSchema.parse(record))
+      .find((operation) =>
+        operation.provider === provider && operation.session === session &&
+        !this.hasResult(operation)
+      );
+  }
+
+  /** Read the messages of a session. */
+  async messages(address: SessionAddress): Promise<Messages> {
+    return await this.#retry(() => this.#client.messages(address));
+  }
+
+  /** Delete a session. Deleting one that is gone changes nothing. */
+  async deleteSession(
+    address: SessionAddress,
+    discardChanges: boolean,
+  ): Promise<void> {
+    await this.#retry(() =>
+      this.#client.deleteSession(address, discardChanges)
+    );
+  }
+
+  /** Wait until an operation is over and record its result. */
+  async #settle(
+    operation: OperationRecord,
+    waitTimeoutMs: number,
+  ): Promise<{ result: RunResult | ReviewResult; handle: DataHandle }> {
+    const result = await this.#recordedResult(operation) ??
+      resultOf(operation, await this.#follow(operation, waitTimeoutMs));
+    return { result, handle: await this.#saveResult(operation, result) };
+  }
+
+  async #saveResult(
+    operation: OperationRecord,
+    result: RunResult | ReviewResult,
+  ): Promise<DataHandle> {
+    const { name, isReview } = operation;
+    const { provider, model, capacityStop } = result;
+    // The result first: an interruption here leaves the operation unfinished.
+    let handle;
+    if (isReview) {
+      const review = "output" in result ? toReview(result) : result;
+      const { verdict, highestSeverity } = review;
+      const tags = {
+        ...{ verdict, highestSeverity, provider },
+        ...(model && { model }),
+        ...(capacityStop && { capacityStop: "true" }),
+      };
+      handle = await this.ctx.writeResource(
+        "reviewResult",
+        `review-${name}`,
+        review,
+        { tags },
+      );
+    } else {
+      handle = await this.ctx.writeResource("runResult", `run-${name}`, result);
+    }
+    if (operation.status !== result.status) {
+      await this.#update(operation, result.status, result.reason);
     }
     return handle;
   }
@@ -443,15 +564,18 @@ export class Operations {
 
   #busy(name: string): CloudflareAgentsError {
     return new CloudflareAgentsError(
-      `"${name}" has an unfinished run with another prompt, model, session, or code. Collect it with wait, or use another name.`,
+      `"${name}" has an unfinished run with another prompt, session, code, or other options. Collect it with wait, or use another name.`,
     );
   }
 
   async #recordedResult(
     { name, operationId }: OperationRecord,
-  ): Promise<RunResult | undefined> {
-    const records = await this.#read("runResult");
-    return records.map((record) => RunResultSchema.parse(record))
+  ): Promise<RunResult | ReviewResult | undefined> {
+    const runs = (await this.#read("runResult"))
+      .map((record) => RunResultSchema.parse(record));
+    const reviews = (await this.#read("reviewResult"))
+      .map((record) => ReviewResultSchema.parse(record));
+    return [...runs, ...reviews]
       .find((result) =>
         result.name === name && result.operationId === operationId &&
         // A failed one may have gone on since.
@@ -459,7 +583,9 @@ export class Operations {
       );
   }
 
-  async #read(spec: "operation" | "runResult"): Promise<unknown[]> {
+  async #read(
+    spec: "operation" | "runResult" | "reviewResult",
+  ): Promise<unknown[]> {
     const { definition } = this.ctx;
     const records = await this.ctx.readModelData(definition.name, spec);
     return records.map(({ attributes }) => attributes);
@@ -508,11 +634,18 @@ function targetOf(
   code: Prompt["code"],
   operationId: string,
 ): OperationRecord["code"] {
-  return code && { ...code, branch: code.branch ?? `agent/${operationId}` };
+  if (!code) return undefined;
+  const { remote, commit, branch = `agent/${operationId}`, readOnly } = code;
+  return { remote, commit, branch: readOnly ? undefined : branch };
+}
+
+function toReview(result: RunResult): ReviewResult {
+  const { output: _output, exitCode: _exitCode, ...rest } = result;
+  return { ...rest, ...reviewOf(result) };
 }
 
 function resultOf(
-  { name, provider }: OperationRecord,
+  { name, provider, effort }: OperationRecord,
   operation: SettledOperation,
 ): RunResult {
   const { operationId, session, status, model, usage } = operation;
@@ -528,6 +661,7 @@ function resultOf(
     output: operation.status === "unanswered" ? "" : operation.text ?? "",
     exitCode: status === "done" ? 0 : 1,
     sessionId: session,
+    effort,
     usage: usage && { ...usage, model },
     capacityStop: operation.capacityStop,
     name,

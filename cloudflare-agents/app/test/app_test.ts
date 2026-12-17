@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { type Call, call, codeOf, gate, session, TOKEN } from "./support.ts";
 import { ai, says } from "./worker.ts";
 
-const AGENT = "/v2/agents/pi-agent";
+const AGENT = "/v3/agents/pi-agent";
 const OTHER_MODEL = "@cf/zai-org/glm-4.7-flash";
 const MODEL = env.PI_MODEL;
 
@@ -17,12 +17,12 @@ beforeEach(() => ai.reset());
 describe("authentication", () => {
   const upgrade = { Upgrade: "websocket", Connection: "Upgrade" };
   const routes: [string, string, Call][] = [
-    ["info", "/v2/info", {}],
+    ["info", "/v3/info", {}],
     ["read", `${AGENT}/auth/operations/op`, {}],
     ["submit", `${AGENT}/auth/operations`, { body: "{}" }],
     ["transcript", `${AGENT}/auth/transcript`, {}],
     ["WebSocket", `${AGENT}/auth`, { headers: upgrade }],
-    ["encoded WebSocket", `/v2/agents/pi%2Dagent/auth`, { headers: upgrade }],
+    ["encoded WebSocket", `/v3/agents/pi%2Dagent/auth`, { headers: upgrade }],
     ["unknown", "/nowhere", {}],
   ];
   it.each(routes)("guards the %s route", async (_name, path, options) => {
@@ -52,23 +52,34 @@ describe("authentication", () => {
 
 describe("routes", () => {
   it("describes the app", async () => {
-    expect((await call("/v2/info")).body).toEqual({
-      protocol: 2,
+    expect((await call("/v3/info")).body).toEqual({
+      protocol: 3,
       app: "@josh/cloudflare-agents",
+      version: env.VERSION.id,
       providers: { pi: { defaultModel: MODEL } },
     });
   });
 
   it.each([
     ["/", "GET"],
-    ["/v2/agents/claude-agent/s/operations", "POST"],
+    ["/v3/agents/model-egress/s/operations", "POST"],
     [`${AGENT}/s`, "GET"],
     [`${AGENT}/s/operations`, "GET"],
     [`${AGENT}/s/operations/op/more`, "GET"],
     [`${AGENT}/s/operations/op`, "DELETE"],
+    [`${AGENT}/s/operations/op/abort`, "GET"],
   ])("answers 404 for %s %s", async (path, method) => {
     expect(codeOf(await call(path, { method })))
       .toEqual([404, "route_not_found"]);
+  });
+
+  it.each(["claude", "codex"])("says that %s is off", async (name) => {
+    const path = `/v3/agents/${name}-agent/s/operations`;
+    const { status, body } = await call(path, {
+      body: JSON.stringify({ operationId: "op", prompt: "x" }),
+    });
+    expect([status, body.error.code]).toEqual([409, "provider_off"]);
+    expect(body.error.message).toContain("Workers Paid plan");
   });
 
   it.each([
@@ -76,6 +87,7 @@ describe("routes", () => {
     ["no prompt", '{"operationId":"op"}'],
     ["an empty prompt", '{"operationId":"op","prompt":""}'],
     ["a bad id", '{"operationId":"a/b","prompt":"x"}'],
+    ["an unknown effort", '{"operationId":"op","prompt":"x","effort":"most"}'],
     ["an unknown field", '{"operationId":"op","prompt":"x","extra":1}'],
   ])("refuses a body with %s", async (_name, body) => {
     expect(codeOf(await call(`${AGENT}/bad/operations`, { body })))

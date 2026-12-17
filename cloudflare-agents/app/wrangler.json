@@ -5,13 +5,20 @@
   "compatibility_date": "2026-12-10",
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
+  "workers_dev": true,
+  "preview_urls": false,
   "ai": { "binding": "AI", "remote": true },
+  "version_metadata": { "binding": "VERSION" },
   "durable_objects": {
     "bindings": [{ "name": "PiAgent", "class_name": "PiAgent" }]
   },
   "exports": {
     "PiAgent": { "type": "durable-object", "storage": "sqlite" }
   },
-  "vars": { "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
+  "vars": {
+    "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    "CLAUDE_MODEL": "claude-sonnet-5-5",
+    "CODEX_MODEL": "gpt-6-astra"
+  },
   "secrets": { "required": ["AGENT_TOKEN"] }
 }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * The routes of one agent object, the same for every harness. A subclass adds
- * the harness: `PiHarness` now, and the SDK's `ContainerHarness` for Claude
- * Code and Codex, whose `wait()` and `pending()` have the same shape.
+ * the harness: the SDK's `PiHarness`, or its `ContainerHarness` for Claude Code
+ * and Codex.
  *
  * @module
  */
 import { DurableObject } from "cloudflare:workers";
+import type { Lifecycle } from "agents/lifecycle";
 import type { z } from "zod";
 import { CodeRuns } from "./code.ts";
 import {
@@ -15,7 +16,7 @@ import {
   IdSchema,
   MAX_REQUEST_BYTES,
   type Operation,
-  type OperationDetails,
+  type Outcome,
   type Receipt,
   reply,
   RetrySchema,
@@ -24,9 +25,9 @@ import {
   type TranscriptMessage,
   WaitSchema,
 } from "./protocol.ts";
-import { CodeWorkspace } from "./workspace.ts";
+import type { CodePlace } from "./workspace.ts";
 
-/** What the routes need from an SDK harness. */
+/** What the routes need from an SDK harness. Both have these in common. */
 export interface AgentHarness {
   wait(
     operationId: string,
@@ -35,6 +36,7 @@ export interface AgentHarness {
   pending(): Promise<
     readonly { operationId: string; status: "queued" | "running" }[]
   >;
+  abort(options: { operationId: string }): Promise<boolean>;
 }
 
 /** Both harnesses end a wait with this reason when they never got the id. */
@@ -76,15 +78,29 @@ async function readBody<S extends z.ZodType>(
 
 const KEY_PREFIX = "operation:";
 const keyOf = (operationId: string): string => KEY_PREFIX + operationId;
-/** Whether the session's operations work on code; the first one decides. */
+/**
+ * What the session's operations have: code to work on, code to look at, or
+ * none. The first one decides.
+ */
 const KIND_KEY = "session:kind";
-type SessionKind = "code" | "plain";
+type SessionKind = "code" | "review" | "plain";
+const KINDS = {
+  code: "This session works on code, so each prompt needs code and a branch.",
+  review:
+    "This session only looks at code, so each prompt needs code, and no branch.",
+  plain: "This session has no code.",
+} as const satisfies Record<SessionKind, string>;
+const kindOf = ({ code }: SubmitRequest): SessionKind =>
+  code ? code.branch ? "code" : "review" : "plain";
 
 /** What makes two submissions the same. A token may be a new one. */
 async function digest(
-  { prompt, model, code }: SubmitRequest,
+  { prompt, model, effort, outputSchema, code }: SubmitRequest,
 ): Promise<string> {
-  const same = [prompt, model, code?.remote, code?.commit, code?.branch];
+  const same = [
+    ...[prompt, model, effort, outputSchema],
+    ...[code?.remote, code?.commit, code?.branch],
+  ];
   const bytes = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(JSON.stringify(same)),
@@ -92,23 +108,28 @@ async function digest(
   return new Uint8Array(bytes).toHex();
 }
 
+/** A prompt with what the agent needs to know about it. */
+export type Ask = Pick<
+  SubmitRequest,
+  "operationId" | "prompt" | "effort" | "outputSchema"
+>;
+
 /** One session of one agent, addressed by its Durable Object's name. */
 export abstract class SessionAgent extends DurableObject<Env> {
   abstract readonly harness: AgentHarness;
+  abstract readonly lifecycle: Pick<Lifecycle, "disableAlarms" | "dispose">;
 
-  #workspace?: CodeWorkspace;
-  /** Made on first use: a session without code needs none of its tables. */
-  protected get workspace(): CodeWorkspace {
-    return this.#workspace ??= new CodeWorkspace(this.ctx.storage);
-  }
+  /** Where this agent's code is. Asked for only once there is some. */
+  protected abstract place(): CodePlace;
 
   readonly code = new CodeRuns({
     storage: this.ctx.storage,
     env: this.env,
-    workspace: () => this.workspace,
+    workspace: () => this.place(),
     agent: {
-      ask: (operationId, prompt) => this.start({ operationId, prompt }),
+      ask: (operationId, request) => this.start({ ...request, operationId }),
       settled: (operationId) => this.harness.wait(operationId),
+      abort: (operationId) => this.harness.abort({ operationId }),
     },
   });
 
@@ -118,17 +139,15 @@ export abstract class SessionAgent extends DurableObject<Env> {
   /** Check or set up what a prompt needs; throws before anything is stored. */
   protected abstract prepare(request: SubmitRequest): Promise<void>;
   /** Give the harness a prompt; resolves before the model runs. */
-  protected abstract start(
-    prompt: Pick<SubmitRequest, "operationId" | "prompt">,
-  ): Promise<{ accepted: boolean }>;
-  /** Facts about a settled operation that the harness's result leaves out. */
-  protected abstract details(operationId: string): Promise<OperationDetails>;
+  protected abstract start(prompt: Ask): Promise<{ accepted: boolean }>;
+  /** How the agent ended an operation, with all it says about it. */
+  protected abstract outcome(operationId: string): Promise<Outcome>;
   /** The session's messages, oldest first. */
   protected abstract transcript(): Promise<TranscriptMessage[]>;
 
-  /** Whether this session's agent works on code. */
-  protected get worksOnCode(): boolean {
-    return this.ctx.storage.kv.get<SessionKind>(KIND_KEY) === "code";
+  /** What this session is for, once it had a prompt. */
+  protected get kind(): SessionKind | undefined {
+    return this.ctx.storage.kv.get<SessionKind>(KIND_KEY);
   }
 
   /** The Lifecycle calls this when the object starts. */
@@ -152,7 +171,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
 
   async #route(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    // "", v2, agents, <agent>, <session>, then the route.
+    // "", v3, agents, <agent>, <session>, then the route.
     const [route, id, ...rest] = url.pathname.split("/").slice(5);
     const on = (method: string, hasId: boolean) =>
       request.method === method && rest.length === 0 &&
@@ -171,6 +190,13 @@ export abstract class SessionAgent extends DurableObject<Env> {
       const receipt = await this.#inTurn(() => this.#retry(id!, token));
       return reply({ receipt });
     }
+    if (
+      route === "operations" && request.method === "POST" &&
+      rest.length === 1 && rest[0] === "abort"
+    ) {
+      await this.#inTurn(() => this.#abort(id!));
+      return reply({ operation: await this.#read(id!, 0) });
+    }
     if (route === "operations" && on("GET", true)) {
       const waitMs = WaitSchema.safeParse(
         url.searchParams.get("waitMs") ?? "0",
@@ -188,6 +214,11 @@ export abstract class SessionAgent extends DurableObject<Env> {
       const [used] = kv.list({ prefix: KEY_PREFIX, limit: 1 });
       return reply({ messages: used ? await this.transcript() : [] });
     }
+    if (route === undefined && request.method === "DELETE") {
+      const discard = url.searchParams.get("discardChanges") === "true";
+      await this.#inTurn(() => this.#delete(discard));
+      return reply({ deleted: true });
+    }
     throw new ApiError(404, "route_not_found", "No such route.");
   }
 
@@ -202,7 +233,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
   }
 
   async #submit(request: SubmitRequest): Promise<Receipt> {
-    const { operationId, prompt, code } = request;
+    const { operationId, code } = request;
     const { kv } = this.ctx.storage;
     const key = keyOf(operationId);
     const sent = await digest(request);
@@ -211,18 +242,16 @@ export abstract class SessionAgent extends DurableObject<Env> {
       throw new ApiError(
         409,
         "operation_conflict",
-        `Operation ${operationId} was submitted with another prompt, model, or code.`,
+        `Operation ${operationId} was submitted with another prompt, other options, or other code.`,
       );
     }
-    const kind: SessionKind = code ? "code" : "plain";
-    const fixed = kv.get<SessionKind>(KIND_KEY);
+    const kind = kindOf(request);
+    const fixed = this.kind;
     if (fixed !== undefined && fixed !== kind) {
       throw new ApiError(
         409,
         "session_kind_fixed",
-        fixed === "code"
-          ? "This session works on code, so each prompt needs code. Give it, or start a new session."
-          : "This session has no code. Start a new session for it.",
+        `${KINDS[fixed]} Start a new session for this.`,
       );
     }
     if (code) this.code.check(operationId, code);
@@ -237,7 +266,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
     // Saved before the submission, so a resend after a crash still matches.
     kv.put(key, sent);
     const accepted = code
-      ? await this.code.submit(operationId, code, prompt)
+      ? await this.code.submit(operationId, code, request)
       : (await this.start(request)).accepted;
     return this.#receipt(operationId, accepted);
   }
@@ -246,6 +275,40 @@ export abstract class SessionAgent extends DurableObject<Env> {
     if (!this.code.get(operationId)) throw unknownOperation(operationId);
     await this.code.retry(operationId, token);
     return this.#receipt(operationId, false);
+  }
+
+  /** Stop an operation. One that is over stays as it is. */
+  async #abort(operationId: string): Promise<void> {
+    if (this.ctx.storage.kv.get(keyOf(operationId)) === undefined) {
+      throw unknownOperation(operationId);
+    }
+    if (this.kind === "plain") await this.harness.abort({ operationId });
+    else await this.code.abort(operationId);
+  }
+
+  /**
+   * Delete everything this session has. It must be finished, and changes that
+   * could not be pushed go only when the caller says so.
+   */
+  async #delete(discardChanges: boolean): Promise<void> {
+    if (this.kind !== undefined) {
+      const [open] = await this.harness.pending();
+      if (open) {
+        throw new ApiError(
+          409,
+          "session_busy",
+          `Operation ${open.operationId} is not finished. Wait for it, or abort it first.`,
+        );
+      }
+      await this.code.sweep();
+      this.code.checkFree({ discardChanges });
+      await this.code.clear();
+    }
+    await this.lifecycle.disableAlarms();
+    await this.lifecycle.dispose();
+    await this.ctx.storage.deleteAll();
+    // What is in memory is of no use now, so the next request starts afresh.
+    setTimeout(() => this.ctx.abort("The session was deleted."), 0);
   }
 
   /**
@@ -258,7 +321,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
     if (this.ctx.storage.kv.get(keyOf(operationId)) === undefined) {
       throw unknownOperation(operationId);
     }
-    if (this.worksOnCode) return await this.#readCode(operationId, waitMs);
+    if (this.kind !== "plain") return await this.#readCode(operationId, waitMs);
     const identity = { operationId, session: this.ctx.id.name! };
     const unsettled = async () =>
       (await this.harness.pending())
@@ -293,6 +356,8 @@ export abstract class SessionAgent extends DurableObject<Env> {
     }
     const outcome = record.asked
       ? await this.#outcome(operationId)
+      : record.aborted
+      ? { status: "unanswered" as const, reason: "aborted" }
       : { status: "failed" as const };
     return {
       ...identity,
@@ -303,19 +368,11 @@ export abstract class SessionAgent extends DurableObject<Env> {
   }
 
   /** What a settled operation ended with. */
-  async #outcome(
-    operationId: string,
-  ): Promise<Omit<Operation, "operationId" | "session">> {
-    const { status, reason, text } = await this.harness.wait(operationId);
+  async #outcome(operationId: string): Promise<Outcome> {
+    const outcome = await this.outcome(operationId);
     // Recorded, but a crash came before the harness got it.
-    if (reason === NOT_FOUND) throw unknownOperation(operationId);
-    return {
-      status,
-      ...(status === "done"
-        ? { text: text ?? "" }
-        : { reason: reason ?? "unknown" }),
-      ...await this.details(operationId),
-    };
+    if (outcome.reason === NOT_FOUND) throw unknownOperation(operationId);
+    return outcome;
   }
 }
 

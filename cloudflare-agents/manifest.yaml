@@ -9,65 +9,62 @@ paths:
 
 description: |
   Run prompts on a [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
-  app from Swamp. The package has two parts: a small Worker app that you deploy,
-  in which the [Pi](https://pi.dev) agent runs on Workers AI inside a Durable
-  Object, and a `runner` behavior that sends it prompts and records the answers.
+  app from Swamp. The extension ships a Worker app, a `deployment` behavior
+  that deploys, checks, and deletes it with Wrangler, and a `runner` behavior
+  that sends prompts, code work, and reviews and records their results. The app
+  runs three agents: [Pi](https://pi.dev) on Workers AI inside a Durable Object,
+  and Claude Code and Codex in Cloudflare Containers.
 
-  The agent can work on code: give it a commit in any Git repository, and it
-  edits files there and pushes its changes to a branch. It has no shell, so it
-  cannot run tests or builds.
-
-  This is an early version, with one agent, Pi. You deploy the app yourself with
-  Wrangler; the README explains how.
+  Containers need the Workers Paid plan and Docker on the machine that deploys
+  them. The extension needs Node.js 22.19 or newer and a Cloudflare login or API
+  token.
 
   ## Usage
 
-  With the app deployed and its token in a vault:
+  With the app token in a vault:
 
   ```sh
+  swamp behavior create @josh/cloudflare-agents/deployment app \
+    --global-arg 'agentToken=${{ vault.get("default", "AGENT_TOKEN") }}'
+  swamp behavior run app deploy
   swamp behavior create @josh/cloudflare-agents/runner agent \
-    --global-arg url=https://swamp-agents.example.workers.dev \
+    --global-arg 'url=${{ data.latest("app", "deployment").attributes.url }}' \
     --global-arg 'token=${{ vault.get("default", "AGENT_TOKEN") }}'
   swamp behavior run agent run \
     --input name=haiku --input 'prompt=Write a haiku about queues.'
   swamp data query 'behavior("agent") && name == "run-haiku"' --select content
   ```
 
-  The app keeps a run going by itself. If Swamp is stopped or killed, `wait`
-  collects the result later, and repeating `run` continues the same run instead
-  of starting a second one:
-
-  ```sh
-  swamp behavior run agent wait --input name=haiku
-  ```
-
-  To work on code, name a repository, a token for it, and the commit to start
-  from. The result has the branch and the commit with the agent's changes:
-
-  ```sh
-  swamp behavior run agent run \
-    --input name=fix-typo \
-    --input 'prompt=Fix the typo in the first heading of README.md.' \
-    --input codeRemote=https://git.example.com/me/project.git \
-    --input 'codeToken=${{ vault.get("default", "GIT_TOKEN") }}' \
-    --input codeCommit=0123456789abcdef0123456789abcdef01234567
-  ```
+  The README covers container agents, keys and AI Gateway, code work, reviews,
+  sessions, the HTTP contract, and every argument.
 
 behaviors:
+  - extensions/behaviors/deployment.ts
   - extensions/behaviors/runner.ts
 
 additionalFiles:
   - LICENSE.md
   - README.md
-  - app/package-lock.json
-  - app/package.json
+  - app/packages.json
+  - app/container/Dockerfile.txt
+  - app/container/claude.ts
+  - app/container/code.ts
+  - app/container/codex.ts
+  - app/container/daemon.ts
+  - app/container/tsconfig.json
+  - app/container/turn.ts
   - app/src/agent.ts
   - app/src/auth.ts
   - app/src/code.ts
+  - app/src/container.ts
+  - app/src/container_workspace.ts
+  - app/src/egress.ts
   - app/src/env.d.ts
   - app/src/index.ts
+  - app/src/packs.ts
   - app/src/pi.ts
   - app/src/protocol.ts
+  - app/src/providers.ts
   - app/src/remote.ts
   - app/src/tokens.ts
   - app/src/workspace.ts
@@ -77,5 +74,7 @@ additionalFiles:
 platforms: []
 labels:
   - agents
+  - claude-code
   - cloudflare
+  - codex
   - workers-ai

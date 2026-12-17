@@ -25,6 +25,8 @@ import {
   Store,
   TOKEN,
 } from "./_lib/test_support.ts";
+import { REVIEW_JSON_SCHEMA } from "./_lib/reviews.ts";
+import { PROTOCOL_VERSION } from "./_lib/schemas.ts";
 import { behavior } from "./runner.ts";
 
 const job = { name: "sum", prompt: "2+2?" };
@@ -75,7 +77,7 @@ Deno.test("run records the prompt before sending it, then the result", async () 
   });
   assertEquals(app.calls[0], {
     method: "POST",
-    path: `/v2/agents/pi-agent/${operationId}/operations`,
+    path: `/v3/agents/pi-agent/${operationId}/operations`,
     token: `Bearer ${TOKEN}`,
     body: { operationId, prompt: "2+2?" },
   });
@@ -521,7 +523,7 @@ Deno.test("the token never reaches data, logs, or errors", async () => {
     ({ body }) => {
       app.prompts.set(String(body?.operationId), body?.prompt);
       return new Response(
-        `{"protocol":2,"receipt":{"operationId":"${body?.operationId}","session":"${escaped}","accepted":true}}`,
+        `{"protocol":${PROTOCOL_VERSION},"receipt":{"operationId":"${body?.operationId}","session":"${escaped}","accepted":true}}`,
       );
     },
   );
@@ -728,7 +730,7 @@ Deno.test("a prompt can continue an earlier session", async () => {
   await assertRejects(
     () => call.wait({ name: "next" }, ctx),
     CloudflareAgentsError,
-    "give wait the same one",
+    "give the same one",
   );
   await call.wait({ name: "next", session }, ctx);
   assertEquals(store.latest("run-next")?.sessionId, session);
@@ -798,4 +800,815 @@ Deno.test("arguments a method does not have are refused", async () => {
     CloudflareAgentsError,
     '"url"',
   );
+});
+
+// Reviews
+
+const DIFF = "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-x\n+y\n";
+const reviewJob = { name: "check", prompt: "Look for bugs.", diff: DIFF };
+const passing = {
+  verdict: "pass",
+  body: "Fine.",
+  findings: [],
+  highestSeverity: "none",
+};
+
+/** The stored data and tags of a review. */
+function reviewOf(store: Store, name = "check") {
+  const write = store.writes.findLast((each) => each.name === `review-${name}`);
+  assert(write, `no review-${name}`);
+  assertEquals(write.spec, "reviewResult");
+  return write;
+}
+
+Deno.test("a review needs instructions as prompt or promptFile, never both", async () => {
+  await using app = new FakeApp();
+  const ctx = new Store().context({ url: app.url });
+  const { prompt: _, ...withoutPrompt } = reviewJob;
+  await assertRejects(
+    () => call.review(withoutPrompt, ctx),
+    CloudflareAgentsError,
+    "prompt or as promptFile",
+  );
+  await assertRejects(
+    () => call.review({ ...reviewJob, promptFile: "rules.md" }, ctx),
+    CloudflareAgentsError,
+    "prompt or as promptFile",
+  );
+  assertEquals(app.calls.length, 0);
+});
+
+Deno.test("a review needs a diff or files, never both", async () => {
+  await using app = new FakeApp();
+  const ctx = new Store().context({ url: app.url });
+  const { diff: _, ...withoutDiff } = reviewJob;
+  for (const args of [withoutDiff, { ...withoutDiff, files: [] }]) {
+    await assertRejects(
+      () => call.review(args, ctx),
+      CloudflareAgentsError,
+      "diff or as files",
+    );
+  }
+  await assertRejects(
+    () => call.review({ ...codeReview, diff: DIFF }, ctx),
+    CloudflareAgentsError,
+    "diff or as files",
+  );
+  assertEquals(app.calls.length, 0);
+});
+
+Deno.test("a review of files needs code, all of it", async () => {
+  await using app = new FakeApp();
+  const ctx = new Store().context({ url: app.url });
+  const { diff: _, ...withoutDiff } = reviewJob;
+  await assertRejects(
+    () => call.review({ ...withoutDiff, files: ["a.ts"] }, ctx),
+    CloudflareAgentsError,
+    "files needs codeRemote",
+  );
+  await assertRejects(
+    () => call.review({ ...codeReview, codeToken: undefined }, ctx),
+    CloudflareAgentsError,
+    "together",
+  );
+  assertEquals(app.calls.length, 0);
+});
+
+const codeReview = {
+  name: "check",
+  prompt: "Look for bugs.",
+  files: ["a.ts", "b/c.ts"],
+  codeRemote: REMOTE,
+  codeToken: CODE_TOKEN,
+  codeCommit: COMMIT,
+};
+
+Deno.test("a review of files reads the code and changes nothing", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  app.state = { status: "done", text: JSON.stringify(passing) };
+  await call.review(codeReview, store.context({ url: app.url }));
+  const body = app.calls[0].body!;
+  assertEquals(body.code, {
+    remote: REMOTE,
+    commit: COMMIT,
+    token: CODE_TOKEN,
+  });
+  assertStringIncludes(String(body.prompt), "CHANGED FILES");
+  assertStringIncludes(String(body.prompt), "a.ts\nb/c.ts");
+  assertEquals(store.latest("operation-check")?.code, {
+    remote: REMOTE,
+    commit: COMMIT,
+  });
+  assertNoCodeToken(store);
+});
+
+Deno.test("a review's instructions can come from a file", async () => {
+  await using app = new FakeApp();
+  const file = await Deno.makeTempFile();
+  try {
+    await Deno.writeTextFile(file, "Only look at naming.\n");
+    const { prompt: _, ...rest } = reviewJob;
+    app.state = { status: "done", text: JSON.stringify(passing) };
+    await call.review(
+      { ...rest, promptFile: file },
+      new Store().context({ url: app.url }),
+    );
+    const prompt = String(app.calls[0].body?.prompt);
+    assert(prompt.startsWith("Only look at naming.\n\nOUTPUT INSTRUCTIONS"));
+    assertStringIncludes(prompt, `DIFF (review these changes`);
+    assertStringIncludes(prompt, DIFF);
+  } finally {
+    await Deno.remove(file);
+  }
+});
+
+Deno.test("only claude and codex are held to the review's JSON Schema", async () => {
+  for (const provider of ["pi", "claude", "codex"] as const) {
+    await using app = new FakeApp();
+    app.state = { status: "done", text: JSON.stringify(passing) };
+    await call.review(
+      reviewJob,
+      new Store().context({ url: app.url, provider }),
+    );
+    const body = app.calls[0].body!;
+    // Every agent gets the format in the prompt.
+    assertStringIncludes(String(body.prompt), '"verdict": "pass" or "fail"');
+    assertEquals(
+      body.outputSchema,
+      provider === "pi" ? undefined : REVIEW_JSON_SCHEMA,
+      provider,
+    );
+  }
+});
+
+Deno.test("the review's JSON Schema is strict at every level", () => {
+  const strict = (schema: Record<string, unknown>, path: string) => {
+    const properties = schema.properties as Record<string, unknown>;
+    assertEquals(schema.additionalProperties, false, path);
+    assertEquals(schema.required, Object.keys(properties), path);
+  };
+  strict(REVIEW_JSON_SCHEMA, "review");
+  const properties = REVIEW_JSON_SCHEMA.properties as Record<
+    string,
+    Record<string, unknown>
+  >;
+  strict(properties.findings.items as Record<string, unknown>, "finding");
+  assertEquals(properties.verdict.enum, ["pass", "fail"]);
+  assertEquals(properties.highestSeverity.enum, [
+    "critical",
+    "high",
+    "medium",
+    "low",
+    "none",
+  ]);
+});
+
+Deno.test("a review is read from the last JSON object in the answer", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const review = {
+    verdict: "fail",
+    body: "One bug.",
+    findings: [{
+      severity: "high",
+      file: "a.ts",
+      line: 1,
+      description: "y is wrong",
+      // What a model writes for a field it leaves empty.
+      example: null,
+      suggestion: null,
+    }],
+    highestSeverity: "high",
+  };
+  app.state = {
+    status: "done",
+    text: `Draft: {"verdict": "pass"}\n\nFinal:\n\`\`\`json\n${
+      JSON.stringify(review)
+    }\n\`\`\`\nDone {ok}.`,
+    model: "claude-x",
+    usage: { inputTokens: 3, outputTokens: 4 },
+  };
+  const { dataHandles } = await call.review(
+    reviewJob,
+    store.context({ url: app.url, provider: "claude" }),
+  );
+  assertEquals(dataHandles.map(({ name }) => name), ["review-check"]);
+  const { data, tags } = reviewOf(store);
+  const { updatedAt: _, operationId: __, sessionId: ___, ...rest } = data;
+  assertEquals(rest, {
+    verdict: "fail",
+    body: "One bug.",
+    findings: [{
+      severity: "high",
+      file: "a.ts",
+      line: 1,
+      description: "y is wrong",
+    }],
+    highestSeverity: "high",
+    usage: { inputTokens: 3, outputTokens: 4, model: "claude-x" },
+    name: "check",
+    status: "done",
+    provider: "claude",
+    model: "claude-x",
+  });
+  assertEquals(tags, {
+    verdict: "fail",
+    highestSeverity: "high",
+    provider: "claude",
+    model: "claude-x",
+  });
+  assertEquals(store.latest("run-check"), undefined);
+  assertEquals(store.statuses("check"), ["recorded", "submitted", "done"]);
+});
+
+Deno.test("a review's verdict and highest severity follow its findings", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const finding = (severity: string) => ({
+    severity,
+    file: "a.ts",
+    description: "x",
+  });
+  app.state = {
+    status: "done",
+    text: JSON.stringify({
+      verdict: "pass",
+      body: "Fine.",
+      findings: [finding("low"), finding("critical")],
+      highestSeverity: "low",
+    }),
+  };
+  await call.review(
+    reviewJob,
+    store.context({ url: app.url, provider: "claude" }),
+  );
+  const { data } = reviewOf(store);
+  assertEquals([data.verdict, data.highestSeverity], ["fail", "critical"]);
+});
+
+Deno.test("an answer that is no review fails the review with a critical finding", async () => {
+  for (const text of ["Looks fine to me.", '{"verdict": "maybe"}', ""]) {
+    await using app = new FakeApp();
+    const store = new Store();
+    app.state = { status: "done", text };
+    await call.review(reviewJob, store.context({ url: app.url }));
+    const { data, tags } = reviewOf(store);
+    assertEquals(data.verdict, "fail", text);
+    assertEquals(data.highestSeverity, "critical");
+    assertEquals(data.findings, [{
+      severity: "critical",
+      file: "N/A",
+      description: "Agent did not produce a structured result",
+    }]);
+    assertEquals(data.body, text || "Agent produced no output");
+    assertEquals(tags?.verdict, "fail");
+  }
+});
+
+Deno.test("a review that stops on a limit is recorded as failed, without throwing", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = {
+    status: "unanswered",
+    reason: "model_error",
+    error: "Rate limited",
+    capacityStop: true,
+  };
+  await call.review(reviewJob, ctx);
+  const { data, tags } = reviewOf(store);
+  assertEquals(
+    [data.verdict, data.findings, data.highestSeverity, data.capacityStop],
+    ["fail", [], "none", true],
+  );
+  assertStringIncludes(String(data.body), "usage limit");
+  assertStringIncludes(String(data.body), "Agent message: Rate limited");
+  assertEquals(tags?.capacityStop, "true");
+  assertEquals(store.latest("operation-check")?.status, "unanswered");
+
+  // It has finished, so the same name reviews again.
+  app.state = { status: "done", text: JSON.stringify(passing) };
+  await call.review(reviewJob, ctx);
+  assertEquals(reviewOf(store).data.verdict, "pass");
+  assertEquals(app.prompts.size, 2);
+});
+
+Deno.test("a review that stops for another reason is recorded, then fails the method", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  app.state = { status: "unanswered", reason: "turn_limit" };
+  await assertRejects(
+    () => call.review(reviewJob, store.context({ url: app.url })),
+    UnansweredError,
+    "(turn_limit)",
+  );
+  const { data } = reviewOf(store);
+  assertEquals([data.verdict, data.highestSeverity], ["fail", "critical"]);
+});
+
+Deno.test("wait collects a review as a review", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = { status: "running" };
+  await assertRejects(
+    () => call.review({ ...reviewJob, waitTimeoutMs: 20 }, ctx),
+    StillRunningError,
+  );
+  app.state = { status: "done", text: JSON.stringify(passing) };
+  const { dataHandles } = await call.wait({ name: "check" }, ctx);
+  assertEquals(dataHandles[0].name, "review-check");
+  assertEquals(reviewOf(store).data.verdict, "pass");
+  assertEquals(store.latest("run-check"), undefined);
+});
+
+// Abort
+
+Deno.test("abort stops a running run and records how it ended", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = { status: "running" };
+  await call.submit(job, ctx);
+  const { dataHandles } = await call.abort({}, ctx);
+  assertEquals(dataHandles[0].name, "run-sum");
+  const id = store.latest("operation-sum")?.operationId;
+  assert(
+    app.calls.some(({ method, path }) =>
+      method === "POST" && path.endsWith(`/operations/${id}/abort`)
+    ),
+  );
+  const { status, reason, exitCode } = store.latest("run-sum")!;
+  assertEquals([status, reason, exitCode], ["unanswered", "aborted", 1]);
+  assertEquals(store.latest("operation-sum")?.status, "unanswered");
+
+  // It has finished, so the same name starts over.
+  app.state = { status: "done", text: "4" };
+  await call.run(job, ctx);
+  assertEquals(app.prompts.size, 2);
+});
+
+Deno.test("abort of a run the app never got records it as aborted", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.faults.push(() => appError(401, "unauthorized"));
+  await assertRejects(() => call.submit(job, ctx), AuthError);
+  await call.abort({ name: "sum" }, ctx);
+  const { status, reason } = store.latest("run-sum")!;
+  assertEquals([status, reason], ["unanswered", "aborted"]);
+  assertEquals(store.latest("operation-sum")?.status, "unanswered");
+  // Nothing is sent afterwards.
+  await assertRejects(() => call.wait({}, ctx), UnansweredError, "aborted");
+  assertEquals(app.prompts.size, 0);
+});
+
+Deno.test("abort of a finished run changes nothing", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.run(job, ctx);
+  const before = store.latest("run-sum");
+  await call.abort({ name: "sum" }, ctx);
+  assertEquals(store.latest("run-sum"), before);
+  assertEquals(store.latest("operation-sum")?.status, "done");
+  assert(!app.calls.some(({ path }) => path.endsWith("/abort")));
+});
+
+Deno.test("abort of a refused, lost, or unknown run fails", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await assertRejects(
+    () => call.abort({ name: "nope" }, ctx),
+    CloudflareAgentsError,
+    'no run named "nope"',
+  );
+  await assertRejects(
+    () => call.abort({}, ctx),
+    CloudflareAgentsError,
+    "has not recorded any run",
+  );
+  app.faults.push(() => appError(400, "unknown_model"));
+  await assertRejects(() => call.submit(job, ctx), RefusedError);
+  await assertRejects(
+    () => call.abort({}, ctx),
+    CloudflareAgentsError,
+    "the app refused it",
+  );
+  await call.submit({ name: "gone", prompt: "x" }, ctx);
+  app.prompts.clear();
+  await assertRejects(() => call.wait({ name: "gone" }, ctx));
+  await assertRejects(
+    () => call.abort({ name: "gone" }, ctx),
+    CloudflareAgentsError,
+    "the app lost it",
+  );
+  assert(!app.calls.some(({ path }) => path.endsWith("/abort")));
+});
+
+Deno.test("abort of a run the app no longer knows records it as lost", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.submit({ name: "gone", prompt: "x" }, ctx);
+  app.prompts.clear();
+  await assertRejects(
+    () => call.abort({ name: "gone" }, ctx),
+    UnknownOperationError,
+    "no longer knows",
+  );
+  assertEquals(store.latest("operation-gone")?.status, "lost");
+});
+
+// Sessions
+
+Deno.test("messages reads a run's session into a transcript", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.run(job, ctx);
+  const session = String(store.latest("run-sum")!.sessionId);
+  const messages = [
+    { id: "1", role: "user", text: "2+2?", operationId: "x" },
+    { id: "2", role: "assistant", text: "4", stopReason: "stop" },
+  ];
+  app.transcripts.set(session, messages);
+  const { dataHandles } = await call.messages({ name: "sum" }, ctx);
+  assertEquals(dataHandles[0].name, `transcript-${session}`);
+  const { updatedAt: _, ...transcript } = store.latest(
+    `transcript-${session}`,
+  )!;
+  assertEquals(transcript, { sessionId: session, provider: "pi", messages });
+  assertEquals(
+    app.calls.at(-1)?.path,
+    `/v3/agents/pi-agent/${session}/transcript`,
+  );
+});
+
+Deno.test("messages reads a session named itself, with the behavior's provider", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  await call.messages(
+    { session: "s-1" },
+    store.context({ url: app.url, provider: "codex" }),
+  );
+  assertEquals(store.latest("transcript-s-1")?.messages, []);
+  assertEquals(store.latest("transcript-s-1")?.provider, "codex");
+  assertEquals(app.calls.map(({ path }) => path), [
+    "/v3/agents/codex-agent/s-1/transcript",
+  ]);
+});
+
+Deno.test("a transcript that is not the app's is refused", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  app.transcripts.set("s-1", [{ role: "user" }]);
+  await assertRejects(
+    () => call.messages({ session: "s-1" }, store.context({ url: app.url })),
+    IncompatibleAppError,
+  );
+  assertEquals(store.writes, []);
+});
+
+const deletes = (app: FakeApp) =>
+  app.calls.filter(({ method }) => method === "DELETE");
+
+Deno.test("deleteSession needs a name or a session", async () => {
+  await using app = new FakeApp();
+  await assertRejects(
+    () => call.deleteSession({}, new Store().context({ url: app.url })),
+    CloudflareAgentsError,
+    "with name or session",
+  );
+  assertEquals(app.calls.length, 0);
+});
+
+Deno.test("deleteSession refuses a session whose result is not recorded", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.submit(job, ctx);
+  const session = String(store.latest("operation-sum")!.session);
+  for (const which of [{ name: "sum" }, { session }]) {
+    await assertRejects(
+      () => call.deleteSession(which, ctx),
+      CloudflareAgentsError,
+      'result of "sum" is not recorded',
+    );
+  }
+  assertEquals(deletes(app), []);
+
+  // Unless what is not collected may go.
+  await call.deleteSession({ name: "sum", discardChanges: true }, ctx);
+  assertEquals(app.deleted, [{ session, discardChanges: true }]);
+});
+
+Deno.test("deleteSession deletes a finished session and records it", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url, provider: "claude" });
+  await call.run(job, ctx);
+  const session = String(store.latest("run-sum")!.sessionId);
+  const { dataHandles } = await call.deleteSession({ name: "sum" }, ctx);
+  assertEquals(dataHandles[0].name, `session-${session}`);
+  const { updatedAt: _, ...record } = store.latest(`session-${session}`)!;
+  assertEquals(record, {
+    sessionId: session,
+    provider: "claude",
+    status: "deleted",
+  });
+  assertEquals(deletes(app).map(({ path }) => path), [
+    `/v3/agents/claude-agent/${session}`,
+  ]);
+  assertEquals(app.deleted, [{ session, discardChanges: false }]);
+  assert(ctx.logs.some((log) => log.startsWith("Deleting session")));
+});
+
+Deno.test("a session the app will not delete is not recorded as deleted", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  app.faults.push(() => appError(409, "session_busy", "Not finished."));
+  await assertRejects(
+    () =>
+      call.deleteSession({ session: "s-1" }, store.context({ url: app.url })),
+    RefusedError,
+    "Not finished.",
+  );
+  assertEquals(store.latest("session-s-1"), undefined);
+});
+
+// Effort, outputSchema, readOnly
+
+Deno.test("effort is sent, recorded, and part of what makes a run the same", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.run({ ...job, effort: "high" }, ctx);
+  assertEquals(app.calls[0].body?.effort, "high");
+  assertEquals(store.latest("operation-sum")?.effort, "high");
+  assertEquals(store.latest("run-sum")?.effort, "high");
+
+  app.state = { status: "running" };
+  await call.submit({ ...job, effort: "low" }, ctx);
+  await assertRejects(
+    () => call.submit({ ...job, effort: "medium" }, ctx),
+    CloudflareAgentsError,
+    "use another name",
+  );
+  // Without a name, another effort is another run.
+  await call.submit({ prompt: "x", effort: "low" }, ctx);
+  await call.submit({ prompt: "x", effort: "max" }, ctx);
+  assertEquals(app.prompts.size, 4);
+});
+
+Deno.test("only the efforts there are are accepted", () => {
+  const { run, submit, review } = behavior.methods;
+  const cases = [[run, job], [submit, job], [review, reviewJob]] as const;
+  for (const [method, args] of cases) {
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      assert(method.arguments.safeParse({ ...args, effort }).success, effort);
+    }
+    assert(!method.arguments.safeParse({ ...args, effort: "minimal" }).success);
+  }
+});
+
+Deno.test("an effort the model does not have is refused by the app, once", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  // What Pi says for a model without that level; the runner cannot know it.
+  app.faults.push(() =>
+    appError(400, "effort_not_supported", "The model has no effort max.")
+  );
+  await assertRejects(
+    () => call.run({ ...job, effort: "max" }, ctx),
+    RefusedError,
+    "no effort max",
+  );
+  assertEquals(store.latest("operation-sum")?.status, "refused");
+  assertEquals(store.latest("operation-sum")?.reason, "effort_not_supported");
+  await assertRejects(() => call.wait({}, ctx), CloudflareAgentsError);
+  assertEquals(app.count("POST"), 1);
+  await call.run({ ...job, effort: "low" }, ctx);
+  assertEquals(app.calls.at(-2)?.body?.effort, "low");
+});
+
+const schema = {
+  type: "object",
+  properties: { sum: { type: "integer" } },
+  required: ["sum"],
+};
+
+Deno.test("an outputSchema is sent to claude and codex, and recorded", async () => {
+  for (const provider of ["claude", "codex"] as const) {
+    await using app = new FakeApp();
+    const store = new Store();
+    const ctx = store.context({ url: app.url, provider });
+    app.state = { status: "done", text: '{"sum":4}' };
+    await call.run({ ...job, outputSchema: schema }, ctx);
+    assertEquals(app.calls[0].body?.outputSchema, schema);
+    assertEquals(store.latest("operation-sum")?.outputSchema, schema);
+    assertEquals(store.latest("run-sum")?.output, '{"sum":4}');
+
+    // Another schema under the same unfinished name is another run.
+    app.state = { status: "running" };
+    await call.submit({ ...job, name: "next", outputSchema: schema }, ctx);
+    await assertRejects(
+      () => call.submit({ ...job, name: "next" }, ctx),
+      CloudflareAgentsError,
+      "use another name",
+    );
+  }
+});
+
+Deno.test("pi refuses an outputSchema before anything is recorded or sent", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  for (const method of [call.run, call.submit]) {
+    await assertRejects(
+      () => method({ ...job, outputSchema: schema }, ctx),
+      CloudflareAgentsError,
+      "outputSchema",
+    );
+  }
+  assertEquals([app.calls.length, store.writes], [0, []]);
+});
+
+Deno.test("an outputSchema must be a JSON object", () => {
+  const { run } = behavior.methods;
+  for (const outputSchema of ["{}", [], 1]) {
+    assert(!run.arguments.safeParse({ ...job, outputSchema }).success);
+  }
+});
+
+Deno.test("readOnly sends the code without a branch, and is its own run", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  await call.run({ ...codeJob, readOnly: true }, ctx);
+  assertEquals(app.calls[0].body?.code, {
+    remote: REMOTE,
+    commit: COMMIT,
+    token: CODE_TOKEN,
+  });
+  assertEquals(store.latest("operation-sum")?.code, {
+    remote: REMOTE,
+    commit: COMMIT,
+  });
+
+  // Not the same run as one that may change the code.
+  app.state = { status: "running" };
+  await call.submit({ ...codeJob, readOnly: true }, ctx);
+  await assertRejects(
+    () => call.submit(codeJob, ctx),
+    CloudflareAgentsError,
+    "use another name",
+  );
+  assertNoCodeToken(store);
+});
+
+Deno.test("readOnly needs code, and no codeBranch", async () => {
+  await using app = new FakeApp();
+  const ctx = new Store().context({ url: app.url });
+  for (
+    const args of [
+      { ...job, readOnly: true },
+      { ...codeJob, readOnly: true, codeBranch: "b" },
+    ]
+  ) {
+    await assertRejects(
+      () => call.run(args, ctx),
+      CloudflareAgentsError,
+      "readOnly is for a run on code",
+    );
+  }
+  assertEquals(app.calls.length, 0);
+});
+
+// A lost workspace
+
+const workspaceLost = {
+  status: "failed",
+  text: "I changed it.",
+  failure: {
+    step: "commit",
+    reason: "workspace_lost",
+    message: "The container is gone, and the changes with it.",
+  },
+};
+
+Deno.test("a run whose workspace was lost is not retried, and the next run is new", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = workspaceLost;
+  const failed = await assertRejects(
+    () => call.run(codeJob, ctx),
+    CodeFailedError,
+    "(commit_workspace_lost). The container is gone",
+  );
+  // There is nothing to go on with, so it does not say to.
+  assert(!failed.message.includes("codeToken"), failed.message);
+  const { status, reason, output } = store.latest("run-sum")!;
+  assertEquals([status, reason, output], [
+    "failed",
+    "commit_workspace_lost",
+    "I changed it.",
+  ]);
+  const first = store.latest("operation-sum")!;
+  assertEquals([first.status, first.reason], [
+    "failed",
+    "commit_workspace_lost",
+  ]);
+
+  // wait reports it again, even with a token, and sends nothing.
+  await assertRejects(
+    () => call.wait({ name: "sum", codeToken: CODE_TOKEN }, ctx),
+    CodeFailedError,
+    "commit_workspace_lost",
+  );
+  assertEquals(app.calls.filter(({ path }) => path.endsWith("/retry")), []);
+  assertEquals(app.prompts.size, 1);
+
+  // The same run again starts a new one: exactly one.
+  app.state = { status: "done", text: "4" };
+  await call.run(codeJob, ctx);
+  const second = store.latest("operation-sum")!;
+  assert(second.operationId !== first.operationId);
+  assertEquals([second.status, app.prompts.size], ["done", 2]);
+  assertEquals(app.retries, []);
+});
+
+// Providers
+
+Deno.test("each provider is sent to its own agent, and recorded", async () => {
+  for (const provider of ["pi", "claude", "codex"] as const) {
+    await using app = new FakeApp();
+    const store = new Store();
+    await call.run(job, store.context({ url: app.url, provider }));
+    const { operationId } = store.latest("operation-sum")!;
+    assertEquals(
+      app.calls[0].path,
+      `/v3/agents/${provider}-agent/${operationId}/operations`,
+    );
+    assertEquals(store.latest("operation-sum")?.provider, provider);
+    assertEquals(store.latest("run-sum")?.provider, provider);
+  }
+});
+
+Deno.test("each provider's usage is recorded as it reports it", async () => {
+  const usages = {
+    pi: { inputTokens: 10, outputTokens: 2, costUsd: 0.001, numTurns: 1 },
+    claude: {
+      inputTokens: 10,
+      outputTokens: 2,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 50,
+      costUsd: 0.02,
+      numTurns: 3,
+    },
+    codex: {
+      inputTokens: 10,
+      outputTokens: 2,
+      cacheReadTokens: 40,
+      reasoningOutputTokens: 7,
+      numTurns: 1,
+    },
+  };
+  for (const [provider, usage] of Object.entries(usages)) {
+    await using app = new FakeApp();
+    const store = new Store();
+    app.state = { status: "done", text: "4", model: `${provider}-m`, usage };
+    await call.run(
+      job,
+      store.context({ url: app.url, provider: provider as "pi" }),
+    );
+    assertEquals(store.latest("run-sum")?.usage, {
+      ...usage,
+      model: `${provider}-m`,
+    });
+  }
+});
+
+Deno.test("a run stays with the provider it was sent to", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  app.state = { status: "running" };
+  await call.submit(job, store.context({ url: app.url }));
+  const claude = store.context({ url: app.url, provider: "claude" });
+  // Another provider is another run, which the unfinished one holds up.
+  await assertRejects(
+    () => call.submit(job, claude),
+    CloudflareAgentsError,
+    "use another name",
+  );
+  app.state = { status: "done", text: "4" };
+  await call.wait({}, claude);
+  assert(app.calls.at(-1)?.path.startsWith("/v3/agents/pi-agent/"));
+  assertEquals(store.latest("run-sum")?.provider, "pi");
+  await call.messages({ name: "sum" }, claude);
+  assert(app.calls.at(-1)?.path.startsWith("/v3/agents/pi-agent/"));
 });

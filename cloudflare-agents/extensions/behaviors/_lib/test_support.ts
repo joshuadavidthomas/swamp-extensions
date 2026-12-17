@@ -3,7 +3,12 @@
 import type { z } from "npm:zod@4";
 import { behavior } from "../runner.ts";
 import type { BehaviorContext, Globals } from "./operations.ts";
-import { type JsonRecord, PROTOCOL_VERSION } from "./schemas.ts";
+import {
+  INFO_PATH,
+  type JsonRecord,
+  MADE_BY,
+  PROTOCOL_VERSION,
+} from "./schemas.ts";
 
 /** The fake app's token. */
 export const TOKEN = "test-token-0123456789";
@@ -49,8 +54,18 @@ export class FakeApp implements AsyncDisposable {
   state: JsonRecord = { status: "done", text: "4" };
   /** What reads report once a failed operation was retried. */
   afterRetry: JsonRecord = { status: "done", text: "4" };
+  /** What the app says about itself. */
+  info: JsonRecord = {
+    app: MADE_BY,
+    version: "version-1",
+    providers: { pi: { defaultModel: "@cf/fake/model" } },
+  };
   /** Tokens that came with retries. */
   readonly retries: unknown[] = [];
+  /** Messages of each session, as the transcript route returns them. */
+  readonly transcripts = new Map<string, JsonRecord[]>();
+  /** Sessions that were deleted, with whether changes were discarded. */
+  readonly deleted: { session: string; discardChanges: boolean }[] = [];
   readonly #server: Deno.HttpServer<Deno.NetAddr>;
 
   constructor() {
@@ -82,18 +97,35 @@ export class FakeApp implements AsyncDisposable {
     const fault = await this.faults.shift()?.(call);
     if (fault) return fault;
     if (call.token !== `Bearer ${TOKEN}`) return appError(401, "unauthorized");
-    const [session, , id, retry] = url.pathname.split("/").slice(4);
-    if (retry && this.prompts.has(id)) {
+    if (url.pathname === INFO_PATH) return appReply(this.info);
+    const [session, route, id, action] = url.pathname.split("/").slice(4);
+    if (route === "transcript") {
+      return appReply({ messages: this.transcripts.get(session) ?? [] });
+    }
+    if (route === undefined && call.method === "DELETE") {
+      const discardChanges = url.searchParams.get("discardChanges") === "true";
+      this.deleted.push({ session, discardChanges });
+      return appReply({ deleted: true });
+    }
+    const known = this.prompts.has(id) &&
+      (this.#sessions.get(id) ?? session) === session;
+    if (action === "retry" && known) {
+      const failure = this.state.failure as JsonRecord | undefined;
+      if (failure?.reason === "workspace_lost") {
+        return appError(409, "workspace_lost", String(failure.message));
+      }
       this.retries.push(call.body?.token);
       this.state = this.afterRetry;
       return appReply({
         receipt: { operationId: id, session, accepted: false },
       });
     }
-    if (call.body && !retry) return this.#submit(session, call.body);
-    const known = this.prompts.has(id) &&
-      (this.#sessions.get(id) ?? session) === session;
+    if (call.body && !action) return this.#submit(session, call.body);
     if (!known) return appError(404, "operation_not_found");
+    if (
+      action === "abort" &&
+      ["queued", "running"].includes(String(this.state.status))
+    ) this.state = { status: "unanswered", reason: "aborted" };
     return appReply({ operation: { operationId: id, session, ...this.state } });
   }
 
@@ -115,7 +147,12 @@ export class FakeApp implements AsyncDisposable {
 
 /** Data that outlives one method call, as a Swamp repository does. */
 export class Store {
-  writes: { spec: string; name: string; data: JsonRecord }[] = [];
+  writes: {
+    spec: string;
+    name: string;
+    data: JsonRecord;
+    tags?: Record<string, string>;
+  }[] = [];
 
   /**
    * Go back to what is stored now. Swamp's default datastore commits when a
@@ -154,12 +191,12 @@ export class Store {
       signal,
       logs,
       logger: { info: log, warning: log },
-      writeResource: (spec, name, data) => {
+      writeResource: (spec, name, data, options) => {
         const { schema } = behavior
           .resources[spec as keyof typeof behavior.resources];
         // Through JSON, as Swamp stores it.
         const stored = JSON.parse(JSON.stringify(schema.parse(data)));
-        this.writes.push({ spec, name, data: stored });
+        this.writes.push({ spec, name, data: stored, tags: options?.tags });
         return Promise.resolve({ name, version: this.writes.length });
       },
       readModelData: (_behavior, spec) => {
@@ -175,7 +212,8 @@ export class Store {
   }
 }
 
-const { run, submit, wait } = behavior.methods;
+const { run, submit, wait, review, abort, messages, deleteSession } =
+  behavior.methods;
 
 /** Parse arguments as Swamp does, then call the method. */
 export const call = {
@@ -185,4 +223,14 @@ export const call = {
     submit.execute(submit.arguments.parse(args), ctx),
   wait: (args: z.input<typeof wait.arguments>, ctx: BehaviorContext) =>
     wait.execute(wait.arguments.parse(args), ctx),
+  review: (args: z.input<typeof review.arguments>, ctx: BehaviorContext) =>
+    review.execute(review.arguments.parse(args), ctx),
+  abort: (args: z.input<typeof abort.arguments>, ctx: BehaviorContext) =>
+    abort.execute(abort.arguments.parse(args), ctx),
+  messages: (args: z.input<typeof messages.arguments>, ctx: BehaviorContext) =>
+    messages.execute(messages.arguments.parse(args), ctx),
+  deleteSession: (
+    args: z.input<typeof deleteSession.arguments>,
+    ctx: BehaviorContext,
+  ) => deleteSession.execute(deleteSession.arguments.parse(args), ctx),
 };

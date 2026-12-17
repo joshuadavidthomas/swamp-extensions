@@ -1,0 +1,14 @@
+{
+  "name": "cloudflare-agents-container",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.289",
+    "@openai/codex": "0.157.0",
+    "agents": "0.37.1"
+  }
+}

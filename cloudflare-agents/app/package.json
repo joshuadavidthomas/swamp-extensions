@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p container",
     "test": "vitest run"
   },
   "engines": {
@@ -20,13 +20,14 @@
     "@earendil-works/pi-telemetry": "1.10.0",
     "@platformatic/vfs": "0.5.0",
     "agents": "0.37.1",
+    "wrangler": "4.175.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.12.1",
     "@cloudflare/workers-types": "5.20261216.1",
+    "@types/node": "24.19.5",
     "typescript": "7.0.2",
-    "vitest": "5.1.2",
-    "wrangler": "4.175.0"
+    "vitest": "5.1.2"
   }
 }

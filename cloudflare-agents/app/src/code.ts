@@ -15,10 +15,11 @@ import {
   type CodeSource,
   type CodeState,
   type Failure,
+  type SubmitRequest,
 } from "./protocol.ts";
 import { CodeError, Remote, remoteProblem } from "./remote.ts";
 import { TokenStore } from "./tokens.ts";
-import type { CodeTarget, CodeWorkspace, CommitResult } from "./workspace.ts";
+import type { CodePlace, CodeTarget, CommitResult } from "./workspace.ts";
 
 const PREFIX = "code:";
 const PROMPT_PREFIX = "prompt:";
@@ -31,7 +32,6 @@ const RETRIES = {
 
 /** What is stored about one operation. The token is kept apart from it. */
 interface CodeRecord extends CodeTarget {
-  operationId: string;
   remote: string;
   /** Number of the Task run that works on it: a retry starts the next one. */
   run: number;
@@ -42,8 +42,13 @@ interface CodeRecord extends CodeTarget {
   asked?: boolean;
   result?: CommitResult;
   failure?: Failure;
+  /** Nothing more is done, and changes are not pushed. */
+  aborted?: boolean;
   finished: boolean;
 }
+
+/** Kept until the code is there and the agent can have it. */
+type StoredPrompt = Pick<SubmitRequest, "prompt" | "effort" | "outputSchema">;
 
 type TaskInput = { operationId: string; run: number };
 
@@ -56,15 +61,17 @@ const STEP_OF = {
 /** What these operations need from the agent. */
 export interface PromptRunner {
   /** Give the agent a prompt. Safe to repeat. */
-  ask(operationId: string, prompt: string): Promise<unknown>;
+  ask(operationId: string, prompt: StoredPrompt): Promise<unknown>;
   /** Resolves once the agent is done with it. */
   settled(operationId: string): Promise<unknown>;
+  /** Stop working on it. */
+  abort(operationId: string): Promise<unknown>;
 }
 
 export interface CodeRunsOptions {
   storage: DurableObjectStorage;
   env: Pick<Env, "AGENT_TOKEN" | "ALLOW_LOCAL_REMOTES">;
-  workspace: () => CodeWorkspace;
+  workspace: () => CodePlace;
   agent: PromptRunner;
 }
 
@@ -101,20 +108,28 @@ export class CodeRuns {
         `The app cannot use this code.remote: ${problem}.`,
       );
     }
-    for (const other of this.#records()) {
-      if (other.operationId === operationId) continue;
-      if (!other.finished) {
+    this.checkFree({ except: operationId });
+  }
+
+  /** Refuse while other work needs this session's code. */
+  checkFree({ except, discardChanges }: {
+    except?: string;
+    discardChanges?: boolean;
+  }): void {
+    for (const { operationId, finished, failure, cloned } of this.#records()) {
+      if (operationId === except) continue;
+      if (!finished) {
         throw new ApiError(
           409,
           "session_busy",
-          `Operation ${other.operationId} still works on this session's code. Wait for it, or use another session.`,
+          `Operation ${operationId} still works on this session's code. Wait for it, or use another session.`,
         );
       }
-      if (other.failure && other.cloned) {
+      if (failure && cloned && !discardChanges) {
         throw new ApiError(
           409,
           "session_busy",
-          `Operation ${other.operationId} has changes that were not pushed. Retry it, or use another session.`,
+          `Operation ${operationId} has changes that were not pushed. Retry it, or use another session.`,
         );
       }
     }
@@ -129,7 +144,7 @@ export class CodeRuns {
   async submit(
     operationId: string,
     { remote, token, commit, branch }: CodeSource,
-    prompt: string,
+    { prompt, effort, outputSchema }: StoredPrompt,
   ): Promise<boolean> {
     if (this.get(operationId)) {
       await this.retry(operationId, token);
@@ -137,7 +152,8 @@ export class CodeRuns {
     }
     const sealed = await this.#tokens.seal(operationId, token);
     // As bytes: a value may be 2 MB, and some strings take two bytes a letter.
-    this.#kv.put(PROMPT_PREFIX + operationId, new TextEncoder().encode(prompt));
+    const stored = JSON.stringify({ prompt, effort, outputSchema });
+    this.#kv.put(PROMPT_PREFIX + operationId, new TextEncoder().encode(stored));
     this.#tokens.put(operationId, sealed);
     await this.#start({
       operationId,
@@ -157,8 +173,26 @@ export class CodeRuns {
     await this.sweep();
     const record = this.get(operationId);
     if (!record || (record.finished && !record.failure)) return;
+    if (record.failure?.reason === "workspace_lost") {
+      throw new ApiError(409, "workspace_lost", record.failure.message);
+    }
     this.#tokens.put(operationId, sealed);
     if (record.finished) await this.#start(record);
+  }
+
+  /**
+   * Stop an operation. Its changes are not pushed, unless the agent was done
+   * and they already are on their way.
+   *
+   * @returns Whether there was something to stop.
+   */
+  async abort(operationId: string): Promise<boolean> {
+    await this.sweep();
+    const record = this.get(operationId);
+    if (!record || record.finished || record.result) return false;
+    this.#update(operationId, { aborted: true });
+    if (record.asked) await this.options.agent.abort(operationId);
+    return true;
   }
 
   get(operationId: string): CodeRecord | undefined {
@@ -245,11 +279,16 @@ export class CodeRuns {
     const failure = await this.#work(operationId, step);
     // After a failure the agent's changes are kept for the retry.
     if (!failure || !this.get(operationId)!.cloned) {
-      await this.options.workspace().clear().catch((error) =>
-        console.warn("Could not delete the code", { operationId, error })
-      );
+      await this.clear();
     }
     this.#finish(operationId, failure ?? undefined);
+  }
+
+  /** Delete the code of finished operations. */
+  async clear(): Promise<void> {
+    await this.options.workspace().clear().catch((error) =>
+      console.warn("Could not delete the code", error)
+    );
   }
 
   /** Everything up to the push; a retry skips what is already done. */
@@ -257,41 +296,62 @@ export class CodeRuns {
     const workspace = this.options.workspace();
     const { agent } = this.options;
 
-    const cloneFailure = await step.do("clone", RETRIES, (attempt) => {
-      if (this.get(operationId)!.cloned) return null;
+    const policy = { ...RETRIES, timeout: workspace.limits.timeoutMs * 1.2 };
+    const isAborted = () => this.get(operationId)!.aborted === true;
+
+    const cloneFailure = await step.do("clone", policy, (attempt) => {
+      if (this.get(operationId)!.cloned || isAborted()) return null;
       return this.#try(operationId, "clone", attempt, async (connect) => {
-        await workspace.clone(await connect(), this.get(operationId)!);
+        const record = this.get(operationId)!;
+        const { branch, startCommit } = record;
+        const remote = await connect();
+        if (branch) await remote.branch(branch, startCommit);
+        await workspace.clone(remote, record);
         this.#update(operationId, { cloned: true, phase: "working" });
       });
     });
-    if (cloneFailure) return cloneFailure;
+    if (cloneFailure || isAborted()) return cloneFailure;
 
     // Not a step: the agent keeps its own journal, and may take hours.
     if (!this.get(operationId)!.asked) {
-      const prompt = this.#kv.get<Uint8Array>(PROMPT_PREFIX + operationId);
-      await agent.ask(operationId, new TextDecoder().decode(prompt));
+      const stored = new TextDecoder().decode(
+        this.#kv.get<Uint8Array>(PROMPT_PREFIX + operationId),
+      );
+      await agent.ask(operationId, JSON.parse(stored) as StoredPrompt);
       this.#update(operationId, { asked: true });
       this.#kv.delete(PROMPT_PREFIX + operationId);
+      // Aborted while the agent was being asked.
+      if (isAborted()) await agent.abort(operationId);
     }
     await agent.settled(operationId);
+    if (isAborted()) return null;
 
-    const commitFailure = await step.do("commit", RETRIES, (attempt) => {
+    const commitFailure = await step.do("commit", policy, (attempt) => {
       const record = this.#update(operationId, { phase: "pushing" });
-      if (record.result) return null;
+      if (record.result || isAborted()) return null;
       return this.#try(operationId, "commit", attempt, async () => {
         const message = `Agent run ${operationId}`;
         const result = await workspace.commit(record, message);
         this.#update(operationId, { result });
+        await workspace.release?.();
       });
     });
-    if (commitFailure) return commitFailure;
+    if (commitFailure?.reason === "workspace_lost") {
+      // Nothing is left to retry, so the session is free again.
+      this.#update(operationId, { cloned: false });
+    }
+    if (commitFailure || isAborted()) return commitFailure;
 
-    return await step.do("push", RETRIES, (attempt) => {
+    return await step.do("push", policy, (attempt) => {
       const record = this.get(operationId)!;
+      const { branch, startCommit } = record;
       const commit = record.result?.commit;
-      if (commit === undefined) return null;
+      if (!commit || !branch) return null;
       return this.#try(operationId, "push", attempt, async (connect) => {
-        await workspace.push(await connect(), record, commit);
+        const remote = await connect();
+        const current = await remote.branch(branch, startCommit, commit);
+        if (current === commit) return;
+        await workspace.push(remote, record, commit);
       });
     });
   }
@@ -308,7 +368,8 @@ export class CodeRuns {
       );
     }
     const { remote } = this.get(operationId)!;
-    return new Remote({ remote, token, signal });
+    const { limits } = this.options.workspace();
+    return new Remote({ remote, token, signal, ...limits });
   }
 
   /**

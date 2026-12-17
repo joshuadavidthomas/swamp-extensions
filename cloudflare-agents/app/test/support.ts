@@ -8,7 +8,7 @@ import type { CodeSource, SubmitRequest } from "../src/protocol.ts";
 import { ai, says } from "./worker.ts";
 
 export const TOKEN = "test-token-0123456789";
-const AGENT = "/v2/agents/pi-agent";
+const AGENT = "/v3/agents/pi-agent";
 
 declare module "vitest" {
   interface ProvidedContext {
@@ -55,6 +55,9 @@ export function session() {
       call(`${base}/operations/${operationId}/retry`, {
         body: JSON.stringify({ token }),
       }),
+    abort: (operationId = "op") =>
+      call(`${base}/operations/${operationId}/abort`, { method: "POST" }),
+    remove: (query = "") => call(`${base}${query}`, { method: "DELETE" }),
     transcript: async () => (await call(`${base}/transcript`)).body.messages,
   };
 }

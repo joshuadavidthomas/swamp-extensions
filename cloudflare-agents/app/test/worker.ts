@@ -106,10 +106,16 @@ export const ai = {
 
 const binding = {
   aiGatewayLogId: null,
-  run: (model: string, request: ModelRequest) => {
+  run: (
+    model: string,
+    request: ModelRequest,
+    { signal }: { signal?: AbortSignal } = {},
+  ) => {
     ai.models.push(model);
     ai.requests.push(request);
-    return Promise.resolve(ai.answer(request));
+    const { promise, reject } = Promise.withResolvers<never>();
+    signal?.addEventListener("abort", () => reject(signal.reason));
+    return Promise.race([ai.answer(request), promise]);
   },
 };
 

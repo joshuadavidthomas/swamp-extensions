@@ -8,13 +8,6 @@
  */
 import type { CodeSource, Failure } from "./protocol.ts";
 
-/**
- * Most the app downloads to clone a commit. Cloning takes about four times as
- * much memory, and an object has 128 MB, which it can share with others.
- */
-export const MAX_CLONE_BYTES = 10 * 1_048_576;
-/** Limit for one request, below the five minutes a Task step may take. */
-const REQUEST_TIMEOUT_MS = 120_000;
 const MAX_REFS_BYTES = 8 * 1_048_576;
 const MAX_MESSAGE_LENGTH = 500;
 
@@ -81,6 +74,18 @@ type Service = "git-upload-pack" | "git-receive-pack";
 
 export interface RemoteOptions extends Pick<CodeSource, "remote" | "token"> {
   signal: AbortSignal;
+  /** Most that one answer may have. */
+  maxBytes: number;
+  /** Limit for one request with its answer. */
+  timeoutMs: number;
+}
+
+/** What a remote says about itself. */
+interface Advertisement {
+  /** Every ref, by full name. */
+  refs: Map<string, string>;
+  /** What its server can do. */
+  capabilities: Set<string>;
 }
 
 /** One step's connection to a remote. */
@@ -106,21 +111,55 @@ export class Remote {
     const response = await this.#send(url, { headers });
     if (url !== this.#refsUrl("git-upload-pack")) return response;
     const refs = new Uint8Array(await response.arrayBuffer());
-    if (parseRefs(refs).size === 0) throw this.#fail(notFound());
+    if (parseRefs(refs).size === 0) throw this.fail(notFound());
     return new Response(withHead(refs), { headers: response.headers });
   };
 
-  /** Every ref the remote has, by full name. */
-  async refs(): Promise<Map<string, string>> {
+  /** Every ref the remote has, by full name, and what its server can do. */
+  async advertised(): Promise<Advertisement> {
     const service = "git-upload-pack";
     const response = await this.#send(this.#refsUrl(service), {});
     const body = new Uint8Array(await response.arrayBuffer());
     if (!new TextDecoder().decode(body).includes(`# service=${service}`)) {
-      throw this.#fail(
+      throw this.fail(
         new CodeError("failed", "The remote did not answer as a Git server."),
       );
     }
-    return parseRefs(body);
+    const [, list = ""] = /\0([^\n]*)/.exec(new TextDecoder().decode(body)) ??
+      [];
+    return { refs: parseRefs(body), capabilities: new Set(list.split(" ")) };
+  }
+
+  /**
+   * The commit a branch has, or nothing if there is no such branch. Refuses one
+   * that has another commit than these: someone else's work is there.
+   */
+  async branch(
+    name: string,
+    ...expected: (string | undefined)[]
+  ): Promise<string | undefined> {
+    const current = (await this.advertised()).refs.get(`refs/heads/${name}`);
+    if (!current || expected.includes(current)) return current;
+    throw new CodeError(
+      "branch_exists",
+      `The branch ${name} already exists at ${current}, which this run did not make. It is left as it is.`,
+    );
+  }
+
+  /** Send one of Git's two requests, and return what the remote answers. */
+  async post(
+    service: Service,
+    body: string | ReadableStream<Uint8Array>,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const response = await this.#send(`${this.url}/${service}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": `application/x-${service}-request`,
+        Accept: `application/x-${service}-result`,
+      },
+      body,
+    });
+    return response.body ?? new Blob([]).stream();
   }
 
   scrub(text: string): string {
@@ -131,7 +170,8 @@ export class Remote {
     return `${this.url}/info/refs?service=${service}`;
   }
 
-  #fail(problem: CodeError): CodeError {
+  /** Remember what went wrong: Git's own error will say less. */
+  fail(problem: CodeError): CodeError {
     this.problem ??= problem;
     return problem;
   }
@@ -143,7 +183,7 @@ export class Remote {
       !isRefs && url !== `${this.url}/git-upload-pack` &&
       url !== `${this.url}/git-receive-pack`
     ) {
-      throw this.#fail(
+      throw this.fail(
         new CodeError("failed", "Git asked for an unexpected address."),
       );
     }
@@ -155,13 +195,13 @@ export class Remote {
     }
     if (!response.ok) {
       await response.body?.cancel();
-      throw this.#fail(problemOf(response.status));
+      throw this.fail(problemOf(response.status));
     }
     return isRefs
       ? this.#limited(response, MAX_REFS_BYTES, "The remote's list of branches")
       : this.#limited(
         response,
-        MAX_CLONE_BYTES,
+        this.options.maxBytes,
         "The commit, as Git packs it,",
       );
   }
@@ -183,11 +223,11 @@ export class Remote {
         redirect: "manual",
         signal: AbortSignal.any([
           signal,
-          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          AbortSignal.timeout(this.options.timeoutMs),
         ]),
       });
     } catch (error) {
-      throw this.#fail(this.#unreachable(error));
+      throw this.fail(this.#unreachable(error));
     }
   }
 
@@ -200,7 +240,8 @@ export class Remote {
     );
   }
 
-  #refused(refusal: string): CodeError {
+  /** What a refusal in the remote's own words comes down to. */
+  refused(refusal: string): CodeError {
     return /not our ref|unadvertised/i.test(refusal)
       ? notFound()
       : new CodeError("failed", `The remote said: ${this.scrub(refusal)}`);
@@ -221,16 +262,16 @@ export class Remote {
         try {
           chunk = await reader.read();
         } catch (error) {
-          return controller.error(this.#fail(this.#unreachable(error)));
+          return controller.error(this.fail(this.#unreachable(error)));
         }
         if (chunk.done) return controller.close();
         const refusal = size === 0 && refusalIn(chunk.value);
         if (refusal) {
-          return controller.error(this.#fail(this.#refused(refusal)));
+          return controller.error(this.fail(this.refused(refusal)));
         }
         size += chunk.value.byteLength;
         if (size <= limit) return controller.enqueue(chunk.value);
-        controller.error(this.#fail(
+        controller.error(this.fail(
           new CodeError(
             "too_large",
             `${what} is over the limit of ${limit / 1_048_576} MiB.`,

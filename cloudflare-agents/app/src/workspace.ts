@@ -26,13 +26,24 @@ const GIT_DIR = `${ROOT}/.git`;
 /** Where Git's directory is while the agent works. */
 const HIDDEN_GIT_DIR = "/git";
 
-const AUTHOR = { name: "Swamp agent", email: "agent@swamp-agents.invalid" };
+/** Name of the branch here when there is none to push to. */
+const DETACHED = "review";
 
+export const AUTHOR = {
+  name: "Swamp agent",
+  email: "agent@swamp-agents.invalid",
+};
+
+/** Tools of an agent that may only read. */
+const READ_TOOLS = new Set(["read", "ls", "find", "grep"]);
 /** Tools that may run again after a crash cut them off. */
 const REPEATABLE = new Set(["read", "ls", "find", "grep", "write", "delete"]);
 
 const INSTRUCTIONS =
   `You work on a checked-out Git repository in ${ROOT}. Your tools read, search, write, edit, and delete files in it. There is no shell, so you cannot run commands, tests, builds, or Git. When you finish, all your changes are committed and pushed for you, except files that .gitignore excludes. End with a short summary of what you changed, and say what still needs to be run or checked.`;
+
+const READ_INSTRUCTIONS =
+  `You look at a checked-out Git repository in ${ROOT}. Your tools read and search files in it, and nothing can change them. There is no shell.`;
 
 const CHANGES = { A: "added", M: "modified", D: "deleted" } as const;
 
@@ -48,8 +59,10 @@ const refOf = (branch: string): string => `refs/heads/${branch}`;
 
 /** What to clone and where to push. */
 export interface CodeTarget {
+  operationId: string;
   startCommit: string;
-  branch: string;
+  /** Missing when the agent may only read. */
+  branch?: string;
 }
 
 /** What a commit of the agent's work holds. */
@@ -58,8 +71,48 @@ export type CommitResult = Pick<
   "changed" | "commit" | "changedFiles" | "changedFileCount"
 >;
 
-/** The checked-out code of one session. */
-export class CodeWorkspace {
+export const UNCHANGED: CommitResult = {
+  changed: false,
+  changedFiles: [],
+  changedFileCount: 0,
+};
+
+/** Limits for what comes from a remote. */
+export interface RemoteLimits {
+  /** Most that one answer may have. */
+  maxBytes: number;
+  /** For one request with its answer. */
+  timeoutMs: number;
+}
+
+/**
+ * Where a session's code is checked out, and how the agent's work gets out.
+ * Every step can be repeated after it was cut off.
+ */
+export interface CodePlace {
+  readonly limits: RemoteLimits;
+  /** Check out the start commit, in place of anything that was here. */
+  clone(remote: Remote, target: CodeTarget): Promise<void>;
+  /**
+   * Commit the agent's changes on the start commit. Without a branch there can
+   * be none, and this only makes sure that the agent had the code.
+   */
+  commit(target: CodeTarget, message: string): Promise<CommitResult>;
+  /** Push the commit, unless an earlier attempt already did. */
+  push(remote: Remote, target: CodeTarget, commit: string): Promise<void>;
+  /** The commit is recorded, so only `push` is still to come. */
+  release?(): Promise<void>;
+  /** Delete the code, and all that is left of it. */
+  clear(): Promise<void>;
+}
+
+/** Code in the Durable Object's own storage, for an agent that runs there. */
+export class CodeWorkspace implements CodePlace {
+  /**
+   * Cloning takes about four times as much memory, and an object has 128 MB,
+   * which it can share with others.
+   */
+  readonly limits = { maxBytes: 10 * 1_048_576, timeoutMs: 120_000 };
   readonly #workspace: Workspace;
 
   constructor(storage: DurableObjectStorage) {
@@ -67,17 +120,22 @@ export class CodeWorkspace {
   }
 
   /** The agent's file tools, as a Pi extension. */
-  extension(name: string): Extension {
+  extension(name: string, readOnly: boolean): Extension {
     const { tools, execute } = createPiTools({
       workspace: this.#workspace,
       root: ROOT,
       // Running commands needs a backend, such as a container.
       exec: { backends: {} },
+      readonly: readOnly,
     });
+    const offered = readOnly
+      ? tools.filter((tool) => READ_TOOLS.has(tool.name))
+      : tools;
+    const instructions = readOnly ? READ_INSTRUCTIONS : INSTRUCTIONS;
     return {
       name,
-      sections: [{ key: "workspace", render: () => INSTRUCTIONS }],
-      tools: tools.map((tool): ToolRegistration => ({
+      sections: [{ key: "workspace", render: () => instructions }],
+      tools: offered.map((tool): ToolRegistration => ({
         ...tool,
         replay: REPEATABLE.has(tool.name) ? "safe" : "unsafe",
         async execute(args, { callId }, { abortSignal }) {
@@ -91,10 +149,10 @@ export class CodeWorkspace {
     };
   }
 
-  /** Check out the start commit, in place of anything that was here. */
-  async clone(remote: Remote, target: CodeTarget): Promise<void> {
-    const { startCommit, branch } = target;
-    await checkBranch(remote, target);
+  async clone(
+    remote: Remote,
+    { startCommit, branch = DETACHED }: CodeTarget,
+  ): Promise<void> {
     await this.clear();
 
     const git = this.#git(remote);
@@ -122,11 +180,11 @@ export class CodeWorkspace {
     await this.#workspace.fs.rename(GIT_DIR, HIDDEN_GIT_DIR);
   }
 
-  /** Commit the agent's changes on the start commit. Safe to repeat. */
   async commit(
     { startCommit, branch }: CodeTarget,
     message: string,
   ): Promise<CommitResult> {
+    if (!branch) return UNCHANGED;
     const { fs } = this.#workspace;
     if (await this.#exists(HIDDEN_GIT_DIR)) {
       await fs.rm(GIT_DIR, { recursive: true, force: true });
@@ -141,9 +199,7 @@ export class CodeWorkspace {
       ({ path, index }): ChangedFile[] =>
         index === " " ? [] : [{ path, change: CHANGES[index] }],
     );
-    if (changedFiles.length === 0) {
-      return { changed: false, changedFiles, changedFileCount: 0 };
-    }
+    if (changedFiles.length === 0) return UNCHANGED;
     const { oid } = await git.commit({ dir, message, author: AUTHOR });
     return {
       changed: true,
@@ -153,14 +209,11 @@ export class CodeWorkspace {
     };
   }
 
-  /** Push the commit, unless an earlier attempt already did. */
   async push(
     remote: Remote,
-    target: CodeTarget,
-    commit: string,
+    { branch }: CodeTarget,
   ): Promise<void> {
-    if (await checkBranch(remote, target, commit) === commit) return;
-    const ref = refOf(target.branch);
+    const ref = refOf(branch!);
     try {
       await this.#git(remote).push({
         dir: ROOT,
@@ -179,7 +232,6 @@ export class CodeWorkspace {
     }
   }
 
-  /** Delete the code. */
   async clear(): Promise<void> {
     for (const path of [ROOT, HIDDEN_GIT_DIR]) {
       await this.#workspace.fs.rm(path, { recursive: true, force: true });
@@ -211,21 +263,4 @@ export class CodeWorkspace {
       ws: this.#workspace,
     });
   }
-}
-
-/**
- * Refuse a result branch that has someone else's commit. Returns the commit it
- * has, which is the start commit or `ours`, or nothing if there is no branch.
- */
-async function checkBranch(
-  remote: Remote,
-  { startCommit, branch }: CodeTarget,
-  ours?: string,
-): Promise<string | undefined> {
-  const current = (await remote.refs()).get(refOf(branch));
-  if (!current || current === startCommit || current === ours) return current;
-  throw new CodeError(
-    "branch_exists",
-    `The branch ${branch} already exists at ${current}, which this run did not make. It is left as it is.`,
-  );
 }
