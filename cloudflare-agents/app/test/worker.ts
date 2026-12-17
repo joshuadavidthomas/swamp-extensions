@@ -3,14 +3,32 @@
 import app from "../src/index.ts";
 import { PiAgent as RealPiAgent } from "../src/pi.ts";
 
+/** The parts of a model request a test looks at. */
+export interface ModelRequest {
+  messages: { role: string; content?: unknown }[];
+  tools?: { function: { name: string } }[];
+}
+
 /** Replies to one model request. */
-export type Answer = () => Response | Promise<Response>;
+export type Answer = (request: ModelRequest) => Response | Promise<Response>;
+
+/** One tool call the scripted model makes. */
+export type ToolCall = [name: string, args: object];
 
 /** The parts of a streamed chunk that differ. */
 interface Chunk {
   choices?: {
     index: number;
-    delta: { role?: string; content?: string };
+    delta: {
+      role?: string;
+      content?: string;
+      tool_calls?: {
+        index: number;
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[];
+    };
     finish_reason?: string;
   }[];
   usage?: {
@@ -20,8 +38,14 @@ interface Chunk {
   };
 }
 
+let toolCalls = 0;
+
 /** Stream an answer in the format Workers AI uses. */
-export function says(text: string, finish = "stop"): Answer {
+function stream(
+  text: string,
+  finish: string,
+  tools: ToolCall[] = [],
+): Response {
   const chunk = (fields: Chunk) =>
     `data: ${
       JSON.stringify({
@@ -33,32 +57,59 @@ export function says(text: string, finish = "stop"): Answer {
       })
     }\n\n`;
   const usage = { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 };
-  return () =>
-    new Response(
-      chunk({
-        choices: [{ index: 0, delta: { role: "assistant", content: text } }],
-      }) +
-        chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] }) +
-        chunk({ usage }) + "data: [DONE]\n\n",
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
+  const tool_calls = tools.map(([name, args], index) => ({
+    index,
+    id: `call-${++toolCalls}`,
+    type: "function" as const,
+    function: { name, arguments: JSON.stringify(args) },
+  }));
+  const delta = {
+    role: "assistant",
+    content: text,
+    ...(tools.length && { tool_calls }),
+  };
+  return new Response(
+    chunk({ choices: [{ index: 0, delta }] }) +
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] }) +
+      chunk({ usage }) + "data: [DONE]\n\n",
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 }
 
-/** The scripted model. Tests set `answer`; `models` lists each request's model. */
+/** A model that answers with this text. */
+export const says = (text: string, finish = "stop"): Answer => () =>
+  stream(text, finish);
+
+/**
+ * A model that makes these rounds of tool calls, then answers. It goes by what
+ * is in the request, so it carries on where it was after a restart.
+ */
+export const uses = (...rounds: ToolCall[][]): Answer => ({ messages }) => {
+  const start = messages.findLastIndex(({ role }) => role === "user");
+  const round = messages.slice(start)
+    .filter(({ role }) => role === "assistant").length;
+  const tools = rounds[round];
+  return tools ? stream("", "tool_calls", tools) : stream("Finished.", "stop");
+};
+
+/** The scripted model. Tests set `answer`; the lists have every request. */
 export const ai = {
   models: [] as string[],
+  requests: [] as ModelRequest[],
   answer: says("4"),
   reset(): void {
     this.models = [];
+    this.requests = [];
     this.answer = says("4");
   },
 };
 
 const binding = {
   aiGatewayLogId: null,
-  run: (model: string) => {
+  run: (model: string, request: ModelRequest) => {
     ai.models.push(model);
-    return Promise.resolve(ai.answer());
+    ai.requests.push(request);
+    return Promise.resolve(ai.answer(request));
   },
 };
 

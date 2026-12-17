@@ -13,8 +13,12 @@ description: |
   in which the [Pi](https://pi.dev) agent runs on Workers AI inside a Durable
   Object, and a `runner` behavior that sends it prompts and records the answers.
 
-  This is an early version. It runs one agent, Pi, without tools. You deploy the
-  app yourself with Wrangler; the README explains how.
+  The agent can work on code: give it a commit in any Git repository, and it
+  edits files there and pushes its changes to a branch. It has no shell, so it
+  cannot run tests or builds.
+
+  This is an early version, with one agent, Pi. You deploy the app yourself with
+  Wrangler; the README explains how.
 
   ## Usage
 
@@ -37,6 +41,18 @@ description: |
   swamp behavior run agent wait --input name=haiku
   ```
 
+  To work on code, name a repository, a token for it, and the commit to start
+  from. The result has the branch and the commit with the agent's changes:
+
+  ```sh
+  swamp behavior run agent run \
+    --input name=fix-typo \
+    --input 'prompt=Fix the typo in the first heading of README.md.' \
+    --input codeRemote=https://git.example.com/me/project.git \
+    --input 'codeToken=${{ vault.get("default", "GIT_TOKEN") }}' \
+    --input codeCommit=0123456789abcdef0123456789abcdef01234567
+  ```
+
 behaviors:
   - extensions/behaviors/runner.ts
 
@@ -47,10 +63,14 @@ additionalFiles:
   - app/package.json
   - app/src/agent.ts
   - app/src/auth.ts
+  - app/src/code.ts
   - app/src/env.d.ts
   - app/src/index.ts
   - app/src/pi.ts
   - app/src/protocol.ts
+  - app/src/remote.ts
+  - app/src/tokens.ts
+  - app/src/workspace.ts
   - app/tsconfig.json
   - app/wrangler.json
 

@@ -6,7 +6,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
-| [`@josh/cloudflare-agents`](cloudflare-agents/) | Cloudflare Agents SDK: a Worker app that runs the Pi agent on Workers AI, and prompts whose results survive a stopped Swamp. |
+| [`@josh/cloudflare-agents`](cloudflare-agents/) | Cloudflare Agents SDK: a Worker app that runs the Pi agent on Workers AI, answers prompts, and edits code in a Git repository. Runs survive a stopped Swamp. |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 
@@ -42,7 +42,7 @@ Run `deno task fmt` to format the source. Transport tests require `openssl` and 
 
 ### Cloudflare Agents app
 
-`cloudflare-agents/app/` is a Worker with its own npm packages and lock file. From `cloudflare-agents/`, `deno task test:app` installs them, checks the types, and runs the app in the Workers runtime with a scripted model.
+`cloudflare-agents/app/` is a Worker with its own npm packages and lock file. From `cloudflare-agents/`, `deno task test:app` installs them, checks the types, and runs the app in the Workers runtime with a scripted model and a local Git server.
 
 `deno task acceptance` tests the app and the behavior together, with the real model and the real `swamp` command. It kills processes in the middle of runs and checks that each prompt still gets one answer. It needs a `wrangler` login and costs five small Workers AI prompts. It deploys nothing.
 

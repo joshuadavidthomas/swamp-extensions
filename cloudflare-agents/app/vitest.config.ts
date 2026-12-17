@@ -15,5 +15,10 @@ export default defineConfig({
       "@earendil-works/pi-telemetry",
     ],
   },
-  test: { include: ["test/**/*_test.ts"], testTimeout: 20_000 },
+  test: {
+    include: ["test/**/*_test.ts"],
+    // The Workers runtime cannot start Git, so the server runs outside it.
+    globalSetup: "../scripts/git_server.ts",
+    testTimeout: 20_000,
+  },
 });

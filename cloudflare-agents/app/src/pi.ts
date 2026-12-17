@@ -4,8 +4,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
+  type AgentChange,
   createRegistry,
   type EntryRecord,
+  type Extension,
   Harness,
 } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
@@ -16,7 +18,6 @@ import { SessionAgent } from "./agent.ts";
 import {
   ApiError,
   type OperationDetails,
-  type Receipt,
   type SubmitRequest,
   type TranscriptMessage,
 } from "./protocol.ts";
@@ -24,6 +25,10 @@ import {
 /** Transcript entry of a submitted prompt. It says whose prompt it is. */
 const PROMPT_KIND = "swamp.prompt";
 const PromptData = z.object({ operationId: z.string() });
+/** Pi extension with the file tools. Sessions that have it store this name. */
+const CODE_EXTENSION = "swamp.code";
+/** Ends an agent that goes round in circles on code; each round costs tokens. */
+const MAX_CODE_TURNS = 200;
 const PAGE = 100;
 const MAX_ERROR_LENGTH = 2_000;
 
@@ -75,7 +80,7 @@ function usageOf(messages: AssistantMessage[]): OperationDetails["usage"] {
   };
 }
 
-/** Pi, at `/v1/agents/pi-agent/<session>`. */
+/** Pi, at `/v2/agents/pi-agent/<session>`. */
 export class PiAgent extends SessionAgent {
   readonly ai = createAI({ binding: this.env.AI });
   readonly models = createModels();
@@ -84,13 +89,14 @@ export class PiAgent extends SessionAgent {
   readonly harness = new PiHarness({
     harness: ({ storage, context, instrument }) => {
       this.models.setProvider(this.ai.provider);
+      if (this.worksOnCode) this.#codeExtension();
       return Harness.open(
         storage,
         instrument({
           models: this.models,
           registry: this.registry,
           // Otherwise a prompt queued behind a failed run never settles.
-          settings: { afterFailedRun: "withdraw" },
+          settings: { afterFailedRun: "withdraw", extensions: [] },
           onReport: (report) => console.warn("Pi report", report.kind),
         }),
         context,
@@ -99,33 +105,46 @@ export class PiAgent extends SessionAgent {
     defaults: { model: this.ai(this.env.PI_MODEL) },
   });
 
-  readonly lifecycle = Lifecycle.install(this).use(this.harness);
+  readonly lifecycle = Lifecycle.install(this).use(this.harness)
+    .use(this.code.tasks);
 
-  protected async prepare({ model }: SubmitRequest): Promise<void> {
-    if (model !== undefined) await this.#useModel(model);
+  /** Install the file tools, and return them for a new session to select. */
+  #codeExtension(): Extension {
+    const extension = this.workspace.extension(CODE_EXTENSION);
+    this.registry.install(extension);
+    return extension;
+  }
+
+  protected async prepare({ model, code }: SubmitRequest): Promise<void> {
+    const tools = code
+      ? { extensions: [this.#codeExtension()], maxTurns: MAX_CODE_TURNS }
+      : undefined;
+    if (model !== undefined) await this.#useModel(model, tools);
+    else if (tools) await this.harness.root({ agent: tools });
   }
 
   protected async start(
-    { operationId, prompt }: SubmitRequest,
-  ): Promise<Receipt> {
-    const { accepted } = await this.harness.submit(prompt, {
+    { operationId, prompt }: Pick<SubmitRequest, "operationId" | "prompt">,
+  ): Promise<{ accepted: boolean }> {
+    return await this.harness.submit(prompt, {
       operationId,
       entry: { kind: PROMPT_KIND, data: { operationId } },
     });
-    return { operationId, session: this.ctx.id.name!, accepted };
   }
 
   /**
    * Pi keeps the model with the session, and prompts already queued would
    * switch too. So a model is chosen when the session is created, and only then.
    */
-  async #useModel(id: string): Promise<void> {
+  async #useModel(id: string, agent?: AgentChange): Promise<void> {
     const model = this.ai.provider.getModels().find((item) => item.id === id);
     if (!model) {
       throw new ApiError(400, "unknown_model", `Unknown model ${id}.`);
     }
     const ref = { provider: model.provider, modelId: model.id };
-    const { created } = await this.harness.root({ agent: { model: ref } });
+    const { created } = await this.harness.root({
+      agent: { ...agent, model: ref },
+    });
     if (created) return;
     const root = await (await this.harness.pi()).root(BACKGROUND_CONTEXT);
     const current = (await root.agent(BACKGROUND_CONTEXT)).model?.modelId;

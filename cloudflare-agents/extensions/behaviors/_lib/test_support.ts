@@ -43,8 +43,14 @@ export class FakeApp implements AsyncDisposable {
   readonly faults: Fault[] = [];
   /** Prompts by operation id: one entry is one model run. */
   readonly prompts = new Map<string, unknown>();
+  /** The session each operation was sent to. */
+  readonly #sessions = new Map<string, string>();
   /** What a read reports; the default is a finished run. */
   state: JsonRecord = { status: "done", text: "4" };
+  /** What reads report once a failed operation was retried. */
+  afterRetry: JsonRecord = { status: "done", text: "4" };
+  /** Tokens that came with retries. */
+  readonly retries: unknown[] = [];
   readonly #server: Deno.HttpServer<Deno.NetAddr>;
 
   constructor() {
@@ -76,9 +82,18 @@ export class FakeApp implements AsyncDisposable {
     const fault = await this.faults.shift()?.(call);
     if (fault) return fault;
     if (call.token !== `Bearer ${TOKEN}`) return appError(401, "unauthorized");
-    const [session, , id] = url.pathname.split("/").slice(4);
-    if (call.body) return this.#submit(session, call.body);
-    if (!this.prompts.has(id)) return appError(404, "operation_not_found");
+    const [session, , id, retry] = url.pathname.split("/").slice(4);
+    if (retry && this.prompts.has(id)) {
+      this.retries.push(call.body?.token);
+      this.state = this.afterRetry;
+      return appReply({
+        receipt: { operationId: id, session, accepted: false },
+      });
+    }
+    if (call.body && !retry) return this.#submit(session, call.body);
+    const known = this.prompts.has(id) &&
+      (this.#sessions.get(id) ?? session) === session;
+    if (!known) return appError(404, "operation_not_found");
     return appReply({ operation: { operationId: id, session, ...this.state } });
   }
 
@@ -89,6 +104,7 @@ export class FakeApp implements AsyncDisposable {
       return appError(409, "operation_conflict");
     }
     this.prompts.set(id, prompt);
+    this.#sessions.set(id, session);
     return appReply({ receipt: { operationId, session, accepted } }, 202);
   }
 

@@ -32,6 +32,8 @@ const MAX_MESSAGE_LENGTH = 500;
 export interface ClientOptions {
   url: string;
   token: string;
+  /** The token of the code's remote, to keep it out of messages too. */
+  codeToken?: string;
   /** Limit for one request, on top of any time the app is asked to wait. */
   timeoutMs: number;
   signal: AbortSignal;
@@ -42,6 +44,14 @@ export interface OperationAddress {
   provider: Provider;
   session: string;
   operationId: string;
+}
+
+/** Code for an operation, as the app takes it. */
+export interface CodeSource {
+  remote: string;
+  token: string;
+  commit: string;
+  branch: string;
 }
 
 interface AppRequest {
@@ -73,14 +83,32 @@ export class AppClient {
   /** Send a prompt. Sending the same operation again starts nothing new. */
   async submit(
     address: OperationAddress,
-    prompt: string,
-    model?: string,
+    { prompt, model, code }: {
+      prompt: string;
+      model?: string;
+      code?: CodeSource;
+    },
   ): Promise<Receipt> {
     const { operationId } = address;
-    const { receipt } = await this.#request(
-      { path: pathOf(address), body: { operationId, prompt, model } },
-      SubmitReplySchema,
-    );
+    return await this.#receipt(address, {
+      path: pathOf(address),
+      body: { operationId, prompt, model, code },
+    });
+  }
+
+  /** Let a failed operation go on from where it failed. */
+  async retry(address: OperationAddress, token: string): Promise<Receipt> {
+    return await this.#receipt(address, {
+      path: `${pathOf(address)}/${address.operationId}/retry`,
+      body: { token },
+    });
+  }
+
+  async #receipt(
+    { operationId }: OperationAddress,
+    request: AppRequest,
+  ): Promise<Receipt> {
+    const { receipt } = await this.#request(request, SubmitReplySchema);
     if (receipt.operationId !== operationId) throw this.#unexpected();
     return receipt;
   }
@@ -152,13 +180,16 @@ export class AppClient {
     return await new Blob(chunks).text();
   }
 
-  /** Parse a reply and remove the token from it; undefined when not JSON. */
+  /** Parse a reply and remove the tokens from it; undefined when not JSON. */
   #parse(text: string): JsonValue | undefined {
     try {
       // Written out again first, so an escaped spelling of the token is caught.
       const body = JSON.stringify(JSON.parse(text) as JsonValue);
-      const token = JSON.stringify(this.options.token).slice(1, -1);
-      return JSON.parse(body.replaceAll(token, "[redacted]")) as JsonValue;
+      const clean = this.#redact(
+        body,
+        (token) => JSON.stringify(token).slice(1, -1),
+      );
+      return JSON.parse(clean) as JsonValue;
     } catch {
       return undefined;
     }
@@ -210,12 +241,21 @@ export class AppClient {
 
   /** Make the app's own words fit for an error message. */
   #clean(text: string): string {
-    return text.replaceAll(this.options.token, "[redacted]")
+    return this.#redact(text)
       .replace(/\p{Cc}+/gu, " ")
       .slice(0, MAX_MESSAGE_LENGTH);
+  }
+
+  #redact(text: string, spell = (token: string) => token): string {
+    const { token, codeToken } = this.options;
+    return [token, codeToken].filter((secret) => secret !== undefined)
+      .reduce(
+        (clean, secret) => clean.replaceAll(spell(secret), "[redacted]"),
+        text,
+      );
   }
 }
 
 function pathOf({ provider, session }: OperationAddress): string {
-  return `/v1/agents/${AGENT_PATHS[provider]}/${session}/operations`;
+  return `/v2/agents/${AGENT_PATHS[provider]}/${session}/operations`;
 }

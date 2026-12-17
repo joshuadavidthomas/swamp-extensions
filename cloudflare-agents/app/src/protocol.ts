@@ -6,12 +6,12 @@ import { z } from "zod";
  * Raise this with any change an older runner could misread, and change the
  * path prefix with it. Every JSON response carries it.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** Path of the app info route. */
-export const INFO_PATH = "/v1/info";
-/** Prefix of every agent route: `/v1/agents/<agent>/<session>/...`. */
-export const AGENTS_PREFIX = "v1/agents";
+export const INFO_PATH = "/v2/info";
+/** Prefix of every agent route: `/v2/agents/<agent>/<session>/...`. */
+export const AGENTS_PREFIX = "v2/agents";
 
 /** Longest a read may wait before it answers, so no request is held for long. */
 export const MAX_WAIT_MS = 25_000;
@@ -21,13 +21,40 @@ export const MAX_REQUEST_BYTES = 1_048_576;
 /** Session and operation ids: safe in a URL path without encoding. */
 export const IdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
+/** A token for a Git remote: printable, so it fits in a header. */
+const GitTokenSchema = z.string().regex(/^[\x21-\x7e]{8,4096}$/);
+
+/**
+ * A branch name that every Git host takes: letters, digits, and `._/-`, and
+ * none of the sequences Git forbids.
+ */
+const BranchSchema = z.string().max(200).regex(
+  /^(?!refs\/|HEAD$)(?!.*(\.\.|\/\/|\/\.|\.lock(\/|$)))[A-Za-z0-9][A-Za-z0-9._/-]*(?<![./])$/,
+);
+
+/** The code an operation works on, and where its changes go. */
+export const CodeSchema = z.strictObject({
+  /** Address of any Git repository over HTTPS. */
+  remote: z.string().min(1).max(2048),
+  token: GitTokenSchema,
+  /** Full id of the commit to start from. */
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  /** Result branch. The app makes it, or moves it on from `commit`. */
+  branch: BranchSchema,
+});
+export type CodeSource = z.output<typeof CodeSchema>;
+
 /** Body of `POST .../operations`. */
 export const SubmitSchema = z.strictObject({
   operationId: IdSchema,
   prompt: z.string().min(1),
   model: z.string().min(1).max(256).optional(),
+  code: CodeSchema.optional(),
 });
 export type SubmitRequest = z.output<typeof SubmitSchema>;
+
+/** Body of `POST .../operations/<operationId>/retry`. */
+export const RetrySchema = z.strictObject({ token: GitTokenSchema });
 
 /** Query of `GET .../operations/<operationId>`. */
 export const WaitSchema = z.coerce.number().int().min(0).max(MAX_WAIT_MS);
@@ -63,15 +90,61 @@ export interface OperationDetails {
   capacityStop?: boolean;
 }
 
+/** A file the agent changed. */
+export interface ChangedFile {
+  path: string;
+  change: "added" | "modified" | "deleted";
+}
+
+/** Most files a result lists. `changedFileCount` counts them all. */
+export const MAX_CHANGED_FILES = 1_000;
+
+/** How an operation's code work goes, and what came of it. */
+export interface CodeState {
+  remote: string;
+  startCommit: string;
+  branch: string;
+  /** Only while it is unfinished. */
+  phase?: "cloning" | "working" | "pushing";
+  /** This and the rest are set once the agent's work is committed. */
+  changed?: boolean;
+  /** The commit on the result branch; missing when nothing changed. */
+  commit?: string;
+  changedFiles?: ChangedFile[];
+  changedFileCount?: number;
+}
+
+/** Why code could not be cloned, committed, or pushed. */
+export type Failure = {
+  step: "clone" | "run" | "commit" | "push";
+  reason:
+    | "failed"
+    | "too_large"
+    | "commit_not_found"
+    | "branch_exists"
+    | "token_refused"
+    /** The token is gone, so it has to be sent again. */
+    | "token_missing"
+    /** The app was stopped in the middle and could not go on. */
+    | "interrupted";
+  message: string;
+};
+
 /** One operation's state. An unknown one is a 404 `operation_not_found`. */
 export interface Operation extends OperationDetails {
   operationId: string;
   session: string;
-  status: "queued" | "running" | "done" | "unanswered";
-  /** Why an unanswered operation ended, in the harness's words. */
+  /**
+   * `failed`: the code could not be cloned, committed, or pushed. The operation
+   * still has its answer if the agent gave one, and a retry does only the rest.
+   */
+  status: "queued" | "running" | "done" | "unanswered" | "failed";
+  /** Why the agent gave no answer, in the harness's words. */
   reason?: string;
-  /** The final answer of a `done` operation. */
+  /** The final answer. */
   text?: string;
+  code?: CodeState;
+  failure?: Failure;
 }
 
 /** One transcript message. */

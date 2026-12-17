@@ -8,6 +8,7 @@ import {
 import {
   AuthError,
   CloudflareAgentsError,
+  CodeFailedError,
   IncompatibleAppError,
   RefusedError,
   StillRunningError,
@@ -74,7 +75,7 @@ Deno.test("run records the prompt before sending it, then the result", async () 
   });
   assertEquals(app.calls[0], {
     method: "POST",
-    path: `/v1/agents/pi-agent/${operationId}/operations`,
+    path: `/v2/agents/pi-agent/${operationId}/operations`,
     token: `Bearer ${TOKEN}`,
     body: { operationId, prompt: "2+2?" },
   });
@@ -441,8 +442,17 @@ Deno.test("an address that is not a compatible app fails at once", async (t) => 
   const id = { operationId: "other", session: "s" };
   const cases = {
     "another protocol": [
-      () => appReply({ anything: true }, 200, 2),
-      "speaks protocol 2",
+      () => appReply({ anything: true }, 200, 1),
+      "speaks protocol 1",
+    ],
+    "the app of an older version": [
+      () =>
+        appReply(
+          { error: { code: "route_not_found", message: "No such route." } },
+          404,
+          1,
+        ),
+      "speaks protocol 1",
     ],
     "no such app": [
       () => new Response("Not found", { status: 404 }),
@@ -511,7 +521,7 @@ Deno.test("the token never reaches data, logs, or errors", async () => {
     ({ body }) => {
       app.prompts.set(String(body?.operationId), body?.prompt);
       return new Response(
-        `{"protocol":1,"receipt":{"operationId":"${body?.operationId}","session":"${escaped}","accepted":true}}`,
+        `{"protocol":2,"receipt":{"operationId":"${body?.operationId}","session":"${escaped}","accepted":true}}`,
       );
     },
   );
@@ -524,6 +534,230 @@ Deno.test("the token never reaches data, logs, or errors", async () => {
   const seen = JSON.stringify([store.writes, ctx.logs, error.message]);
   assertStringIncludes(seen, "[redacted]");
   assert(!seen.includes(TOKEN));
+});
+
+const CODE_TOKEN = "code-token-0123456789";
+const COMMIT = "a".repeat(40);
+const REMOTE = "https://git.example.com/repo.git";
+const codeJob = {
+  ...job,
+  codeRemote: REMOTE,
+  codeToken: CODE_TOKEN,
+  codeCommit: COMMIT,
+};
+const pushFailed = {
+  status: "failed",
+  text: "I changed it.",
+  failure: { step: "push", reason: "failed", message: "It said no." },
+};
+
+/** Check that nothing a method left behind has the code's token. */
+function assertNoCodeToken(store: Store, ...more: unknown[]) {
+  assert(!JSON.stringify([store.writes, ...more]).includes(CODE_TOKEN));
+}
+
+Deno.test("a run on code sends it and records what came of it", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  const code = {
+    remote: REMOTE,
+    startCommit: COMMIT,
+    branch: "b",
+    changed: true,
+    commit: "b".repeat(40),
+    changedFiles: [{ path: "a.ts", change: "modified" }],
+    changedFileCount: 1,
+  };
+  app.state = { status: "done", text: "4", code };
+  await call.run(codeJob, ctx);
+
+  const { operationId, code: recorded } = store.latest("operation-sum")!;
+  const branch = `agent/${operationId}`;
+  const sent = { remote: REMOTE, commit: COMMIT, branch };
+  assertEquals(app.calls[0].body, {
+    operationId,
+    prompt: job.prompt,
+    code: { ...sent, token: CODE_TOKEN },
+  });
+  assertEquals(recorded, sent);
+  assertEquals(store.latest("run-sum")?.code, code);
+  assertNoCodeToken(store, ctx.logs);
+
+  await call.run({ ...codeJob, codeBranch: "mine" }, ctx);
+  assertEquals(store.latest("operation-sum")?.code, {
+    ...sent,
+    branch: "mine",
+  });
+});
+
+Deno.test("code needs a remote, a token, and a commit", async () => {
+  await using app = new FakeApp();
+  const ctx = new Store().context({ url: app.url });
+  const { codeToken, codeCommit } = codeJob;
+  for (
+    const part of [{ codeToken }, { codeCommit, codeToken }, {
+      codeBranch: "x",
+    }]
+  ) {
+    await assertRejects(
+      () => call.run({ ...job, ...part }, ctx),
+      CloudflareAgentsError,
+      "together",
+    );
+  }
+  const { run } = behavior.methods;
+  const accepts = (change: object) =>
+    run.arguments.safeParse({ ...codeJob, ...change }).success;
+  assert(accepts({}));
+  assert(!accepts({ codeCommit: "abc1234" }));
+  assert(!accepts({ codeRemote: "http://git.example.com/repo.git" }));
+  assert(!accepts({ codeRemote: "https://me:secret@git.example.com/r.git" }));
+  assert(!accepts({ codeToken: "two words" }));
+  assertEquals(app.calls.length, 0);
+});
+
+Deno.test("a failed push keeps the answer, and wait lets it go on", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = pushFailed;
+  app.afterRetry = { status: "done", text: "I changed it." };
+  const failed = await assertRejects(
+    () => call.run(codeJob, ctx),
+    CodeFailedError,
+    "(push_failed). It said no. The agent's answer is recorded.",
+  );
+  const { output, exitCode, status, reason } = store.latest("run-sum")!;
+  assertEquals([output, exitCode, status, reason], [
+    "I changed it.",
+    1,
+    "failed",
+    "push_failed",
+  ]);
+
+  // Without a token it can only say so again.
+  await assertRejects(() => call.wait({}, ctx), CodeFailedError);
+  assertEquals(app.retries, []);
+  await call.wait({ codeToken: CODE_TOKEN }, ctx);
+  assertEquals(app.retries, [CODE_TOKEN]);
+  assertEquals(store.latest("run-sum")?.status, "done");
+  assertEquals(store.latest("operation-sum")?.status, "done");
+  assertEquals([app.count("POST"), app.prompts.size], [2, 1]);
+  assertNoCodeToken(store, ctx.logs, failed.message);
+});
+
+Deno.test("running a failed run again lets it go on too", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.state = pushFailed;
+  await assertRejects(() => call.run(codeJob, ctx), CodeFailedError);
+  await call.run({ ...codeJob, codeToken: "another-token" }, ctx);
+  assertEquals([app.retries, app.prompts.size], [["another-token"], 1]);
+
+  // It does not hold up a run of something else under the same name.
+  app.state = pushFailed;
+  await assertRejects(() => call.run(codeJob, ctx), CodeFailedError);
+  app.state = { status: "done", text: "4" };
+  await call.run({ ...codeJob, codeCommit: "c".repeat(40) }, ctx);
+  assertEquals([app.retries.length, app.prompts.size], [1, 3]);
+});
+
+Deno.test("killed while it ran, and failed since: wait lets it go on", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  await killed(app, store, codeJob);
+  app.state = {
+    ...pushFailed,
+    code: { remote: REMOTE, startCommit: COMMIT, branch: "b" },
+  };
+  await call.wait(
+    { name: "sum", codeToken: CODE_TOKEN },
+    store.context({ url: app.url }),
+  );
+  assertEquals([app.retries, app.prompts.size], [[CODE_TOKEN], 1]);
+  assertEquals(store.latest("operation-sum")?.code, {
+    remote: REMOTE,
+    commit: COMMIT,
+    branch: "b",
+  });
+});
+
+Deno.test("code that was never sent needs its token again", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.faults.push(() => appError(401, "unauthorized"));
+  await assertRejects(() => call.run(codeJob, ctx), AuthError);
+  await assertRejects(
+    () => call.wait({}, ctx),
+    CloudflareAgentsError,
+    "Give codeToken",
+  );
+  assertEquals(app.prompts.size, 0);
+  await call.wait({ codeToken: CODE_TOKEN }, ctx);
+  assertEquals(store.latest("run-sum")?.status, "done");
+  assertNoCodeToken(store);
+});
+
+Deno.test("an unanswered run says where its changes are", async () => {
+  await using app = new FakeApp();
+  app.state = {
+    status: "unanswered",
+    reason: "turn_limit",
+    code: { remote: REMOTE, startCommit: COMMIT, branch: "b", changed: true },
+  };
+  await assertRejects(
+    () => call.run(codeJob, new Store().context({ url: app.url })),
+    UnansweredError,
+    "What it changed is on b.",
+  );
+});
+
+Deno.test("a prompt can continue an earlier session", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  await call.run(job, store.context({ url: app.url }));
+  const session = String(store.latest("run-sum")!.sessionId);
+  const next = { name: "next", prompt: "and 3+3?", session };
+  await killed(app, store, next);
+  assertEquals(app.calls.at(-1)?.path.split("/")[4], session);
+
+  const ctx = store.context({ url: app.url });
+  await assertRejects(
+    () => call.wait({ name: "next" }, ctx),
+    CloudflareAgentsError,
+    "give wait the same one",
+  );
+  await call.wait({ name: "next", session }, ctx);
+  assertEquals(store.latest("run-next")?.sessionId, session);
+  assertEquals(app.prompts.size, 2);
+});
+
+/** Send a prompt, then drop everything the process stored. */
+async function killed(
+  app: FakeApp,
+  store: Store,
+  prompt: Parameters<typeof call.submit>[0],
+) {
+  const rollBack = store.beforeKill();
+  await call.submit(prompt, store.context({ url: app.url }));
+  rollBack();
+}
+
+Deno.test("the code's token is taken out of what the app says", async () => {
+  await using app = new FakeApp();
+  const store = new Store();
+  const ctx = store.context({ url: app.url });
+  app.faults.push(() => appError(503, "unavailable", `sent ${CODE_TOKEN}`));
+  app.state = {
+    ...pushFailed,
+    failure: { ...pushFailed.failure, message: `with ${CODE_TOKEN}` },
+  };
+  const error = await assertRejects(() => call.run(codeJob, ctx));
+  assertStringIncludes((error as Error).message, "with [redacted]");
+  assertNoCodeToken(store, ctx.logs, (error as Error).message);
 });
 
 Deno.test("only https and loopback addresses are accepted", () => {

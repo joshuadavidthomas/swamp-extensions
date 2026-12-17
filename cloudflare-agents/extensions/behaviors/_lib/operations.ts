@@ -12,6 +12,7 @@
 import { AppClient } from "./client.ts";
 import {
   CloudflareAgentsError,
+  CodeFailedError,
   RefusedError,
   StillRunningError,
   UnansweredError,
@@ -88,6 +89,10 @@ export interface Prompt {
   name?: string;
   prompt: string;
   model?: string;
+  /** Session to continue; without one the prompt gets its own. */
+  session?: string;
+  /** Code to work on, without the remote's token. */
+  code?: { remote: string; commit: string; branch?: string };
 }
 
 const now = (): string => new Date().toISOString();
@@ -108,22 +113,38 @@ async function hash(...parts: (string | undefined)[]): Promise<string> {
 export class Operations {
   readonly #client: AppClient;
 
-  constructor(private readonly ctx: BehaviorContext) {
+  /** `codeToken` is the token of the code's remote. It is sent, never stored. */
+  constructor(
+    private readonly ctx: BehaviorContext,
+    private readonly codeToken?: string,
+  ) {
     const { url, token, timeoutMs } = ctx.globalArgs;
-    this.#client = new AppClient({ url, token, timeoutMs, signal: ctx.signal });
+    this.#client = new AppClient({
+      url,
+      token,
+      codeToken,
+      timeoutMs,
+      signal: ctx.signal,
+    });
   }
 
-  /** The newest operation with this name, or the one recorded last. */
-  async find(name?: string): Promise<OperationRecord | undefined> {
+  /**
+   * The newest operation with this name, or the one recorded last. `session` is
+   * where to look for one that a killed process left no record of.
+   */
+  async find(
+    name?: string,
+    session?: string,
+  ): Promise<OperationRecord | undefined> {
     const recorded = await this.#recorded(name);
     const wanted = name ?? recorded?.name;
     if (wanted === undefined || (recorded && !isFinished(recorded))) {
       return recorded;
     }
     // A killed process may have started a newer one and left no record.
-    const next = await this.#next(wanted, recorded);
+    const next = await this.#next(wanted, recorded, session);
     try {
-      const { status, model } = await this.#retry(() =>
+      const { status, model, code } = await this.#retry(() =>
         this.#client.read(next, 0)
       );
       this.ctx.logger.info("The app has an unrecorded run of {name}", {
@@ -131,7 +152,17 @@ export class Operations {
       });
       // Not finished here until its result is recorded too.
       const seen = status === "queued" ? status : "running";
-      return { ...next, model, status: seen };
+      return {
+        ...next,
+        model,
+        code: code &&
+          {
+            remote: code.remote,
+            commit: code.startCommit,
+            branch: code.branch,
+          },
+        status: seen,
+      };
     } catch (error) {
       if (error instanceof UnknownOperationError) return recorded;
       throw error;
@@ -144,30 +175,51 @@ export class Operations {
    */
   async record(request: Prompt): Promise<OperationRecord> {
     const { provider, defaultModel } = this.ctx.globalArgs;
-    const { prompt, model = defaultModel } = request;
+    const { prompt, model = defaultModel, session, code } = request;
+    const parts = [provider, model, prompt];
+    if (session || code) parts.push(session, code?.remote, code?.commit);
     const name = request.name ??
-      `prompt-${(await hash(provider, model, prompt)).slice(0, 12)}`;
+      `prompt-${(await hash(...parts)).slice(0, 12)}`;
     const previous = await this.#recorded(name);
-    if (!previous || isFinished(previous)) {
-      const operation = { ...await this.#next(name, previous), prompt, model };
+    const isSame = previous?.prompt === prompt && previous.model === model &&
+      previous.provider === provider &&
+      (session ?? previous.operationId) === previous.session &&
+      previous.code?.remote === code?.remote &&
+      previous.code?.commit === code?.commit &&
+      (code?.branch ?? previous.code?.branch) === previous.code?.branch;
+    if (
+      !previous || isFinished(previous) ||
+      // A failed run is there to be retried, but it holds up nothing else.
+      (previous.status === "failed" && !isSame)
+    ) {
+      const next = await this.#next(name, previous, session);
+      const operation = {
+        ...next,
+        prompt,
+        model,
+        code: targetOf(code, next.operationId),
+      };
       await this.#save(operation);
       return operation;
     }
     if (previous.prompt === undefined) {
       // Only the app knows its prompt; sending this one compares them.
-      return { ...previous, prompt, model, status: "recorded" };
+      return {
+        ...previous,
+        prompt,
+        model,
+        code: targetOf(code, previous.operationId),
+        status: "recorded",
+      };
     }
-    if (
-      previous.prompt !== prompt || previous.model !== model ||
-      previous.provider !== provider
-    ) throw this.#busy(name);
+    if (!isSame) throw this.#busy(name);
     this.ctx.logger.info("Continuing the unfinished run of {name}", { name });
     return previous;
   }
 
   /** Make sure the app has the operation. Safe to repeat: it has an id. */
   async send(operation: OperationRecord): Promise<StoredOperation> {
-    const { name, prompt, model, status, reason } = operation;
+    const { name, prompt, model, code, status, reason } = operation;
     if (status === "refused" || status === "lost") {
       throw new CloudflareAgentsError(
         `"${name}" has no result: the app ${
@@ -176,16 +228,26 @@ export class Operations {
       );
     }
     if (status !== "recorded" || prompt === undefined) {
-      return await this.#save(operation);
+      return await this.#resume(operation);
     }
     if (this.#moved(operation)) {
       throw new CloudflareAgentsError(
         `"${name}" may already have been sent to ${operation.url}. Set url back to finish it, or run the prompt under another name.`,
       );
     }
+    const token = this.codeToken;
+    if (code && token === undefined) {
+      throw new CloudflareAgentsError(
+        `"${name}" has not reached the app yet, and its code needs a token, which is never stored. Give codeToken.`,
+      );
+    }
     try {
       const { accepted } = await this.#retry(() =>
-        this.#client.submit(operation, prompt, model)
+        this.#client.submit(operation, {
+          prompt,
+          model,
+          code: code && { ...code, token: token! },
+        })
       );
       if (!accepted) {
         this.ctx.logger.info("The app already had {name}", { name });
@@ -204,6 +266,7 @@ export class Operations {
           ...operation,
           prompt: undefined,
           model: undefined,
+          code: undefined,
           status: "submitted",
         });
         throw this.#busy(name);
@@ -213,7 +276,33 @@ export class Operations {
     }
   }
 
-  /** Wait for a sent operation and record its result; throw if unanswered. */
+  /** Let a sent operation go on if it failed and there is a token for it. */
+  async #resume(operation: OperationRecord): Promise<StoredOperation> {
+    const token = this.codeToken;
+    if (token === undefined) return await this.#save(operation);
+    try {
+      const { status } = await this.#retry(() =>
+        this.#client.read(operation, 0)
+      );
+      if (status !== "failed") return await this.#save(operation);
+      await this.#retry(() => this.#client.retry(operation, token));
+    } catch (error) {
+      // Following it reports this, and says what to do.
+      if (error instanceof UnknownOperationError) {
+        return await this.#save(operation);
+      }
+      throw error;
+    }
+    this.ctx.logger.info("The app goes on with {name}", {
+      name: operation.name,
+    });
+    return await this.#update(operation, "submitted");
+  }
+
+  /**
+   * Wait for a sent operation and record its result. Throws if it has no
+   * answer, or if its code could not be cloned or pushed.
+   */
   async collect(
     operation: OperationRecord,
     waitTimeoutMs: number,
@@ -229,12 +318,22 @@ export class Operations {
     if (operation.status !== result.status) {
       await this.#update(operation, result.status, result.reason);
     }
-    if (result.status === "unanswered") {
-      throw new UnansweredError(
-        `"${operation.name}" ended without an answer (${result.reason}). ${
-          result.error ?? ""
-        }`.trim(),
-      );
+    const { name } = operation;
+    const { status, reason, error, output, code } = result;
+    if (status === "unanswered") {
+      throw new UnansweredError(sentences(
+        `"${name}" ended without an answer (${reason}).`,
+        code?.changed && `What it changed is on ${code.branch}.`,
+        error,
+      ));
+    }
+    if (status === "failed") {
+      throw new CodeFailedError(sentences(
+        `"${name}" is not finished (${reason}).`,
+        error,
+        output && "The agent's answer is recorded.",
+        "Call wait with codeToken to go on from there.",
+      ));
     }
     return handle;
   }
@@ -258,9 +357,10 @@ export class Operations {
         );
         failures = 0;
         problem = "";
-        if (state.status === "done" || state.status === "unanswered") {
-          return state;
-        }
+        if (
+          state.status === "done" || state.status === "unanswered" ||
+          state.status === "failed"
+        ) return state;
         if (state.status !== current.status) {
           const stored = await this.#update(current, state.status);
           current = stored.operation;
@@ -302,14 +402,15 @@ export class Operations {
   async #next(
     name: string,
     previous?: OperationRecord,
+    session?: string,
   ): Promise<OperationRecord> {
     const { definition, globalArgs } = this.ctx;
     const id = await hash(definition.id, name, previous?.operationId);
     return {
       name,
       operationId: id,
-      // A session of its own, so no run sees another's conversation.
-      session: id,
+      // By default one of its own, so no run sees another's conversation.
+      session: session ?? id,
       provider: globalArgs.provider,
       url: trimUrl(globalArgs.url),
       status: "recorded",
@@ -342,7 +443,7 @@ export class Operations {
 
   #busy(name: string): CloudflareAgentsError {
     return new CloudflareAgentsError(
-      `"${name}" has an unfinished run with another prompt or model. Collect it with wait, or use another name.`,
+      `"${name}" has an unfinished run with another prompt, model, session, or code. Collect it with wait, or use another name.`,
     );
   }
 
@@ -352,7 +453,9 @@ export class Operations {
     const records = await this.#read("runResult");
     return records.map((record) => RunResultSchema.parse(record))
       .find((result) =>
-        result.name === name && result.operationId === operationId
+        result.name === name && result.operationId === operationId &&
+        // A failed one may have gone on since.
+        result.status !== "failed"
       );
   }
 
@@ -396,26 +499,46 @@ export class Operations {
   }
 }
 
+const sentences = (...parts: (string | false | undefined)[]): string =>
+  parts.flatMap((part) => part ? [/[.!?]$/.test(part) ? part : `${part}.`] : [])
+    .join(" ");
+
+/** The code to record, with a result branch of its own unless one is named. */
+function targetOf(
+  code: Prompt["code"],
+  operationId: string,
+): OperationRecord["code"] {
+  return code && { ...code, branch: code.branch ?? `agent/${operationId}` };
+}
+
 function resultOf(
   { name, provider }: OperationRecord,
   operation: SettledOperation,
 ): RunResult {
   const { operationId, session, status, model, usage } = operation;
-  const done = status === "done";
+  let { error } = operation;
+  let reason;
+  if (operation.status === "unanswered") reason = operation.reason;
+  if (operation.status === "failed") {
+    const { step, reason: cause, message } = operation.failure;
+    reason = `${step}_${cause}`;
+    error = message;
+  }
   return {
-    output: done ? operation.text : "",
-    exitCode: done ? 0 : 1,
+    output: operation.status === "unanswered" ? "" : operation.text ?? "",
+    exitCode: status === "done" ? 0 : 1,
     sessionId: session,
     usage: usage && { ...usage, model },
     capacityStop: operation.capacityStop,
     name,
     operationId,
     status,
-    reason: done ? undefined : operation.reason,
-    error: operation.error,
+    reason,
+    error,
     truncated: operation.truncated,
     provider,
     model,
+    code: operation.code,
     updatedAt: now(),
   };
 }

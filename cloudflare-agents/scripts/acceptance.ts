@@ -6,19 +6,24 @@
  *   deno task acceptance          # every step
  *   deno task acceptance kill     # only the steps named
  *
- * It needs `npm ci` in `app/`, a Wrangler login with Workers AI, and a signed-in
- * `swamp`. The app runs in `wrangler dev`: nothing is deployed, but each prompt
- * is billed as Workers AI usage. A full run sends five small prompts.
+ * It needs `npm ci` in `app/`, a Wrangler login with Workers AI, a signed-in
+ * `swamp`, and Git. The app runs in `wrangler dev` and the code comes from a Git
+ * server on this machine: nothing is deployed, but each prompt is billed as
+ * Workers AI usage. A full run sends nine small prompts; the steps `code`,
+ * `codekill`, and `coderetry` send four of them.
  *
  * @module
  */
 import { PROTOCOL_VERSION } from "../extensions/behaviors/_lib/schemas.ts";
+import { git, GitServer } from "./git_server.ts";
 
 const APP_PORT = 8971;
 const PROXY_PORT = 8972;
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const ROOT = new URL("..", import.meta.url).pathname;
 const TOKEN = crypto.randomUUID() + crypto.randomUUID();
+/** The Git server's token, which no file may have afterwards. */
+const GIT_TOKEN = `canary-${crypto.randomUUID()}`;
 const LONG_PROMPT =
   "Write the numbers from 1 to 150 in words, one per line. Nothing else.";
 
@@ -93,10 +98,15 @@ class DevServer {
         `--port=${APP_PORT}`,
         `--persist-to=${this.dir}/state`,
         `--env-file=${this.dir}/env`,
+        "--var=ALLOW_LOCAL_REMOTES:true",
         "--show-interactive-dev-session=false",
       ],
       // Killed, it leaves its temporary files: keep them where they go away.
-      env: { WRANGLER_SEND_METRICS: "false", TMPDIR: this.dir },
+      env: {
+        WRANGLER_SEND_METRICS: "false",
+        WRANGLER_LOG_PATH: `${this.dir}/wrangler-logs`,
+        TMPDIR: this.dir,
+      },
       stdin: "null",
       stdout: "piped",
       stderr: "null",
@@ -105,7 +115,7 @@ class DevServer {
     await until(
       "wrangler dev",
       async () =>
-        (await app("/v1/info").catch(() => undefined))?.status === 200
+        (await app("/v2/info").catch(() => undefined))?.status === 200
           ? true
           : undefined,
       120_000,
@@ -116,7 +126,7 @@ class DevServer {
   async kill(): Promise<void> {
     if (this.#child) await killTree(this.#child);
     this.#child = undefined;
-    const alive = await app("/v1/info").then(() => true, () => false);
+    const alive = await app("/v2/info").then(() => true, () => false);
     if (alive) throw new Error("The dev server survived being killed.");
   }
 }
@@ -253,8 +263,104 @@ class Repo {
   }
 }
 
+/** A checkout with work that was never committed, and its snapshot. */
+class Checkout {
+  private constructor(
+    private readonly dir: string,
+    readonly remote: string,
+    readonly commit: string,
+  ) {}
+
+  /** Takes the snapshot with plain Git and pushes it to the server. */
+  static async create(dir: string, server: GitServer): Promise<Checkout> {
+    await Deno.mkdir(dir);
+    git(dir, "init", "--quiet", "-b", "main");
+    await Deno.writeTextFile(`${dir}/greeting.txt`, "hello world\n");
+    await Deno.writeTextFile(`${dir}/LICENSE`, "Do what you like.\n");
+    git(dir, "add", "--all");
+    git(dir, "commit", "--quiet", "-m", "first");
+    // An edit and a new file, neither of them committed.
+    const edited = "hello world\nhow are you\n";
+    await Deno.writeTextFile(`${dir}/greeting.txt`, edited);
+    await Deno.writeTextFile(`${dir}/draft.txt`, "a draft\n");
+
+    git(dir, "add", "--all");
+    const tree = git(dir, "write-tree");
+    git(dir, "reset", "--quiet");
+    const snapshot = git(
+      dir,
+      ...["commit-tree", "-p", "HEAD", "-m", "snapshot", tree],
+    );
+    const checkout = new Checkout(dir, server.empty(), snapshot);
+    await checkout.#remote("push", `${snapshot}:refs/heads/snapshot`);
+    return checkout;
+  }
+
+  /** The inputs of a run on this snapshot. */
+  inputs(branch: string): Record<string, string> {
+    return {
+      codeRemote: this.remote,
+      codeToken: GIT_TOKEN,
+      codeCommit: this.commit,
+      codeBranch: branch,
+    };
+  }
+
+  /** Fetch a result branch; returns its commits and its diff. */
+  async fetch(branch: string): Promise<{ commits: string[]; diff: string }> {
+    await this.#remote("fetch", `${branch}:${branch}`);
+    const range = `${this.commit}..${branch}`;
+    return {
+      commits: git(this.dir, "rev-list", range).split("\n").filter(Boolean),
+      diff: git(this.dir, "diff", range),
+    };
+  }
+
+  /** Not with `git`, which would stop the server in this same process. */
+  async #remote(command: string, refs: string): Promise<void> {
+    const basic = btoa(`x-access-token:${GIT_TOKEN}`);
+    const { success, stderr } = await new Deno.Command("git", {
+      args: [command, "--quiet", this.remote, refs],
+      cwd: this.dir,
+      env: {
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.extraHeader",
+        GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+      },
+    }).output();
+    if (!success) {
+      throw new Error(`git ${command}: ${new TextDecoder().decode(stderr)}`);
+    }
+  }
+}
+
+const CODE_TASK =
+  "In greeting.txt, replace the word hello with goodbye and leave the rest as it is. Also create the file notes/done.md with the single line: done";
+
+/** Check that a diff holds the changes of `CODE_TASK`, and nothing else. */
+function checkDiff(diff: string): void {
+  console.log(diff.replace(/^/gm, "      "));
+  const changes = diff.split("\n")
+    .filter((line) => /^[+-]/.test(line));
+  const expected = [
+    "--- a/greeting.txt",
+    "+++ b/greeting.txt",
+    "-hello world",
+    "+goodbye world",
+    "--- /dev/null",
+    "+++ b/notes/done.md",
+    "+done",
+  ];
+  check(
+    JSON.stringify(changes) === JSON.stringify(expected),
+    "the diff has exactly the changes that were asked for",
+    changes,
+  );
+}
+
 /** The runner gives each operation a session with the operation's own id. */
-const sessionPath = (id: string) => `/v1/agents/pi-agent/${id}`;
+const sessionPath = (id: string) => `/v2/agents/pi-agent/${id}`;
 /** What the app says about an operation: its status, or an error code. */
 async function statusOf(id: string): Promise<string> {
   const { body } = await app(`${sessionPath(id)}/operations/${id}`);
@@ -289,7 +395,7 @@ async function upgrade(token: string): Promise<string> {
     port: APP_PORT,
   });
   const lines = [
-    "GET /v1/agents/pi-agent/acceptance HTTP/1.1",
+    "GET /v2/agents/pi-agent/acceptance HTTP/1.1",
     `Host: 127.0.0.1:${APP_PORT}`,
     "Connection: Upgrade",
     "Upgrade: websocket",
@@ -305,7 +411,21 @@ async function upgrade(token: string): Promise<string> {
   return new TextDecoder().decode(buffer.subarray(0, size)).split("\r\n")[0];
 }
 
+/** Wait until an operation on code has come to a phase. */
+async function untilPhase(id: string, phase: string): Promise<void> {
+  await until(`${id} to be ${phase}`, async () => {
+    const { body } = await app(`${sessionPath(id)}/operations/${id}`);
+    const { status, code } = body.operation ?? {};
+    if (status && status !== "running") {
+      throw new Error(`It ended before it was ${phase}: ${status}`);
+    }
+    return code?.phase === phase ? true : undefined;
+  });
+}
+
 interface World {
+  dir: string;
+  git: GitServer;
   dev: DevServer;
   proxy: Proxy;
   repo: Repo;
@@ -314,7 +434,7 @@ interface World {
 const steps = {
   auth: ["Wrong and missing tokens get 401", async () => {
     for (const [name, token] of [["missing", ""], ["wrong", "x".repeat(72)]]) {
-      for (const path of ["/v1/info", "/v1/agents/pi-agent/s/transcript"]) {
+      for (const path of ["/v2/info", "/v2/agents/pi-agent/s/transcript"]) {
         const { status, body } = await app(path, token);
         check(status === 401, `${name} token on GET ${path}: 401`, body);
       }
@@ -438,12 +558,152 @@ const steps = {
       await checkOneAnswer(id);
     },
   ],
+
+  code: [
+    "The agent changes uncommitted work, and its changes come back",
+    async ({ repo, dir, git }) => {
+      const checkout = await Checkout.create(`${dir}/code`, git);
+      const result = await repo.run("run", {
+        name: "code",
+        prompt: CODE_TASK,
+        ...checkout.inputs("result"),
+      });
+      console.log(`      ${JSON.stringify(result.output)}`);
+      console.log(`      ${JSON.stringify(result.code)}`);
+      check(result.exitCode === 0 && result.output !== "", "it has an answer");
+      check(
+        result.code.changed && result.code.changedFileCount === 2,
+        "the result lists two changed files",
+        result.code,
+      );
+      const { commits, diff } = await checkout.fetch("result");
+      check(
+        commits.length === 1 && commits[0] === result.code.commit,
+        "the branch has one commit on top of the snapshot",
+        commits,
+      );
+      checkDiff(diff);
+      await checkOneAnswer(result.operationId);
+    },
+  ],
+
+  codekill: [
+    "The dev server dies during the agent's work and during the push",
+    async ({ repo, dir, git, dev, proxy }) => {
+      const checkout = await Checkout.create(`${dir}/codekill`, git);
+      // Git takes the push, and the app never hears of it.
+      const push = "/git-receive-pack";
+      const before = git.seen.length;
+      const pushes = () =>
+        git.seen.slice(before).filter(({ path }) => path.endsWith(push));
+      git.faults.push({ match: push, fault: "hang-reply", times: 1 });
+      const polled = proxy.seeNext("GET");
+      const child = repo.spawn(repo.method("run", {
+        name: "codekill",
+        prompt: CODE_TASK,
+        ...checkout.inputs("result"),
+      }));
+      const done = child.output();
+      const id = await polled;
+      await untilPhase(id, "working");
+      await sleep(500);
+      const working = await statusOf(id);
+      await dev.kill();
+      check(working === "running", "killed during the agent's work", working);
+      await dev.start();
+
+      await until(
+        "the push",
+        () => Promise.resolve(pushes().length ? true : undefined),
+        180_000,
+      );
+      await sleep(1_000);
+      const taken = (await checkout.fetch("result")).commits;
+      check(taken.length === 1, "Git has taken the push", taken);
+      const pushing = await statusOf(id);
+      await dev.kill();
+      check(pushing === "running", "killed during the push", pushing);
+      await dev.start();
+
+      const { success, stdout, stderr } = await done;
+      const text = new TextDecoder().decode(success ? stdout : stderr);
+      check(success, "the same run still returns the result", text);
+      const result = JSON.parse(text).dataArtifacts.at(-1).attributes;
+      const { commits, diff } = await checkout.fetch("result");
+      check(
+        commits.length === 1 && commits[0] === result.code.commit,
+        "the branch has one commit on top of the snapshot",
+        commits,
+      );
+      check(pushes().length === 1, "the push was not made twice");
+      checkDiff(diff);
+      await checkOneAnswer(id);
+    },
+  ],
+
+  coderetry: [
+    "A refused push is retried without the agent, then a follow-up runs",
+    async ({ repo, dir, git }) => {
+      const checkout = await Checkout.create(`${dir}/coderetry`, git);
+      const match = "service=git-receive-pack";
+      git.faults.push({ match, fault: "echo", times: 1 });
+      const inputs = { name: "coderetry", prompt: CODE_TASK };
+      const failed = await repo.run("run", {
+        ...inputs,
+        ...checkout.inputs("result"),
+      }).then(() => "nothing", (error) => String(error));
+      check(
+        failed.includes("push_token_refused"),
+        "run fails and says why",
+        failed,
+      );
+      const stored = await repo.stored("run-coderetry");
+      check(stored.output !== "", "the answer is recorded", stored);
+      const { body: before } = await app(
+        `${sessionPath(stored.sessionId)}/transcript`,
+      );
+
+      const result = await repo.run("wait", {
+        name: "coderetry",
+        codeToken: GIT_TOKEN,
+      });
+      check(result.exitCode === 0, "wait with a token finishes it", result);
+      const { body: after } = await app(
+        `${sessionPath(stored.sessionId)}/transcript`,
+      );
+      check(
+        after.messages.length === before.messages.length,
+        "the agent was not asked again",
+      );
+      checkDiff((await checkout.fetch("result")).diff);
+
+      const next = await repo.run("run", {
+        name: "followup",
+        prompt:
+          "Now delete the file you created before, and change nothing else.",
+        session: result.sessionId,
+        ...checkout.inputs("result"),
+        codeCommit: result.code.commit,
+      });
+      const [file, ...others] = next.code.changedFiles;
+      check(
+        others.length === 0 && file.path === "notes/done.md" &&
+          file.change === "deleted",
+        "a follow-up in the same session knows what came before",
+        next.code,
+      );
+      check(
+        (await checkout.fetch("result")).commits.length === 2,
+        "its commit is on top of the first one",
+      );
+    },
+  ],
 } satisfies Record<string, [string, (world: World) => Promise<void>]>;
 
-/** Files under a folder that contain the token. */
-async function leaks(dir: string): Promise<string> {
+/** Files under a folder that contain one of these texts. */
+async function leaks(dir: string, ...secrets: string[]): Promise<string> {
   const { stdout } = await new Deno.Command("grep", {
-    args: ["-rlF", TOKEN, dir],
+    args: ["-rlF", ...secrets.flatMap((secret) => ["-e", secret]), dir],
   }).output();
   return new TextDecoder().decode(stdout).trim();
 }
@@ -455,27 +715,38 @@ async function main(names: string[]): Promise<void> {
   }
   const dir = await Deno.makeTempDir({ prefix: "cloudflare-agents-" });
   await Deno.mkdir(`${dir}/repo`);
-  await Deno.writeTextFile(`${dir}/env`, `AGENT_TOKEN=${TOKEN}\n`, {
-    mode: 0o600,
-  });
+  await Deno.writeTextFile(
+    `${dir}/env`,
+    `AGENT_TOKEN=${TOKEN}\n`,
+    { mode: 0o600 },
+  );
   const dev = new DevServer(dir);
   const repo = new Repo(`${dir}/repo`);
   const proxy = new Proxy();
+  const git = await new GitServer(GIT_TOKEN).listen();
   let failed = false;
   try {
     await Promise.all([dev.start(), repo.create()]);
-    const { body } = await app("/v1/info");
+    const { body } = await app("/v2/info");
     check(body.protocol === PROTOCOL_VERSION, "the app is up", body);
     for (const [name, [title, step]] of Object.entries(steps)) {
       if (names.length && !names.includes(name)) continue;
       console.log(`\n${name}: ${title}`);
       const started = Date.now();
-      await step({ dev, proxy, repo });
+      await step({ dir, git, dev, proxy, repo });
       console.log(`  (${((Date.now() - started) / 1_000).toFixed(1)} s)`);
     }
-    console.log("\nclean: The token stays out of data and logs");
-    const found = [await leaks(`${dir}/repo`), await leaks(`${dir}/dev.log`)];
-    check(found.join("") === "", "no file has the token", found);
+    console.log("\nclean: The tokens stay out of data and logs");
+    const own = (await leaks(dir, TOKEN)).trim();
+    check(own === `${dir}/env`, "only the app's settings have its token", own);
+    // Swamp's data, the checkouts, the log, and the app's storage.
+    const found = await leaks(
+      dir,
+      GIT_TOKEN,
+      btoa(GIT_TOKEN).replace(/=+$/, ""),
+      btoa(`x-access-token:${GIT_TOKEN}`).replace(/=+$/, ""),
+    );
+    check(found === "", "no file at all has the Git server's", found);
     console.log("\nPASSED");
   } catch (error) {
     failed = true;
@@ -483,6 +754,7 @@ async function main(names: string[]): Promise<void> {
   } finally {
     await dev.kill();
     await proxy.close();
+    await git.close();
     await repo.forget();
     if (failed) console.error(`Kept ${dir}`);
     else await Deno.remove(dir, { recursive: true });

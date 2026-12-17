@@ -5,79 +5,24 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import app from "../src/index.ts";
-import type { SubmitRequest } from "../src/protocol.ts";
+import { type Call, call, codeOf, gate, session, TOKEN } from "./support.ts";
 import { ai, says } from "./worker.ts";
 
-const TOKEN = "test-token-0123456789";
-const AGENT = "/v1/agents/pi-agent";
+const AGENT = "/v2/agents/pi-agent";
 const OTHER_MODEL = "@cf/zai-org/glm-4.7-flash";
 const MODEL = env.PI_MODEL;
-
-interface Call {
-  token?: string | null;
-  headers?: Record<string, string>;
-  body?: string;
-  method?: string;
-  env?: Partial<Env>;
-}
-
-async function call(path: string, options: Call = {}) {
-  const { token = TOKEN, body, method = body ? "POST" : "GET" } = options;
-  const headers = new Headers(options.headers);
-  if (token !== null) headers.set("Authorization", `Bearer ${token}`);
-  const request = new Request<unknown, IncomingRequestCfProperties>(
-    `https://app.example${path}`,
-    { method, headers, body },
-  );
-  const response = await app.fetch(request, { ...env, ...options.env });
-  // deno-lint-ignore no-explicit-any
-  return { status: response.status, body: await response.json<any>() };
-}
-
-let count = 0;
-/** A session no other test uses. */
-function session() {
-  const id = `s${++count}`;
-  const base = `${AGENT}/${id}`;
-  return {
-    id,
-    submit: (body: Partial<SubmitRequest>) =>
-      call(`${base}/operations`, {
-        body: JSON.stringify({ operationId: "op", ...body }),
-      }),
-    read: (waitMs = 10_000, operationId = "op") =>
-      call(`${base}/operations/${operationId}?waitMs=${waitMs}`),
-    transcript: async () => (await call(`${base}/transcript`)).body.messages,
-  };
-}
-
-/** A model that answers only after `open()`. */
-function gate() {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  ai.answer = async () => {
-    await promise;
-    return says("late")();
-  };
-  return { open: resolve };
-}
-
-const codeOf = ({ status, body }: Awaited<ReturnType<typeof call>>) => [
-  status,
-  body.error?.code,
-];
 
 beforeEach(() => ai.reset());
 
 describe("authentication", () => {
   const upgrade = { Upgrade: "websocket", Connection: "Upgrade" };
   const routes: [string, string, Call][] = [
-    ["info", "/v1/info", {}],
+    ["info", "/v2/info", {}],
     ["read", `${AGENT}/auth/operations/op`, {}],
     ["submit", `${AGENT}/auth/operations`, { body: "{}" }],
     ["transcript", `${AGENT}/auth/transcript`, {}],
     ["WebSocket", `${AGENT}/auth`, { headers: upgrade }],
-    ["encoded WebSocket", `/v1/agents/pi%2Dagent/auth`, { headers: upgrade }],
+    ["encoded WebSocket", `/v2/agents/pi%2Dagent/auth`, { headers: upgrade }],
     ["unknown", "/nowhere", {}],
   ];
   it.each(routes)("guards the %s route", async (_name, path, options) => {
@@ -107,8 +52,8 @@ describe("authentication", () => {
 
 describe("routes", () => {
   it("describes the app", async () => {
-    expect((await call("/v1/info")).body).toEqual({
-      protocol: 1,
+    expect((await call("/v2/info")).body).toEqual({
+      protocol: 2,
       app: "@josh/cloudflare-agents",
       providers: { pi: { defaultModel: MODEL } },
     });
@@ -116,7 +61,7 @@ describe("routes", () => {
 
   it.each([
     ["/", "GET"],
-    ["/v1/agents/claude-agent/s/operations", "POST"],
+    ["/v2/agents/claude-agent/s/operations", "POST"],
     [`${AGENT}/s`, "GET"],
     [`${AGENT}/s/operations`, "GET"],
     [`${AGENT}/s/operations/op/more`, "GET"],

@@ -40,6 +40,11 @@ export class UnansweredError extends CloudflareAgentsError {
   override name = "UnansweredError";
 }
 
+/** The run's code could not be cloned or pushed; a retry can go on from there. */
+export class CodeFailedError extends CloudflareAgentsError {
+  override name = "CodeFailedError";
+}
+
 /** The wait ran out of time; the operation carries on and can be resumed. */
 export class StillRunningError extends CloudflareAgentsError {
   override name = "StillRunningError";
