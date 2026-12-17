@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "swamp-agents-test",
+  "main": "test/worker.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "PiAgent", "class_name": "PiAgent" }]
+  },
+  "exports": {
+    "PiAgent": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "vars": {
+    "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    "AGENT_TOKEN": "test-token-0123456789"
+  }
+}

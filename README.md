@@ -6,6 +6,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
+| [`@josh/cloudflare-agents`](cloudflare-agents/) | Cloudflare Agents SDK: a Worker app that runs the Pi agent on Workers AI, and prompts whose results survive a stopped Swamp. |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 
@@ -37,7 +38,15 @@ swamp extension fmt manifest.yaml --check --json
 swamp extension quality manifest.yaml --json
 ```
 
-Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API or a T3 Code server.
+Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API, a T3 Code server, or Cloudflare.
+
+### Cloudflare Agents app
+
+`cloudflare-agents/app/` is a Worker with its own npm packages and lock file. From `cloudflare-agents/`, `deno task test:app` installs them, checks the types, and runs the app in the Workers runtime with a scripted model.
+
+`deno task acceptance` tests the app and the behavior together, with the real model and the real `swamp` command. It kills processes in the middle of runs and checks that each prompt still gets one answer. It needs a `wrangler` login and costs five small Workers AI prompts. It deploys nothing.
+
+`PROTOCOL_VERSION` is written down in both the app and the behavior. Raise it in both when a change would break older copies of the app, which people deploy themselves.
 
 ### Publishing t3code
 

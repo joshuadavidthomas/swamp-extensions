@@ -1,0 +1,61 @@
+manifestVersion: 1
+name: "@josh/cloudflare-agents"
+version: "2026.12.17.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Run prompts on a [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
+  app from Swamp. The package has two parts: a small Worker app that you deploy,
+  in which the [Pi](https://pi.dev) agent runs on Workers AI inside a Durable
+  Object, and a `runner` behavior that sends it prompts and records the answers.
+
+  This is an early version. It runs one agent, Pi, without tools. You deploy the
+  app yourself with Wrangler; the README explains how.
+
+  ## Usage
+
+  With the app deployed and its token in a vault:
+
+  ```sh
+  swamp behavior create @josh/cloudflare-agents/runner agent \
+    --global-arg url=https://swamp-agents.example.workers.dev \
+    --global-arg 'token=${{ vault.get("default", "AGENT_TOKEN") }}'
+  swamp behavior run agent run \
+    --input name=haiku --input 'prompt=Write a haiku about queues.'
+  swamp data query 'behavior("agent") && name == "run-haiku"' --select content
+  ```
+
+  The app keeps a run going by itself. If Swamp is stopped or killed, `wait`
+  collects the result later, and repeating `run` continues the same run instead
+  of starting a second one:
+
+  ```sh
+  swamp behavior run agent wait --input name=haiku
+  ```
+
+behaviors:
+  - extensions/behaviors/runner.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+  - app/package-lock.json
+  - app/package.json
+  - app/src/agent.ts
+  - app/src/auth.ts
+  - app/src/env.d.ts
+  - app/src/index.ts
+  - app/src/pi.ts
+  - app/src/protocol.ts
+  - app/tsconfig.json
+  - app/wrangler.json
+
+platforms: []
+labels:
+  - agents
+  - cloudflare
+  - workers-ai

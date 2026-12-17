@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "swamp-agents",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "ai": { "binding": "AI", "remote": true },
+  "durable_objects": {
+    "bindings": [{ "name": "PiAgent", "class_name": "PiAgent" }]
+  },
+  "exports": {
+    "PiAgent": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "vars": { "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017" },
+  "secrets": { "required": ["AGENT_TOKEN"] }
+}
