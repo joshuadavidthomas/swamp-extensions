@@ -1,0 +1,56 @@
+#!/bin/bash
+# Runs Codex as `agent`, as root, for codex-launcher.
+# Usage: run-as-agent <launcher pid> <sandbox mode> <directory count>
+#          <directories the agent may edit>... <codex arguments>...
+set -u
+
+launcher=$1
+sandbox=$2
+directories=("${@:4:$3}")
+shift $((3 + $3))
+export HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash
+umask 002
+
+# Lets the agent edit a directory, except the git metadata in it: git runs
+# commands named there, and the worker runs git here later. Git trusts metadata
+# by its owner, so the agent must not be able to put a directory of the
+# worker's in its place either. The worker therefore keeps only the top
+# directory, where the sticky bit stops the agent from moving `.git`, and the
+# agent owns the rest. Files with other hard links may belong elsewhere.
+share() {
+  chgrp agent "$1" && chmod g+rwxs,+t "$1" &&
+    find -H "$1" -mindepth 1 -xdev -name .git -prune -o -user swamp \( \
+      -type d -exec chown agent:agent {} + -exec chmod g+rwxs {} + -o \
+      -type f -links 1 -exec chown agent:agent {} + -exec chmod g+rw {} + -o \
+      -type l -exec chown -h agent:agent {} + \)
+}
+
+for directory in "${directories[@]}"; do share "$directory" || exit 1; done
+
+stop_agent() {
+  setpriv --reuid agent --regid agent --clear-groups \
+    /bin/bash -c 'kill -KILL -1' 2> /dev/null
+}
+
+# Codex holds the model key. Its own sandbox hides it from the commands it runs;
+# without one, a different effective group does, since /proc then refuses to
+# show the process to others of its user. The sandbox cannot start that way.
+group=agent
+if [ "$sandbox" = danger-full-access ]; then group=no-dump; fi
+setpriv --reuid agent --rgid agent --egid "$group" --groups agent \
+  /opt/codex/bin/codex "$@" <&0 &
+codex=$!
+
+(
+  tail --pid "$launcher" -f /dev/null
+  stop_agent
+) < /dev/null > /dev/null 2>&1 &
+watcher=$!
+
+wait "$codex"
+status=$?
+
+kill "$watcher" 2> /dev/null
+# Nothing the agent left running may touch the checkout after this.
+stop_agent
+exit "$status"

@@ -1,0 +1,9 @@
+# agent-runner passes --ignore-user-config, which leaves this file in effect.
+
+# Commands the agent runs do not need the model key. Codex still has it.
+[shell_environment_policy]
+exclude = ["CODEX_API_KEY"]
+
+# The plugin catalog is a 110 MB git clone on every start.
+[features]
+plugins = false

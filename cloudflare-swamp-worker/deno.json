@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "strict": true
+  },
+  "tasks": {
+    "check": "deno check proof/*.ts",
+    "lint": "deno lint proof",
+    "fmt": "deno fmt proof",
+    "fmt:check": "deno fmt --check proof",
+    "prove": "deno run --allow-env --allow-net --allow-read --allow-run --allow-write proof/prove.ts",
+    "prove:all": "deno task prove --all"
+  }
+}

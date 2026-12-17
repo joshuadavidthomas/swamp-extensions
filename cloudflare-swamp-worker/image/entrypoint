@@ -1,0 +1,27 @@
+#!/bin/bash
+# Starts the worker. Everything is configured through swamp's own variables:
+# SWAMP_ORCHESTRATOR_URL, SWAMP_WORKER_TOKEN, SWAMP_SERVER_TOKEN,
+# SWAMP_WORKER_LABELS, SWAMP_WORKER_MAX_DISPATCHES and SWAMP_WORKER_IDLE_TIMEOUT.
+set -eu
+
+# Hands a token over through a pipe that is gone once it has been read, so it
+# is in no file and in no environment but root's.
+hand_over() {
+  local pipe=/run/swamp-worker/$1
+  mkfifo --mode 600 "$pipe"
+  chown swamp "$pipe"
+  ( (printf '%s\n' "$2" > "$pipe" && rm "$pipe") & )
+}
+
+mkdir --mode 711 /run/swamp-worker
+options=(--token-file /run/swamp-worker/token)
+hand_over token "$SWAMP_WORKER_TOKEN"
+if [ -n "${SWAMP_SERVER_TOKEN:-}" ]; then
+  options+=(--server-token-file /run/swamp-worker/server-token)
+  hand_over server-token "$SWAMP_SERVER_TOKEN"
+fi
+unset SWAMP_WORKER_TOKEN SWAMP_SERVER_TOKEN
+
+export HOME=/home/swamp USER=swamp
+exec setpriv --reuid swamp --regid swamp --init-groups \
+  swamp worker connect "${options[@]}" "$@"
