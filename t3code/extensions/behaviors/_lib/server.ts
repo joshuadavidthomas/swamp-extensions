@@ -7,12 +7,9 @@ import { T3CodeError, T3TransportError } from "./errors.ts";
 import { slugify } from "./prompts.ts";
 import { parseReply } from "./reply.ts";
 import { RpcClient, type RpcReply, type ServerBackend } from "./rpc.ts";
-import { JsonObject, type JsonRecord } from "./schemas.ts";
+import { ConnectionSchema, JsonObject, type JsonRecord } from "./schemas.ts";
 
-/**
- * Global arguments of the behaviors that need a scoped token. They repeat
- * these as literals; the contract test keeps them equal.
- */
+/** Global arguments of the behaviors that need a scoped token. */
 export const ServerConnectionSchema = z.object({
   url: z.url({ protocol: /^https?$/ }).describe(
     "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",
@@ -22,8 +19,7 @@ export const ServerConnectionSchema = z.object({
   ),
   timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
     .describe("Limit for each request."),
-  maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-    .default(16_777_216),
+  maxResponseBytes: ConnectionSchema.shape.maxResponseBytes,
 });
 /** Parsed connection settings for the environment API. */
 export type ServerConnection = z.output<typeof ServerConnectionSchema>;

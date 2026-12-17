@@ -20,10 +20,7 @@ export const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   "rolled_back",
 ]);
 
-/**
- * Global arguments every T3 Code behavior accepts. Behaviors repeat these as
- * literals so static tools can read them; the contract test keeps them equal.
- */
+/** Global arguments of every behavior that uses T3 Code's tools. */
 export const ConnectionSchema = z.object({
   transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
     "auto uses MCP when url is set and the local t3 command otherwise.",
@@ -48,7 +45,7 @@ export const ConnectionSchema = z.object({
   timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
     .describe("Limit for each request or command, not for a whole wait."),
   maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-    .default(16_777_216),
+    .default(16_777_216).describe("Largest response to accept, in bytes."),
 });
 /** Parsed connection settings. */
 export type Connection = z.output<typeof ConnectionSchema>;

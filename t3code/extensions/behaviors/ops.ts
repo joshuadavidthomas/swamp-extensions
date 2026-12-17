@@ -6,15 +6,17 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import { type DataHandle, type MethodResult, now } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
+import { ThreadId } from "./_lib/fields.ts";
 import { resolvePath, taggedSlug } from "./_lib/prompts.ts";
 import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import {
   keepDeclared,
   recordName,
   rpcMethod,
+  ServerConnectionSchema,
   type ServerContext,
   storeSecret,
   withServer,
@@ -336,24 +338,28 @@ async function saveWorkflowDef(
   return await saveDefinition({ name, source: text }, ctx);
 }
 
+/** Where a diff ends, and what it shows. */
+const diffFields = {
+  toTurnCount: z.number().int().min(0).describe(
+    "Turns finished after the changes.",
+  ),
+  ignoreWhitespace: z.boolean().optional().describe(
+    "Leave out changes to spaces only.",
+  ),
+};
+const WebhookTask = z.object({
+  scheduledTaskId: z.string().min(1).describe(
+    "Webhook task id, from schedule list.",
+  ),
+});
+
 /** Reads server telemetry and manages guest links, workflows, and webhooks. */
 export const behavior = {
   type: "@josh/t3code/ops",
-  version: "2026.12.15.1",
+  version: "2026.12.16.1",
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
   reports: ["@josh/t3code-summary"],
-  globalArguments: z.object({
-    url: z.url({ protocol: /^https?$/ }).describe(
-      "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .describe(
-        "Access token from t3 auth session issue; use a vault reference. MCP tokens do not work here.",
-      ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
-  }),
+  globalArguments: ServerConnectionSchema,
   resources: {
     server: {
       description: "The server's identity, version, and features",
@@ -673,7 +679,8 @@ export const behavior = {
       execute: serverInfo,
     },
     usageSummary: {
-      description: "Record token use and cost. Needs diagnostics:read",
+      description:
+        "Record token use and cost between two days. Needs diagnostics:read",
       kind: "read",
       arguments: z.object({
         sinceDay: z.iso.date().describe("First day, such as 2026-12-01."),
@@ -681,7 +688,9 @@ export const behavior = {
         timeZone: z.string().min(1).default("UTC").describe(
           "IANA time zone that days are counted in.",
         ),
-        resolution: z.enum(["day", "hour"]).optional(),
+        resolution: z.enum(["day", "hour"]).optional().describe(
+          "Group the numbers by day or by hour.",
+        ),
         awaitRefresh: z.boolean().optional().describe(
           "Wait for a new scan instead of accepting the last one.",
         ),
@@ -691,7 +700,9 @@ export const behavior = {
         modelFilter: z.strictObject({
           include: z.array(ModelPattern).optional(),
           exclude: z.array(ModelPattern).optional(),
-        }).optional(),
+        }).optional().describe(
+          "Count only models in include, and none in exclude.",
+        ),
       }),
       execute: rpcMethod(schemaOf, {
         tag: "server.getUsageSummary",
@@ -751,7 +762,9 @@ export const behavior = {
       description:
         "Create a 24-hour guest link to a thread, replacing its last one. Needs access:write and orchestration:read",
       kind: "create",
-      arguments: z.object({ threadId: z.string().min(1) }),
+      arguments: z.object({
+        threadId: ThreadId,
+      }),
       execute: createGuestShare,
     },
     turnDiff: {
@@ -759,14 +772,11 @@ export const behavior = {
         "Record the changes between two turns. Needs orchestration:read",
       kind: "read",
       arguments: z.object({
-        threadId: z.string().min(1),
+        threadId: ThreadId,
         fromTurnCount: z.number().int().min(0).describe(
           "Turns finished before the changes; 0 is the thread's start.",
         ),
-        toTurnCount: z.number().int().min(0).describe(
-          "Turns finished after the changes.",
-        ),
-        ignoreWhitespace: z.boolean().optional(),
+        ...diffFields,
       }),
       execute: recordDiff("orchestration.getTurnDiff", "turn-diff"),
     },
@@ -775,16 +785,14 @@ export const behavior = {
         "Record all changes up to one turn. Needs orchestration:read",
       kind: "read",
       arguments: z.object({
-        threadId: z.string().min(1),
-        toTurnCount: z.number().int().min(0).describe(
-          "Turns finished after the changes.",
-        ),
-        ignoreWhitespace: z.boolean().optional(),
+        threadId: ThreadId,
+        ...diffFields,
       }),
       execute: recordDiff("orchestration.getFullThreadDiff", "thread-diff"),
     },
     getWorkflowDef: {
-      description: "Record workflow definition files. Needs filesystem:read",
+      description:
+        "Record T3 Code workflow definition files. Needs filesystem:read",
       kind: "read",
       arguments: z.object({
         name: z.string().min(1).optional().describe(
@@ -795,7 +803,7 @@ export const behavior = {
     },
     saveWorkflowDef: {
       description:
-        "Create or replace a workflow definition file, which the server runs as code. Needs terminal:operate",
+        "Create or replace a T3 Code workflow definition file, which the server runs as code. Needs terminal:operate",
       kind: "update",
       arguments: z.object({
         name: z.string().min(1).describe("File name in the server's folder."),
@@ -807,9 +815,12 @@ export const behavior = {
       execute: saveWorkflowDef,
     },
     deleteWorkflowDef: {
-      description: "Delete a workflow definition file. Needs terminal:operate",
+      description:
+        "Delete a T3 Code workflow definition file. Needs terminal:operate",
       kind: "action",
-      arguments: z.object({ name: z.string().min(1) }),
+      arguments: z.object({
+        name: z.string().min(1).describe("File name, from getWorkflowDef."),
+      }),
       execute: rpcMethod(() => DefinitionChange, {
         tag: "workflows.deleteDefinition",
         spec: "workflowChange",
@@ -823,7 +834,7 @@ export const behavior = {
       description:
         "Record requests a webhook task received. Needs orchestration:operate",
       kind: "list",
-      arguments: z.object({ scheduledTaskId: z.string().min(1) }),
+      arguments: WebhookTask,
       execute: rpcMethod(schemaOf, {
         tag: "scheduledTasks.listWebhookDeliveries",
         spec: "webhookDeliveries",
@@ -844,7 +855,7 @@ export const behavior = {
       description:
         "Replace a webhook task's URL; the old one stops working at once. Needs orchestration:operate",
       kind: "action",
-      arguments: z.object({ scheduledTaskId: z.string().min(1) }),
+      arguments: WebhookTask,
       execute: rotateWebhookToken,
     },
   },

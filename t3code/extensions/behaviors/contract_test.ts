@@ -13,7 +13,6 @@ import {
   NotOffered,
   type Outcome,
   requestProblems,
-  serverBehaviors,
   survey,
   toolBehaviors,
 } from "../../scripts/exercise.ts";
@@ -25,8 +24,7 @@ import { report } from "../reports/t3code_summary.ts";
 import { webhook } from "../webhooks/t3code_events.ts";
 import { ENVIRONMENT_TOOLS } from "./_lib/client.ts";
 import { T3CodeError, T3TransportError } from "./_lib/errors.ts";
-import { ConnectionSchema, JsonObject, ReviewSchema } from "./_lib/schemas.ts";
-import { ServerConnectionSchema } from "./_lib/server.ts";
+import { JsonObject, ReviewSchema } from "./_lib/schemas.ts";
 
 const {
   environment,
@@ -168,6 +166,41 @@ Deno.test("the recorded surface is what the methods use", () => {
   );
 });
 
+/** Methods and arguments that no local command can stand in for. */
+function needsMcp(): string[] {
+  const works = new Map<string, boolean>();
+  for (const { method: { label }, changed, local, error } of outcomes) {
+    if (!local) continue;
+    const refused = error instanceof T3CodeError &&
+      error.message.startsWith("The local t3 command");
+    const key = changed ? `${label} ${changed}` : label;
+    works.set(key, works.get(key) || !refused);
+  }
+  return [...works].flatMap(([key, possible]) => {
+    const [label, argument] = key.split(" ");
+    return possible || (argument && !works.get(label)) ? [] : [key];
+  });
+}
+
+Deno.test("descriptions say MCP only exactly where the local command cannot help", () => {
+  const isMarked = (text = "") => text.includes("MCP only");
+  const marked = Object.entries(toolBehaviors).flatMap(([name, { methods }]) =>
+    Object.entries<{ description: string; arguments: z.ZodObject }>(methods)
+      .flatMap(([method, { description, arguments: schema }]) => {
+        const label = `${name}.${method}`;
+        if (isMarked(description)) return [label];
+        return Object.entries(propertiesOf(schema)).filter(([, property]) =>
+          isMarked(
+            z.string().optional().parse(
+              JsonObject.parse(property).description,
+            ),
+          )
+        ).map(([argument]) => `${label} ${argument}`);
+      })
+  );
+  assertEquals(marked.sort(), needsMcp().sort());
+});
+
 Deno.test("linked environments are offered exactly where T3 Code routes", () => {
   // Their environmentId names the environment to change or to go to.
   const own = ["t3_environment_unlink", "t3_thread_handoff"];
@@ -295,21 +328,12 @@ Deno.test("nested argument objects reject unknown fields unless they are free-fo
 const propertiesOf = (schema: z.ZodObject) =>
   z.toJSONSchema(schema, { io: "input" }).properties!;
 
-Deno.test("every behavior takes the shared connection arguments", () => {
-  const shared = propertiesOf(ConnectionSchema);
-  for (const { globalArguments } of Object.values(toolBehaviors)) {
-    const { threadId: _own, ...properties } = propertiesOf(globalArguments);
-    assertEquals(properties, shared);
-    assertEquals(shared.token, { ...shared.token as object, sensitive: true });
+Deno.test("connection tokens are marked sensitive", () => {
+  for (const { globalArguments } of Object.values(allBehaviors)) {
+    assertObjectMatch(propertiesOf(globalArguments), {
+      token: { sensitive: true },
+    });
   }
-});
-
-Deno.test("environment API behaviors take the same connection arguments", () => {
-  const shared = propertiesOf(ServerConnectionSchema);
-  for (const { globalArguments } of Object.values(serverBehaviors)) {
-    assertEquals(propertiesOf(globalArguments), shared);
-  }
-  assertEquals((shared.token as { sensitive: boolean }).sensitive, true);
 });
 
 Deno.test("every environment API method names the scope it needs", () => {
@@ -370,16 +394,39 @@ Deno.test("the webhook handler knows every event T3 Code sends", () => {
   }
 });
 
-Deno.test("launch arguments agree wherever a thread is started", () => {
-  const pick = (schema: z.ZodObject, omit: string[]) => {
-    const entries = Object.entries(propertiesOf(schema));
-    return Object.fromEntries(entries.filter(([key]) => !omit.includes(key)));
-  };
-  const run = pick(runner.methods.run.arguments, ["name"]);
-  assertEquals(pick(thread.methods.start.arguments, ["rebind"]), run);
-  const { wait: _wait, outputSchema: _run, ...shared } = run;
-  const own = ["name", "failOnReject", "outputSchema"];
-  assertEquals(pick(runner.methods.review.arguments, own), shared);
+const everyArgument = Object.entries(allBehaviors).flatMap((
+  [name, behavior],
+) =>
+  Object.entries<{ arguments: z.ZodObject }>({
+    ...behavior.methods,
+    globalArguments: { arguments: behavior.globalArguments },
+  }).flatMap(([method, taken]) =>
+    Object.entries(taken.arguments.shape).map(([argument, schema]) => ({
+      label: `${name} ${method} ${argument}`,
+      schema,
+      described: z.toJSONSchema(schema, { io: "input" }),
+    }))
+  )
+);
+
+Deno.test("every argument says what it is for", () => {
+  const silent = everyArgument.filter(({ described }) => !described.description)
+    .map(({ label }) => label);
+  assertEquals(silent, []);
+});
+
+// Copies drift apart. Share one through _lib/fields.ts or a constant instead.
+Deno.test("no two arguments are copies of each other", () => {
+  const known = new Map<string, typeof everyArgument[number]>();
+  const copies = everyArgument.flatMap((argument) => {
+    const text = JSON.stringify(argument.described);
+    const first = known.get(text) ?? argument;
+    known.set(text, first);
+    return first.schema === argument.schema
+      ? []
+      : [`${argument.label} = ${first.label}`];
+  });
+  assertEquals(copies, []);
 });
 
 Deno.test("stored reviews keep the fields agents are asked for", () => {

@@ -39,6 +39,12 @@ swamp extension quality manifest.yaml --json
 
 Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API or a T3 Code server.
 
+### Publishing t3code
+
+Merging a new `version` in `t3code/manifest.yaml` publishes the extension. Do not push it by hand.
+
+Arguments that several methods share are written once, in `_lib/fields.ts` or a constant. Swamp's registry only finds arguments written inside the behavior's own file, so CI first runs `deno task publish:prepare`, which writes them out in full. The task edits the behaviors in place, so run it only in a copy of the repository.
+
 ### Sprites API spec changes
 
 `sprites/spec/` holds normalized snapshots of the Sprites v1 OpenAPI and AsyncAPI specs and the list of known API versions. Each Monday the `sprites-drift` workflow compares them with what Fly publishes and opens or updates one issue when they differ. A failed run means that the comparison could not be made.

@@ -6,7 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -17,7 +17,11 @@ import {
 import { T3CodeError } from "./_lib/errors.ts";
 import { originOf, sourceOf, sourcesOf } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  type JsonRecord,
+} from "./_lib/schemas.ts";
 
 const Preferences = z.object({
   defaultThreadEnvMode: z.string().nullish(),
@@ -245,36 +249,17 @@ async function setTheme(
   return await saveTheme(args, ctx);
 }
 
+const McpValues = z.record(z.string().trim().min(1), McpValueInput)
+  .meta({ sensitive: true }).optional().describe(
+    "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
+  );
+
 /** Reads and changes one T3 Code environment. */
 export const behavior = {
   type: "@josh/t3code/environment",
-  version: "2026.12.15.1",
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
-  }),
+  version: "2026.12.16.1",
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     environment: {
       description: "The server's identity, preferences, and current load",
@@ -335,7 +320,8 @@ export const behavior = {
   },
   methods: {
     read: {
-      description: "Record the server's identity, preferences, and load",
+      description:
+        "Record the server's identity, preferences, and current load. MCP only",
       kind: "read",
       arguments: z.object({}),
       execute: callAndStore(
@@ -365,27 +351,37 @@ export const behavior = {
       execute: unlink,
     },
     updatePreferences: {
-      description: "Change preferences; omitted ones stay as they are",
+      description:
+        "Change the server's preferences; omitted ones stay as they are. MCP only",
       kind: "update",
       arguments: z.object({
         defaultThreadEnvMode: z.enum(["local", "worktree"]).nullable()
-          .optional(),
-        newWorktreesStartFromOrigin: z.boolean().optional(),
-        enableProviderUpdateChecks: z.boolean().optional(),
+          .optional().describe(
+            "Where new threads work: local is the project folder, worktree a new checkout. null restores the default.",
+          ),
+        newWorktreesStartFromOrigin: z.boolean().optional().describe(
+          "Start new worktrees from the remote branch, not the local one.",
+        ),
+        enableProviderUpdateChecks: z.boolean().optional().describe(
+          "Check for new versions of the agents' tools.",
+        ),
         backgroundActivity: z.strictObject({
           profile: z.enum(["balanced", "performance", "battery-saver"]),
-        }).optional(),
+        }).optional().describe("How much the server does in the background."),
         sourceControlWritingStyle: z.strictObject({
           mode: z.enum(["repo_conventions", "conventional_commits", "custom"])
             .optional(),
           customInstructions: z.string().optional(),
           followChangeRequestTemplates: z.boolean().optional(),
-        }).optional(),
+        }).optional().describe(
+          "How agents write commits and pull requests. An empty customInstructions clears it.",
+        ),
       }),
       execute: updatePreferences,
     },
     listMcpServers: {
-      description: "List the MCP servers agents get, without secret values",
+      description:
+        "List the MCP servers agents get, without secret values. MCP only",
       kind: "list",
       arguments: z.object({
         projectId: z.string().min(1).optional().describe(
@@ -399,10 +395,12 @@ export const behavior = {
       ),
     },
     updateMcpServer: {
-      description: "Add, replace, or remove an MCP server agents get",
+      description: "Add, replace, or remove an MCP server agents get. MCP only",
       kind: "update",
       arguments: z.object({
-        name: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(48),
+        name: z.string().regex(/^[a-z][a-z0-9_-]*$/).max(48).describe(
+          "Name of the server's entry.",
+        ),
         projectId: z.string().min(1).optional().describe(
           "Change only this project's entry.",
         ),
@@ -410,19 +408,9 @@ export const behavior = {
           enabled: z.boolean().optional(),
           command: z.string().trim().min(1).optional(),
           args: z.array(z.string()).meta({ sensitive: true }).optional(),
-          env: z.record(
-            z.string().trim().min(1),
-            McpValueInput,
-          ).meta({ sensitive: true }).optional().describe(
-            "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
-          ),
+          env: McpValues,
           url: z.string().trim().min(1).meta({ sensitive: true }).optional(),
-          headers: z.record(
-            z.string().trim().min(1),
-            McpValueInput,
-          ).meta({ sensitive: true }).optional().describe(
-            "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
-          ),
+          headers: McpValues,
           oauth: z.strictObject({
             clientId: z.string().trim().min(1),
             clientSecret: McpValueInput.meta({ sensitive: true }).optional(),
@@ -436,7 +424,8 @@ export const behavior = {
       ),
     },
     readTheme: {
-      description: "Record the theme, published themes, and the theme guide",
+      description:
+        "Record the theme, published themes, and the theme guide. MCP only",
       kind: "read",
       arguments: z.object({
         themeId: z.string()
@@ -446,12 +435,15 @@ export const behavior = {
       execute: callAndStore("t3_theme_read", ThemeResult, storeAs("theme")),
     },
     setTheme: {
-      description: "Publish or choose a theme, mode, or sidebar layout",
+      description:
+        "Publish or choose a T3 Code theme, color mode, or sidebar layout. Run readTheme first",
       kind: "update",
       arguments: z.object({
         themeId: z.string()
           .regex(/^(?!(?:system|light|dark)$)[a-z0-9][a-z0-9-]{0,47}$/)
-          .optional(),
+          .optional().describe(
+            "Theme to switch to, or the id to publish theme under.",
+          ),
         theme: z.strictObject({
           version: z.literal(1).optional(),
           name: z.string().trim().min(1).max(48),
@@ -464,9 +456,14 @@ export const behavior = {
             dark: ThemeColors.optional(),
           }).optional(),
           css: z.string().max(100_000).optional(),
-        }).optional().describe("Publish this theme as themeId."),
-        appearance: z.enum(["light", "dark", "system"]).optional(),
-        sidebarRowLayout: z.record(z.string(), z.array(z.string())).optional(),
+        }).optional().describe("Publish this theme as themeId. MCP only."),
+        appearance: z.enum(["light", "dark", "system"]).optional().describe(
+          "Use light or dark colors, or follow the system. MCP only.",
+        ),
+        sidebarRowLayout: z.record(z.string(), z.array(z.string())).optional()
+          .describe(
+            "What thread rows show; readTheme records the guide. Needs T3 Code newer than 0.1.16. MCP only.",
+          ),
       }),
       execute: setTheme,
     },

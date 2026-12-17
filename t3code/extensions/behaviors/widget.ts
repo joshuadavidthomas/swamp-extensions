@@ -5,7 +5,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   type DataHandle,
@@ -14,7 +14,7 @@ import {
   withClient,
 } from "./_lib/behavior.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { ConnectionSchema, JsonObject } from "./_lib/schemas.ts";
 
 // Elements stay open: newer servers may return kinds this version predates.
 const Widget = z.object({
@@ -129,33 +129,9 @@ async function storeDeletion(
 /** Creates, lists, and deletes phone Home Screen widgets. */
 export const behavior = {
   type: "@josh/t3code/widget",
-  version: "2026.12.15.1",
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
-  }),
+  version: "2026.12.16.1",
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     widget: {
       description: "One widget as T3 Code stored it",
@@ -178,12 +154,19 @@ export const behavior = {
   },
   methods: {
     set: {
-      description: "Create a widget, or replace the one named by id",
+      description:
+        "Create a phone Home Screen widget, or replace the one named by id. Run list first: replacing it undoes what people ticked or counted on the phone. MCP only",
       kind: "update",
       arguments: z.object({
-        id: z.string().min(1).optional(),
-        title: z.string().trim().min(1).max(60),
-        elements: z.array(WidgetElement).min(1).max(12),
+        id: z.string().min(1).optional().describe(
+          "Widget to replace, from list. Omit to create one.",
+        ),
+        title: z.string().trim().min(1).max(60).describe(
+          "Title shown on the widget.",
+        ),
+        elements: z.array(WidgetElement).min(1).max(12).describe(
+          "What the widget shows, from top to bottom: text, gauge, list, row, button, or counter.",
+        ),
       }),
       execute: perform(
         "t3_widget_set",
@@ -196,7 +179,8 @@ export const behavior = {
       ),
     },
     list: {
-      description: "Record every widget with its current content",
+      description:
+        "Record every widget with its current content, including changes made on the phone. MCP only",
       kind: "list",
       arguments: z.object({}),
       execute: perform(
@@ -210,11 +194,11 @@ export const behavior = {
       ),
     },
     delete: {
-      description: "Delete a widget",
+      description: "Remove a widget from T3 Code. MCP only",
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
       arguments: z.object({
-        id: z.string().min(1),
+        id: z.string().min(1).describe("Widget id, from set or list."),
       }),
       execute: perform("t3_widget_delete", DeleteResult, storeDeletion),
     },

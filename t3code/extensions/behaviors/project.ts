@@ -6,16 +6,21 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
   type DataHandle,
   now,
 } from "./_lib/behavior.ts";
+import { Cursor, ThreadId } from "./_lib/fields.ts";
 import { withoutUserInfo } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject, ModelSelectionSchema } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  ModelSelectionSchema,
+} from "./_lib/schemas.ts";
 
 // The locator is left out: its remote URL may carry a credential.
 const Repository = z.object({
@@ -165,36 +170,14 @@ function storeRefs(
   });
 }
 
+const ProjectId = z.string().min(1).describe("Project id, from project list.");
+
 /** Registers, clones, and configures projects. */
 export const behavior = {
   type: "@josh/t3code/project",
-  version: "2026.12.15.1",
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216),
-  }),
+  version: "2026.12.16.1",
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     project: {
       description: "One project; the t3 command reports only its id and title",
@@ -248,37 +231,48 @@ export const behavior = {
   },
   methods: {
     list: {
-      description: "Record one page of projects",
+      description: "Record one page of projects. MCP only",
       kind: "list",
       arguments: z.object({
-        cursor: z.number().int().min(0).optional(),
-        limit: z.number().int().min(1).max(100).default(100),
+        cursor: Cursor,
+        limit: z.number().int().min(1).max(100).default(100).describe(
+          "Most results in one page.",
+        ),
       }),
       execute: callAndStore("t3_project_list", ListResult, storeProjects),
     },
     read: {
-      description: "Record one project",
+      description:
+        "Record one project's folder, settings, and scripts. MCP only",
       kind: "read",
       arguments: z.object({
-        projectId: z.string().min(1),
+        projectId: ProjectId,
       }),
       execute: callAndStore("t3_project_read", Project, storeProject),
     },
     create: {
       description:
-        "Register a folder, or make a new Git repository from the title",
+        "Register a folder as a project, or make a new Git repository from the title",
       kind: "create",
       arguments: z.object({
-        title: z.string().trim().min(1),
+        title: z.string().trim().min(1).describe("Project name."),
         workspaceRoot: z.string().trim().min(1).optional().describe(
-          "Folder to register. Without it, T3 Code makes a repository; MCP only.",
+          "Folder to register. The local t3 command needs it. Over MCP, T3 Code makes a repository without it.",
         ),
-        createWorkspaceRootIfMissing: z.boolean().optional(),
-        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+        createWorkspaceRootIfMissing: z.boolean().optional().describe(
+          "Create workspaceRoot when it does not exist. MCP only.",
+        ),
+        defaultModelSelection: ModelSelectionSchema
           .nullable()
-          .optional(),
-        scripts: z.array(ProjectScript).optional(),
-        trackedFolders: z.array(TrackedFolder).max(128).optional(),
+          .optional().describe(
+            "Model for new threads, from runner capabilities. MCP only.",
+          ),
+        scripts: z.array(ProjectScript).optional().describe(
+          "Saved commands, such as a setup script for new worktrees. MCP only.",
+        ),
+        trackedFolders: z.array(TrackedFolder).max(128).optional().describe(
+          "Other folders the project uses, by absolute path. MCP only.",
+        ),
       }),
       execute: callAndStore("t3_project_create", Project, storeProject),
     },
@@ -286,15 +280,23 @@ export const behavior = {
       description: "Change a project; omitted settings stay as they are",
       kind: "update",
       arguments: z.object({
-        projectId: z.string().min(1),
-        title: z.string().trim().min(1).optional(),
-        workspaceRoot: z.string().trim().min(1).optional(),
-        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+        projectId: ProjectId,
+        title: z.string().trim().min(1).optional().describe("Project name."),
+        workspaceRoot: z.string().trim().min(1).optional().describe(
+          "New location of the project folder. Moves no files. MCP only.",
+        ),
+        defaultModelSelection: ModelSelectionSchema
           .nullable()
-          .optional(),
+          .optional().describe(
+            "Model for new threads, from runner capabilities. null clears it. MCP only.",
+          ),
         defaultThreadEnvMode: z.enum(["local", "worktree"]).nullable()
-          .optional(),
-        autoPull: z.boolean().optional(),
+          .optional().describe(
+            "Where new threads work: local is the project folder, worktree a new checkout. null uses the environment's preference. MCP only.",
+          ),
+        autoPull: z.boolean().optional().describe(
+          "Keep the project's checkout up to date in the background. MCP only.",
+        ),
         projectIcon: z.discriminatedUnion("kind", [
           z.strictObject({
             kind: z.literal("lucide"),
@@ -310,17 +312,23 @@ export const behavior = {
             text: z.string().trim().min(1).max(32),
             color: z.string().min(1),
           }),
-        ]).nullable().optional(),
-        faviconPath: z.string().min(1).nullable().optional(),
+        ]).nullable().optional().describe(
+          "Icon for the project. null removes it. MCP only.",
+        ),
+        faviconPath: z.string().min(1).nullable().optional().describe(
+          "Image file in the project to use as its icon. null removes it. MCP only.",
+        ),
         scripts: z.array(ProjectScript).optional().describe(
-          "Replaces every script.",
+          "Replaces every script. MCP only.",
         ),
         trackedFolders: z.array(TrackedFolder).max(128).optional().describe(
-          "Replaces every added folder.",
+          "Replaces every added folder. MCP only.",
         ),
-        pinned: z.boolean().optional(),
+        pinned: z.boolean().optional().describe(
+          "Sort the project first. MCP only.",
+        ),
         archived: z.boolean().optional().describe(
-          "Archiving keeps threads and files.",
+          "Archiving keeps threads and files. MCP only.",
         ),
       }),
       execute: callAndStore("t3_project_update", Project, storeProject),
@@ -330,7 +338,7 @@ export const behavior = {
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
       arguments: z.object({
-        projectId: z.string().min(1),
+        projectId: ProjectId,
         force: z.boolean().optional().describe(
           "Also delete the project's threads.",
         ),
@@ -338,32 +346,49 @@ export const behavior = {
       execute: callAndStore("t3_project_delete", Project, storeDeletion),
     },
     clone: {
-      description: "Clone a repository into a new or empty folder",
+      description:
+        "Clone a repository into a new or empty folder. Run create afterwards to make it a project. MCP only",
       kind: "create",
       arguments: z.object({
-        destinationPath: z.string().trim().min(1),
+        destinationPath: z.string().trim().min(1).describe(
+          "New or empty folder on the server.",
+        ),
         remoteUrl: z.string().trim().min(1).meta({ sensitive: true })
           .optional().describe(
             "Clone URL, instead of provider and repository.",
           ),
-        provider: z.string().regex(/^[a-z][a-z0-9-]*$/).max(64).optional(),
+        provider: z.string().regex(/^[a-z][a-z0-9-]*$/).max(64).optional()
+          .describe(
+            "Where the repository is, such as github. Use with repository.",
+          ),
         repository: z.string().trim().min(1).optional().describe(
           "Repository on the provider, such as owner/name.",
         ),
-        protocol: z.enum(["auto", "ssh", "https"]).optional(),
+        protocol: z.enum(["auto", "ssh", "https"]).optional().describe(
+          "How to clone from provider.",
+        ),
       }),
       execute: callAndStore("t3_project_clone", CloneResult, storeClone),
     },
     listWorktrees: {
-      description: "List branches and worktrees of a thread's repository",
+      description:
+        "List branches and worktrees of a thread's repository. MCP only",
       kind: "list",
       arguments: z.object({
-        threadId: z.string().min(1),
-        query: z.string().trim().min(1).max(4_096).optional(),
-        refKind: z.enum(["all", "local", "remote"]).optional(),
-        includeMatchingRemoteRefs: z.boolean().optional(),
-        cursor: z.number().int().min(0).optional(),
-        limit: z.number().int().min(1).max(200).optional(),
+        threadId: ThreadId,
+        query: z.string().trim().min(1).max(4_096).optional().describe(
+          "Keep branches with this text in the name.",
+        ),
+        refKind: z.enum(["all", "local", "remote"]).optional().describe(
+          "local branches, remote branches, or all.",
+        ),
+        includeMatchingRemoteRefs: z.boolean().optional().describe(
+          "Also list a remote branch when a local one has the same name.",
+        ),
+        cursor: Cursor,
+        limit: z.number().int().min(1).max(200).optional().describe(
+          "Most results in one page.",
+        ),
       }),
       execute: callAndStore("t3_worktree_list", RefsResult, storeRefs),
     },

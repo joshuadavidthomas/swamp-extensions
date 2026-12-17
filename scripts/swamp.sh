@@ -6,6 +6,9 @@
 #                                       $GITHUB_OUTPUT when optional.
 #   install                             Install Swamp CLI into $HOME/.local/bin,
 #                                       add it to $GITHUB_PATH, and print version.
+#   prepare EXT                         Run EXT's `publish:prepare` Deno task, if it has
+#                                       one. It rewrites source files, so run it only
+#                                       in a checkout you will throw away.
 #   fmt EXT                             Run `swamp extension fmt EXT/manifest.yaml --check --json`.
 #   quality EXT                         Run `swamp extension quality` and append summary.
 #   dry-run EXT                         Run `swamp extension push --dry-run --json`,
@@ -18,7 +21,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/swamp.sh check-auth|install|fmt|quality|dry-run|check-version|publish [ARGS]" >&2
+  echo "usage: scripts/swamp.sh check-auth|install|prepare|fmt|quality|dry-run|check-version|publish [ARGS]" >&2
   exit 2
 }
 
@@ -85,6 +88,14 @@ EOF
       echo "$install_dir" >> "$GITHUB_PATH"
     fi
     "$install_dir/swamp" --version
+    ;;
+
+  prepare)
+    [[ $# -eq 1 ]] || usage
+    ext=$1
+    if [ -f "$ext/deno.json" ] && jq -e '.tasks["publish:prepare"]' "$ext/deno.json" >/dev/null; then
+      (cd "$ext" && deno task publish:prepare)
+    fi
     ;;
 
   fmt)

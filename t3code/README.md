@@ -1,6 +1,8 @@
 # T3 Code
 
-Swamp behaviors for [T3 Code](https://github.com/pingdotgg/t3code). Run coding agents in T3 Code threads, get structured reviews, steer durable workflow runs, schedule tasks, manage projects and environment settings, track pull requests, and publish phone Home Screen widgets. Read server usage and health, and drive its preview browser, devices, terminals, and speech recognition. A webhook starts Swamp workflows from T3 Code events, and a report summarizes agent runs, workflows, and server usage.
+Run [T3 Code](https://github.com/pingdotgg/t3code) from Swamp. These behaviors start coding agents in T3 Code threads and store their replies and review findings as Swamp data, so later workflow steps can use them.
+
+Other behaviors manage T3 Code's own workflow runs, scheduled tasks, projects, settings, pull requests, and phone widgets. They can also read server usage and health, and control its preview browser, devices, terminals, and speech recognition. A webhook starts Swamp workflows from T3 Code events, and a report summarizes what the agents did. See [Behaviors](#behaviors) for every type and method.
 
 ## Installation
 
@@ -9,6 +11,8 @@ Install the extension in your Swamp repository:
 ```sh
 swamp extension pull @josh/t3code
 ```
+
+This also installs the `t3code` skill, which helps your coding agent choose a behavior and connect it. You can describe what you want instead of writing the commands below.
 
 The extension needs Swamp 20261026.182207.0 or newer. Older releases load only models, not behaviors.
 
@@ -19,7 +23,7 @@ It supports the latest stable release of T3 Code, and was last tested with 0.1.1
 - `sendMode` on `schedule` `create`
 - `sidebarRowLayout` on `environment` `setTheme`
 
-It also needs a vault for some methods: see [Secrets](#secrets). `swamp repo init` creates one.
+Some methods also need a vault, which `swamp repo init` creates. [Secrets](#secrets) lists them.
 
 ## Connect to T3 Code
 
@@ -40,9 +44,11 @@ Swamp looks for `t3` at `t3Bin`, then `T3_BIN`, `~/.local/bin/t3`, and `PATH`. S
 
 ### Over MCP
 
-Set `url` and `token` to reach a server on another machine, or to use a feature the `t3` command lacks. Copy the endpoint from **Settings → Sharing & access** in T3 Code. The token is the access token T3 Code issues when an [outside agent](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md) signs in; this extension does not perform that sign-in. Managing workflow runs, projects, and environment settings, and running a scheduled task by hand, requires full access.
+Set `url` and `token` to reach a server on another machine, or to use a feature the `t3` command lacks. Copy the endpoint from **Settings → Sharing & access** in T3 Code.
 
-These examples use an existing vault named `t3code-secrets`. The `vault put` command prompts for the token:
+The token is the access token T3 Code issues when an [outside agent](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md) signs in. This extension does not perform that sign-in. The token needs full access to manage workflow runs, projects, or environment settings, or to run a scheduled task by hand.
+
+These examples assume you have a vault named `t3code-secrets`. The `vault put` command prompts for the token:
 
 ```sh
 swamp vault put t3code-secrets MCP_TOKEN
@@ -56,7 +62,7 @@ T3 Code sign-ins last 30 days. This extension does not renew them: when one expi
 
 ### With a scoped token
 
-`@josh/t3code/ops` and `@josh/t3code/host` use the API that T3 Code's own apps use. They need the server's address and a token with chosen scopes; an MCP token does not work, and neither does the local `t3` command. Issue the token on the server's machine, then store it. The `vault put` command prompts for it:
+`@josh/t3code/ops` and `@josh/t3code/host` use the API that T3 Code's own apps use. They need the server's address and a token with the right scopes. An MCP token or the local `t3` command does not work. Issue the token on the server's machine, then store it. The `vault put` command prompts for it:
 
 ```sh
 t3 auth session issue --label swamp-ops --ttl 30d --token-only \
@@ -136,13 +142,15 @@ swamp behavior run agents review --input '{
 }'
 ```
 
-The stored `review-billing-review` record has `verdict` (`pass` or `fail`), `summary`, and `findings`. Each finding has a `severity`, `area`, `issue`, and `suggestion`. Set `outputSchema` to ask for different data, which is stored in `output`. `failOnReject` then works only if that data also has the default fields.
+The stored `review-billing-review` record has `verdict` (`pass` or `fail`), `summary`, and `findings`. Each finding has a `severity`, `area`, `issue`, and `suggestion`. Set `outputSchema` to ask for different data, which is stored in `output`. If you do, `failOnReject` works only when that data still has the default fields.
 
-The reviewer is told not to change files, but that is an instruction, not a restriction. To enforce it, set `interactionMode` to `plan` or narrow `runtimeMode`.
+The prompt tells the reviewer not to change files, but by default nothing stops it. To prevent changes, set `interactionMode` to `plan` or narrow `runtimeMode`.
 
 ## When an agent asks a question
 
-By default, a run that needs an answer succeeds with `status: waiting_for_answer`, `waitingForAnswer: true`, and a `link` when T3 Code returns one. Use it to skip later workflow steps. A Swamp `guard` skips its step when the expression is true:
+When an agent stops to ask a question, the method succeeds by default. Its record has `status: waiting_for_answer`, `waitingForAnswer: true`, and a `link` to the thread when T3 Code returns one.
+
+Check `waitingForAnswer` to skip later workflow steps. A Swamp `guard` skips its step when the expression is true:
 
 ```yaml
 steps:
@@ -150,11 +158,11 @@ steps:
     guard: ${{ data.latest("agents", "run-slow-tests").attributes.waitingForAnswer }}
 ```
 
-Set `failOnQuestion: true` to fail instead. A run that fails, is interrupted, or outlasts `waitTimeoutMs` always fails the method, after its thread id is stored.
+Set `failOnQuestion: true` to make the method fail on a question instead. A run that fails, is interrupted, or outlasts `waitTimeoutMs` always fails the method. Its thread id is stored first, except in [one case](#the-local-command).
 
 ## Manage one thread
 
-An `@josh/t3code/thread` instance is bound to one thread by `start` or `lookup`:
+Use `@josh/t3code/thread` to keep working with one T3 Code thread. Give it the thread's id, then run `lookup` to connect to it:
 
 ```sh
 swamp behavior create @josh/t3code/thread release-notes \
@@ -163,17 +171,23 @@ swamp behavior create @josh/t3code/thread release-notes \
   --global-arg threadId=THREAD_ID
 swamp behavior run release-notes lookup
 swamp behavior run release-notes send --input 'prompt=Shorten the introduction.'
+```
+
+To create a new thread instead, leave out `threadId` and run `start`.
+
+If the agent asks a question, run `answerPending` to record the question and its id. Run it again with your answer:
+
+```sh
 swamp behavior run release-notes answerPending
 swamp behavior run release-notes answerPending \
   --input '{"answers": {"QUESTION_ID": "Yes"}}'
-swamp behavior run release-notes organize --input action=settle
 ```
 
-Later methods refuse to run if `threadId` or `environmentId` no longer matches the bound thread. Pass `rebind: true` to `start` or `lookup` to replace it.
+The behavior stays tied to that thread. Later methods refuse to run if `threadId` or `environmentId` changes, so a message cannot reach the wrong thread. To switch to another thread, change `threadId` and run `lookup` with `rebind: true`. `start` also takes `rebind`, to switch to a new one.
 
-`answerPending` without `answers` records the open question and its ids.
+## T3 Code workflows
 
-## Workflows and widgets
+T3 Code runs workflows of its own, separate from Swamp's. Use `@josh/t3code/workflow` to start one, list the questions its runs are waiting on, and answer them:
 
 ```sh
 swamp behavior create @josh/t3code/workflow triage
@@ -184,7 +198,13 @@ swamp behavior run triage signal \
   --input '{"runId": "RUN_ID", "wait": "approve", "value": {"choice": "approve"}}'
 ```
 
+In the stored `questions` record, each question has a `runId` and a `name`. Pass them to `signal` as `runId` and `wait`. Starting again with the same `idempotencyKey` returns the same run.
+
 Methods that change something, such as `start` and `signal`, need a [vault](#secrets) in the repository. So does `hooks`, which stores each webhook's path as a secret in its own record, such as `hook-triage-push`. The `hooks` record lists every `workflow` and `name`, with the `record` that holds its path. `triggerHook` finds the path itself, so you do not need to run `hooks` first.
+
+## Phone widgets
+
+Use `@josh/t3code/widget` to show results on your phone's Home Screen. The T3 Code server must have `homeWidgets` enabled.
 
 ```sh
 swamp behavior create @josh/t3code/widget phone \
@@ -199,9 +219,11 @@ swamp behavior run phone set --input '{
 }'
 ```
 
-`set` without an `id` creates a new widget each time. Pass the stored `id` to update one. List widgets before replacing one with a checklist or counter, because people change those on their phones. Widget tools require a T3 Code server with `homeWidgets` enabled (otherwise `t3_widget_*` is unavailable).
+`set` without an `id` creates a new widget each time. Pass the stored `id` to replace one. People can change a checklist or counter on their phones, so run `list` before you replace a widget that has one.
 
 ## Schedule tasks
+
+Use `@josh/t3code/schedule` to have T3 Code start an agent at set times or when a webhook is called. This creates a task that runs at 02:30 on weekdays, then pauses it:
 
 ```sh
 swamp behavior create @josh/t3code/schedule nightly \
@@ -224,6 +246,8 @@ T3 Code returns a webhook's URL once, when the task is created, and only if T3 C
 
 ## Projects
 
+Use `@josh/t3code/project` to register folders as T3 Code projects. This adds one, then renames it:
+
 ```sh
 swamp behavior create @josh/t3code/project projects
 swamp behavior run projects create \
@@ -240,6 +264,8 @@ The `t3` command reports only a project's id, title, and, for `create`, its fold
 
 ## Environment settings
 
+Use `@josh/t3code/environment` to read and change a T3 Code server's settings. This records the current ones, then adds an MCP server for agents to use:
+
 ```sh
 swamp behavior create @josh/t3code/environment workstation \
   --global-arg url=https://t3.example.com/mcp \
@@ -254,13 +280,15 @@ swamp behavior run workstation updateMcpServer --input '{
 }'
 ```
 
-`updateMcpServer` replaces the whole server, and `"server": null` removes it. T3 Code saves a text value as plain text in its settings file, so name an environment variable of the T3 Code server, as above, or pass `{"stored": true}` to keep a secret entered in T3 Code.
+`updateMcpServer` replaces the whole server, and `"server": null` removes it. T3 Code saves a text value as plain text in its settings file. For a secret, name an environment variable of the T3 Code server, as above, or pass `{"stored": true}` to keep one already entered in T3 Code.
 
 The stored record says only where each value comes from: `stored`, `missing`, `variable`, or `literal`. It leaves out values, command arguments, and everything in the URL after the host.
 
 `unlink` takes the environment to forget as `linkedEnvironmentId`. To change another environment's settings, set the global argument `environmentId` instead.
 
 ## Pull requests
+
+Use `@josh/t3code/forge` to connect pull requests to threads. This has a thread's agent watch one until it merges, then asks T3 Code for a review guide and reads it once it is written:
 
 ```sh
 swamp behavior create @josh/t3code/forge prs \
@@ -285,6 +313,8 @@ T3 Code offers the rest of its pull request tools, its CI tools, and its issue t
 
 ## Server operations
 
+These commands use the `server` behavior created in [With a scoped token](#with-a-scoped-token). They record usage for a range of days, record what a thread changed, and save a T3 Code workflow definition:
+
 ```sh
 swamp behavior run server usageSummary \
   --input sinceDay=2026-12-01 --input untilDay=2026-12-15
@@ -296,7 +326,7 @@ swamp behavior run server saveWorkflowDef \
 
 `usageSummary` can return the last scan while a new one runs, with `refreshing: true` on its sources. Set `awaitRefresh: true` to wait.
 
-`saveWorkflowDef` takes the text as `source` or a repository file as `sourceFile`. It fails if T3 Code does not run the new version, after storing the `problems`.
+`saveWorkflowDef` takes the text as `source` or a repository file as `sourceFile`. If T3 Code does not run the new version, the method stores the `problems` and fails.
 
 `turnDiff` and `threadDiff` store the diff as a text file, and a small record with its turns, size in `bytes`, whether it was `truncated`, and the `fileName` to read. A thread with several repositories gets a file for each one, listed under `repositories`. `getWorkflowDef` does the same for each definition's source:
 
@@ -309,6 +339,8 @@ swamp data query 'behavior("server") && name == "thread-diff-patch-THREAD_ID"' -
 `storageCleanup` deletes files by the cleanup rules set in T3 Code, without asking.
 
 ## Previews, devices, terminals, and speech
+
+Use `@josh/t3code/host` to control the preview browser, mobile devices, terminals, and speech recognition. It needs its own scoped token:
 
 ```sh
 t3 auth session issue --label swamp-host --ttl 30d --token-only \
@@ -329,7 +361,7 @@ swamp behavior run workbench terminalOpen \
 
 `terminalWrite` types text into a terminal, and `enter: true` runs it. The text is not stored. To record a terminal's output, run `terminalOpen` again with `includeHistory: true`, which stores it as a secret. For a command whose result you need, ask an agent with `@josh/t3code/runner` instead.
 
-`deviceOpen` boots the device unless `boot` is false, which can outlast the default `timeoutMs`. A cloud device bills its account until you close it.
+`deviceOpen` boots the device unless `boot` is false. Booting can take longer than the default `timeoutMs`. A cloud device bills its account until you close it.
 
 `transcribe` takes a recording as base64 `audio`. It must be 16 kHz, mono, and 16-bit: T3 Code reads raw samples, not compressed audio. Convert other files first:
 
@@ -405,7 +437,7 @@ webhooks:
       environmentId: ENVIRONMENT_ID
 ```
 
-The secret is `whsec_` followed by the base64 of 24 to 64 random bytes. Make one with `echo "whsec_$(openssl rand -base64 32)"`. A malformed secret is not reported when `swamp serve` starts: every delivery is refused with HTTP 401, as it is when the two sides have different secrets.
+The secret is `whsec_` followed by the base64 of 24 to 64 random bytes. Make one with `echo "whsec_$(openssl rand -base64 32)"`. `swamp serve` does not report a malformed secret when it starts. It refuses every delivery with HTTP 401, as it does when T3 Code has a different secret.
 
 All `config` settings are optional:
 
@@ -444,11 +476,11 @@ Start `swamp serve` first, because T3 Code checks the address while subscribing.
 }
 ```
 
-A subscription lasts at most an hour. Send the same request again before the `refreshBefore` time in the reply. T3 Code keeps subscriptions in memory, so a server restart also ends them. Filter arguments depend on the event family: thread milestones take `projectIds` / `threadIds`, while workflow milestones take `workflows` / `workflowRunIds`.
+A subscription lasts at most an hour. Send the same request again before the `refreshBefore` time in the reply. T3 Code keeps subscriptions in memory, so a server restart also ends them. Filter arguments depend on the event family: thread events take `projectIds` or `threadIds`, and workflow events take `workflows` or `workflowRunIds`.
 
 T3 Code delivers only to public HTTPS addresses. To test locally, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on its server.
 
-Two events report on the subscription itself: `gap` when deliveries were lost, and `terminated` when T3 Code ended it, such as after its sign-in was revoked. If you set `eventTypes`, include them to be told. Expiry sends nothing.
+Two events report on the subscription itself: `gap` when deliveries were lost, and `terminated` when T3 Code ended it, such as after its sign-in was revoked. If you set `eventTypes`, include both to receive them. No event is sent when a subscription expires.
 
 T3 Code retries a failed delivery up to four times with the same `eventId`. A delivery can therefore arrive twice, so use `eventId` to skip repeats if that matters. Deliveries signed more than five minutes ago are rejected.
 
@@ -493,7 +525,7 @@ swamp behavior type describe @josh/t3code/runner --json
 
 ### Retries
 
-Nothing that starts or changes work is retried after a lost reply. Check T3 Code first. Over MCP, pass the same `clientRequestId` to repeat a `run`, `review`, `start`, or `send` safely. Schedule `create` takes it for a new task. Workflow `start` uses `idempotencyKey` and `signal` uses `signalId`.
+If a reply is lost, the extension does not retry a method that starts or changes work. Check T3 Code before you run it again. Over MCP, pass the same `clientRequestId` to repeat a `run`, `review`, `start`, or `send` safely. Schedule `create` takes it for a new task. Workflow `start` uses `idempotencyKey` and `signal` uses `signalId`.
 
 ### Time and size
 
@@ -520,7 +552,7 @@ Records of things that last, such as threads, runs, reviews, projects, tasks, wi
 
 Replies, thread messages, and workflow results are stored as returned and may contain sensitive text. Restrict access to the Swamp repository.
 
-The `workflow`, `schedule`, `ops`, and `host` behaviors can store secrets: webhook paths and URLs, guest links, and terminal output. Swamp therefore refuses every method of theirs that changes something, and `hooks` and `deviceList`, when the repository has no vault. It refuses before anything is sent to T3 Code. Their other read and list methods work without one. `triggerHook` does not store the path it uses.
+The `workflow`, `schedule`, `ops`, and `host` behaviors can store secrets: webhook paths and URLs, guest links, and terminal output. Without a vault in the repository, Swamp refuses `hooks`, `deviceList`, and every method of theirs that changes something, before anything is sent to T3 Code. Their other read and list methods still work. `triggerHook` does not store the path it uses.
 
 Diffs, traces, workflow definitions, and transcripts are stored as returned. A preview tab's URL is stored without its query and fragment.
 
