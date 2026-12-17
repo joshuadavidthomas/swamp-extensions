@@ -6,15 +6,17 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import type { MethodResult } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
+import { ThreadId } from "./_lib/fields.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
 import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import {
   keepDeclared,
   recordName,
   rpcMethod,
+  ServerConnectionSchema,
   type ServerContext,
   storeSecret,
   withServer,
@@ -215,30 +217,24 @@ function transcribe(
   });
 }
 
+const HostId = z.string().min(1).max(128).optional().describe(
+  "Machine the device is on, from deviceList. Defaults to the server's own.",
+);
+const Platform = z.enum(["ios", "android"]).describe(
+  "The device's platform, from deviceList.",
+);
+/** Names one device. */
+const deviceFields = {
+  hostId: HostId,
+  deviceId: z.string().min(1).max(256).describe("Device id, from deviceList."),
+};
+
 /** Drives previews, devices, terminals, and speech on the server's machine. */
 export const behavior = {
   type: "@josh/t3code/host",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
-  globalArguments: z.object({
-    url: z.url({ protocol: /^https?$/ }).describe(
-      "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .describe(
-        "Access token from t3 auth session issue; use a vault reference. MCP tokens do not work here.",
-      ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ServerConnectionSchema,
   resources: {
     preview: {
       description: "A preview browser tab; its URL has no query or fragment",
@@ -399,9 +395,7 @@ export const behavior = {
       description: "Record a thread's browser tabs. Needs orchestration:read",
       kind: "list",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
       }),
       execute: rpcMethod(schemaOf, {
         tag: "preview.list",
@@ -419,9 +413,7 @@ export const behavior = {
       description: "Open a browser tab in a thread. Needs preview:operate",
       kind: "create",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         pageUrl: z.string().trim().min(1).max(2_048).meta({ sensitive: true })
           .optional().describe(
             "Page to open, such as localhost:5173. A blank tab by default.",
@@ -462,9 +454,7 @@ export const behavior = {
       description: "Close a thread's browser tabs. Needs preview:operate",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         tabId: z.string().min(1).max(128).optional().describe(
           "Close only this tab. Every tab by default.",
         ),
@@ -495,12 +485,7 @@ export const behavior = {
         "Record a device's settings and open app. Needs orchestration:read",
       kind: "read",
       arguments: z.object({
-        hostId: z.string().min(1).max(128).optional().describe(
-          "Machine the device is on, from deviceList. Defaults to the server's own.",
-        ),
-        deviceId: z.string().min(1).max(256).describe(
-          "Device id, from deviceList.",
-        ),
+        ...deviceFields,
       }),
       execute: rpcMethod(schemaOf, {
         tag: "device.detail",
@@ -513,18 +498,9 @@ export const behavior = {
         "Open a device in a thread, booting it if needed. A cloud device bills its account until closed. Needs orchestration:operate",
       kind: "create",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
-        hostId: z.string().min(1).max(128).optional().describe(
-          "Machine the device is on, from deviceList. Defaults to the server's own.",
-        ),
-        deviceId: z.string().min(1).max(256).describe(
-          "Device id, from deviceList.",
-        ),
-        platform: z.enum(["ios", "android"]).describe(
-          "The device's platform, from deviceList.",
-        ),
+        threadId: ThreadId,
+        ...deviceFields,
+        platform: Platform,
         boot: z.boolean().optional().describe("True by default."),
       }),
       execute: rpcMethod(schemaOf, {
@@ -538,12 +514,8 @@ export const behavior = {
       description: "Detach devices from a thread. Needs orchestration:operate",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
-        hostId: z.string().min(1).max(128).optional().describe(
-          "Machine the device is on, from deviceList. Defaults to the server's own.",
-        ),
+        threadId: ThreadId,
+        hostId: HostId,
         deviceId: z.string().min(1).max(256).optional().describe(
           "Close only this device. Every device in the thread by default.",
         ),
@@ -557,15 +529,8 @@ export const behavior = {
       description: "Turn a device off. Needs orchestration:operate",
       kind: "action",
       arguments: z.object({
-        hostId: z.string().min(1).max(128).optional().describe(
-          "Machine the device is on, from deviceList. Defaults to the server's own.",
-        ),
-        deviceId: z.string().min(1).max(256).describe(
-          "Device id, from deviceList.",
-        ),
-        platform: z.enum(["ios", "android"]).describe(
-          "The device's platform, from deviceList.",
-        ),
+        ...deviceFields,
+        platform: Platform,
       }),
       execute: act("device.shutdown", ["hostId", "deviceId"]),
     },
@@ -574,12 +539,7 @@ export const behavior = {
         "Change a device's settings or control an app. Needs orchestration:operate",
       kind: "action",
       arguments: z.object({
-        hostId: z.string().min(1).max(128).optional().describe(
-          "Machine the device is on, from deviceList. Defaults to the server's own.",
-        ),
-        deviceId: z.string().min(1).max(256).describe(
-          "Device id, from deviceList.",
-        ),
+        ...deviceFields,
         action: z.discriminatedUnion("type", [
           z.strictObject({
             type: z.literal("setAppearance"),
@@ -690,9 +650,7 @@ export const behavior = {
         "Start a terminal in a thread, or record the one already open. Needs terminal:operate",
       kind: "create",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         terminalId: z.string().trim().min(1).max(128).default("term-1")
           .describe("Any id you choose; reuse it to reach the same terminal."),
         cwd: z.string().trim().min(1).describe("Folder on the server."),
@@ -725,9 +683,7 @@ export const behavior = {
         "Type into a terminal, which runs whatever is entered. Needs terminal:operate",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         terminalId: z.string().trim().min(1).max(128).default("term-1")
           .describe("The id given to terminalOpen."),
         data: z.string().min(1).max(65_535).meta({ sensitive: true })
@@ -743,9 +699,7 @@ export const behavior = {
         "Stop a thread's terminals and what runs in them. Needs terminal:operate",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         terminalId: z.string().trim().min(1).max(128).optional().describe(
           "Close only this terminal. Every terminal in the thread by default.",
         ),

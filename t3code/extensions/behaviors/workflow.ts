@@ -5,7 +5,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   type DataHandle,
@@ -16,7 +16,11 @@ import {
 import type { T3Client } from "./_lib/client.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { slugify, taggedSlug } from "./_lib/prompts.ts";
-import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  type JsonRecord,
+} from "./_lib/schemas.ts";
 import { storeSecret } from "./_lib/server.ts";
 
 /** A value, and where it goes: a run's wait, or a workflow's channel. */
@@ -243,44 +247,19 @@ function triggerHook(
   });
 }
 
+const WorkflowName = z.string().min(1).describe(
+  "Name of the T3 Code workflow definition.",
+);
+const Reason = z.string().optional().describe("Why, for the run's record.");
+const Key = z.string().min(1).describe("The exact key.");
+
 /** Starts, inspects, and steers durable T3 Code workflow runs. */
 export const behavior = {
   type: "@josh/t3code/workflow",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
   reports: ["@josh/t3code-summary"],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  globalArguments: ConnectionSchema,
   resources: {
     run: {
       description: "One workflow run and its steps",
@@ -380,9 +359,7 @@ export const behavior = {
         "Start a run of a T3 Code workflow. The same idempotencyKey returns the same run",
       kind: "create",
       arguments: z.object({
-        workflow: z.string().min(1).describe(
-          "Name of the T3 Code workflow definition.",
-        ),
+        workflow: WorkflowName,
         input: z.unknown().optional().describe("The workflow's own input."),
         idempotencyKey: z.string().min(1).describe(
           "Names this start. Use a new key for a new run.",
@@ -469,7 +446,7 @@ export const behavior = {
         wait: z.string().min(1).describe(
           "Name of the question, from questions.",
         ),
-        reason: z.string().optional().describe("Why, for the run's record."),
+        reason: Reason,
       }),
       execute: perform("withdraw", RunResult, storeRun),
     },
@@ -482,9 +459,8 @@ export const behavior = {
     cancel: {
       description: "Cancel a run",
       kind: "action",
-      arguments: z.object({
-        runId: z.string().min(1).describe("Run id, from start or list."),
-        reason: z.string().optional().describe("Why, for the run's record."),
+      arguments: RunTarget.extend({
+        reason: Reason,
       }),
       execute: perform("cancel", RunResult, storeRun),
     },
@@ -507,7 +483,7 @@ export const behavior = {
       description: "Set a value that workflows keep between runs",
       kind: "update",
       arguments: z.object({
-        key: z.string().min(1).describe("The exact key."),
+        key: Key,
         value: z.unknown().describe("Any JSON value. Replaces the old one."),
       }),
       execute: perform("store_set", JsonObject, storeChange(false)),
@@ -516,7 +492,7 @@ export const behavior = {
       description: "Delete a value that workflows keep between runs",
       kind: "action",
       arguments: z.object({
-        key: z.string().min(1).describe("The exact key."),
+        key: Key,
       }),
       execute: perform("store_delete", JsonObject, storeChange(true)),
     },
@@ -524,9 +500,7 @@ export const behavior = {
       description: "Start a run by sending its webhook a request",
       kind: "action",
       arguments: z.object({
-        workflow: z.string().min(1).describe(
-          "Name of the T3 Code workflow definition.",
-        ),
+        workflow: WorkflowName,
         hook: z.string().min(1).optional().describe(
           "Needed when the workflow has several hooks.",
         ),

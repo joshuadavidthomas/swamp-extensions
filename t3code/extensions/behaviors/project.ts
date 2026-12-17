@@ -6,16 +6,21 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
   type DataHandle,
   now,
 } from "./_lib/behavior.ts";
+import { Cursor, ThreadId } from "./_lib/fields.ts";
 import { withoutUserInfo } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject, ModelSelectionSchema } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  ModelSelectionSchema,
+} from "./_lib/schemas.ts";
 
 // The locator is left out: its remote URL may carry a credential.
 const Repository = z.object({
@@ -165,43 +170,14 @@ function storeRefs(
   });
 }
 
+const ProjectId = z.string().min(1).describe("Project id, from project list.");
+
 /** Registers, clones, and configures projects. */
 export const behavior = {
   type: "@josh/t3code/project",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     project: {
       description: "One project; the t3 command reports only its id and title",
@@ -258,9 +234,7 @@ export const behavior = {
       description: "Record one page of projects. MCP only",
       kind: "list",
       arguments: z.object({
-        cursor: z.number().int().min(0).optional().describe(
-          "nextCursor from the previous page.",
-        ),
+        cursor: Cursor,
         limit: z.number().int().min(1).max(100).default(100).describe(
           "Most results in one page.",
         ),
@@ -272,7 +246,7 @@ export const behavior = {
         "Record one project's folder, settings, and scripts. MCP only",
       kind: "read",
       arguments: z.object({
-        projectId: z.string().min(1).describe("Project id, from project list."),
+        projectId: ProjectId,
       }),
       execute: callAndStore("t3_project_read", Project, storeProject),
     },
@@ -288,7 +262,7 @@ export const behavior = {
         createWorkspaceRootIfMissing: z.boolean().optional().describe(
           "Create workspaceRoot when it does not exist. MCP only.",
         ),
-        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+        defaultModelSelection: ModelSelectionSchema
           .nullable()
           .optional().describe(
             "Model for new threads, from runner capabilities. MCP only.",
@@ -306,12 +280,12 @@ export const behavior = {
       description: "Change a project; omitted settings stay as they are",
       kind: "update",
       arguments: z.object({
-        projectId: z.string().min(1).describe("Project id, from project list."),
+        projectId: ProjectId,
         title: z.string().trim().min(1).optional().describe("Project name."),
         workspaceRoot: z.string().trim().min(1).optional().describe(
           "New location of the project folder. Moves no files. MCP only.",
         ),
-        defaultModelSelection: z.strictObject(ModelSelectionSchema.shape)
+        defaultModelSelection: ModelSelectionSchema
           .nullable()
           .optional().describe(
             "Model for new threads, from runner capabilities. null clears it. MCP only.",
@@ -364,7 +338,7 @@ export const behavior = {
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
       arguments: z.object({
-        projectId: z.string().min(1).describe("Project id, from project list."),
+        projectId: ProjectId,
         force: z.boolean().optional().describe(
           "Also delete the project's threads.",
         ),
@@ -401,9 +375,7 @@ export const behavior = {
         "List branches and worktrees of a thread's repository. MCP only",
       kind: "list",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         query: z.string().trim().min(1).max(4_096).optional().describe(
           "Keep branches with this text in the name.",
         ),
@@ -413,9 +385,7 @@ export const behavior = {
         includeMatchingRemoteRefs: z.boolean().optional().describe(
           "Also list a remote branch when a local one has the same name.",
         ),
-        cursor: z.number().int().min(0).optional().describe(
-          "nextCursor from the previous page.",
-        ),
+        cursor: Cursor,
         limit: z.number().int().min(1).max(200).optional().describe(
           "Most results in one page.",
         ),

@@ -6,7 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -17,7 +17,11 @@ import {
 import { T3CodeError } from "./_lib/errors.ts";
 import { originOf, sourceOf, sourcesOf } from "./_lib/redact.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  type JsonRecord,
+} from "./_lib/schemas.ts";
 
 const Preferences = z.object({
   defaultThreadEnvMode: z.string().nullish(),
@@ -245,43 +249,17 @@ async function setTheme(
   return await saveTheme(args, ctx);
 }
 
+const McpValues = z.record(z.string().trim().min(1), McpValueInput)
+  .meta({ sensitive: true }).optional().describe(
+    "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
+  );
+
 /** Reads and changes one T3 Code environment. */
 export const behavior = {
   type: "@josh/t3code/environment",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     environment: {
       description: "The server's identity, preferences, and current load",
@@ -430,19 +408,9 @@ export const behavior = {
           enabled: z.boolean().optional(),
           command: z.string().trim().min(1).optional(),
           args: z.array(z.string()).meta({ sensitive: true }).optional(),
-          env: z.record(
-            z.string().trim().min(1),
-            McpValueInput,
-          ).meta({ sensitive: true }).optional().describe(
-            "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
-          ),
+          env: McpValues,
           url: z.string().trim().min(1).meta({ sensitive: true }).optional(),
-          headers: z.record(
-            z.string().trim().min(1),
-            McpValueInput,
-          ).meta({ sensitive: true }).optional().describe(
-            "T3 Code saves text as written. Use ${VARIABLE} for a secret, or {stored: true} to keep one.",
-          ),
+          headers: McpValues,
           oauth: z.strictObject({
             clientId: z.string().trim().min(1),
             clientSecret: McpValueInput.meta({ sensitive: true }).optional(),

@@ -6,15 +6,17 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import { type DataHandle, type MethodResult, now } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
+import { ThreadId } from "./_lib/fields.ts";
 import { resolvePath, taggedSlug } from "./_lib/prompts.ts";
 import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
 import {
   keepDeclared,
   recordName,
   rpcMethod,
+  ServerConnectionSchema,
   type ServerContext,
   storeSecret,
   withServer,
@@ -336,31 +338,28 @@ async function saveWorkflowDef(
   return await saveDefinition({ name, source: text }, ctx);
 }
 
+/** Where a diff ends, and what it shows. */
+const diffFields = {
+  toTurnCount: z.number().int().min(0).describe(
+    "Turns finished after the changes.",
+  ),
+  ignoreWhitespace: z.boolean().optional().describe(
+    "Leave out changes to spaces only.",
+  ),
+};
+const WebhookTask = z.object({
+  scheduledTaskId: z.string().min(1).describe(
+    "Webhook task id, from schedule list.",
+  ),
+});
+
 /** Reads server telemetry and manages guest links, workflows, and webhooks. */
 export const behavior = {
   type: "@josh/t3code/ops",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
   reports: ["@josh/t3code-summary"],
-  globalArguments: z.object({
-    url: z.url({ protocol: /^https?$/ }).describe(
-      "T3 Code server address, such as https://t3.example.com. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .describe(
-        "Access token from t3 auth session issue; use a vault reference. MCP tokens do not work here.",
-      ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  globalArguments: ServerConnectionSchema,
   resources: {
     server: {
       description: "The server's identity, version, and features",
@@ -764,9 +763,7 @@ export const behavior = {
         "Create a 24-hour guest link to a thread, replacing its last one. Needs access:write and orchestration:read",
       kind: "create",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
       }),
       execute: createGuestShare,
     },
@@ -775,18 +772,11 @@ export const behavior = {
         "Record the changes between two turns. Needs orchestration:read",
       kind: "read",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         fromTurnCount: z.number().int().min(0).describe(
           "Turns finished before the changes; 0 is the thread's start.",
         ),
-        toTurnCount: z.number().int().min(0).describe(
-          "Turns finished after the changes.",
-        ),
-        ignoreWhitespace: z.boolean().optional().describe(
-          "Leave out changes to spaces only.",
-        ),
+        ...diffFields,
       }),
       execute: recordDiff("orchestration.getTurnDiff", "turn-diff"),
     },
@@ -795,15 +785,8 @@ export const behavior = {
         "Record all changes up to one turn. Needs orchestration:read",
       kind: "read",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
-        toTurnCount: z.number().int().min(0).describe(
-          "Turns finished after the changes.",
-        ),
-        ignoreWhitespace: z.boolean().optional().describe(
-          "Leave out changes to spaces only.",
-        ),
+        threadId: ThreadId,
+        ...diffFields,
       }),
       execute: recordDiff("orchestration.getFullThreadDiff", "thread-diff"),
     },
@@ -851,11 +834,7 @@ export const behavior = {
       description:
         "Record requests a webhook task received. Needs orchestration:operate",
       kind: "list",
-      arguments: z.object({
-        scheduledTaskId: z.string().min(1).describe(
-          "Webhook task id, from schedule list.",
-        ),
-      }),
+      arguments: WebhookTask,
       execute: rpcMethod(schemaOf, {
         tag: "scheduledTasks.listWebhookDeliveries",
         spec: "webhookDeliveries",
@@ -876,11 +855,7 @@ export const behavior = {
       description:
         "Replace a webhook task's URL; the old one stops working at once. Needs orchestration:operate",
       kind: "action",
-      arguments: z.object({
-        scheduledTaskId: z.string().min(1).describe(
-          "Webhook task id, from schedule list.",
-        ),
-      }),
+      arguments: WebhookTask,
       execute: rotateWebhookToken,
     },
   },

@@ -521,6 +521,8 @@ Inspect the arguments and stored fields of any type:
 swamp behavior type describe @josh/t3code/runner --json
 ```
 
+This shows every argument. `swamp extension info` and the registry page leave out the ones that several methods share.
+
 ## Operational limits
 
 ### Retries

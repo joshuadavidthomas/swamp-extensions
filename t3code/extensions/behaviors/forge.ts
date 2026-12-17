@@ -8,7 +8,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -17,9 +17,14 @@ import {
   now,
 } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
+import { ThreadId } from "./_lib/fields.ts";
 import { slugify } from "./_lib/prompts.ts";
 import { stripUrlCredentials } from "./_lib/redact.ts";
-import { JsonObject, type JsonRecord } from "./_lib/schemas.ts";
+import {
+  ConnectionSchema,
+  JsonObject,
+  type JsonRecord,
+} from "./_lib/schemas.ts";
 
 interface ThreadTarget {
   threadId: string;
@@ -97,11 +102,11 @@ const GuidesResult = z.object({
   })),
 });
 
-/** The ways to name a pull request in a list, with the names T3 Code uses. */
-const PullRequestAddress = z.strictObject({
-  url: z.url({ protocol: /^https?$/ }).optional().describe(
-    "The pull request's web address. A custom host also needs repository and number.",
-  ),
+const PullRequestUrl = z.url({ protocol: /^https?$/ }).optional().describe(
+  "The pull request's web address. A custom host also needs repository and number.",
+);
+/** The other way to name a pull request. */
+const pullRequestFields = {
   repository: z.string().trim().min(1).optional().describe(
     "Repository, such as owner/name.",
   ),
@@ -111,6 +116,11 @@ const PullRequestAddress = z.strictObject({
   host: z.string().trim().min(1).optional().describe(
     "Web host of the repository, such as github.com.",
   ),
+};
+/** The ways to name a pull request in a list, with the names T3 Code uses. */
+const PullRequestAddress = z.strictObject({
+  url: PullRequestUrl,
+  ...pullRequestFields,
 });
 type PullRequestAddress = z.output<typeof PullRequestAddress>;
 /**
@@ -121,21 +131,15 @@ type PullRequestAddress = z.output<typeof PullRequestAddress>;
 type PullRequestArguments = Omit<PullRequestAddress, "url"> & {
   prUrl?: string;
 };
+/** A method's one pull request. */
+const OnePullRequest = z.object({
+  prUrl: PullRequestUrl,
+  ...pullRequestFields,
+});
 /** Arguments of methods about one pull request on one thread. */
 const ThreadPullRequest = z.object({
-  threadId: z.string().min(1).describe("Thread id, from runner or thread."),
-  prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
-    "The pull request's web address. A custom host also needs repository and number.",
-  ),
-  repository: z.string().trim().min(1).optional().describe(
-    "Repository, such as owner/name.",
-  ),
-  number: z.number().int().positive().optional().describe(
-    "Pull request number. Needed without a web address.",
-  ),
-  host: z.string().trim().min(1).optional().describe(
-    "Web host of the repository, such as github.com.",
-  ),
+  threadId: ThreadId,
+  ...OnePullRequest.shape,
 });
 
 function pullRequestName(
@@ -317,39 +321,8 @@ async function writePrGuides(
 export const behavior = {
   type: "@josh/t3code/forge",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     link: {
       description: "Whether one pull request is linked to one thread",
@@ -433,9 +406,7 @@ export const behavior = {
       description: "Link several pull requests to a thread. MCP only",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         urls: z.array(z.string().trim().min(1)).min(1).describe(
           "The pull requests' web addresses.",
         ),
@@ -455,9 +426,7 @@ export const behavior = {
         "Remove a thread's pull requests by their last known state. MCP only",
       kind: "action",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         states: z.array(z.enum(["open", "closed", "merged"])).min(1).describe(
           "Remove pull requests in these states.",
         ),
@@ -472,9 +441,7 @@ export const behavior = {
       description: "List a thread's pull requests in stack order. MCP only",
       kind: "list",
       arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
+        threadId: ThreadId,
         states: z.array(z.enum(["open", "closed", "merged"])).optional()
           .describe("Keep pull requests in these states."),
         cursor: z.string().min(1).optional().describe(
@@ -491,22 +458,7 @@ export const behavior = {
       description:
         "Wake a thread's agent when a pull request's checks or reviews change. MCP only",
       kind: "action",
-      arguments: z.object({
-        threadId: z.string().min(1).describe(
-          "Thread id, from runner or thread.",
-        ),
-        prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional().describe(
-          "Repository, such as owner/name.",
-        ),
-        number: z.number().int().positive().optional().describe(
-          "Pull request number. Needed without a web address.",
-        ),
-        host: z.string().trim().min(1).optional().describe(
-          "Web host of the repository, such as github.com.",
-        ),
+      arguments: ThreadPullRequest.extend({
         until: z.enum(["checks", "merged"]).optional().describe(
           "How long the thread stays working: until checks finish, or until the merge.",
         ),
@@ -527,20 +479,7 @@ export const behavior = {
       description:
         "Record a pull request's review guide, if one exists. MCP only",
       kind: "read",
-      arguments: z.object({
-        prUrl: z.url({ protocol: /^https?$/ }).optional().describe(
-          "The pull request's web address. A custom host also needs repository and number.",
-        ),
-        repository: z.string().trim().min(1).optional().describe(
-          "Repository, such as owner/name.",
-        ),
-        number: z.number().int().positive().optional().describe(
-          "Pull request number. Needed without a web address.",
-        ),
-        host: z.string().trim().min(1).optional().describe(
-          "Web host of the repository, such as github.com.",
-        ),
-      }),
+      arguments: OnePullRequest,
       execute: readPrGuide,
     },
     writePrGuides: {

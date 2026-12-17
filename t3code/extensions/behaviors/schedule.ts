@@ -5,7 +5,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import {
   type BehaviorContext,
   callAndStore,
@@ -15,7 +15,7 @@ import {
 } from "./_lib/behavior.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import { slugify } from "./_lib/prompts.ts";
-import { JsonObject } from "./_lib/schemas.ts";
+import { ConnectionSchema, JsonObject } from "./_lib/schemas.ts";
 
 // Fields are listed so that nothing T3 Code adds, such as a signing secret, is
 // stored by accident.
@@ -194,43 +194,18 @@ function runNow(
   return startTask({ taskId: scheduledTaskId }, ctx);
 }
 
+const ScheduledTask = z.object({
+  scheduledTaskId: z.string().min(1).describe(
+    "Scheduled task id, from create or list.",
+  ),
+});
+
 /** Creates, lists, deletes, and runs scheduled tasks. */
 export const behavior = {
   type: "@josh/t3code/schedule",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
-  }),
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
+  globalArguments: ConnectionSchema,
   resources: {
     task: {
       description: "One scheduled task",
@@ -378,11 +353,7 @@ export const behavior = {
       description: "Delete a scheduled task. MCP only",
       // Not "delete": that kind makes Swamp mark every record here deleted.
       kind: "action",
-      arguments: z.object({
-        scheduledTaskId: z.string().min(1).describe(
-          "Scheduled task id, from create or list.",
-        ),
-      }),
+      arguments: ScheduledTask,
       execute: callAndStore(
         "delete_scheduled_task",
         DeleteResult,
@@ -393,11 +364,7 @@ export const behavior = {
       description:
         "Start a scheduled task now, without waiting for it. MCP only",
       kind: "action",
-      arguments: z.object({
-        scheduledTaskId: z.string().min(1).describe(
-          "Scheduled task id, from create or list.",
-        ),
-      }),
+      arguments: ScheduledTask,
       execute: runNow,
     },
   },

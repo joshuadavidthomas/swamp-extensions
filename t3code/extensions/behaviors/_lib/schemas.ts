@@ -20,10 +20,7 @@ export const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   "rolled_back",
 ]);
 
-/**
- * Global arguments every T3 Code behavior accepts. Behaviors repeat these as
- * literals so static tools can read them; the contract test keeps them equal.
- */
+/** Global arguments of every behavior that uses T3 Code's tools. */
 export const ConnectionSchema = z.object({
   transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
     "auto uses MCP when url is set and the local t3 command otherwise.",

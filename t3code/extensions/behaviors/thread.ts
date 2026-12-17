@@ -6,7 +6,7 @@
  * @module
  */
 import { z } from "npm:zod@4";
-import { rejectUnknownArguments } from "./_lib/arguments.ts";
+import { rejectUnknownArguments, sameArguments } from "./_lib/arguments.ts";
 import { type AttachmentFile, uploadFile } from "./_lib/attachments.ts";
 import {
   assertRun,
@@ -21,6 +21,13 @@ import {
 import type { T3Client } from "./_lib/client.ts";
 import { T3CodeError } from "./_lib/errors.ts";
 import {
+  Cursor,
+  launchFields,
+  Limit,
+  sendFields,
+  waitFields,
+} from "./_lib/fields.ts";
+import {
   type LaunchArgs,
   launchArgs,
   type SendArgs,
@@ -28,17 +35,15 @@ import {
 } from "./_lib/launch.ts";
 import {
   type Connection,
+  ConnectionSchema,
   JsonObject,
   type JsonRecord,
   type ModelSelection,
   ModelSelectionSchema,
-  PromptVariableSchema,
   ReadResult,
   type RunOutcome,
   RunRecordSchema,
-  RUNTIME_MODES,
   ThreadListResult,
-  WorkspaceStrategySchema,
 } from "./_lib/schemas.ts";
 
 type ThreadContext = BehaviorContext<Connection & { threadId?: string }>;
@@ -362,43 +367,17 @@ function answerPending(
   });
 }
 
+const Rebind = z.boolean().default(false).describe(
+  "Replace the thread this instance is bound to.",
+);
+
 /** Manages one T3 Code thread and refuses to act on any other. */
 export const behavior = {
   type: "@josh/t3code/thread",
   version: "2026.12.16.1",
-  upgrades: [
-    {
-      toVersion: "2026.12.16.1",
-      description: "Version bump, no schema changes",
-      upgradeAttributes: <T>(old: T): T => old,
-    },
-  ],
+  upgrades: [{ toVersion: "2026.12.16.1", ...sameArguments }],
   reports: ["@josh/t3code-summary"],
-  globalArguments: z.object({
-    transport: z.enum(["auto", "mcp", "cli"]).default("auto").describe(
-      "auto uses MCP when url is set and the local t3 command otherwise.",
-    ),
-    url: z.url({ protocol: /^https?$/ }).optional().describe(
-      "MCP endpoint, such as https://t3.example.com/mcp. Use HTTPS outside a trusted network.",
-    ),
-    token: z.string().regex(/^[\x21-\x7e]+$/).meta({ sensitive: true })
-      .optional().describe("MCP bearer token; use a vault reference."),
-    environmentId: z.string().min(1).optional().describe(
-      "Linked environment to act in. MCP only.",
-    ),
-    modeLimit: z.string().regex(
-      /^(approval-required|auto-accept-edits|auto|full-access)\/(default|plan)$/,
-    ).optional().describe(
-      "Narrow this client's permissions, such as auto/default. MCP only.",
-    ),
-    t3Bin: z.string().min(1).optional().describe("Path to the t3 command."),
-    baseDir: z.string().min(1).optional().describe(
-      "T3 Code data directory for the local t3 command.",
-    ),
-    timeoutMs: z.number().int().min(1_000).max(2_147_483_647).default(60_000)
-      .describe("Limit for each request or command, not for a whole wait."),
-    maxResponseBytes: z.number().int().min(1_024).max(1_073_741_824)
-      .default(16_777_216).describe("Largest response to accept, in bytes."),
+  globalArguments: ConnectionSchema.extend({
     threadId: z.string().min(1).optional().describe(
       "Existing thread for lookup to bind.",
     ),
@@ -445,68 +424,8 @@ export const behavior = {
         "Start a thread, bind this instance to it, and record its first run. Leave threadId unset",
       kind: "create",
       arguments: z.object({
-        prompt: z.string().optional().describe(
-          "Message for the agent. May hold {{name}} placeholders.",
-        ),
-        promptFile: z.string().min(1).optional().describe(
-          "Template file, relative to the Swamp repository. Use instead of prompt.",
-        ),
-        variables: z.record(
-          z.string(),
-          PromptVariableSchema,
-        ).optional().describe("Values for {{name}} placeholders."),
-        files: z.array(z.string().min(1)).optional().describe(
-          "Text files to include in the message.",
-        ),
-        extraNotes: z.string().optional().describe(
-          "Text to add after the message and files, under a Notes heading.",
-        ),
-        projectId: z.string().min(1).optional().describe(
-          "Project id. The local t3 command also accepts a project's folder.",
-        ),
-        scratch: z.boolean().optional().describe(
-          "Start in a new scratch folder instead of a project. MCP only.",
-        ),
-        title: z.string().min(1).max(512).optional().describe(
-          "Thread title. Defaults to the first line of the message.",
-        ),
-        generateTitle: z.boolean().optional().describe(
-          "Let T3 Code write the title from the message.",
-        ),
-        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional()
-          .describe(
-            "Provider instance, model, and options, from runner capabilities. Defaults to the project's model.",
-          ),
-        runtimeMode: z.enum(RUNTIME_MODES).optional().describe(
-          "What the agent may do without a person's approval, from approval-required to full-access. MCP only.",
-        ),
-        interactionMode: z.enum(["default", "plan"]).optional().describe(
-          "plan has the agent propose changes instead of making them. MCP only.",
-        ),
-        workspaceStrategy: z.discriminatedUnion(
-          "type",
-          WorkspaceStrategySchema.options,
-        ).optional().describe(
-          "Where the agent works. root, the default, is the project folder. worktree is a new checkout of baseRef, without uncommitted changes.",
-        ),
-        outputSchema: z.record(z.string(), z.unknown()).optional().describe(
-          "JSON Schema for data the agent must return.",
-        ),
-        clientRequestId: z.string().min(1).max(256).optional().describe(
-          "Reuse it to retry the same call without starting a second run. MCP only.",
-        ),
-        wait: z.boolean().default(true).describe(
-          "Set false to return once the run has started.",
-        ),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
-          "Limit for the whole wait. The method then fails, but the agent keeps working.",
-        ),
-        failOnQuestion: z.boolean().default(false).describe(
-          "Fail when the run needs an answer instead of recording it.",
-        ),
-        rebind: z.boolean().default(false).describe(
-          "Replace the thread this instance is bound to.",
-        ),
+        ...launchFields,
+        rebind: Rebind,
       }),
       execute: start,
     },
@@ -515,9 +434,7 @@ export const behavior = {
         "Bind this instance to the thread named by threadId, or refresh the bound one. Every other method needs this or start first",
       kind: "action",
       arguments: z.object({
-        rebind: z.boolean().default(false).describe(
-          "Replace the thread this instance is bound to.",
-        ),
+        rebind: Rebind,
       }),
       execute: lookup,
     },
@@ -526,43 +443,7 @@ export const behavior = {
         "Send a message to the bound thread, wait for the reply, and record it",
       kind: "action",
       arguments: z.object({
-        prompt: z.string().optional().describe(
-          "Message for the agent. May hold {{name}} placeholders.",
-        ),
-        promptFile: z.string().min(1).optional().describe(
-          "Template file, relative to the Swamp repository. Use instead of prompt.",
-        ),
-        variables: z.record(
-          z.string(),
-          PromptVariableSchema,
-        ).optional().describe("Values for {{name}} placeholders."),
-        files: z.array(z.string().min(1)).optional().describe(
-          "Text files to include in the message.",
-        ),
-        extraNotes: z.string().optional().describe(
-          "Text to add after the message and files, under a Notes heading.",
-        ),
-        mode: z.enum(["auto", "queue", "steer", "restart"]).optional().describe(
-          "auto starts an idle thread and steers or queues in a busy one; queue waits for the turn to end; steer adds to it; restart interrupts it. t3 only queues.",
-        ),
-        freshContext: z.boolean().optional().describe(
-          "Start a new agent session that does not know the earlier messages. MCP only.",
-        ),
-        outputSchema: z.record(z.string(), z.unknown()).optional().describe(
-          "JSON Schema for data the agent must return.",
-        ),
-        clientRequestId: z.string().min(1).max(256).optional().describe(
-          "Reuse it to retry the same call without starting a second run. MCP only.",
-        ),
-        wait: z.boolean().default(true).describe(
-          "Set false to return once the run has started.",
-        ),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
-          "Limit for the whole wait. The method then fails, but the agent keeps working.",
-        ),
-        failOnQuestion: z.boolean().default(false).describe(
-          "Fail when the run needs an answer instead of recording it.",
-        ),
+        ...sendFields,
       }),
       execute: send,
     },
@@ -595,12 +476,7 @@ export const behavior = {
         untilOutput: z.boolean().optional().describe(
           "Also wait for the data outputSchema asked for, which a later turn may return. MCP only.",
         ),
-        waitTimeoutMs: z.number().int().min(1).default(1_800_000).describe(
-          "Limit for the whole wait. The method then fails, but the agent keeps working.",
-        ),
-        failOnQuestion: z.boolean().default(false).describe(
-          "Fail when the run needs an answer instead of recording it.",
-        ),
+        ...waitFields,
       }),
       execute: wait,
     },
@@ -639,7 +515,7 @@ export const behavior = {
         "Change the bound thread's model if one is given, then record its settings",
       kind: "update",
       arguments: z.object({
-        modelSelection: z.strictObject(ModelSelectionSchema.shape).optional()
+        modelSelection: ModelSelectionSchema.optional()
           .describe(
             "Model for later turns, from runner capabilities. Omit to only record the settings.",
           ),
@@ -755,12 +631,8 @@ export const behavior = {
         targetRunId: z.string().min(1).optional().describe(
           "For promote_to_steer: the running turn's run id.",
         ),
-        cursor: z.number().int().min(0).optional().describe(
-          "nextCursor from the previous page.",
-        ),
-        limit: z.number().int().min(1).max(100).optional().describe(
-          "Most results in one page.",
-        ),
+        cursor: Cursor,
+        limit: Limit,
       }),
       execute: act("t3_queue", "queue"),
     },

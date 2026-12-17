@@ -13,6 +13,12 @@ interface ArgumentBehavior {
   }>;
 }
 
+/** The rest of an upgrade entry for a version that kept its global arguments. */
+export const sameArguments = {
+  description: "Version bump, no schema changes",
+  upgradeAttributes: <T>(old: T): T => old,
+};
+
 /**
  * Make every method of a behavior reject arguments it does not declare.
  *
