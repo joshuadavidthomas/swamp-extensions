@@ -8,14 +8,16 @@ paths:
   base: manifest
 
 description: |
-  Hand a local Git checkout to an agent somewhere else and get its work back as
+  Hand a local Git checkout to an agent somewhere else, and get its work back as
   a patch, through [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/),
   Cloudflare's Git storage. The extension adds methods for repos, tokens, and
-  code transfer to Swamp's own type `@swamp/cloudflare/artifacts/namespaces`.
+  sending a checkout to Swamp's own type
+  `@swamp/cloudflare/artifacts/namespaces`.
 
-  `sendCheckout` sends the files as they are on disk, with staged, unstaged, and
-  untracked changes. It sends no history, and it changes nothing in the
-  checkout. The README says exactly which files leave the machine.
+  `sendCheckout` copies the checkout's files into one root commit in a
+  throwaway repo. It sends no history, and it changes nothing in the checkout.
+  An agent works on the copy; `@swamp/git` in the workflow turns its branch
+  into a patch. The README says exactly which files leave the machine.
 
   ## Usage
 
@@ -33,12 +35,12 @@ description: |
   ```
 
   The record `snapshot-my-task` names the remote, the commit, and the branch on
-  which the result is expected. Once the agent has pushed there:
+  which the result is expected. Run the bundled workflow to let an agent work on
+  it and store the result with `@swamp/git`:
 
   ```sh
-  swamp behavior run code fetchResult --input repo=my-task
-  swamp data query 'behavior("code") && name == "result-my-task"' \
-    --select content.raw --single --json | jq -j . | git apply
+  swamp workflow run @josh/cloudflare-artifacts/code-task \
+    --input repo=my-task --input "path=$PWD" --input prompt="Fix the bug"
   ```
 
 behaviors:
@@ -49,6 +51,7 @@ workflows:
 
 dependencies:
   - "@swamp/cloudflare/artifacts"
+  - "@swamp/git"
 
 additionalFiles:
   - LICENSE.md

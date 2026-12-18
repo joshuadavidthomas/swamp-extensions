@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * Adds repos, tokens, and code transfer to Swamp's own type for Cloudflare
- * Artifacts namespaces. A local checkout goes out as one commit, with its
- * uncommitted files, and somebody else's work on it comes back as a patch. The
- * checkout itself is never changed.
+ * Adds repos, tokens, and sending a checkout to Swamp's own type for Cloudflare
+ * Artifacts namespaces. A local checkout goes out as one root commit of its
+ * files, and its work is read back with `@swamp/git`. The checkout itself is
+ * never changed.
  *
  * @module
  */
@@ -13,7 +13,6 @@ import {
   createRepo,
   createToken,
   deleteRepo,
-  fetchResult,
   getRepo,
   listRepos,
   revokeTokens,
@@ -22,7 +21,6 @@ import {
 import {
   RepoListSchema,
   RepoRecordSchema,
-  ResultSchema,
   RevocationSchema,
   SnapshotSchema,
   TokenRecordSchema,
@@ -114,8 +112,7 @@ const methods = {
     execute: revokeTokens,
   },
   sendCheckout: {
-    description:
-      "Send a local Git checkout with its uncommitted and untracked files",
+    description: "Send a local checkout's files as one root commit",
     kind: "action",
     arguments: z.object({
       repo: z.string().max(256).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/).describe(
@@ -134,26 +131,6 @@ const methods = {
         .describe("Limit for the whole method."),
     }),
     execute: sendCheckout,
-  },
-  fetchResult: {
-    description:
-      "Fetch the work on the last sent checkout and record it as a patch",
-    kind: "action",
-    arguments: z.object({
-      repo: z.string().max(256).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/).describe(
-        "Name of the repo that sendCheckout sent to.",
-      ),
-      branch: z.string().max(256).regex(
-        /^(?!.*(\.\.|\/\/|\/\.|\.lock(\/|$)))[a-zA-Z0-9]([a-zA-Z0-9._/-]*[a-zA-Z0-9_-])?$/,
-      ).optional().describe(
-        "Branch with the work. Defaults to the snapshot's resultBranch.",
-      ),
-      maxPatchBytes: z.number().int().min(1).max(67_108_863)
-        .default(16_777_216).describe("Fail when the patch is larger."),
-      timeoutMs: z.number().int().min(1_000).max(3_600_000).default(600_000)
-        .describe("Limit for the whole method."),
-    }),
-    execute: fetchResult,
   },
 };
 
@@ -190,12 +167,6 @@ export const extension = {
     snapshot: {
       description: "A sent checkout, and where its result is expected",
       schema: SnapshotSchema,
-      lifetime: "infinite",
-      garbageCollection: 10,
-    },
-    result: {
-      description: "The work on a sent checkout, as a patch",
-      schema: ResultSchema,
       lifetime: "infinite",
       garbageCollection: 10,
     },

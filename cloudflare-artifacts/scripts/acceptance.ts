@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
- * Sends a dirty checkout through Artifacts and gets an agent's work back, with
- * the real `swamp` and `git` commands.
+ * Sends a dirty checkout through Artifacts, runs the bundled workflow with a
+ * local stub agent, and checks the patch it records, with the real `swamp` and
+ * `git` commands.
  *
  *   deno task acceptance
  *
  * Artifacts is Cloudflare's own simulator in `wrangler dev`, behind the small
  * REST server in `simulator/`. Nothing is created at Cloudflare. It needs
- * `npm ci` in `simulator/`, a signed-in `swamp`, `jq`, and the network, to pull
- * the type that is extended. Everything it makes is in one temporary folder,
- * which is kept only when it fails.
+ * `npm ci` in `simulator/`, a signed-in `swamp`, and the network, to pull the
+ * types that are used. Everything it makes is in one temporary folder, which
+ * is kept only when it fails.
  *
  * @module
  */
+import { z } from "npm:zod@4.6.7";
 import { extension } from "../extensions/behaviors/artifacts.ts";
 import {
   commitAll,
@@ -24,9 +26,11 @@ import {
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const PORT = 8973;
+const GIT_PORT = 8974;
 const API = `http://127.0.0.1:${PORT}/client/v4`;
 const API_TOKEN = `acceptance-${crypto.randomUUID()}`;
 const BASE_TYPE = "@swamp/cloudflare/artifacts";
+const WORKFLOW = "@josh/cloudflare-artifacts/code-task";
 /** What every Artifacts token starts with. */
 const TOKEN_PREFIX = "art_v2_";
 
@@ -67,9 +71,46 @@ async function tree(root: number): Promise<number[]> {
   return found;
 }
 
+/** A self-signed certificate for the simulator, so Git can use a token. */
+async function makeCertificate(
+  dir: string,
+): Promise<{ cert: string; key: string }> {
+  const cert = `${dir}/cert.pem`;
+  const key = `${dir}/key.pem`;
+  const { success, stderr } = await new Deno.Command("openssl", {
+    args: [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE",
+    ],
+    stdin: "null",
+    stdout: "null",
+    stderr: "piped",
+  }).output();
+  if (!success) throw new Error(`openssl: ${decode(stderr)}`);
+  return { cert, key };
+}
+
 /** Cloudflare's Artifacts simulator in `wrangler dev`. */
 class Simulator {
   #child?: Deno.ChildProcess;
+
+  /** Where Wrangler's Artifacts binding listens for Git. */
+  gitOrigin = "";
 
   constructor(private readonly dir: string) {}
 
@@ -91,6 +132,7 @@ class Simulator {
         "dev",
         "--ip=127.0.0.1",
         `--port=${PORT}`,
+        `--var=GIT_PROXY_ORIGIN:https://127.0.0.1:${GIT_PORT}`,
         `--persist-to=${this.dir}/simulator/state`,
         `--env-file=${this.dir}/simulator/env`,
         "--show-interactive-dev-session=false",
@@ -103,9 +145,24 @@ class Simulator {
       stdout: "piped",
       stderr: "null",
     }).spawn();
-    this.#child.stdout.pipeTo(log.writable).catch(() => {});
+    const decoder = new TextDecoder();
+    let output = "";
+    void (async () => {
+      try {
+        for await (const chunk of this.#child!.stdout) {
+          output += decoder.decode(chunk, { stream: true });
+          await log.write(chunk);
+          const found = output.match(
+            /Local Artifacts Git remotes[^:]*: (http:\/\/127\.0\.0\.1:\d+)\/git/,
+          );
+          if (found && !this.gitOrigin) this.gitOrigin = found[1];
+        }
+      } catch {
+        // The stream closed with the process.
+      }
+    })();
     for (const started = Date.now(); Date.now() - started < 120_000;) {
-      if (await this.#answers()) return;
+      if (this.gitOrigin && await this.#answers()) return;
       await sleep(200);
     }
     throw new Error("wrangler dev did not start. Run npm ci in simulator/.");
@@ -135,18 +192,88 @@ class Simulator {
   }
 }
 
+/** HTTPS in front of Wrangler's plain-HTTP Artifacts Git server. */
+class GitProxy {
+  #server?: Deno.HttpServer;
+
+  constructor(
+    private readonly origin: string,
+    private readonly certificate: { cert: string; key: string },
+  ) {}
+
+  start(): void {
+    const cert = Deno.readTextFileSync(this.certificate.cert);
+    const key = Deno.readTextFileSync(this.certificate.key);
+    this.#server = Deno.serve({
+      hostname: "127.0.0.1",
+      port: GIT_PORT,
+      cert,
+      key,
+      onListen: () => {},
+    }, async (request) => {
+      const url = new URL(request.url);
+      const target = `${this.origin}${url.pathname}${url.search}`;
+      const headers = new Headers(request.headers);
+      headers.set("host", new URL(this.origin).host);
+      const auth = headers.get("authorization");
+      if (auth?.startsWith("Basic ")) {
+        try {
+          const pair = atob(auth.slice(6));
+          headers.set(
+            "authorization",
+            `Bearer ${pair.slice(pair.indexOf(":") + 1)}`,
+          );
+        } catch {
+          // Leave a malformed header for the server to refuse.
+        }
+      }
+      const body = request.method === "GET" || request.method === "HEAD"
+        ? undefined
+        : await request.arrayBuffer();
+      const response = await fetch(target, {
+        method: request.method,
+        headers,
+        body,
+        redirect: "manual",
+      });
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    });
+  }
+
+  async stop(): Promise<void> {
+    await this.#server?.shutdown();
+  }
+}
+
+interface RepoEnvironment {
+  SWAMP_NO_INBOX_NOTICE: string;
+  CLOUDFLARE_API_BASE_URL: string;
+  GIT_SSL_CAINFO: string;
+}
+
 /** A throwaway Swamp repository with the behavior `code`. */
 class Repo {
   #workspace?: string;
   /** Everything that Swamp printed, except what shows a secret on request. */
   readonly output: string[] = [];
 
-  constructor(readonly dir: string, private readonly temporary: string) {}
+  readonly env: RepoEnvironment;
 
-  readonly env = {
-    SWAMP_NO_INBOX_NOTICE: "1",
-    CLOUDFLARE_API_BASE_URL: API,
-  };
+  constructor(
+    readonly dir: string,
+    private readonly temporary: string,
+    certificate: string,
+  ) {
+    this.env = {
+      SWAMP_NO_INBOX_NOTICE: "1",
+      CLOUDFLARE_API_BASE_URL: API,
+      GIT_SSL_CAINFO: certificate,
+    };
+  }
 
   async swamp(args: string[], stdin?: string): Promise<Json> {
     const { success, out, err } = await this.#spawn(args, stdin);
@@ -176,6 +303,7 @@ class Repo {
     const { workspace } = await this.swamp(["repo", "init", "--tool", "none"]);
     this.#workspace = workspace?.registered ? workspace.name : undefined;
     await this.swamp(["extension", "pull", BASE_TYPE]);
+    await this.swamp(["extension", "pull", "@swamp/git"]);
     await this.swamp(["extension", "source", "add", ROOT]);
     await this.swamp(["vault", "put", "default", "CF_TOKEN"], API_TOKEN);
     await this.swamp([
@@ -217,6 +345,17 @@ class Repo {
     ]);
   }
 
+  async query(predicate: string): Promise<Json> {
+    return await this.swamp([
+      "data",
+      "query",
+      predicate,
+      "--select",
+      "content",
+      "--single",
+    ]);
+  }
+
   /** Swamp lists every new repository; take this one off again. */
   async forget(): Promise<void> {
     if (this.#workspace) {
@@ -233,27 +372,171 @@ async function containing(text: string, dir: string): Promise<string[]> {
   return decode(stdout).split("\n").filter(Boolean);
 }
 
-/** Files that must not be sent. */
-const STAYS = [".env", "debug.log", "ignored/cache.txt"];
+/** Work files encoded for the stub agent. */
+function encodeWork(files: Files) {
+  return Object.fromEntries(
+    Object.entries(files).map(([path, content]) => {
+      if (content === null) return [path, null];
+      const bytes = content instanceof Uint8Array
+        ? content
+        : new TextEncoder().encode(content);
+      return [path, bytes.toBase64()];
+    }),
+  ) satisfies Record<string, string | null>;
+}
+
+/** A stub agent extension, standing in for @josh/cloudflare-agents/runner. */
+async function writeStub(
+  parent: string,
+  work: Files,
+  agentDir: string,
+): Promise<string> {
+  const stub = `${parent}/agent-stub`;
+  await Deno.mkdir(`${stub}/extensions/behaviors`, { recursive: true });
+  await Deno.writeTextFile(
+    `${stub}/work.json`,
+    JSON.stringify(encodeWork(work)),
+  );
+  await Deno.writeTextFile(
+    `${stub}/manifest.yaml`,
+    `manifestVersion: 1
+name: "@acceptance/agent-stub"
+version: "2026.12.18.1"
+license: MIT
+paths:
+  base: manifest
+behaviors:
+  - extensions/behaviors/agent.ts
+`,
+  );
+  await Deno.writeTextFile(
+    `${stub}/extensions/behaviors/agent.ts`,
+    `// SPDX-License-Identifier: MIT
+import { z } from "npm:zod@4.6.7";
+
+const WORK = ${JSON.stringify(`${stub}/work.json`)};
+const AGENT_DIR = ${JSON.stringify(agentDir)};
+
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+async function runGit(cwd: string, args: string[], token: string) {
+  const env = {
+    ...Deno.env.toObject(),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_AUTHOR_NAME: "Acceptance Agent",
+    GIT_AUTHOR_EMAIL: "agent@example.invalid",
+    GIT_COMMITTER_NAME: "Acceptance Agent",
+    GIT_COMMITTER_EMAIL: "agent@example.invalid",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.extraHeader",
+    GIT_CONFIG_VALUE_0: \`Authorization: Bearer \${token}\`,
+  };
+  const { success, stdout, stderr } = await new Deno.Command("git", {
+    cwd,
+    args,
+    env,
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  if (!success) {
+    throw new Error(\`git \${args[0]} failed: \${decode(stderr)}\`);
+  }
+  return decode(stdout).trimEnd();
+}
+
+export const behavior = {
+  type: "@acceptance/agent-stub/agent",
+  version: "2026.12.18.1",
+  description: "A stub agent for acceptance tests.",
+  globalArguments: z.object({}),
+  resources: {},
+  methods: {
+    run: {
+      description: "Clone, change files, commit, and push the result branch",
+      arguments: z.object({
+        name: z.string(),
+        prompt: z.string(),
+        codeRemote: z.string(),
+        codeCommit: z.string(),
+        codeBranch: z.string(),
+        codeToken: z.string(),
+      }),
+      execute: async (args: Record<string, string>) => {
+        await Deno.remove(AGENT_DIR, { recursive: true }).catch(() => {});
+        await runGit(
+          ${JSON.stringify(parent)},
+          ["clone", "-q", args.codeRemote, AGENT_DIR],
+          args.codeToken,
+        );
+        await runGit(
+          AGENT_DIR,
+          ["checkout", "-q", "-b", args.codeBranch, args.codeCommit],
+          args.codeToken,
+        );
+        const work = JSON.parse(await Deno.readTextFile(WORK)) as Record<
+          string,
+          string | null
+        >;
+        for (const [path, content] of Object.entries(work)) {
+          const file = \`\${AGENT_DIR}/\${path}\`;
+          if (content === null) {
+            await Deno.remove(file);
+            continue;
+          }
+          await Deno.mkdir(file.slice(0, file.lastIndexOf("/")), {
+            recursive: true,
+          });
+          await Deno.writeFile(
+            file,
+            Uint8Array.from(atob(content), (c) => c.charCodeAt(0)),
+          );
+        }
+        await runGit(AGENT_DIR, ["add", "-A", "--", "."], args.codeToken);
+        await runGit(
+          AGENT_DIR,
+          ["commit", "-q", "-m", "Agent work"],
+          args.codeToken,
+        );
+        await runGit(
+          AGENT_DIR,
+          ["push", "-q", "--no-verify", "origin", \`HEAD:refs/heads/\${args.codeBranch}\`],
+          args.codeToken,
+        );
+        return { dataHandles: [] };
+      },
+    },
+  },
+};
+`,
+  );
+  return stub;
+}
 
 /** A checkout with one change of every kind, none of them committed. */
-async function dirtyCheckout(parent: string): Promise<string> {
-  const dir = `${parent}/checkout`;
+async function dirtyCheckout(
+  parent: string,
+  name: string,
+  options: { secret?: boolean; binary?: boolean } = {},
+): Promise<string> {
+  const dir = `${parent}/${name}`;
   await git(parent, ["init", "-q", "-b", "main", dir]);
   const binary = new Uint8Array(4_096);
   crypto.getRandomValues(binary);
-  await write(dir, {
+  const files: Files = {
     ".gitignore": "ignored/\n*.log\n",
     "app/main.txt": "one\ntwo\nthree\nfour\nfive\n",
-    "binary.bin": binary,
     "deleted.txt": "deleted\n",
     "kept.txt": "kept\n",
-    "latin1.txt": new Uint8Array([0x63, 0x61, 0x66, 0xe9, 10]),
     "old name.txt": "a file that is renamed\nand has\na few lines\n",
     "run.sh": "#!/bin/sh\necho hi\n",
     "staged.txt": "before\n",
-  });
-  await Deno.symlink("kept.txt", `${dir}/link`);
+  };
+  if (options.binary !== false) {
+    files["binary.bin"] = binary;
+    files["latin1.txt"] = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 10]);
+  }
+  await write(dir, files);
   await commitAll(dir, "PRIVATE HISTORY");
   await write(dir, { "stashed.txt": "stashed\n" });
   await git(dir, ["stash", "push", "-q", "--include-untracked"]);
@@ -261,70 +544,35 @@ async function dirtyCheckout(parent: string): Promise<string> {
   await write(dir, { "staged.txt": "staged\n", "deleted.txt": null });
   await git(dir, ["add", "staged.txt"]);
   await git(dir, ["mv", "old name.txt", "new name.txt"]);
-  await write(dir, {
+  const changed: Files = {
     "staged.txt": "staged, then changed again\n",
     "app/main.txt": "one\nTWO\nthree\nfour\nfive\n",
     'new/ünïcode "quoted".txt': "untracked\n",
-    ".env": "KEY=PRIVATE KEY\n",
     "ignored/cache.txt": "PRIVATE CACHE\n",
     "debug.log": "PRIVATE LOG\n",
-  });
+  };
+  if (options.secret) changed[".env"] = "KEY=PRIVATE KEY\n";
+  await write(dir, changed);
   await Deno.chmod(`${dir}/run.sh`, 0o755);
-  await Deno.remove(`${dir}/link`);
-  await Deno.symlink("app/main.txt", `${dir}/link`);
   return dir;
 }
 
-/** What the agent does. */
-const AGENT_WORK: Files = {
+/** What the stub agent does in the workflow checkout. */
+const WORKFLOW_WORK: Files = {
   "app/main.txt": "one\nTWO\nthree\nfour\nfive\nsix\n",
-  "binary.bin": new Uint8Array([0, 1, 2, 3, 255, 254, 10, 0]),
-  "kept.txt": null,
-  "latin1.txt": new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0xe8, 10]),
+  "staged.txt": null,
+  "kept.txt": "still kept\n",
   'new/ünïcode "quoted".txt': "changed by the agent\n",
   "src/added.txt": "no line break at the end",
 };
 
-/** Git as an agent elsewhere would use it: with the token in a variable. */
-const agentEnv = (token: string) => ({
-  GIT_CONFIG_COUNT: "1",
-  GIT_CONFIG_KEY_0: "http.extraHeader",
-  GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`,
-  GIT_TERMINAL_PROMPT: "0",
-});
+const PROMPT = "Make the changes.";
 
-/** A workflow that gives a token to a behavior that knows nothing of it. */
-const handOver = (remote: string) =>
-  `id: ${crypto.randomUUID()}
-name: hand-over
-version: 1
-jobs:
-  - name: main
-    steps:
-      - name: token
-        task:
-          type: behavior
-          behavior: code
-          methodName: createToken
-          inputs: { repo: task, scope: read }
-      - name: use
-        dependsOn:
-          - step: token
-            condition: { type: succeeded }
-        task:
-          type: behavior
-          behavior: other
-          methodName: execute
-          inputs:
-            run: |
-              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
-              export GIT_CONFIG_VALUE_0="Authorization: Bearer $TOKEN"
-              git ls-remote ${remote}
-            env:
-              TOKEN: \${{ data.latest("code", "token-task-read").attributes.token }}
-`;
-
-async function accept(dir: string, repo: Repo): Promise<void> {
+async function accept(
+  dir: string,
+  repo: Repo,
+  secrets: string[],
+): Promise<void> {
   const [added] = extension.methods;
 
   console.log("\ntype: The methods are on the pulled type");
@@ -338,6 +586,7 @@ async function accept(dir: string, repo: Repo): Promise<void> {
     `${extension.type} ${type.version} has ${names.join(", ")}`,
     names,
   );
+  check(!names.includes("fetchResult"), "fetchResult is gone", names);
   // Swamp gives a method its arguments and the global arguments in one object.
   const globals = Object.keys(type.globalArguments.properties);
   const clashes = Object.entries(added).flatMap(([name, method]) =>
@@ -346,7 +595,7 @@ async function accept(dir: string, repo: Repo): Promise<void> {
   );
   check(!clashes.length, "no argument has the name of a global one", clashes);
 
-  console.log("\nrepo: Create, adopt, read, and list");
+  console.log("\nrepo: Create, adopt, list, and send a dirty checkout");
   const created = await repo.run("createRepo", { repo: "task" });
   check(created.created === true, "createRepo creates", created);
   const adopted = await repo.run("createRepo", { repo: "task" });
@@ -362,13 +611,7 @@ async function accept(dir: string, repo: Repo): Promise<void> {
     repos,
   );
 
-  console.log("\nsend: A dirty checkout goes out");
-  const checkout = await dirtyCheckout(dir);
-  console.log(
-    (await git(checkout, ["status", "--short"], {
-      GIT_OPTIONAL_LOCKS: "0",
-    })).replace(/^/gm, "      "),
-  );
+  const checkout = await dirtyCheckout(dir, "checkout", { secret: true });
   const before = await inventory(checkout);
   const secret = await repo.refuses("sendCheckout", {
     repo: "task",
@@ -389,15 +632,36 @@ async function accept(dir: string, repo: Repo): Promise<void> {
     untouched,
   );
   check(
-    snapshot.base.commit === await git(checkout, ["rev-parse", "HEAD"]),
-    "the record has the base commit",
-    snapshot.base,
+    snapshot.branch === "main" &&
+      snapshot.resultBranch === `result/${snapshot.commit.slice(0, 12)}`,
+    "the snapshot names the commit and the result branch",
+    snapshot,
   );
-  console.log(`      ${snapshot.commit} on ${snapshot.branch}`);
-  const missing = await repo.run("fetchResult", { repo: "task" });
-  check(missing.status === "missing", "before the agent: missing", missing);
+  const stayed = [".env", "debug.log", "ignored/cache.txt"];
+  const leaked = stayed.filter((path) => snapshot.files.includes(path));
+  check(!leaked.length, `these stayed here: ${stayed.join(", ")}`, leaked);
+  const listed: string[] = [];
+  for (
+    const path of (await git(checkout, [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+    ])).split("\0").filter(Boolean)
+  ) {
+    if (path === ".env") continue;
+    if (await Deno.lstat(`${checkout}/${path}`).catch(() => null)) {
+      listed.push(path);
+    }
+  }
+  check(
+    same(snapshot.files.toSorted(), listed.toSorted()),
+    "the sent files are the non-ignored files on disk, minus .env",
+    { sent: snapshot.files, listed },
+  );
 
-  console.log("\nagent: A clone elsewhere, with a token from the vault");
+  console.log("\ntoken: createToken keeps only a vault reference");
   await repo.run("createToken", { repo: "task", scope: "write" });
   const record = await repo.stored("token-task-write");
   const [, vault, key] = record.token.match(
@@ -408,110 +672,8 @@ async function accept(dir: string, repo: Repo): Promise<void> {
     ["vault", "read-secret", vault, key],
   );
   check(String(token).startsWith(TOKEN_PREFIX), "the vault has the token");
-  const env = agentEnv(token);
-  const agent = `${dir}/agent`;
-  await git(
-    dir,
-    ["clone", "-q", "-b", snapshot.branch, snapshot.remote, agent],
-    env,
-  );
-  const sent = differences(
-    await inventory(checkout, false),
-    await inventory(agent, false),
-  ).filter((path) => !STAYS.includes(path));
-  check(!sent.length, "the clone has exactly the files of the checkout", sent);
-  const leaked = STAYS.filter((path) => snapshot.files.includes(path));
-  check(!leaked.length, `these stayed here: ${STAYS.join(", ")}`, leaked);
-  const log = await git(agent, ["log", "--all", "--format=%an %s"]);
-  check(log === "Swamp Snapshot of a checkout", "no history was sent", log);
+  secrets.push(String(token));
 
-  await repo.swamp(
-    ["behavior", "create", "command/shell", "other"],
-  );
-  await Deno.writeTextFile(
-    `${repo.dir}/workflows/workflow-hand-over.yaml`,
-    handOver(snapshot.remote),
-  );
-  await repo.swamp(["workflow", "run", "hand-over"]);
-  const listed = await repo.swamp([
-    "data",
-    "query",
-    'behavior("other") && name == "result"',
-    "--select",
-    "content",
-    "--single",
-  ]);
-  check(
-    listed.stdout.includes(snapshot.branch),
-    "a workflow passes a new token to another behavior, which can use it",
-    listed,
-  );
-
-  const push = async () => {
-    await git(
-      agent,
-      ["push", "-q", "origin", `HEAD:refs/heads/${snapshot.resultBranch}`],
-      env,
-    );
-  };
-  await push();
-  const unchanged = await repo.run("fetchResult", { repo: "task" });
-  check(
-    unchanged.status === "unchanged" && unchanged.raw === "",
-    "a pushed branch without changes: unchanged",
-    unchanged,
-  );
-  await write(agent, AGENT_WORK);
-  await git(agent, ["mv", "staged.txt", "moved by agent.txt"]);
-  await Deno.chmod(`${agent}/run.sh`, 0o644);
-  await commitAll(agent, "Agent work");
-  await push();
-
-  console.log("\nfetch: The work comes back as a patch");
-  const result = await repo.run("fetchResult", { repo: "task" });
-  check(
-    !differences(before, await inventory(checkout)).length,
-    "the checkout is still untouched",
-  );
-  check(result.status === "changed", `changed: ${result.files.join(", ")}`);
-  check(result.count === 8 && result.commits === 1, "8 files, 1 commit", [
-    result.count,
-    result.commits,
-  ]);
-
-  console.log("\napply: The documented command, on the dirty checkout");
-  const command = [
-    `swamp data query 'behavior("code") && name == "result-task"'`,
-    `--repo-dir "$SWAMP_REPO" --select content.raw --single --json`,
-    `| jq -j . | git apply`,
-  ].join(" ");
-  console.log(`      ${command}`);
-  const applied = await new Deno.Command("sh", {
-    args: ["-c", command],
-    cwd: checkout,
-    env: { ...repo.env, SWAMP_REPO: repo.dir },
-    stdin: "null",
-  }).output();
-  check(applied.success, "git apply takes it", decode(applied.stderr));
-  const left = differences(
-    await inventory(checkout, false),
-    await inventory(agent, false),
-  );
-  check(
-    same(left.toSorted(), STAYS),
-    "the checkout now has exactly the agent's files, and those that stayed here",
-    left,
-  );
-  const gitChanges = differences(before, await inventory(checkout))
-    .filter((path) => path.startsWith(".git/"));
-  check(!gitChanges.length, "HEAD, index, and stash are as before", gitChanges);
-
-  console.log("\nclean: Revoke, delete, and look for tokens");
-  const revoked = await repo.run("revokeTokens", { repo: "task" });
-  check(revoked.count >= 1, `revoked ${revoked.count} tokens`, revoked);
-  const refused = await git(agent, ["ls-remote", "origin"], env)
-    .then(() => false, () => true);
-  check(refused, "the agent's token no longer works");
   const wrong = await repo.refuses("deleteRepo", {
     repo: "task",
     id: "another",
@@ -523,35 +685,222 @@ async function accept(dir: string, repo: Repo): Promise<void> {
   );
   const deleted = await repo.run("deleteRepo", { repo: "task" });
   check(deleted.deleted === true, "deleteRepo deletes", deleted);
-  const again = await repo.run("deleteRepo", { repo: "task" });
-  check(again.deleted === false, "deleteRepo again finds nothing", again);
-  const kept = await repo.stored("snapshot-task");
+
+  console.log("\nworkflow: Copy, agent, @swamp/git diff, and cleanup");
+  const agentDir = `${dir}/workflow-agent`;
+  const stub = await writeStub(dir, WORKFLOW_WORK, agentDir);
+  await repo.swamp(["extension", "source", "add", stub]);
+  await repo.swamp([
+    "behavior",
+    "create",
+    "@acceptance/agent-stub/agent",
+    "agent",
+  ]);
+  const validation = await repo.swamp(["workflow", "validate", WORKFLOW]);
+  check(validation.passed === true, "the workflow validates", validation);
+
+  const workflowCheckout = await dirtyCheckout(dir, "workflow-checkout", {
+    binary: false,
+  });
+  const beforeRun = await inventory(workflowCheckout);
+  const run = await repo.swamp([
+    "workflow",
+    "run",
+    WORKFLOW,
+    "--input",
+    "repo=workflow",
+    "--input",
+    `path=${workflowCheckout}`,
+    "--input",
+    `prompt=${PROMPT}`,
+  ]);
+  const steps = (run.jobs ?? []).flatMap((job: Json) =>
+    (job.steps ?? []).map((step: Json) => ({
+      name: step.name,
+      status: step.status,
+      error: step.error,
+    }))
+  );
+  for (const step of steps) {
+    console.log(
+      `      ${step.name}: ${step.status}${
+        step.error ? ` (${step.error})` : ""
+      }`,
+    );
+  }
   check(
-    kept.commit === snapshot.commit,
-    "the other records are still there",
-    kept,
+    run.status === "succeeded",
+    "the workflow succeeded",
+    JSON.stringify(steps.filter((step: Json) => step.status !== "succeeded")),
+  );
+  check(
+    steps.map((step: Json) => step.name).join(" > ") ===
+      "repo > send > token > agent > token-read > clone > diff > delete",
+    "all steps ran in order, with deleteRepo last",
+    steps,
+  );
+  check(
+    !differences(beforeRun, await inventory(workflowCheckout)).length,
+    "the workflow left the checkout unchanged",
   );
 
-  const folders = [repo.dir, checkout, agent, `${dir}/tmp`];
+  const workflowSnapshot = await repo.stored("snapshot-workflow");
+  const diff = await repo.query(
+    'behavior("code-task-diff") && name == "diff"',
+  );
+  const patch = z.string().min(1).safeParse(diff.raw);
+  if (!patch.success) {
+    throw new Error(`the patch is not text: ${JSON.stringify(diff)}`);
+  }
+  check(true, "the patch is stored as Swamp data", diff);
+  check(
+    patch.data.includes("diff --git a/app/main.txt b/app/main.txt") &&
+      patch.data.includes("+no line break at the end"),
+    "the patch contains the agent's changes",
+  );
+  check(
+    diff.base === workflowSnapshot.commit,
+    "the patch compares the result branch with the snapshot commit",
+    { base: diff.base, commit: workflowSnapshot.commit },
+  );
+
+  console.log("\napply: The patch, on the dirty checkout");
+  const patchPath = `${dir}/workflow.patch`;
+  await Deno.writeTextFile(patchPath, patch.data);
+  await git(workflowCheckout, ["apply", "--check", patchPath]);
+  await git(workflowCheckout, ["apply", patchPath]);
+  check(
+    (await Deno.readTextFile(`${workflowCheckout}/app/main.txt`)).includes(
+      "six",
+    ),
+    "the patch changed app/main.txt",
+  );
+  check(
+    await Deno.readTextFile(`${workflowCheckout}/src/added.txt`) ===
+      WORKFLOW_WORK["src/added.txt"],
+    "the patch added src/added.txt",
+  );
+  await Promise.all(
+    ["staged.txt", "kept.txt"].map(async (path) => {
+      const content = await Deno.readTextFile(`${workflowCheckout}/${path}`)
+        .catch(() => null);
+      check(
+        content === WORKFLOW_WORK[path],
+        `the patch set ${path} to what the agent left`,
+        content,
+      );
+    }),
+  );
+  check(
+    await Deno.readTextFile(`${workflowCheckout}/debug.log`) ===
+      "PRIVATE LOG\n",
+    "ignored files stayed in the checkout",
+  );
+  const deletedRepo = await repo.stored("repo-workflow");
+  check(
+    deletedRepo.exists === false && deletedRepo.deleted === true,
+    "the workflow deleted the throwaway repo",
+    deletedRepo,
+  );
+
+  console.log("\ncleanup: The workflow deletes the repo after a failure too");
+  const failingCheckout = await dirtyCheckout(dir, "failing", {
+    secret: true,
+    binary: false,
+  });
+  const failingBefore = await inventory(failingCheckout);
+  let failedRun = "";
+  try {
+    await repo.swamp([
+      "workflow",
+      "run",
+      WORKFLOW,
+      "--input",
+      "repo=failing",
+      "--input",
+      `path=${failingCheckout}`,
+      "--input",
+      `prompt=${PROMPT}`,
+    ]);
+  } catch (error) {
+    failedRun = String(error);
+  }
+  check(
+    failedRun.includes(".env"),
+    "the workflow failed at the secret",
+    failedRun,
+  );
+  const failedRepo = await repo.stored("repo-failing");
+  check(
+    failedRepo.exists === false && failedRepo.deleted === true,
+    "deleteRepo ran after the failure",
+    failedRepo,
+  );
+  check(
+    !differences(failingBefore, await inventory(failingCheckout)).length,
+    "the failed run left its checkout unchanged",
+  );
+  const afterRepos = await repo.run("listRepos");
+  check(
+    afterRepos.count === 0,
+    "no repo is left in the namespace",
+    afterRepos,
+  );
+
+  console.log("\ntokens: no token is in data, logs, or temporary files");
+  const readRecord = await repo.stored("token-workflow-read");
+  const [, readVault, readKey] = readRecord.token.match(
+    /^\$\{\{ *vault\.get\(['"]?([^'",]+)['"]?, *['"]?([^'")]+)['"]?\) *\}\}$/,
+  ) ?? [];
+  if (readKey) {
+    const { value } = await repo.swamp(
+      ["vault", "read-secret", readVault, readKey],
+    );
+    secrets.push(String(value));
+  }
+  const folders = [
+    repo.dir,
+    checkout,
+    workflowCheckout,
+    failingCheckout,
+    stub,
+    `${dir}/tmp`,
+  ];
   const control = await containing(API_TOKEN, `${dir}/simulator/env`);
   check(control.length === 1, "the search finds a token that is there");
-  for (
-    const [what, text] of [
-      ["any Artifacts token", TOKEN_PREFIX],
-      ["the agent's token", token.split("?")[0]],
-      ["the API token", API_TOKEN],
-    ]
-  ) {
-    const found = (await Promise.all(
-      folders.map((folder) => containing(text, folder)),
-    )).flat();
-    check(!found.length, `no data, log, or Git config has ${what}`, found);
-    const printed = repo.output.join("").includes(text);
-    check(!printed, `Swamp never printed ${what}`);
+  const printed = repo.output.join("");
+  for (const secret of [API_TOKEN, ...secrets]) {
+    for (const folder of folders) {
+      const found = await containing(secret, folder);
+      check(
+        !found.length,
+        `no data, log, or Git config has token ${secret.slice(0, 8)}...`,
+        found,
+      );
+    }
+    const prefix = secret.startsWith(TOKEN_PREFIX)
+      ? secret.split("?")[0]
+      : secret;
+    check(
+      !printed.includes(prefix) && !printed.includes(secret),
+      `Swamp never printed token ${secret.slice(0, 8)}...`,
+    );
   }
   const temporary = [...Deno.readDirSync(`${dir}/tmp`)]
     .map(({ name }) => name).filter((name) => name.startsWith("swamp-art"));
   check(!temporary.length, "no temporary folder is left", temporary);
+}
+
+function scratchDirs(): Set<string> {
+  try {
+    return new Set(
+      [...Deno.readDirSync("/tmp")]
+        .map(({ name }) => name)
+        .filter((name) => name.startsWith("cloudflare-artifacts-")),
+    );
+  } catch {
+    return new Set();
+  }
 }
 
 async function main(): Promise<void> {
@@ -560,19 +909,33 @@ async function main(): Promise<void> {
   );
   await Deno.mkdir(`${dir}/repo`);
   await Deno.mkdir(`${dir}/tmp`);
+  const certificate = await makeCertificate(dir);
   const simulator = new Simulator(dir);
-  const repo = new Repo(`${dir}/repo`, `${dir}/tmp`);
+  const repo = new Repo(`${dir}/repo`, `${dir}/tmp`, certificate.cert);
+  const secrets: string[] = [];
+  const scratchBefore = scratchDirs();
+  let proxy: GitProxy | undefined;
   let failed = false;
   try {
-    await Promise.all([simulator.start(), repo.create()]);
-    await accept(dir, repo);
+    await simulator.start();
+    proxy = new GitProxy(simulator.gitOrigin, certificate);
+    proxy.start();
+    await repo.create();
+    await accept(dir, repo, secrets);
     console.log("\nPASSED");
   } catch (error) {
     failed = true;
     console.error(`\nFAILED ${error instanceof Error ? error.message : error}`);
   } finally {
+    await proxy?.stop();
     await simulator.stop();
     await repo.forget();
+    const after = scratchDirs();
+    for (const name of after) {
+      if (!scratchBefore.has(name)) {
+        await Deno.remove(`/tmp/${name}`, { recursive: true }).catch(() => {});
+      }
+    }
     if (failed) console.error(`Kept ${dir}`);
     else await Deno.remove(dir, { recursive: true });
   }

@@ -60,6 +60,8 @@ interface Artifacts {
 interface Env {
   ARTIFACTS: Artifacts;
   API_TOKEN: string;
+  /** Rewrites the binding's plain-HTTP Git URL for tests that need HTTPS. */
+  GIT_PROXY_ORIGIN?: string;
 }
 
 type Fields = Record<string, string | number | boolean | null>;
@@ -82,7 +84,14 @@ const fail = (status: number, code: number, message: string) =>
 
 const notFound = () => fail(404, 10_200, "Not found");
 
-const described = (repo: RepoInfo) => ({
+/** The binding's remote URL, optionally through an HTTPS proxy. */
+function remoteFor(remote: string, env: Env): string {
+  const origin = env.GIT_PROXY_ORIGIN;
+  if (!origin) return remote;
+  return `${origin.replace(/\/+$/, "")}${new URL(remote).pathname}`;
+}
+
+const described = (repo: RepoInfo, env: Env) => ({
   id: repo.id,
   name: repo.name,
   description: repo.description,
@@ -92,7 +101,7 @@ const described = (repo: RepoInfo) => ({
   last_push_at: repo.lastPushAt,
   source: repo.source,
   read_only: repo.readOnly,
-  remote: repo.remote,
+  remote: remoteFor(repo.remote, env),
 });
 
 async function answer(request: Request, env: Env): Promise<Response> {
@@ -119,7 +128,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
         name: repo.name,
         description: repo.description,
         default_branch: repo.defaultBranch,
-        remote: repo.remote,
+        remote: remoteFor(repo.remote, env),
         token: repo.token,
       }, 201);
     }
@@ -134,14 +143,14 @@ async function answer(request: Request, env: Env): Promise<Response> {
       const complete = await Promise.all(
         found.map(async ({ name }) => (await artifacts.get(name)).info()),
       );
-      return succeed(complete.map(described), 200, {
+      return succeed(complete.map((repo) => described(repo, env)), 200, {
         cursor: cursor ?? "",
         per_page: found.length,
         count: found.length,
       });
     }
     case "GET repos/:name":
-      return succeed(described(await (await artifacts.get(name)).info()));
+      return succeed(described(await (await artifacts.get(name)).info(), env));
     case "DELETE repos/:name": {
       const { id } = await (await artifacts.get(name)).info();
       return await artifacts.delete(name) ? succeed({ id }, 202) : notFound();

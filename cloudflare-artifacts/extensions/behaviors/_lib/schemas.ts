@@ -123,49 +123,20 @@ export const RevocationSchema = z.object({
   revokedAt: z.iso.datetime(),
 });
 
-/** One path that differs, as Git reports it. */
-export const ChangeSchema = z.object({
-  path: z.string(),
-  status: z.enum(["added", "modified", "deleted", "renamed", "type-changed"]),
-  from: z.string().optional().describe("Old path of a renamed file."),
-});
-/** One path that differs, as Git reports it. */
-export type Change = z.output<typeof ChangeSchema>;
-
 /** What sendCheckout sent. */
 export const SnapshotSchema = z.object({
   repo: z.string(),
-  repoId: z.string(),
   remote: z.string().describe("Git URL, without credentials."),
-  commit: z.string().describe("The snapshot: a commit without a parent."),
+  commit: z.string().describe("The snapshot: the only commit in the repo."),
   branch: z.string().describe("Branch that holds the snapshot."),
   resultBranch: z.string().describe(
-    "Branch on which fetchResult looks for the work.",
+    "Branch on which the agent's work is expected.",
   ),
   path: z.string().describe("The local directory."),
-  base: z.object({
-    commit: z.string().optional().describe("Missing before the first commit."),
-    branch: z.string().optional().describe("Missing when HEAD is detached."),
-    inProgress: z.enum(["merge", "rebase", "cherry-pick", "revert"]).optional(),
-  }).describe("The local HEAD. It was not sent."),
   files: z.array(z.string()).describe("Every file that was sent."),
   count: z.number().int(),
   bytes: z.number().int().describe("Size of the files, uncompressed."),
   packBytes: z.number().int().describe("Size of the pack Git made of them."),
-  uncommitted: z.array(ChangeSchema).describe(
-    "Sent files that differ from the local HEAD.",
-  ),
-  conflicts: z.array(z.string()).describe(
-    "Files sent with unresolved merge conflicts.",
-  ),
-  lfsPointers: z.array(z.string()).describe(
-    "Files sent as a Git LFS pointer, without their content.",
-  ),
-  submodules: z.array(z.object({ path: z.string(), commit: z.string() }))
-    .describe("Sent as a commit id only, without their files."),
-  nestedRepositories: z.array(z.string()).describe(
-    "Untracked Git repositories inside the directory. Not sent.",
-  ),
   excluded: z.array(z.string()).describe("Left out by `exclude`."),
   allowedSecretFiles: z.array(z.string()).describe(
     "Files sent although their names look like secrets.",
@@ -174,28 +145,3 @@ export const SnapshotSchema = z.object({
 });
 /** What sendCheckout sent. */
 export type SnapshotRecord = z.output<typeof SnapshotSchema>;
-
-/**
- * What fetchResult found. `files`, `raw`, `count`, and `base` mean the same as
- * in the `worktree_diff` result of `@swamp/git`.
- */
-export const ResultSchema = z.object({
-  repo: z.string(),
-  branch: z.string(),
-  status: z.enum(["missing", "unchanged", "changed"]).describe(
-    "missing: nobody pushed the branch. unchanged: it has the same files as the snapshot.",
-  ),
-  base: z.string().describe("The snapshot commit."),
-  head: z.string().optional().describe("The last commit of the branch."),
-  commits: z.number().int().describe("Commits on top of the snapshot."),
-  files: z.array(z.string()),
-  count: z.number().int(),
-  changes: z.array(ChangeSchema.extend({
-    insertions: z.number().int().optional().describe("Missing when binary."),
-    deletions: z.number().int().optional().describe("Missing when binary."),
-  })),
-  raw: z.string().describe("Patch for `git apply`, with binary files."),
-  fetchedAt: z.iso.datetime(),
-});
-/** What fetchResult found. */
-export type ResultRecord = z.output<typeof ResultSchema>;

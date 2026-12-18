@@ -397,6 +397,7 @@ async function main(): Promise<void> {
     const init = await swamp.json(["repo", "init", "--tool", "none"]);
     workspace = init.workspace?.name;
     await swamp.json(["extension", "pull", "@swamp/cloudflare/artifacts"]);
+    await swamp.json(["extension", "pull", "@swamp/git"]);
     await swamp.json(["extension", "source", "add", ROOT]);
     await swamp.json(["extension", "source", "add", AGENTS]);
     await swamp.json(["vault", "put", "default", "CF"], apiToken);
@@ -506,8 +507,8 @@ async function main(): Promise<void> {
     );
     check(
       steps.map((step: Json) => step.name).join(" > ") ===
-        "repo > send > token > agent > fetch",
-      "all five steps ran in order",
+        "repo > send > token > agent > token-read > clone > diff > delete",
+      "all steps ran in order",
     );
 
     console.log("\nresult: the agent's answer and the patch");
@@ -527,21 +528,16 @@ async function main(): Promise<void> {
     const patchResult = await swamp.json([
       "data",
       "query",
-      'behavior("code") && name == "result-demo"',
+      'behavior("code-task-diff") && name == "diff"',
       "--select",
       "content",
       "--single",
     ]);
-    check(
-      patchResult.status === "changed",
-      `the result is a patch (${patchResult.status})`,
+    const storedPatch = z.string().min(1).safeParse(patchResult.raw);
+    check(storedPatch.success, "the patch is stored as Swamp data");
+    console.log(
+      `      patch bytes: ${storedPatch.success ? storedPatch.data.length : 0}`,
     );
-    check(
-      Array.isArray(patchResult.files) && patchResult.files.length > 0,
-      "the patch changes files",
-      JSON.stringify(patchResult.files),
-    );
-    console.log(`      patch files: ${patchResult.files.join(", ")}`);
 
     const afterRun = await git(checkout, ["status", "--porcelain"]);
     check(
@@ -554,7 +550,7 @@ async function main(): Promise<void> {
       await swamp.json([
         "data",
         "query",
-        'behavior("code") && name == "result-demo"',
+        'behavior("code-task-diff") && name == "diff"',
         "--select",
         "content.raw",
         "--single",

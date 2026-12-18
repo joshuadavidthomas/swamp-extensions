@@ -57,8 +57,3 @@ export class GitError extends ArtifactsError {
 export class OutputLimitError extends ArtifactsError {
   override name = "OutputLimitError";
 }
-
-/** The result branch cannot be used as a change to the snapshot. */
-export class ResultError extends ArtifactsError {
-  override name = "ResultError";
-}

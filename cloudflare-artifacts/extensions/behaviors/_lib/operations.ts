@@ -7,13 +7,10 @@ import {
   type JsonRecord,
   type RepoRecord,
   RepoRecordSchema,
-  type ResultRecord,
   type SnapshotRecord,
-  SnapshotSchema,
 } from "./schemas.ts";
-import { takeSnapshot } from "./snapshot.ts";
+import { createCommit, pushCommit } from "./checkout.ts";
 import { clean, some } from "./text.ts";
-import { fetchComparison, pushCommit } from "./transfer.ts";
 
 /** Reference to stored data. */
 export interface DataHandle {
@@ -318,34 +315,63 @@ export async function sendCheckout(
     if (repo.read_only) {
       throw new MismatchError(`The repo "${name}" is read-only.`);
     }
-    const { gitDir, ...snapshot } = await takeSnapshot({
+    const snapshot = await createCommit({
       path,
       exclude,
       allowSecretFiles,
       workDir,
       signal,
     });
-    report(snapshot, ctx);
-    // Every snapshot has branches of its own, so that an old result can never
-    // be taken for the result of a new snapshot.
+    ctx.logger.info("Sending {files} files, {bytes} bytes", {
+      files: snapshot.files.length,
+      bytes: snapshot.bytes,
+    });
+    if (snapshot.allowedSecretFiles.length) {
+      ctx.logger.warning(
+        "Sending files whose names look like secrets: {paths}",
+        { paths: some(snapshot.allowedSecretFiles) },
+      );
+    }
+    if (snapshot.excluded.length) {
+      ctx.logger.info("Not sending files left out by exclude: {paths}", {
+        paths: some(snapshot.excluded),
+      });
+    }
+    // Every snapshot has a branch of its own for the result, so that an old
+    // result can never be taken for the result of a new snapshot.
     const suffix = snapshot.commit.slice(0, 12);
-    const branch = `snapshot/${suffix}`;
+    const resultBranch = `result/${suffix}`;
     await withToken(name, "write", (token) =>
-      pushCommit(
-        gitDir,
-        { url: repo.remote, token },
-        snapshot.commit,
-        branch,
+      pushCommit({
+        repoDir: snapshot.repoDir,
+        remote: { url: repo.remote, token },
+        commit: snapshot.commit,
+        branch: repo.default_branch,
         signal,
-      ));
+      }));
+    const {
+      repoDir: _repoDir,
+      commit,
+      path: top,
+      files,
+      bytes,
+      packBytes,
+      excluded,
+      allowedSecretFiles: allowed,
+    } = snapshot;
     return {
-      ...snapshot,
       repo: name,
-      repoId: repo.id,
       remote: repo.remote,
-      branch,
-      resultBranch: `result/${suffix}`,
-      count: snapshot.files.length,
+      commit,
+      branch: repo.default_branch,
+      resultBranch,
+      path: top,
+      files,
+      count: files.length,
+      bytes,
+      packBytes,
+      excluded,
+      allowedSecretFiles: allowed,
       sentAt: now(),
     } satisfies SnapshotRecord;
   });
@@ -354,101 +380,5 @@ export async function sendCheckout(
     `snapshot-${name}`,
     record,
   );
-  return { dataHandles: [handle] };
-}
-
-/** Say what is about to be sent, and what surprises there are. */
-function report(
-  snapshot: Pick<
-    SnapshotRecord,
-    | "allowedSecretFiles"
-    | "base"
-    | "conflicts"
-    | "files"
-    | "lfsPointers"
-    | "nestedRepositories"
-    | "submodules"
-    | "uncommitted"
-  >,
-  { logger }: MethodContext,
-): void {
-  logger.info("Sending {files} files, {uncommitted} of them uncommitted", {
-    files: snapshot.files.length,
-    uncommitted: snapshot.uncommitted.length,
-  });
-  const notes: [string, readonly string[]][] = [
-    [
-      "Sending files whose names look like secrets",
-      snapshot.allowedSecretFiles,
-    ],
-    ["Sending files with merge conflicts", snapshot.conflicts],
-    ["Sending Git LFS pointers without their content", snapshot.lfsPointers],
-    [
-      "Not sending the files of submodules",
-      snapshot.submodules.map(({ path }) => path),
-    ],
-    ["Not sending nested repositories", snapshot.nestedRepositories],
-  ];
-  for (const [note, paths] of notes) {
-    if (paths.length) {
-      logger.warning(`${note}: {paths}`, { paths: some(paths) });
-    }
-  }
-}
-
-/** Fetch what was made of a snapshot. */
-export async function fetchResult(
-  args: {
-    repo: string;
-    branch?: string;
-    maxPatchBytes: number;
-    timeoutMs: number;
-  },
-  ctx: MethodContext,
-): Promise<MethodResult> {
-  const { repo: name, maxPatchBytes, timeoutMs } = args;
-  const snapshot = SnapshotSchema.safeParse(
-    await ctx.readResource(`snapshot-${name}`),
-  ).data;
-  if (!snapshot) {
-    throw new ArtifactsError(
-      `No snapshot is recorded for the repo "${name}". Run sendCheckout first.`,
-    );
-  }
-  const branch = args.branch ?? snapshot.resultBranch;
-  const record = await withWorkspace(ctx, timeoutMs, async (work) => {
-    const { api, signal, workDir, withToken } = work;
-    const repo = await api.getRepo(name);
-    if (repo.id !== snapshot.repoId) {
-      throw new MismatchError(
-        `The repo "${name}" is not the one that the snapshot was sent to.`,
-      );
-    }
-    const comparison = await withToken(
-      name,
-      "read",
-      (token) =>
-        fetchComparison({
-          remote: { url: repo.remote, token },
-          base: snapshot.commit,
-          branch,
-          maxPatchBytes,
-          workDir,
-          signal,
-        }),
-    );
-    return {
-      ...comparison,
-      repo: name,
-      branch,
-      fetchedAt: now(),
-    } satisfies ResultRecord;
-  });
-  ctx.logger.info("Result branch {branch}: {status}, {count} files", {
-    branch,
-    status: record.status,
-    count: record.count,
-  });
-  const handle = await ctx.writeResource("result", `result-${name}`, record);
   return { dataHandles: [handle] };
 }
