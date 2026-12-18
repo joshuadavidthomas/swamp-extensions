@@ -28,6 +28,12 @@ import { locked } from "./lockfile.ts";
 /** The packages the app's lock file pins. */
 export const APP_PACKAGES = [
   "agents",
+  "@cloudflare/computer",
+  "@earendil-works/chord",
+  "@earendil-works/pi-ai",
+  "@earendil-works/pi-durable",
+  "@earendil-works/pi-schema",
+  "@earendil-works/pi-telemetry",
   "wrangler",
   "@cloudflare/workers-types",
 ] as const;
