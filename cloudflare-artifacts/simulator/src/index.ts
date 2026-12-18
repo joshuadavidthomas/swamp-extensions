@@ -2,10 +2,9 @@
 /**
  * Cloudflare's REST API for Artifacts, on this machine.
  *
- * `wrangler dev` simulates Artifacts with real Git remotes and real token
- * checks, but only for the binding in a Worker. This Worker answers the
- * documented REST requests from that binding. It is a test tool: never deploy
- * it.
+ * `cf dev` simulates Artifacts with real Git remotes and real token checks,
+ * but only for the binding in a Worker. This Worker answers the documented
+ * REST requests from that binding. It is a test tool: never deploy it.
  *
  * @module
  */

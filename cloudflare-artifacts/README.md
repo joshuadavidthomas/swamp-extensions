@@ -2,7 +2,7 @@
 
 Hand a local Git checkout to an agent somewhere else, and get its work back as a patch, through [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/), Cloudflare's Git storage.
 
-`@josh/cloudflare-artifacts` adds methods for repos, tokens, and sending a checkout to Swamp's own type `@swamp/cloudflare/artifacts/namespaces`, and ships a workflow that does the round trip using `@swamp/git`.
+`@josh/cloudflare-artifacts` adds methods for repos, tokens, and sending a checkout to Swamp's own type `@swamp/cloudflare/artifacts/namespaces`, and ships a workflow that does the round trip using `@josh/cloudflare-agents` and `@swamp/git`.
 
 - `sendCheckout` copies the files as they are on disk into one root commit in a throwaway repo. It sends no history and changes nothing in the checkout.
 - The bundled workflow lets an agent work on that copy, records the result branch as a patch with `@swamp/git`, and deletes the repo whether the task worked or failed.
@@ -17,7 +17,7 @@ It also installs `@swamp/cloudflare/artifacts`, which has the extended type, and
 
 ## Usage
 
-Make a Cloudflare API token with the permission Artifacts: Edit, and give it to Swamp. `namespace` is where the repos go, and `name` is only a label that the type asks for.
+Make a Cloudflare API token with the permission Artifacts: Edit, and give it to Swamp. `namespace` is where the repos go, and `name` is only a label that the type asks for. If the bundled workflow hands the repo to a `@josh/cloudflare-agents` app, `namespace` must be the same Artifacts namespace that the app's Artifacts binding uses.
 
 ```sh
 swamp vault put default CLOUDFLARE_API_TOKEN
@@ -41,6 +41,7 @@ holds it, and the branch on which the result is expected:
 
 | Field | Meaning |
 | --- | --- |
+| `repo` | The repo's name in the namespace. |
 | `remote` | The repo's Git URL, without credentials. |
 | `commit`, `branch` | The root commit of the checkout's files and the default branch that holds it. |
 | `resultBranch` | The branch on which the agent's work is expected, unique to this snapshot. |
@@ -49,7 +50,7 @@ holds it, and the branch on which the result is expected:
 
 ## Round trip with @josh/cloudflare-agents
 
-The workflow `@josh/cloudflare-artifacts/code-task` does the whole round trip in one run: creates the repo, copies the checkout, makes a write token, has an agent work on the copy, makes a read token, clones the result branch with `@swamp/git`, records its diff from the snapshot commit as a patch, and deletes the repo.
+The workflow `@josh/cloudflare-artifacts/code-task` does the whole round trip in one run: creates the repo, copies the checkout, has an agent work on the copy, makes a read token, clones the result branch with `@swamp/git`, records its diff from the snapshot commit as a patch, and deletes the repo.
 
 It needs:
 
@@ -57,6 +58,7 @@ It needs:
 - `@josh/cloudflare-agents` (which installs the `runner` behavior)
 - a deployed Cloudflare Agents SDK app (see `@josh/cloudflare-agents`), or a local `wrangler dev` app, ready to take prompts
 - a Cloudflare API token with Artifacts: Edit, and the app's `AGENT_TOKEN`, in a vault
+- the app's Artifacts binding on the same namespace as the `code` behavior's `namespace` global argument
 - two behavior definitions: one for the Artifacts methods (default name `code`) and one for the runner (default name `agent`)
 
 Create the definitions (use other names if you like and pass them as inputs):
@@ -85,9 +87,9 @@ swamp workflow run @josh/cloudflare-artifacts/code-task \
   --input 'prompt=In greet.py, make greet() end its result with an exclamation mark. Also create CHANGES.md with one line that says: greet is louder.'
 ```
 
-The task job runs `createRepo`, `sendCheckout`, `createToken` with `scope: write`, the agent's `run`, `createToken` with `scope: read`, `@swamp/git` `clone` of the result branch into `/tmp/cloudflare-artifacts-<run id>`, and `@swamp/git` `diff` of the result branch against the snapshot commit. A separate cleanup job runs `deleteRepo` with a `completed` dependency, so the throwaway repo is deleted whether the task worked or failed. The scratch clone stays at `/tmp/cloudflare-artifacts-<run id>` and can be removed after the run.
+The task job runs `createRepo`, `sendCheckout`, the agent's `run`, `createToken` with `scope: read`, `@swamp/git` `clone` of the result branch into `/tmp/cloudflare-artifacts-<run id>`, and `@swamp/git` `diff` of the result branch against the snapshot commit. A separate cleanup job runs `deleteRepo` with a `completed` dependency, so the throwaway repo is deleted whether the task worked or failed. The scratch clone stays at `/tmp/cloudflare-artifacts-<run id>` and can be removed after the run.
 
-The write token reaches the `agent` step only as its `codeToken` input; `createToken` keeps tokens in a vault and its record refers to them. `@swamp/git` keeps its diff for only the length of a run, so the workflow sets `dataOutputOverrides` on the diff to keep it for 30 days. The run leaves `snapshot-my-task`, `token-my-task-write`, `token-my-task-read`, `run-my-task`, and the diff in the `code-task-diff` behavior's `diff` data. Read the patch and apply it in the top folder of the checkout:
+The workflow gives the agent only the repo's name, the snapshot commit, and the result branch (`codeRepo`, `codeCommit`, and `codeBranch`). The agents app looks the repo up in its own Artifacts binding and mints its own short-lived tokens for cloning and pushing, so no write token passes through the workflow. The repo's namespace must therefore be the same namespace the agents app's Artifacts binding uses; if the namespaces differ, the app cannot find the repo. `createToken` with `scope: read` keeps its token in a vault and its record refers to it. `@swamp/git` keeps its diff for only the length of a run, so the workflow sets `dataOutputOverrides` on the diff to keep it for 30 days. The run leaves `snapshot-my-task`, `token-my-task-read`, `run-my-task`, and the diff in the `code-task-diff` behavior's `diff` data. Read the patch and apply it in the top folder of the checkout:
 
 ```sh
 swamp data query 'behavior("code-task-diff") && name == "diff"' \
@@ -151,7 +153,7 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
 export GIT_CONFIG_VALUE_0="Authorization: Bearer $TOKEN"
 ```
 
-Anything that runs in that environment can read the token, so keep it away from the agent's own tools where you can. A write token can change every branch of its repo. The bundled workflow gives the agent a write token for the task and gives `@swamp/git` a separate read token to clone the result.
+Anything that runs in that environment can read the token, so keep it away from the agent's own tools where you can. A write token can change every branch of its repo. The bundled workflow gives the agent no token: the agents app mints its own short-lived tokens from its Artifacts binding. The workflow gives `@swamp/git` only a read token to clone the result.
 
 Cloudflare also makes a write token for every new repo. This extension throws it away unseen, but it stays valid for a while. `revokeTokens` revokes it too.
 

@@ -17,7 +17,10 @@ description: |
   `sendCheckout` copies the checkout's files into one root commit in a
   throwaway repo. It sends no history, and it changes nothing in the checkout.
   An agent works on the copy; `@swamp/git` in the workflow turns its branch
-  into a patch. The README says exactly which files leave the machine.
+  into a patch. The workflow hands the agents app the repo's name, commit, and
+  result branch, and the app mints its own Artifacts tokens from its binding;
+  the repo's namespace must match the one the app's binding uses. The README
+  says exactly which files leave the machine.
 
   ## Usage
 
@@ -34,9 +37,9 @@ description: |
   swamp behavior run code sendCheckout --input repo=my-task --input "path=$PWD"
   ```
 
-  The record `snapshot-my-task` names the remote, the commit, and the branch on
-  which the result is expected. Run the bundled workflow to let an agent work on
-  it and store the result with `@swamp/git`:
+  The record `snapshot-my-task` names the repo, its remote, the commit, and the
+  branch on which the result is expected. Run the bundled workflow to let an
+  agent work on it and store the result with `@swamp/git`:
 
   ```sh
   swamp workflow run @josh/cloudflare-artifacts/code-task \

@@ -6,7 +6,7 @@ inputs:
   properties:
     repo:
       type: string
-      description: Name of the Cloudflare Artifacts repo for this task.
+      description: Name of the Cloudflare Artifacts repo for this task. Its namespace must be the one the agents app's Artifacts binding uses.
     path:
       type: string
       description: Absolute path of the local checkout's top folder.
@@ -47,23 +47,10 @@ jobs:
           inputs:
             repo: ${{ inputs.repo }}
             path: ${{ inputs.path }}
-      - name: token
-        description: Make a write token for the repo, kept in a vault.
-        dependsOn:
-          - step: send
-            condition:
-              type: succeeded
-        task:
-          type: behavior
-          behavior: ${{ inputs.code }}
-          methodName: createToken
-          inputs:
-            repo: ${{ inputs.repo }}
-            scope: write
       - name: agent
         description: Have the agent work on the checkout and push its result.
         dependsOn:
-          - step: token
+          - step: send
             condition:
               type: succeeded
         task:
@@ -73,10 +60,9 @@ jobs:
           inputs:
             name: ${{ inputs.repo }}
             prompt: ${{ inputs.prompt }}
-            codeRemote: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.remote }}
+            codeRepo: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.repo }}
             codeCommit: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.commit }}
             codeBranch: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.resultBranch }}
-            codeToken: ${{ data.latest(inputs.code, "token-" + inputs.repo + "-write").attributes.token }}
       - name: token-read
         description: Make a read token for cloning the result.
         dependsOn:

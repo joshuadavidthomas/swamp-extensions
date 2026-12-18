@@ -5,11 +5,11 @@
  *
  *   deno task example
  *
- * It starts Cloudflare's Artifacts simulator and the sibling
- * `cloudflare-agents/app` app, both with `wrangler dev` on ports 8941 and 8942.
- * A throwaway swamp repository and a dirty Git checkout are made in the system
- * temporary directory, the workflow runs once, and the patch is checked
- * with `git apply --check`. Everything is stopped and removed afterwards.
+ * It starts Cloudflare's Artifacts simulator with `cf dev` and the sibling
+ * `cloudflare-agents/app` app with `wrangler dev`, on ports 8941 and 8942. A
+ * throwaway swamp repository and a dirty Git checkout are made in the system
+ * temporary directory, the workflow runs once, and the patch is checked with
+ * `git apply --check`. Everything is stopped and removed afterwards.
  *
  * It needs `npm ci` in `simulator/` and `../cloudflare-agents/app/`, a
  * signed-in `swamp` and `wrangler` with Workers AI access, `git`, and `grep`.
@@ -63,7 +63,7 @@ async function until(
   throw new Error(`Timed out waiting for ${what}.`);
 }
 
-/** A process and all its descendants: `wrangler` leaves `workerd` behind. */
+/** A process and all its descendants: dev servers leave `workerd` behind. */
 async function tree(root: number): Promise<number[]> {
   const { stdout } = await new Deno.Command("ps", {
     args: ["-axo", "pid=,ppid="],
@@ -162,6 +162,47 @@ class Swamp {
       );
     }
     return out;
+  }
+}
+
+/** One `cf dev` server, killed together with its Vite and `workerd`. */
+class CfDev {
+  #child?: Deno.ChildProcess;
+
+  constructor(
+    private readonly cwd: string,
+    private readonly logPath: string,
+    private readonly env: Record<string, string>,
+  ) {}
+
+  async start(): Promise<void> {
+    const log = await Deno.open(this.logPath, {
+      create: true,
+      append: true,
+      write: true,
+    });
+    this.#child = new Deno.Command("npx", {
+      cwd: this.cwd,
+      args: ["cf", "dev", "--port", `${API_PORT}`, "--host", "127.0.0.1"],
+      env: this.env,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).spawn();
+    const keep = async (output: ReadableStream<Uint8Array>) => {
+      for await (const chunk of output) await log.write(chunk);
+    };
+    void Promise.allSettled([
+      keep(this.#child.stdout),
+      keep(this.#child.stderr),
+    ]).then(() => log.close());
+  }
+
+  async stop(): Promise<void> {
+    if (!this.#child) return;
+    const child = this.#child;
+    this.#child = undefined;
+    await killTree(child);
   }
 }
 
@@ -281,7 +322,7 @@ async function main(): Promise<void> {
     }
   }
   await requireFile(
-    `${ROOT}simulator/node_modules/wrangler/bin/wrangler.js`,
+    `${ROOT}simulator/node_modules/cf/bin/cf`,
     "Run npm ci in cloudflare-artifacts/simulator.",
   );
   await requireFile(
@@ -306,9 +347,6 @@ async function main(): Promise<void> {
   const agentToken = crypto.randomUUID() + crypto.randomUUID();
   secrets.push(apiToken, agentToken);
 
-  await Deno.writeTextFile(`${dir}/a.env`, `API_TOKEN=${apiToken}\n`, {
-    mode: 0o600,
-  });
   await Deno.writeTextFile(`${dir}/b.env`, `AGENT_TOKEN=${agentToken}\n`, {
     mode: 0o600,
   });
@@ -321,21 +359,16 @@ async function main(): Promise<void> {
     env.WRANGLER_HIDE_BANNER = "true";
     return env;
   };
-  const simulator = new Wrangler(
+  const simulator = new CfDev(
     `${ROOT}simulator`,
     `${dir}/a.log`,
-    [
-      "--ip=127.0.0.1",
-      `--port=${API_PORT}`,
-      `--persist-to=${dir}/state-a`,
-      `--env-file=${dir}/a.env`,
-      "--show-interactive-dev-session=false",
-    ],
     {
       ...baseEnv(),
-      CLOUDFLARE_API_BASE_URL: API,
+      API_TOKEN: apiToken,
+      SIMULATOR_STATE: `${dir}/state-a`,
       TMPDIR: `${dir}/tmp-a`,
-      WRANGLER_LOG_PATH: `${dir}/wrangler-logs-a`,
+      CF_SEND_TELEMETRY: "false",
+      DO_NOT_TRACK: "1",
     },
   );
   const app = new Wrangler(
@@ -507,7 +540,7 @@ async function main(): Promise<void> {
     );
     check(
       steps.map((step: Json) => step.name).join(" > ") ===
-        "repo > send > token > agent > token-read > clone > diff > delete",
+        "repo > send > agent > token-read > clone > diff > delete",
       "all steps ran in order",
     );
 
@@ -570,7 +603,7 @@ async function main(): Promise<void> {
     const tokenRecord = await swamp.json([
       "data",
       "query",
-      'behavior("code") && name == "token-demo-write"',
+      'behavior("code") && name == "token-demo-read"',
       "--select",
       "content",
       "--single",
@@ -587,11 +620,11 @@ async function main(): Promise<void> {
     ]);
     const gitToken = String(secret.value);
     secrets.push(gitToken);
-    check(gitToken.length >= 8, "the vault holds the write token");
+    check(gitToken.length >= 8, "the vault holds the read token");
     check(
       !JSON.stringify(agentRun).includes(gitToken) &&
         !JSON.stringify(tokenRecord).includes(gitToken),
-      "the agent's run record and the token record do not hold the write token",
+      "the agent's run record and the token record do not hold the read token",
     );
     const scan = [
       `${dir}/repo`,
@@ -605,7 +638,7 @@ async function main(): Promise<void> {
       const [label, token] of [
         ["API token", apiToken],
         ["agent token", agentToken],
-        ["write token", gitToken],
+        ["read token", gitToken],
       ]
     ) {
       const found = await containing(token, scan);
@@ -632,7 +665,7 @@ async function main(): Promise<void> {
       }
     }
   } finally {
-    const stop = async (server: Wrangler) => {
+    const stop = async (server: CfDev | Wrangler) => {
       try {
         await server.stop();
       } catch (error) {

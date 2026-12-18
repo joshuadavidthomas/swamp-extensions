@@ -65,7 +65,7 @@ From `cloudflare-agents/`, run `deno task drift:report` to print the differences
 
 From `cloudflare-artifacts/`, `deno task test` runs the methods against a fake of Cloudflare's REST API, with real Git behind it.
 
-`deno task acceptance` sends a dirty checkout, lets a separate clone push work on it, and applies the result, all with the real `swamp` command. It uses Cloudflare's own Artifacts simulator in `wrangler dev`, so run `npm ci` in `simulator/` first. It needs `jq` and the network, to pull the extended type, but no Cloudflare login, and it creates nothing at Cloudflare.
+`deno task acceptance` sends a dirty checkout, lets a separate clone push work on it, and applies the result, all with the real `swamp` command. It uses Cloudflare's own Artifacts simulator in `cf dev`, so run `npm ci` in `simulator/` first. It needs `jq` and the network, to pull the extended type, but no Cloudflare login, and it creates nothing at Cloudflare.
 
 ### Sprites API spec changes
 

@@ -6,11 +6,11 @@
  *
  *   deno task acceptance
  *
- * Artifacts is Cloudflare's own simulator in `wrangler dev`, behind the small
- * REST server in `simulator/`. Nothing is created at Cloudflare. It needs
- * `npm ci` in `simulator/`, a signed-in `swamp`, and the network, to pull the
- * types that are used. Everything it makes is in one temporary folder, which
- * is kept only when it fails.
+ * Artifacts is Cloudflare's own simulator in `cf dev` with the Cloudflare Vite
+ * plugin, behind the small REST server in `simulator/`. Nothing is created at
+ * Cloudflare. It needs `npm ci` in `simulator/`, a signed-in `swamp`, and the
+ * network, to pull the types that are used. Everything it makes is in one
+ * temporary folder, which is kept only when it fails.
  *
  * @module
  */
@@ -57,7 +57,7 @@ function differences(
     .filter((path) => a[path] !== b[path]);
 }
 
-/** A process and all its descendants: `wrangler` leaves `workerd` behind. */
+/** A process and all its descendants: `cf dev` leaves Vite and `workerd` behind. */
 async function tree(root: number): Promise<number[]> {
   const { stdout } = await new Deno.Command("ps", {
     args: ["-axo", "pid=,ppid="],
@@ -105,11 +105,11 @@ async function makeCertificate(
   return { cert, key };
 }
 
-/** Cloudflare's Artifacts simulator in `wrangler dev`. */
+/** Cloudflare's Artifacts simulator in `cf dev`. */
 class Simulator {
   #child?: Deno.ChildProcess;
 
-  /** Where Wrangler's Artifacts binding listens for Git. */
+  /** Where the simulator's Artifacts binding listens for Git. */
   gitOrigin = "";
 
   constructor(private readonly dir: string) {}
@@ -125,22 +125,31 @@ class Simulator {
       append: true,
       create: true,
     });
-    this.#child = new Deno.Command("node", {
+    const env = Deno.env.toObject();
+    delete env.CLOUDFLARE_API_BASE_URL;
+    delete env.CLOUDFLARE_API_TOKEN;
+    delete env.CLOUDFLARE_ACCOUNT_ID;
+    delete env.CLOUDFLARE_API_KEY;
+    delete env.CLOUDFLARE_EMAIL;
+    Object.assign(env, {
+      API_TOKEN,
+      GIT_PROXY_ORIGIN: `https://127.0.0.1:${GIT_PORT}`,
+      SIMULATOR_STATE: `${this.dir}/simulator/state`,
+      CF_SEND_TELEMETRY: "false",
+      DO_NOT_TRACK: "1",
+      TMPDIR: `${this.dir}/simulator`,
+    });
+    this.#child = new Deno.Command("npx", {
       cwd: `${ROOT}simulator`,
       args: [
-        "node_modules/wrangler/bin/wrangler.js",
+        "cf",
         "dev",
-        "--ip=127.0.0.1",
-        `--port=${PORT}`,
-        `--var=GIT_PROXY_ORIGIN:https://127.0.0.1:${GIT_PORT}`,
-        `--persist-to=${this.dir}/simulator/state`,
-        `--env-file=${this.dir}/simulator/env`,
-        "--show-interactive-dev-session=false",
+        "--port",
+        `${PORT}`,
+        "--host",
+        "127.0.0.1",
       ],
-      env: {
-        WRANGLER_SEND_METRICS: "false",
-        TMPDIR: `${this.dir}/simulator`,
-      },
+      env,
       stdin: "null",
       stdout: "piped",
       stderr: "null",
@@ -165,7 +174,7 @@ class Simulator {
       if (this.gitOrigin && await this.#answers()) return;
       await sleep(200);
     }
-    throw new Error("wrangler dev did not start. Run npm ci in simulator/.");
+    throw new Error("cf dev did not start. Run npm ci in simulator/.");
   }
 
   async #answers(): Promise<boolean> {
@@ -188,11 +197,15 @@ class Simulator {
       }
     }
     await this.#child.status;
-    if (await this.#answers()) throw new Error("The simulator still runs.");
+    for (const started = Date.now(); Date.now() - started < 5_000;) {
+      if (!await this.#answers()) return;
+      await sleep(100);
+    }
+    throw new Error("The simulator still runs.");
   }
 }
 
-/** HTTPS in front of Wrangler's plain-HTTP Artifacts Git server. */
+/** HTTPS in front of the simulator's plain-HTTP Artifacts Git server. */
 class GitProxy {
   #server?: Deno.HttpServer;
 
@@ -416,8 +429,46 @@ import { z } from "npm:zod@4.6.7";
 
 const WORK = ${JSON.stringify(`${stub}/work.json`)};
 const AGENT_DIR = ${JSON.stringify(agentDir)};
+const SIMULATOR_API = ${
+      JSON.stringify(`${API}/accounts/acceptance/artifacts/namespaces/default`)
+    };
+const SIMULATOR_ENV = ${JSON.stringify(`${parent}/simulator/env`)};
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+interface SimulatorReply<T> {
+  success: boolean;
+  result: T;
+  errors: { message?: string }[];
+}
+
+async function simulatorApiToken(): Promise<string> {
+  const text = await Deno.readTextFile(SIMULATOR_ENV);
+  const line = text.split("\\n").find((item) => item.startsWith("API_TOKEN="));
+  if (!line) throw new Error("The simulator's env file has no API_TOKEN.");
+  return line.slice("API_TOKEN=".length);
+}
+
+async function simulator<T>(
+  method: string,
+  path: string,
+  apiToken: string,
+  body?: Record<string, unknown>,
+): Promise<T> {
+  const response = await fetch(\`\${SIMULATOR_API}\${path}\`, {
+    method,
+    headers: {
+      Authorization: \`Bearer \${apiToken}\`,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const reply = await response.json() as SimulatorReply<T>;
+  if (!reply.success) {
+    throw new Error(reply.errors.map(({ message }) => message ?? "error").join("; "));
+  }
+  return reply.result;
+}
 
 async function runGit(cwd: string, args: string[], token: string) {
   const env = {
@@ -457,22 +508,34 @@ export const behavior = {
       arguments: z.object({
         name: z.string(),
         prompt: z.string(),
-        codeRemote: z.string(),
+        codeRepo: z.string(),
         codeCommit: z.string(),
         codeBranch: z.string(),
-        codeToken: z.string(),
       }),
       execute: async (args: Record<string, string>) => {
+        const apiToken = await simulatorApiToken();
+        const repo = await simulator<{ remote: string }>(
+          "GET",
+          \`/repos/\${encodeURIComponent(args.codeRepo)}\`,
+          apiToken,
+        );
+        const minted = await simulator<{ plaintext: string }>(
+          "POST",
+          "/tokens",
+          apiToken,
+          { repo: args.codeRepo, scope: "write", ttl: 600 },
+        );
+        const token = minted.plaintext;
         await Deno.remove(AGENT_DIR, { recursive: true }).catch(() => {});
         await runGit(
           ${JSON.stringify(parent)},
-          ["clone", "-q", args.codeRemote, AGENT_DIR],
-          args.codeToken,
+          ["clone", "-q", repo.remote, AGENT_DIR],
+          token,
         );
         await runGit(
           AGENT_DIR,
           ["checkout", "-q", "-b", args.codeBranch, args.codeCommit],
-          args.codeToken,
+          token,
         );
         const work = JSON.parse(await Deno.readTextFile(WORK)) as Record<
           string,
@@ -492,16 +555,16 @@ export const behavior = {
             Uint8Array.from(atob(content), (c) => c.charCodeAt(0)),
           );
         }
-        await runGit(AGENT_DIR, ["add", "-A", "--", "."], args.codeToken);
+        await runGit(AGENT_DIR, ["add", "-A", "--", "."], token);
         await runGit(
           AGENT_DIR,
           ["commit", "-q", "-m", "Agent work"],
-          args.codeToken,
+          token,
         );
         await runGit(
           AGENT_DIR,
           ["push", "-q", "--no-verify", "origin", \`HEAD:refs/heads/\${args.codeBranch}\`],
-          args.codeToken,
+          token,
         );
         return { dataHandles: [] };
       },
@@ -735,7 +798,7 @@ async function accept(
   );
   check(
     steps.map((step: Json) => step.name).join(" > ") ===
-      "repo > send > token > agent > token-read > clone > diff > delete",
+      "repo > send > agent > token-read > clone > diff > delete",
     "all steps ran in order, with deleteRepo last",
     steps,
   );
