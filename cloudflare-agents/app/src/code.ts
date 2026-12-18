@@ -5,7 +5,7 @@
  * Each one is a run of the SDK's `Tasks`, which carries on after the object is
  * stopped at any point. Finished steps are not repeated, and an unfinished step
  * can be: cloning starts over, a commit is made again from the same files, and
- * a push first looks whether the branch already has the commit.
+ * a push sends the same commit again.
  *
  * @module
  */
@@ -18,8 +18,13 @@ import {
   type Failure,
   type SubmitRequest,
 } from "./protocol.ts";
-import { CodeError, Remote } from "./remote.ts";
-import type { CodePlace, CodeTarget, CommitResult } from "./workspace.ts";
+import { CodeError } from "./remote.ts";
+import type {
+  CodePlace,
+  CodeTarget,
+  CommitResult,
+  GitRemote,
+} from "./workspace.ts";
 
 const PREFIX = "code:";
 const PROMPT_PREFIX = "prompt:";
@@ -283,11 +288,9 @@ export class CodeRuns {
 
     const cloneFailure = await step.do("clone", policy, (attempt) => {
       if (this.get(operationId)!.cloned || isAborted()) return null;
-      return this.#try(operationId, "clone", attempt, async (connect) => {
+      return this.#try(operationId, "clone", attempt, async () => {
         const record = this.get(operationId)!;
-        const { branch, startCommit } = record;
-        const remote = await connect();
-        if (branch) await remote.branch(branch, startCommit);
+        const remote = await this.#remote(operationId, "read", attempt);
         await workspace.clone(remote, record);
         this.#update(operationId, { cloned: true, phase: "working" });
       });
@@ -321,31 +324,30 @@ export class CodeRuns {
 
     return await step.do("push", policy, (attempt) => {
       const record = this.get(operationId)!;
-      const { branch, startCommit } = record;
-      const commit = record.result?.commit;
-      if (!commit || !branch) return null;
-      return this.#try(operationId, "push", attempt, async (connect) => {
-        const remote = await connect();
-        const current = await remote.branch(branch, startCommit, commit);
-        if (current === commit) return;
-        await workspace.push(remote, record, commit);
+      if (!record.result?.commit || !record.branch) return null;
+      return this.#try(operationId, "push", attempt, async () => {
+        const remote = await this.#remote(operationId, "write", attempt);
+        await workspace.push(remote, record);
       });
     });
   }
 
   async #remote(
     operationId: string,
+    scope: "read" | "write",
     { signal }: TaskStepAttempt,
-  ): Promise<Remote> {
+  ): Promise<GitRemote> {
     const record = this.get(operationId)!;
     const { ARTIFACTS } = this.options.env;
-    let remote: string;
-    let token: string;
     try {
       using repo = await ARTIFACTS.get(record.repo);
-      remote = (await repo.info()).remote;
-      const scope = record.branch ? "write" : "read";
-      token = (await repo.createToken(scope, TOKEN_TTL_SECONDS)).plaintext;
+      const { remote } = await repo.info();
+      const { plaintext } = await repo.createToken(scope, TOKEN_TTL_SECONDS);
+      return {
+        url: remote.replace(/\/+$/, ""),
+        headers: { Authorization: `Bearer ${plaintext}` },
+        signal,
+      };
     } catch (cause) {
       if (cause instanceof CodeError) throw cause;
       const problem = ArtifactsProblem.safeParse(cause);
@@ -362,8 +364,6 @@ export class CodeRuns {
         }`,
       );
     }
-    const { limits } = this.options.workspace();
-    return new Remote({ remote, token, signal, ...limits });
   }
 
   /**
@@ -374,7 +374,7 @@ export class CodeRuns {
     operationId: string,
     step: Failure["step"],
     attempt: TaskStepAttempt,
-    work: (connect: () => Promise<Remote>) => Promise<void>,
+    work: () => Promise<void>,
   ): Promise<Failure | null> {
     const last = attempt.attempt >= ATTEMPTS;
     if (attempt.attempt > ATTEMPTS) {
@@ -385,20 +385,16 @@ export class CodeRuns {
           `The app was stopped ${ATTEMPTS} times during this step. The repository probably needs more memory or time than the app has.`,
       };
     }
-    let remote: Remote | undefined;
     try {
-      await work(async () => remote = await this.#remote(operationId, attempt));
+      await work();
       return null;
     } catch (cause) {
-      // What the remote did says more than what Git made of it.
-      const problem = remote?.problem ??
-        (cause instanceof CodeError ? cause : undefined);
-      const text = problem?.message ?? messageOf(cause);
-      const message = remote?.scrub(text) ?? text;
+      const problem = codeErrorOf(cause);
+      const message = problem?.message ?? messageOf(cause);
       if ((problem?.transient ?? true) && !last) {
         console.warn("Trying again", { operationId, step, message });
         // Unchanged where possible: the SDK recognizes the platform's errors.
-        throw !problem && message === text ? cause : new Error(message);
+        throw problem ? new Error(message) : cause;
       }
       return { step, reason: problem?.reason ?? "failed", message };
     }
@@ -409,4 +405,11 @@ export class CodeRuns {
 function messageOf(cause: unknown): string {
   if (!(cause instanceof Error)) return String(cause);
   return cause.cause ? messageOf(cause.cause) : cause.message;
+}
+
+/** The app's own error, which Computer's Git may have wrapped. */
+function codeErrorOf(cause: unknown): CodeError | undefined {
+  if (cause instanceof CodeError) return cause;
+  if (cause instanceof Error && cause.cause) return codeErrorOf(cause.cause);
+  return undefined;
 }

@@ -6,7 +6,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUSH_LIMITS, pushProblem, scrub } from "../src/remote.ts";
+import { PUSH_LIMITS, pushProblem } from "../src/remote.ts";
 import { fileTooLarge } from "../src/workspace.ts";
 import {
   ARTIFACTS,
@@ -411,7 +411,11 @@ describe("failures", () => {
     const { operation } = (await read(WAIT_MS)).body;
     expect(operation).toMatchObject({
       status: "failed",
-      failure: { step: "clone", reason: "token_refused" },
+      failure: {
+        step: "clone",
+        reason: "failed",
+        message: expect.stringContaining("refused the token"),
+      },
     });
     expect(operation.text).toBeUndefined();
     expect(ai.requests).toHaveLength(0);
@@ -434,7 +438,11 @@ describe("failures", () => {
       status: "failed",
       text: "Finished.",
       usage: { numTurns: 2 },
-      failure: { step: "push", reason: "token_refused" },
+      failure: {
+        step: "push",
+        reason: "failed",
+        message: expect.stringContaining("refused the token"),
+      },
       code: { changed: true, commit: expect.any(String) },
     });
     expect((await repo.branches()).result).toBeUndefined();
@@ -474,44 +482,13 @@ describe("failures", () => {
       .toBe(operation.code.commit);
   });
 
-  it("leaves another commit on the result branch alone", async () => {
-    const repo = await repository({ a: "1" }, START);
-    await repo.git("branch", "result", repo.commits[0]!);
-    const { submit, read } = session();
-    await submit({ prompt: "x", code: repo.code() });
-    expect((await read(WAIT_MS)).body.operation).toMatchObject({
-      status: "failed",
-      failure: { step: "clone", reason: "branch_exists" },
-    });
-    expect(ai.requests).toHaveLength(0);
-    expect((await repo.branches()).result!.commit).toBe(repo.commits[0]);
-  });
-
-  it("does so too when the branch appears during the run", async () => {
-    const repo = await repository({ a: "1" }, START);
-    const { submit, read } = session();
-    ai.answer = async (request) => {
-      if (ai.requests.length === 1) {
-        await repo.git("branch", "result", repo.commits[0]!);
-      }
-      return await uses([EDIT])(request);
-    };
-    await submit({ prompt: "x", code: repo.code() });
-    expect((await read(WAIT_MS)).body.operation).toMatchObject({
-      status: "failed",
-      text: "Finished.",
-      failure: { step: "push", reason: "branch_exists" },
-    });
-    expect((await repo.branches()).result!.commit).toBe(repo.commits[0]);
-  });
-
   it("says when the remote does not have the commit", async () => {
     const repo = await repository(START);
     const { submit, read } = session();
     const commit = "1".repeat(40);
     await submit({ prompt: "x", code: repo.code({ commit }) });
     expect((await read(WAIT_MS)).body.operation.failure)
-      .toMatchObject({ step: "clone", reason: "commit_not_found" });
+      .toMatchObject({ step: "clone", reason: "failed" });
   });
 
   it("says so when the remote is empty", async () => {
@@ -520,7 +497,7 @@ describe("failures", () => {
     const { submit, read } = session();
     await submit({ prompt: "x", code: repo.code() });
     expect((await read(WAIT_MS)).body.operation.failure)
-      .toMatchObject({ step: "clone", reason: "commit_not_found" });
+      .toMatchObject({ step: "clone", reason: "failed" });
   });
 
   it("refuses a repository over the size limit", async () => {
@@ -559,7 +536,7 @@ describe("the token", () => {
     const minted = ARTIFACTS.tokens.filter(({ repo: each }) =>
       each === repo.repo
     );
-    expect(minted.map(({ scope }) => scope)).toEqual(["write", "write"]);
+    expect(minted.map(({ scope }) => scope)).toEqual(["read", "write"]);
     for (const { ttl } of minted) {
       expect(ttl).toBeGreaterThan(0);
       expect(ttl).toBeLessThanOrEqual(600);
@@ -644,18 +621,6 @@ describe("the token", () => {
       message: expect.stringContaining("redirects"),
     });
     expect(await repo.seen()).toHaveLength(1);
-  });
-
-  it("is taken out of any text", () => {
-    const token = 'a"b%c/d\\e+f';
-    const text = [
-      token,
-      encodeURIComponent(token),
-      JSON.stringify(token),
-      btoa(token),
-      btoa(`x-access-token:${token}`),
-    ].join(" ");
-    expect(scrub(text, token)).not.toMatch(/a"b|a%22b|a\\"b|YSJi|eC1hY2Nl/);
   });
 });
 

@@ -188,10 +188,9 @@ only reads the checkout and nothing is pushed; for a review on code the app
 forces read-only work.
 
 The app gets the repo's Git remote from its Artifacts binding and mints a
-short-lived repo token for each clone and push: `read` scope when the run is
-read-only, `write` otherwise. The token exists only in the `fetch` wrapper of
-Computer's Git client. It is never stored, sealed, logged, or sent through
-Swamp, and the app redacts it from errors.
+short-lived repo token for each clone and push: `read` scope for cloning,
+`write` for pushing. The token goes only in the `Authorization` header of that
+Git call. It is never stored, sealed, logged, or sent through Swamp.
 
 The app clones the start commit into a Cloudflare Computer workspace, lets Pi
 work, commits all changed files as one commit on top of `codeCommit`, and
@@ -216,9 +215,8 @@ them until retried or discarded.
 
 Failure of a code step appears in the result as `status: "failed"` with `reason`
 `<step>_<cause>` (`step` is `clone`, `run`, `commit`, or `push`; `cause` is
-`failed`, `too_large`, `commit_not_found`, `branch_exists`, `token_refused`,
-or `interrupted`). The app answers an operation with a `failure` object with
-`step`, `reason`, and `message`. Transient failures are retried up to 5 times
+`failed`, `too_large`, or `interrupted`). The app answers an operation with a
+`failure` object with `step`, `reason`, and `message`. Transient failures are retried up to 5 times
 before the step fails. A failed operation can go on from the failed step with
 `wait`; the agent is not asked again.
 
@@ -355,9 +353,10 @@ Swamp process retries unreachable or transient server errors until
   while it works.
 - **The Git token never reaches the agent or Swamp.** The Durable Object mints
   a short-lived Artifacts repo token from its binding for each clone or push.
-  The token is added in Computer's Git `fetch` wrapper and is never stored,
-  sealed, logged, or sent through Swamp. The app refuses redirects, and the
-  runner redacts the app token from app replies and error messages.
+  The token is passed only in the `Authorization` header of that Git call and
+  is never stored, sealed, logged, or sent through Swamp. The app refuses
+  redirects, and the runner redacts the app token from app replies and error
+  messages.
 - **Caller auth.** Every app request needs `Authorization: Bearer <AGENT_TOKEN>`;
   the app compares digests in constant time.
 - **Limits.** Pushes over 64 MiB or 50,000 objects, and files over 32 MiB, fail

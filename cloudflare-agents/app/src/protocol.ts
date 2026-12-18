@@ -136,9 +136,6 @@ export type Failure = {
   reason:
     | "failed"
     | "too_large"
-    | "commit_not_found"
-    | "branch_exists"
-    | "token_refused"
     /** The app was stopped in the middle and could not go on. */
     | "interrupted";
   message: string;

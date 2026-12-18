@@ -18,7 +18,7 @@ import {
   type CodeState,
   MAX_CHANGED_FILES,
 } from "./protocol.ts";
-import { CodeError, PUSH_LIMITS, type Remote } from "./remote.ts";
+import { CodeError, PUSH_LIMITS, pushProblem } from "./remote.ts";
 
 /** The only directory the agent's tools reach. */
 const ROOT = "/workspace";
@@ -78,11 +78,18 @@ export const UNCHANGED: CommitResult = {
 };
 
 /** Limits for what comes from a remote. */
-export interface RemoteLimits {
+export interface GitLimits {
   /** Most that one answer may have. */
   maxBytes: number;
   /** For one request with its answer. */
   timeoutMs: number;
+}
+
+/** What one clone or push needs: where the repo is, its token, and cancellation. */
+export interface GitRemote {
+  url: string;
+  headers: Record<string, string>;
+  signal: AbortSignal;
 }
 
 /**
@@ -90,16 +97,16 @@ export interface RemoteLimits {
  * Every step can be repeated after it was cut off.
  */
 export interface CodePlace {
-  readonly limits: RemoteLimits;
+  readonly limits: GitLimits;
   /** Check out the start commit, in place of anything that was here. */
-  clone(remote: Remote, target: CodeTarget): Promise<void>;
+  clone(remote: GitRemote, target: CodeTarget): Promise<void>;
   /**
    * Commit the agent's changes on the start commit. Without a branch there can
    * be none, and this only makes sure that the agent had the code.
    */
   commit(target: CodeTarget, message: string): Promise<CommitResult>;
-  /** Push the commit, unless an earlier attempt already did. */
-  push(remote: Remote, target: CodeTarget, commit: string): Promise<void>;
+  /** Push the commit to the result branch. */
+  push(remote: GitRemote, target: CodeTarget): Promise<void>;
   /** Delete the code, and all that is left of it. */
   clear(): Promise<void>;
 }
@@ -148,7 +155,7 @@ export class CodeWorkspace implements CodePlace {
   }
 
   async clone(
-    remote: Remote,
+    remote: GitRemote,
     { startCommit, branch = DETACHED }: CodeTarget,
   ): Promise<void> {
     await this.clear();
@@ -169,6 +176,7 @@ export class CodeWorkspace implements CodePlace {
       depth: 1,
       singleBranch: true,
       tags: false,
+      headers: remote.headers,
     });
     await this.#pointAt(git, branch, startCommit);
     await git.checkout({ dir, ref: refOf(branch), force: true });
@@ -209,7 +217,7 @@ export class CodeWorkspace implements CodePlace {
   }
 
   async push(
-    remote: Remote,
+    remote: GitRemote,
     { branch }: CodeTarget,
   ): Promise<void> {
     const ref = refOf(branch!);
@@ -219,6 +227,7 @@ export class CodeWorkspace implements CodePlace {
         url: remote.url,
         ref,
         remoteRef: ref,
+        headers: remote.headers,
       });
     } catch (error) {
       const refusal = GitRefusal.safeParse(error).data?.cause.data
@@ -226,7 +235,7 @@ export class CodeWorkspace implements CodePlace {
       if (refusal === undefined) throw error;
       throw new CodeError(
         "failed",
-        `The remote refused the push: ${remote.scrub(refusal)}`,
+        `The remote refused the push: ${refusal}`,
       );
     }
   }
@@ -266,10 +275,101 @@ export class CodeWorkspace implements CodePlace {
   }
 
   /** A client of its own per step: it keeps packs in memory. */
-  #git(remote?: Remote): GitClient {
+  #git(remote?: GitRemote): GitClient {
     const offline = () => Promise.reject(new Error("Not connected"));
-    return createGitClient({ fetch: remote?.fetch ?? offline })({
+    return createGitClient({ fetch: remote ? this.#fetch(remote) : offline })({
       ws: this.#workspace,
+    });
+  }
+
+  /** The Git client's HTTP requests: the token, limits, and timeout. */
+  #fetch(remote: GitRemote): typeof fetch {
+    const { signal } = remote;
+    const { maxBytes, timeoutMs } = this.limits;
+    return async (input, init = {}) => {
+      const url = String(input);
+      const headers = new Headers(init.headers);
+      let body: ArrayBuffer | undefined;
+      if (init.method === "POST") {
+        body = await new Response(init.body).arrayBuffer();
+        if (url.endsWith("/git-receive-pack")) {
+          const problem = pushProblem(body);
+          if (problem) throw problem;
+        }
+      }
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: body ? "POST" : undefined,
+          headers,
+          body: body ?? null,
+          redirect: "manual",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        });
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        throw new CodeError(
+          "failed",
+          `The remote could not be reached: ${detail}`,
+          true,
+        );
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw problemOf(response.status);
+      }
+      if (url.endsWith("/info/refs?service=git-upload-pack")) {
+        const refs = new Uint8Array(await response.arrayBuffer());
+        return new Response(withHead(refs), {
+          status: response.status,
+          headers: response.headers,
+        });
+      }
+      if (url.includes("/info/refs?service=")) {
+        return this.#limited(
+          response,
+          maxBytes,
+          "The remote's list of branches",
+        );
+      }
+      if (
+        url.endsWith("/git-upload-pack") ||
+        url.endsWith("/git-receive-pack")
+      ) {
+        return this.#limited(
+          response,
+          maxBytes,
+          "The commit, as Git packs it,",
+        );
+      }
+      return response;
+    };
+  }
+
+  /** The same response, with a body that fails once it is too long. */
+  #limited(response: Response, limit: number, what: string): Response {
+    if (!response.body) return response;
+    let size = 0;
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          size += chunk.byteLength;
+          if (size > limit) {
+            controller.error(
+              new CodeError(
+                "too_large",
+                `${what} is over the limit of ${limit / 1_048_576} MiB.`,
+              ),
+            );
+          } else {
+            controller.enqueue(chunk);
+          }
+        },
+      }),
+    );
+    return new Response(body, {
+      status: response.status,
+      headers: response.headers,
     });
   }
 }
@@ -287,4 +387,50 @@ export function fileTooLarge(
       PUSH_LIMITS.fileBytes / 1_048_576
     } MiB per file.`,
   );
+}
+
+function problemOf(status: number): CodeError {
+  const message = status >= 300 && status < 400
+    ? `The remote redirects elsewhere (${status}). Use its final address.`
+    : status === 401 || status === 403
+    ? `The remote refused the token (${status}). It may have expired, or not allow this.`
+    : status === 404
+    ? "The remote has no such repository, or the token does not cover it (404)."
+    : status === 413
+    ? "The remote refused the push as too large (413)."
+    : `The remote answered with status ${status}.`;
+  return new CodeError(
+    "failed",
+    message,
+    status === 408 || status === 429 || status >= 500,
+  );
+}
+
+/** The refs a Git server lists, by full name. An empty repository has none. */
+function parseRefs(body: Uint8Array): Map<string, string> {
+  const refs = new Map<string, string>();
+  // Each line is `<4 hex digits of length><id> <ref>[\0<capabilities>]\n`.
+  const line = /^(?:0000)?[0-9a-f]{4}([0-9a-f]{40}) ([^\0\n]+)/;
+  for (const part of new TextDecoder().decode(body).split("\n")) {
+    const [, id, ref] = line.exec(part) ?? [];
+    if (id && ref && ref !== "capabilities^{}") refs.set(ref, id);
+  }
+  return refs;
+}
+
+/**
+ * Add a HEAD to a list of refs that has none, as when the default branch was
+ * never pushed. Without it Computer's Git fails to clone with "Could not find
+ * HEAD.", though it needs none.
+ */
+function withHead(body: Uint8Array): Uint8Array {
+  const refs = parseRefs(body);
+  const [id] = refs.values();
+  if (!id || refs.has("HEAD")) return body;
+  const end = new TextEncoder().encode(`0032${id} HEAD\n0000`);
+  const list = new Uint8Array(body.length - 4 + end.length);
+  // The list ends with `0000`.
+  list.set(body.subarray(0, -4));
+  list.set(end, body.length - 4);
+  return list;
 }
