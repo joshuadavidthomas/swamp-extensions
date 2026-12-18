@@ -1,0 +1,123 @@
+id: 94f8eac7-1370-4a6c-948c-6ee1f9c442d7
+name: "@josh/cloudflare-swamp-worker/agent-patch"
+description: Launch a worker on Cloudflare, let an agent edit a repository there, store the patch, and stop the worker.
+tags: {}
+inputs:
+  type: object
+  properties:
+    repoUrl: { type: string }
+    prompt: { type: string }
+    provider: { type: string, enum: [codex, claude], default: codex }
+    model: { type: string }
+    # Only for Codex: any address that speaks OpenAI's Responses API.
+    modelBaseUrl: { type: string, default: https://api.openai.com/v1 }
+    idleTimeoutMs: { type: integer, default: 300000 }
+  required: [repoUrl, prompt, model]
+jobs:
+  # Runs in serve. It ends when the worker is ready, so nothing else has to wait.
+  - name: launch
+    steps:
+      - name: launch
+        task:
+          type: behavior
+          behavior: pool
+          methodName: launch
+          inputs:
+            name: ${{ run.id }}
+            # checkout, agent, and diff. The assertion runs in serve.
+            maxDispatches: 3
+            idleTimeoutMs: ${{ inputs.idleTimeoutMs }}
+  - name: patch
+    dependsOn:
+      - job: launch
+        condition: { type: succeeded }
+    # Keeps all steps on one worker, which has the checkout.
+    affinity: true
+    labels:
+      launch: ${{ run.id }}
+    steps:
+      - name: checkout
+        task:
+          type: behavior
+          behaviorType: "@swamp/git"
+          behaviorName: agent-patch-checkout
+          methodName: ensure_checkout
+          inputs:
+            url: ${{ inputs.repoUrl }}
+            path: /workspace/repo
+            token: ${{ vault.get("default", "GIT_TOKEN") }}
+      - name: agent
+        dependsOn:
+          - step: checkout
+            condition: { type: succeeded }
+        task:
+          type: behavior
+          behaviorType: "@swamp/agent-runner"
+          behaviorName: agent-patch-agent
+          methodName: run
+          globalArgs:
+            provider: ${{ inputs.provider }}
+            # The image has one version of each, and the worker can get no other.
+            version: '${{ inputs.provider == "claude" ? steps.launch.outputs.claudeVersion : steps.launch.outputs.codexVersion }}'
+            apiKey: ${{ vault.get("default", "MODEL_API_KEY") }}
+          inputs:
+            prompt: ${{ inputs.prompt }}
+            model: ${{ inputs.model }}
+            readOnly: false
+            workingDir: ${{ steps.checkout.outputs.path }}
+            providerConfig:
+              # The image runs agents as a user of their own. Codex's sandbox
+              # cannot start inside a container, so it is off.
+              codex:
+                sandbox: danger-full-access
+                modelProvider:
+                  id: gateway
+                  baseUrl: ${{ inputs.modelBaseUrl }}
+                  wireApi: responses
+              claude:
+                allowedTools: [Bash, Edit, Glob, Grep, Read, Write]
+      - name: diff
+        dependsOn:
+          - step: agent
+            condition: { type: succeeded }
+        task:
+          type: behavior
+          behaviorType: "@swamp/git"
+          behaviorName: agent-patch-diff
+          methodName: worktree_diff
+          globalArgs:
+            repoPath: ${{ steps.checkout.outputs.path }}
+          inputs:
+            base: ${{ steps.checkout.outputs.sha }}
+        # @swamp/git keeps a diff only for the length of the run.
+        dataOutputOverrides:
+          - specName: worktreeDiffResult
+            lifetime: 30d
+      # agent-runner reports a failed agent in its result and does not fail the
+      # step. The patch is stored first, so a partial one can still be read.
+      - name: agent-succeeded
+        dependsOn:
+          - step: agent
+            condition: { type: succeeded }
+          - step: diff
+            condition: { type: succeeded }
+        task:
+          type: assert
+          expr: steps.agent.outputs.exitCode == 0
+          message: The agent exited with an error; see the output of the agent step.
+  # Runs whether the others worked or not, but not after a cancel: then the
+  # worker's idle timeout ends the container.
+  - name: cleanup
+    dependsOn:
+      - job: launch
+        condition: { type: completed }
+      - job: patch
+        condition: { type: completed }
+    steps:
+      - name: stop
+        task:
+          type: behavior
+          behavior: pool
+          methodName: stop
+          inputs:
+            name: ${{ run.id }}

@@ -1,0 +1,1 @@
+swamp ALL=(root) NOPASSWD:SETENV: /usr/local/libexec/run-as-agent
