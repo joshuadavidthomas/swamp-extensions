@@ -15,6 +15,7 @@ import {
 } from "./_lib/deployments.ts";
 import {
   Cf,
+  CfCommandError,
   type Cloudflare,
   type ContainerApplication,
   type DeployedWorker,
@@ -718,6 +719,93 @@ Deno.test("cf lists and deletes container applications and images", async () => 
     ],
     ["workers", "delete", "swamp-agents", "--force"],
   ]);
+  await Deno.remove(dir, { recursive: true });
+});
+
+Deno.test("cf reports Cloudflare's API error from a failed deploy, not Docker push progress", async () => {
+  const dir = await Deno.makeTempDir();
+  const apiToken = `api-${crypto.randomUUID()}`;
+  const layers = Array.from(
+    { length: 120 },
+    (_, index) => `${(index + 1).toString(16).padStart(12, "0")}: Pushed`,
+  );
+  const progress = [
+    `Pushing with token ${apiToken}`,
+    "Preparing",
+    ...layers,
+    "a1b2c3d4e5f6: Preparing",
+    "a1b2c3d4e5f6: Waiting",
+    "a1b2c3d4e5f6: Pushed",
+    "digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef size: 1234",
+  ].join("\n");
+  const apiError = {
+    error: {
+      kind: "api",
+      message:
+        "The compatibility flag experimental is experimental and cannot yet be used in Workers deployed to Cloudflare. [code: 10021]",
+    },
+  };
+  const { run } = fakeCf((command, cfArgs) => {
+    if (command.file === "npm") return {};
+    if (cfArgs[0] === "deploy") {
+      return {
+        code: 1,
+        stderr: `${progress}\n${JSON.stringify(apiError)}\n`,
+      };
+    }
+    return {};
+  });
+  const cf = await Cf.install(
+    dir,
+    { apiToken },
+    {},
+    new AbortController().signal,
+    run,
+  );
+  let message = "";
+  try {
+    await cf.deploy({ AGENT_TOKEN: TOKEN });
+  } catch (error) {
+    assert(error instanceof CfCommandError, "cf deploy failed");
+    message = error.message;
+  }
+  assert(
+    message.startsWith("cf deploy --secrets-file ") &&
+      message.endsWith(` failed: ${apiError.error.message}`),
+    message,
+  );
+  assert(!message.includes(apiToken), "the token is redacted");
+  for (const noise of ["Waiting", "Pushed", "Preparing", "digest:"]) {
+    assert(!message.includes(noise), `the error has no ${noise}`);
+  }
+  await Deno.remove(dir, { recursive: true });
+});
+
+Deno.test("cf reports the last meaningful lines when there is no API error", async () => {
+  const dir = await Deno.makeTempDir();
+  const { run } = fakeCf((command, cfArgs) => {
+    if (command.file === "npm") return {};
+    if (cfArgs[0] === "workers" && cfArgs[1] === "delete") {
+      return {
+        code: 1,
+        stderr: [
+          "Preparing",
+          "a1b2c3d4e5f6: Waiting",
+          "a1b2c3d4e5f6: Pushed",
+          "digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "Could not find a Worker named missing.",
+          "",
+        ].join("\n"),
+      };
+    }
+    return {};
+  });
+  const cf = await Cf.install(dir, {}, {}, new AbortController().signal, run);
+  await assertRejects(
+    () => cf.remove("missing"),
+    CfCommandError,
+    "cf workers delete missing failed: Could not find a Worker named missing.",
+  );
   await Deno.remove(dir, { recursive: true });
 });
 

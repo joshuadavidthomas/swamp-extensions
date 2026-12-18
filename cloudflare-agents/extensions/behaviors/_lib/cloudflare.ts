@@ -130,6 +130,18 @@ const ImagesSchema = z.array(z.object({
   name: z.string(),
   tags: z.array(z.string()),
 }));
+/** The JSON error line `cf` prints when Cloudflare's API refuses a request. */
+const CfErrorSchema = z.looseObject({
+  error: z.looseObject({
+    message: z.string().trim().min(1),
+  }),
+});
+/** Docker push progress, which otherwise fills the end of `cf`'s output. */
+const DOCKER_PROGRESS = [
+  /\b(?:Waiting|Pushed|Preparing)\b/,
+  /^\s*[0-9a-f]{12,64}(?:\s|:|$)/i,
+  /\bdigest:/i,
+] as const;
 
 const pick = (names: readonly string[]): Record<string, string> =>
   Object.fromEntries(
@@ -400,11 +412,11 @@ export class Cf implements Cloudflare {
   }
 
   #failed(args: string[], output: CommandOutput): CfCommandError {
-    const said = this.#clean(
-      `${output.stderr}\n${output.stdout}`.trim() || "it gave no reason",
-    );
+    const clean = this.#clean(`${output.stderr}\n${output.stdout}`.trim());
+    const detail = (clean ? apiError(clean) : undefined) ??
+      lastMeaningful(clean);
     return new CfCommandError(
-      `cf ${args.slice(0, 3).join(" ")} failed: ${tidy(said)}`,
+      `cf ${args.slice(0, 3).join(" ")} failed: ${detail}`,
       output.code ?? undefined,
     );
   }
@@ -415,6 +427,37 @@ export class Cf implements Cloudflare {
       text,
     );
   }
+}
+
+/** Cloudflare's API error message from the JSON line cf prints, if any. */
+function apiError(text: string): string | undefined {
+  for (const raw of text.split("\n").toReversed()) {
+    const line = plainText(raw).trim();
+    const start = line.indexOf("{");
+    if (start < 0) continue;
+    let value: JsonValue;
+    try {
+      value = JSON.parse(line.slice(start)) as JsonValue;
+    } catch {
+      continue;
+    }
+    const parsed = CfErrorSchema.safeParse(value);
+    if (parsed.success) {
+      return parsed.data.error.message.slice(0, MAX_MESSAGE_LENGTH);
+    }
+  }
+  return undefined;
+}
+
+/** The last meaningful lines of output, without Docker push progress. */
+function lastMeaningful(text: string): string {
+  const lines = plainText(text).split("\n")
+    .map((line) => line.trim())
+    .filter((line) =>
+      line !== "" && !DOCKER_PROGRESS.some((pattern) => pattern.test(line))
+    );
+  return lines.join("\n").slice(-MAX_MESSAGE_LENGTH).trim() ||
+    "it gave no reason";
 }
 
 /** The end of a program's output, fit for an error message. */
