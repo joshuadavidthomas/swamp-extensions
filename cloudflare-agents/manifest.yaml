@@ -8,16 +8,22 @@ paths:
   base: manifest
 
 description: |
-  Run prompts on a [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
-  app from Swamp. The extension ships a Worker app, a `deployment` behavior
-  that deploys, checks, and deletes it with Wrangler, and a `runner` behavior
-  that sends prompts, code work, and reviews and records their results. The app
-  runs three agents: [Pi](https://pi.dev) on Workers AI inside a Durable Object,
-  and Claude Code and Codex in Cloudflare Containers.
+  Run [Pi](https://pi.dev) on a [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
+  app from Swamp. Pi runs inside a Durable Object on Workers AI, editing the
+  files of a [Cloudflare Computer](https://blog.cloudflare.com/cloudflare-computer/)
+  workspace. Code reaches Pi through a throwaway Cloudflare Artifacts repo:
+  Swamp creates a fresh repo per task, copies local files into it as one
+  commit, runs Pi on it, reads the result branch back, and deletes the repo.
+  The app mints its own short-lived Artifacts tokens from its binding, so no
+  Git token goes through Swamp.
 
-  Containers need the Workers Paid plan and Docker on the machine that deploys
-  them. The extension needs Node.js 22.19 or newer and a Cloudflare login or API
-  token.
+  The extension ships a Worker app, a `deployment` behavior that deploys,
+  checks, and deletes it with Wrangler, and a `runner` behavior that sends
+  prompts, code work, and reviews and records their results. It needs Node.js
+  22.19 or newer and a Cloudflare login or API token.
+
+  Claude Code and Codex are available on Cloudflare through
+  `@josh/cloudflare-swamp-worker`, which runs the real `@swamp/agent-runner`.
 
   ## Usage
 
@@ -35,8 +41,8 @@ description: |
   swamp data query 'behavior("agent") && name == "run-haiku"' --select content
   ```
 
-  The README covers container agents, keys and AI Gateway, code work, reviews,
-  sessions, the HTTP contract, and every argument.
+  The README covers a run on code, reviews, sessions, the HTTP contract, and
+  every argument.
 
 behaviors:
   - extensions/behaviors/deployment.ts
@@ -49,27 +55,14 @@ additionalFiles:
   - LICENSE.md
   - README.md
   - app/packages.json
-  - app/container/Dockerfile.txt
-  - app/container/claude.ts
-  - app/container/code.ts
-  - app/container/codex.ts
-  - app/container/daemon.ts
-  - app/container/tsconfig.json
-  - app/container/turn.ts
   - app/src/agent.ts
   - app/src/auth.ts
   - app/src/code.ts
-  - app/src/container.ts
-  - app/src/container_workspace.ts
-  - app/src/egress.ts
   - app/src/env.d.ts
   - app/src/index.ts
-  - app/src/packs.ts
   - app/src/pi.ts
   - app/src/protocol.ts
-  - app/src/providers.ts
   - app/src/remote.ts
-  - app/src/tokens.ts
   - app/src/workspace.ts
   - app/tsconfig.json
   - app/wrangler.json
@@ -77,7 +70,6 @@ additionalFiles:
 platforms: []
 labels:
   - agents
-  - claude-code
+  - artifacts
   - cloudflare
-  - codex
   - workers-ai

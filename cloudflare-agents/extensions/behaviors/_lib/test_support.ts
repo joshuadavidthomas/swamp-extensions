@@ -60,8 +60,8 @@ export class FakeApp implements AsyncDisposable {
     version: "version-1",
     providers: { pi: { defaultModel: "@cf/fake/model" } },
   };
-  /** Tokens that came with retries. */
-  readonly retries: unknown[] = [];
+  /** Requests that retried a failed operation. */
+  readonly retries: AppCall[] = [];
   /** Messages of each session, as the transcript route returns them. */
   readonly transcripts = new Map<string, JsonRecord[]>();
   /** Sessions that were deleted, with whether changes were discarded. */
@@ -110,11 +110,7 @@ export class FakeApp implements AsyncDisposable {
     const known = this.prompts.has(id) &&
       (this.#sessions.get(id) ?? session) === session;
     if (action === "retry" && known) {
-      const failure = this.state.failure as JsonRecord | undefined;
-      if (failure?.reason === "workspace_lost") {
-        return appError(409, "workspace_lost", String(failure.message));
-      }
-      this.retries.push(call.body?.token);
+      this.retries.push(call);
       this.state = this.afterRetry;
       return appReply({
         receipt: { operationId: id, session, accepted: false },

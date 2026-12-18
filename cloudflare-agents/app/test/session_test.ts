@@ -6,7 +6,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codeOf, gate, repository, session } from "./support.ts";
+import { ARTIFACTS, codeOf, gate, repository, session } from "./support.ts";
 import { ai, type ToolCall, uses } from "./worker.ts";
 
 const WAIT_MS = 25_000;
@@ -61,6 +61,10 @@ describe("a session that only looks at code", () => {
     expect(Object.keys(await repo.branches())).toEqual(["main"]);
     const seen = await repo.seen();
     expect(seen.some(({ path }) => path.includes("receive"))).toBe(false);
+    const minted = ARTIFACTS.tokens.filter(({ repo: each }) =>
+      each === repo.repo
+    );
+    expect(minted.map(({ scope }) => scope)).toEqual(["read"]);
   });
 
   it("keeps to that", async () => {
@@ -97,13 +101,6 @@ describe("options", () => {
     expect([status, body.error.code]).toEqual([400, "effort_not_supported"]);
     expect(body.error.message).toContain("low, medium, high");
     expect((await submit({ prompt: "x", model })).status).toBe(202);
-  });
-
-  it("refuses an outputSchema, which Pi would ignore", async () => {
-    const { submit } = session();
-    const outputSchema = { type: "object" };
-    expect(codeOf(await submit({ prompt: "x", outputSchema })))
-      .toEqual([400, "not_supported"]);
   });
 
   it("takes the same prompt with another effort for another one", async () => {

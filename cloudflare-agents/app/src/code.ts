@@ -10,6 +10,7 @@
  * @module
  */
 import { Tasks, type TaskStep, type TaskStepAttempt } from "agents/tasks";
+import { z } from "zod";
 import {
   ApiError,
   type CodeSource,
@@ -17,8 +18,7 @@ import {
   type Failure,
   type SubmitRequest,
 } from "./protocol.ts";
-import { CodeError, Remote, remoteProblem } from "./remote.ts";
-import { TokenStore } from "./tokens.ts";
+import { CodeError, Remote } from "./remote.ts";
 import type { CodePlace, CodeTarget, CommitResult } from "./workspace.ts";
 
 const PREFIX = "code:";
@@ -30,9 +30,9 @@ const RETRIES = {
   retries: { limit: ATTEMPTS, delay: "1 second", backoff: "exponential" },
 } as const;
 
-/** What is stored about one operation. The token is kept apart from it. */
+/** What is stored about one operation. */
 interface CodeRecord extends CodeTarget {
-  remote: string;
+  repo: string;
   /** Number of the Task run that works on it: a retry starts the next one. */
   run: number;
   phase: NonNullable<CodeState["phase"]>;
@@ -48,7 +48,7 @@ interface CodeRecord extends CodeTarget {
 }
 
 /** Kept until the code is there and the agent can have it. */
-type StoredPrompt = Pick<SubmitRequest, "prompt" | "effort" | "outputSchema">;
+type StoredPrompt = Pick<SubmitRequest, "prompt" | "effort">;
 
 type TaskInput = { operationId: string; run: number };
 
@@ -70,10 +70,15 @@ export interface PromptRunner {
 
 export interface CodeRunsOptions {
   storage: DurableObjectStorage;
-  env: Pick<Env, "AGENT_TOKEN" | "ALLOW_LOCAL_REMOTES">;
+  env: Pick<Env, "ARTIFACTS">;
   workspace: () => CodePlace;
   agent: PromptRunner;
 }
+
+/** How long a token minted for one clone or push may work. */
+const TOKEN_TTL_SECONDS = 300;
+/** The shape of an Artifacts binding error. */
+const ArtifactsProblem = z.object({ code: z.string() });
 
 export class CodeRuns {
   readonly tasks = new Tasks({
@@ -83,31 +88,17 @@ export class CodeRuns {
     onError: () => this.sweep(),
   });
   readonly #kv: DurableObjectStorage["kv"];
-  readonly #tokens: TokenStore;
   /** Reads that wait for an operation to finish. */
   readonly #waiting = new Map<string, Set<() => void>>();
   /** Operations whose Task run is being stored right now. */
   readonly #starting = new Set<string>();
 
   constructor(private readonly options: CodeRunsOptions) {
-    const { storage, env } = options;
-    this.#kv = storage.kv;
-    this.#tokens = new TokenStore(storage.kv, env.AGENT_TOKEN);
+    this.#kv = options.storage.kv;
   }
 
   /** Refuse code this session cannot take now; throws before anything starts. */
-  check(operationId: string, { remote }: CodeSource): void {
-    const problem = remoteProblem(
-      remote,
-      this.options.env.ALLOW_LOCAL_REMOTES === "true",
-    );
-    if (problem) {
-      throw new ApiError(
-        400,
-        "invalid_remote",
-        `The app cannot use this code.remote: ${problem}.`,
-      );
-    }
+  check(operationId: string): void {
     this.checkFree({ except: operationId });
   }
 
@@ -136,28 +127,25 @@ export class CodeRuns {
   }
 
   /**
-   * Store an operation and start it, or go on with it if it failed. Sending a
-   * running one again only replaces its token.
+   * Store an operation and start it, or go on with it if it failed.
    *
    * @returns Whether it is new.
    */
   async submit(
     operationId: string,
-    { remote, token, commit, branch }: CodeSource,
-    { prompt, effort, outputSchema }: StoredPrompt,
+    { repo, commit, branch }: CodeSource,
+    { prompt, effort }: StoredPrompt,
   ): Promise<boolean> {
     if (this.get(operationId)) {
-      await this.retry(operationId, token);
+      await this.retry(operationId);
       return false;
     }
-    const sealed = await this.#tokens.seal(operationId, token);
     // As bytes: a value may be 2 MB, and some strings take two bytes a letter.
-    const stored = JSON.stringify({ prompt, effort, outputSchema });
+    const stored = JSON.stringify({ prompt, effort });
     this.#kv.put(PROMPT_PREFIX + operationId, new TextEncoder().encode(stored));
-    this.#tokens.put(operationId, sealed);
     await this.#start({
       operationId,
-      remote,
+      repo,
       startCommit: commit,
       branch,
       run: 0,
@@ -167,16 +155,11 @@ export class CodeRuns {
     return true;
   }
 
-  /** Go on with a failed operation, and use this token from now on. */
-  async retry(operationId: string, token: string): Promise<void> {
-    const sealed = await this.#tokens.seal(operationId, token);
+  /** Go on from the failed step of an operation. */
+  async retry(operationId: string): Promise<void> {
     await this.sweep();
     const record = this.get(operationId);
     if (!record || (record.finished && !record.failure)) return;
-    if (record.failure?.reason === "workspace_lost") {
-      throw new ApiError(409, "workspace_lost", record.failure.message);
-    }
-    this.#tokens.put(operationId, sealed);
     if (record.finished) await this.#start(record);
   }
 
@@ -214,8 +197,8 @@ export class CodeRuns {
 
   /**
    * Fail every operation that nothing works on any more: its Task run was never
-   * stored, or ended without saying how. This also removes their tokens, so it
-   * runs when the object starts, after each alarm, and before each read.
+   * stored, or ended without saying how. It runs when the object starts, after
+   * each alarm, and before each read.
    */
   async sweep(): Promise<void> {
     for (const { operationId, run, finished } of this.#records()) {
@@ -265,7 +248,6 @@ export class CodeRuns {
   }
 
   #finish(operationId: string, failure: Failure | undefined): void {
-    this.#tokens.delete(operationId);
     if (this.get(operationId)?.finished !== false) return;
     this.#update(operationId, { failure, finished: true });
     for (const resolve of this.#waiting.get(operationId) ?? []) resolve();
@@ -333,13 +315,8 @@ export class CodeRuns {
         const message = `Agent run ${operationId}`;
         const result = await workspace.commit(record, message);
         this.#update(operationId, { result });
-        await workspace.release?.();
       });
     });
-    if (commitFailure?.reason === "workspace_lost") {
-      // Nothing is left to retry, so the session is free again.
-      this.#update(operationId, { cloned: false });
-    }
     if (commitFailure || isAborted()) return commitFailure;
 
     return await step.do("push", policy, (attempt) => {
@@ -360,14 +337,31 @@ export class CodeRuns {
     operationId: string,
     { signal }: TaskStepAttempt,
   ): Promise<Remote> {
-    const token = await this.#tokens.get(operationId);
-    if (token === undefined) {
+    const record = this.get(operationId)!;
+    const { ARTIFACTS } = this.options.env;
+    let remote: string;
+    let token: string;
+    try {
+      using repo = await ARTIFACTS.get(record.repo);
+      remote = (await repo.info()).remote;
+      const scope = record.branch ? "write" : "read";
+      token = (await repo.createToken(scope, TOKEN_TTL_SECONDS)).plaintext;
+    } catch (cause) {
+      if (cause instanceof CodeError) throw cause;
+      const problem = ArtifactsProblem.safeParse(cause);
+      if (problem.success && problem.data.code === "NOT_FOUND") {
+        throw new CodeError(
+          "failed",
+          `The app's Artifacts namespace has no repository "${record.repo}".`,
+        );
+      }
       throw new CodeError(
-        "token_missing",
-        "The app no longer has the remote's token. Retry with a token.",
+        "failed",
+        `The app could not open "${record.repo}" in its Artifacts namespace: ${
+          messageOf(cause)
+        }`,
       );
     }
-    const { remote } = this.get(operationId)!;
     const { limits } = this.options.workspace();
     return new Remote({ remote, token, signal, ...limits });
   }

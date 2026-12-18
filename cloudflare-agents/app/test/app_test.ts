@@ -62,7 +62,6 @@ describe("routes", () => {
 
   it.each([
     ["/", "GET"],
-    ["/v3/agents/model-egress/s/operations", "POST"],
     [`${AGENT}/s`, "GET"],
     [`${AGENT}/s/operations`, "GET"],
     [`${AGENT}/s/operations/op/more`, "GET"],
@@ -71,15 +70,6 @@ describe("routes", () => {
   ])("answers 404 for %s %s", async (path, method) => {
     expect(codeOf(await call(path, { method })))
       .toEqual([404, "route_not_found"]);
-  });
-
-  it.each(["claude", "codex"])("says that %s is off", async (name) => {
-    const path = `/v3/agents/${name}-agent/s/operations`;
-    const { status, body } = await call(path, {
-      body: JSON.stringify({ operationId: "op", prompt: "x" }),
-    });
-    expect([status, body.error.code]).toEqual([409, "provider_off"]);
-    expect(body.error.message).toContain("Workers Paid plan");
   });
 
   it.each([

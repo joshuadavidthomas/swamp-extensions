@@ -1,12 +1,12 @@
 id: 2067e463-1b9a-41d0-bb32-f3572ef35ca7
 name: "@josh/cloudflare-agents/review-and-fix"
-description: Review files at a Git commit, fix the findings on a result branch when the review fails, and report what changed.
+description: Review files at a commit in an Artifacts repo, fix the findings on a result branch when the review fails, and report what changed.
 inputs:
   type: object
   properties:
-    codeRemote:
+    codeRepo:
       type: string
-      description: HTTPS Git repository to review and fix.
+      description: Name of the Artifacts repo in the app's namespace.
     codeCommit:
       type: string
       maxLength: 40
@@ -25,15 +25,7 @@ inputs:
       type: string
       default: agent
       description: Runner behavior that talks to the app.
-    vaultName:
-      type: string
-      default: default
-      description: Vault holding the Git token.
-    secretKey:
-      type: string
-      default: GIT_TOKEN
-      description: Vault key of the Git token. The token is read in the step, not passed as an input.
-  required: [codeRemote, codeCommit, files, prompt]
+  required: [codeRepo, codeCommit, files, prompt]
 jobs:
   - name: review-and-fix
     description: Review the code read-only, fix a failing review, and report the result.
@@ -48,8 +40,7 @@ jobs:
             name: findings
             prompt: ${{ inputs.prompt }}
             files: ${{ inputs.files }}
-            codeRemote: ${{ inputs.codeRemote }}
-            codeToken: ${{ vault.get(inputs.vaultName, inputs.secretKey) }}
+            codeRepo: ${{ inputs.codeRepo }}
             codeCommit: ${{ inputs.codeCommit }}
       - name: fix
         description: Fix the review findings and push the commit to the result branch.
@@ -66,8 +57,7 @@ jobs:
             name: fix
             prompt: >-
               ${{ "Fix the findings from this review and commit the changes:\n\n" + data.latest(inputs.behavior, "review-findings").attributes.body }}
-            codeRemote: ${{ inputs.codeRemote }}
-            codeToken: ${{ vault.get(inputs.vaultName, inputs.secretKey) }}
+            codeRepo: ${{ inputs.codeRepo }}
             codeCommit: ${{ inputs.codeCommit }}
       - name: report
         description: Name the branch and commit with the fix, or say nothing changed.

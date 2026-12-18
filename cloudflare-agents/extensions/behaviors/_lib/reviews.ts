@@ -9,40 +9,10 @@
 import { z } from "npm:zod@4";
 import {
   JsonObject,
-  type JsonRecord,
   type Review,
   ReviewSchema,
   type RunResult,
 } from "./schemas.ts";
-
-const text = { type: "string" };
-const optional = (type: string) => ({ type: [type, "null"] });
-const oneOf = (...values: string[]) => ({ type: "string", enum: values });
-/** An object as OpenAI's strict mode wants it: every field is required. */
-const object = (properties: JsonRecord): JsonRecord => ({
-  type: "object",
-  properties,
-  required: Object.keys(properties),
-  additionalProperties: false,
-});
-
-/** The answer's JSON Schema, for the agents that can be held to one. */
-export const REVIEW_JSON_SCHEMA: JsonRecord = object({
-  verdict: oneOf("pass", "fail"),
-  body: text,
-  findings: {
-    type: "array",
-    items: object({
-      severity: oneOf("critical", "high", "medium", "low"),
-      file: text,
-      line: optional("integer"),
-      description: text,
-      example: optional("string"),
-      suggestion: optional("string"),
-    }),
-  },
-  highestSeverity: oneOf("critical", "high", "medium", "low", "none"),
-});
 
 const FORMAT = `{
   "verdict": "pass" or "fail",

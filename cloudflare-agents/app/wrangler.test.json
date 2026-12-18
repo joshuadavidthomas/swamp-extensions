@@ -13,7 +13,6 @@
   },
   "vars": {
     "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-    "AGENT_TOKEN": "test-token-0123456789",
-    "ALLOW_LOCAL_REMOTES": "true"
+    "AGENT_TOKEN": "test-token-0123456789"
   }
 }

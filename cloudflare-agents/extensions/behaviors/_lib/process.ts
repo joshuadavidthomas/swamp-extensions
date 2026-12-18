@@ -26,7 +26,7 @@ export interface CommandOutput {
 
 /**
  * Run a program to its end. A cancelled one is stopped together with every
- * program it started, such as a container build, before this rejects.
+ * program it started before this rejects.
  */
 export async function runCommand(
   { file, args, cwd, env, signal }: Command,

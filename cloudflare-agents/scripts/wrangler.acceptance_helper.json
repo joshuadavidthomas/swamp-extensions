@@ -1,0 +1,7 @@
+{
+  "name": "acceptance-helper",
+  "main": "acceptance_helper.ts",
+  "compatibility_date": "2026-12-10",
+  "artifacts": [{ "binding": "ARTIFACTS", "namespace": "default" }],
+  "services": [{ "binding": "APP", "service": "acceptance-agents" }]
+}

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The acceptance app's scripted Workers AI stand-in. It is copied beside the
+ * app's `index.ts` and replaces the `AI` binding in `wrangler dev`, so the Pi
+ * acceptance steps spend no model tokens. Never deploy it.
+ *
+ * @module
+ */
+import app from "./index.ts";
+import { PiAgent as RealPiAgent } from "./pi.ts";
+
+interface ModelRequest {
+  messages: { role: string; content?: unknown }[];
+}
+
+interface Chunk {
+  choices?: {
+    index: number;
+    delta: {
+      role?: string;
+      content?: string;
+      tool_calls?: {
+        index: number;
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[];
+    };
+    finish_reason?: string;
+  }[];
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  };
+}
+
+let calls = 0;
+
+function stream(
+  text: string,
+  finish: string,
+  tools: [string, Record<string, unknown>][] = [],
+): Response {
+  const chunk = (fields: Chunk) =>
+    `data: ${
+      JSON.stringify({
+        id: "chat-1",
+        object: "chat.completion.chunk",
+        model: "scripted",
+        choices: [],
+        ...fields,
+      })
+    }\n\n`;
+  const tool_calls = tools.map(([name, args], index) => ({
+    index,
+    id: `call-${++calls}`,
+    type: "function" as const,
+    function: { name, arguments: JSON.stringify(args) },
+  }));
+  const delta = {
+    role: "assistant",
+    content: text,
+    ...(tools.length && { tool_calls }),
+  };
+  return new Response(
+    chunk({ choices: [{ index: 0, delta }] }) +
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] }) +
+      chunk({
+        usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+      }) +
+      "data: [DONE]\n\n",
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }, { once: true });
+  });
+
+async function answer(
+  request: ModelRequest,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const { messages } = request;
+  const start = messages.findLastIndex(({ role }) => role === "user");
+  const user = messages[start]?.content;
+  const prompt = typeof user === "string" ? user : JSON.stringify(user);
+  const round = messages.slice(start)
+    .filter(({ role }) => role === "assistant").length;
+
+  if (prompt.includes("Write the numbers from 1 to 150")) {
+    await pause(3_000, signal);
+    return stream("one hundred", "stop");
+  }
+  if (prompt.includes("17*23")) return stream("391", "stop");
+  if (/pear/i.test(prompt)) return stream("pear", "stop");
+  if (prompt.includes("replace the word hello")) {
+    if (round > 0) return stream("Finished.", "stop");
+    await pause(2_000, signal);
+    return stream("", "tool_calls", [
+      ["edit", {
+        path: "greeting.txt",
+        edits: [{ oldText: "hello", newText: "goodbye" }],
+      }],
+      ["write", { path: "notes/done.md", content: "done" }],
+    ]);
+  }
+  if (prompt.includes("Now delete the file")) {
+    if (round > 0) return stream("Finished.", "stop");
+    return stream("", "tool_calls", [
+      ["delete", { path: "notes/done.md" }],
+    ]);
+  }
+  return stream("4", "stop");
+}
+
+const binding = {
+  aiGatewayLogId: null,
+  run: (
+    _model: string,
+    request: ModelRequest,
+    { signal }: { signal?: AbortSignal } = {},
+  ) => answer(request, signal),
+};
+
+export class PiAgent extends RealPiAgent {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, Object.assign({}, env, { AI: binding }));
+  }
+}
+
+export default app;

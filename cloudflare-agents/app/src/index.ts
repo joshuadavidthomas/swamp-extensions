@@ -1,31 +1,20 @@
 // SPDX-License-Identifier: MIT
-/** The Worker: authentication, then routing to one agent object. @module */
+/** The Worker: authentication, then routing to the Pi agent object. @module */
 import { routeAgentRequest } from "agents/routing";
 import { authenticate } from "./auth.ts";
-import { AGENT_CLASSES, providerOff, providersOf } from "./providers.ts";
 import {
   AGENTS_PREFIX,
   ApiError,
   failure,
   IdSchema,
   INFO_PATH,
-  type Provider,
   reply,
 } from "./protocol.ts";
 
-export { ClaudeAgent, CodexAgent } from "./container.ts";
-export { ModelEgress } from "./egress.ts";
 export { PiAgent } from "./pi.ts";
 
-/** The agents that clients may reach, by their path. */
-const AGENTS = new Map(
-  Object.entries(AGENT_CLASSES).map(([provider, className]) => [
-    className.replace("Agent", "-agent").toLowerCase(),
-    provider as Provider,
-  ]),
-);
-
-const CLASSES: ReadonlySet<string> = new Set(Object.values(AGENT_CLASSES));
+/** The Durable Object class of the one agent. */
+const CLASSES: ReadonlySet<string> = new Set(["PiAgent"]);
 
 /** Refuse a route the SDK matched unless it leads to an agent session. */
 function checkRoute(route: { className: string; name: string }): void {
@@ -44,16 +33,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return reply({
       app: "@josh/cloudflare-agents",
       version: env.VERSION.id,
-      providers: providersOf(env),
+      providers: { pi: { defaultModel: env.PI_MODEL } },
     });
   }
-  // An app without containers has no such object to ask.
-  const [, prefix, agents, agent = ""] = pathname.split("/");
-  const provider = AGENTS.get(agent);
-  if (
-    `${prefix}/${agents}` === AGENTS_PREFIX && provider &&
-    provider !== "pi" && !env[AGENT_CLASSES[provider]]
-  ) throw providerOff(provider);
   const response = await routeAgentRequest(request, env, {
     prefix: AGENTS_PREFIX,
     onBeforeRequest: (_request, route) => checkRoute(route),

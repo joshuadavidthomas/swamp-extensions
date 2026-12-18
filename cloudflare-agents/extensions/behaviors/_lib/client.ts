@@ -21,7 +21,6 @@ import {
   type Effort,
   EnvelopeSchema,
   INFO_PATH,
-  type JsonRecord,
   type JsonValue,
   MADE_BY,
   type Messages,
@@ -41,8 +40,6 @@ const MAX_MESSAGE_LENGTH = 500;
 export interface ClientOptions {
   url: string;
   token: string;
-  /** The token of the code's remote, to keep it out of messages too. */
-  codeToken?: string;
   /** Limit for one request, on top of any time the app is asked to wait. */
   timeoutMs: number;
   signal: AbortSignal;
@@ -61,8 +58,7 @@ export interface OperationAddress extends SessionAddress {
 
 /** Code for an operation, as the app takes it. */
 export interface CodeSource {
-  remote: string;
-  token: string;
+  repo: string;
   commit: string;
   /** Without one, the agent can only read. */
   branch?: string;
@@ -73,7 +69,6 @@ export interface Submission {
   prompt: string;
   model?: string;
   effort?: Effort;
-  outputSchema?: JsonRecord;
   code?: CodeSource;
 }
 
@@ -124,10 +119,10 @@ export class AppClient {
   }
 
   /** Let a failed operation go on from where it failed. */
-  async retry(address: OperationAddress, token: string): Promise<Receipt> {
+  async retry(address: OperationAddress): Promise<Receipt> {
     return await this.#receipt(address, {
       path: `${pathOf(address)}/${address.operationId}/retry`,
-      body: { token },
+      method: "POST",
     });
   }
 
@@ -308,12 +303,7 @@ export class AppClient {
   }
 
   #redact(text: string, spell = (token: string) => token): string {
-    const { token, codeToken } = this.options;
-    return [token, codeToken].filter((secret) => secret !== undefined)
-      .reduce(
-        (clean, secret) => clean.replaceAll(spell(secret), "[redacted]"),
-        text,
-      );
+    return text.replaceAll(spell(this.options.token), "[redacted]");
   }
 }
 

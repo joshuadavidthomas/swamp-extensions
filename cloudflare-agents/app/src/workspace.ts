@@ -18,7 +18,7 @@ import {
   type CodeState,
   MAX_CHANGED_FILES,
 } from "./protocol.ts";
-import { CodeError, type Remote } from "./remote.ts";
+import { CodeError, PUSH_LIMITS, type Remote } from "./remote.ts";
 
 /** The only directory the agent's tools reach. */
 const ROOT = "/workspace";
@@ -100,8 +100,6 @@ export interface CodePlace {
   commit(target: CodeTarget, message: string): Promise<CommitResult>;
   /** Push the commit, unless an earlier attempt already did. */
   push(remote: Remote, target: CodeTarget, commit: string): Promise<void>;
-  /** The commit is recorded, so only `push` is still to come. */
-  release?(): Promise<void>;
   /** Delete the code, and all that is left of it. */
   clear(): Promise<void>;
 }
@@ -124,7 +122,7 @@ export class CodeWorkspace implements CodePlace {
     const { tools, execute } = createPiTools({
       workspace: this.#workspace,
       root: ROOT,
-      // Running commands needs a backend, such as a container.
+      // No command backend is installed: Pi has file tools only.
       exec: { backends: {} },
       readonly: readOnly,
     });
@@ -200,6 +198,7 @@ export class CodeWorkspace implements CodePlace {
         index === " " ? [] : [{ path, change: CHANGES[index] }],
     );
     if (changedFiles.length === 0) return UNCHANGED;
+    await this.#checkFileSizes(changedFiles);
     const { oid } = await git.commit({ dir, message, author: AUTHOR });
     return {
       changed: true,
@@ -238,6 +237,16 @@ export class CodeWorkspace implements CodePlace {
     }
   }
 
+  /** Refuse a changed file that Artifacts would not take in a push. */
+  async #checkFileSizes(files: ChangedFile[]): Promise<void> {
+    for (const { path, change } of files) {
+      if (change === "deleted") continue;
+      const stat = await this.#workspace.fs.lstat(`${ROOT}/${path}`);
+      const problem = fileTooLarge(path, stat.size);
+      if (problem) throw problem;
+    }
+  }
+
   async #exists(path: string): Promise<boolean> {
     return await this.#workspace.provider().exists(path);
   }
@@ -263,4 +272,19 @@ export class CodeWorkspace implements CodePlace {
       ws: this.#workspace,
     });
   }
+}
+
+/** Refuse one file that is over Artifacts' 32 MiB file limit. */
+export function fileTooLarge(
+  path: string,
+  size: number,
+): CodeError | undefined {
+  if (size <= PUSH_LIMITS.fileBytes) return undefined;
+  const mib = (size / 1_048_576).toFixed(1);
+  return new CodeError(
+    "too_large",
+    `The file ${path} is ${mib} MiB, and Artifacts allows ${
+      PUSH_LIMITS.fileBytes / 1_048_576
+    } MiB per file.`,
+  );
 }

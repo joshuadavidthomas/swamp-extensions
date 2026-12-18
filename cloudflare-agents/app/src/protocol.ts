@@ -21,9 +21,6 @@ export const MAX_REQUEST_BYTES = 1_048_576;
 /** Session and operation ids: safe in a URL path without encoding. */
 export const IdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-/** A token for a Git remote: printable, so it fits in a header. */
-const GitTokenSchema = z.string().regex(/^[\x21-\x7e]{8,4096}$/);
-
 /**
  * A branch name that every Git host takes: letters, digits, and `._/-`, and
  * none of the sequences Git forbids.
@@ -32,11 +29,15 @@ const BranchSchema = z.string().max(200).regex(
   /^(?!refs\/|HEAD$)(?!.*(\.\.|\/\/|\/\.|\.lock(\/|$)))[A-Za-z0-9][A-Za-z0-9._/-]*(?<![./])$/,
 );
 
+/** A repository name in the app's Artifacts namespace. */
+const RepoSchema = z.string().min(1).max(256).regex(
+  /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+);
+
 /** The code an operation works on, and where its changes go. */
 export const CodeSchema = z.strictObject({
-  /** Address of any Git repository over HTTPS. */
-  remote: z.string().min(1).max(2048),
-  token: GitTokenSchema,
+  /** Name of the repo in the app's Artifacts namespace. */
+  repo: RepoSchema,
   /** Full id of the commit to start from. */
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   /**
@@ -54,14 +55,9 @@ export const SubmitSchema = z.strictObject({
   prompt: z.string().min(1),
   model: z.string().max(256).regex(/^[A-Za-z0-9@][^\s\p{Cc}]*$/u).optional(),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
-  /** JSON Schema that the answer must match. */
-  outputSchema: z.record(z.string(), z.json()).optional(),
   code: CodeSchema.optional(),
 });
 export type SubmitRequest = z.output<typeof SubmitSchema>;
-
-/** Body of `POST .../operations/<operationId>/retry`. */
-export const RetrySchema = z.strictObject({ token: GitTokenSchema });
 
 /** Query of `GET .../operations/<operationId>`. */
 export const WaitSchema = z.coerce.number().int().min(0).max(MAX_WAIT_MS);
@@ -95,8 +91,8 @@ export interface Outcome {
   /** The final answer. */
   text?: string;
   /**
-   * Why there is no answer: `aborted`, `container_lost`, or another word of the
-   * SDK's. `error` says more if the agent did.
+   * Why there is no answer: `aborted` or another word of the SDK's. `error`
+   * says more if the agent did.
    */
   reason?: string;
   model?: string;
@@ -120,7 +116,7 @@ export const MAX_CHANGED_FILES = 1_000;
 
 /** How an operation's code work goes, and what came of it. */
 export interface CodeState {
-  remote: string;
+  repo: string;
   startCommit: string;
   /** Missing when the agent only reads. */
   branch?: string;
@@ -143,10 +139,6 @@ export type Failure = {
     | "commit_not_found"
     | "branch_exists"
     | "token_refused"
-    /** The token is gone, so it has to be sent again. */
-    | "token_missing"
-    /** The container is gone, and the agent's changes with it. */
-    | "workspace_lost"
     /** The app was stopped in the middle and could not go on. */
     | "interrupted";
   message: string;
@@ -177,7 +169,7 @@ export interface TranscriptMessage {
 }
 
 /** The agents an app can have. */
-export type Provider = "pi" | "claude" | "codex";
+export type Provider = "pi";
 
 export interface ProviderInfo {
   /** Model of a session that names none. */

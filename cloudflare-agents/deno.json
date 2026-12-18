@@ -12,9 +12,9 @@
   },
   "tasks": {
     "check": "deno check extensions/behaviors/**/*.ts scripts/*.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
-    "lint": "deno lint extensions/behaviors scripts app/src app/test app/container app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
-    "fmt": "deno fmt extensions/behaviors scripts app/src app/test app/container app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
-    "fmt:check": "deno fmt --check extensions/behaviors scripts app/src app/test app/container app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
+    "lint": "deno lint extensions/behaviors scripts app/src app/test app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
+    "fmt": "deno fmt extensions/behaviors scripts app/src app/test app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
+    "fmt:check": "deno fmt --check extensions/behaviors scripts app/src app/test app/vitest.config.ts ../scripts/spec_report.ts ../scripts/verify_behavior_contracts.ts",
     "verify:contracts": "deno run --no-lock --allow-env --allow-read ../scripts/verify_behavior_contracts.ts",
     "test": "deno task verify:contracts && deno test --allow-env --allow-read --allow-write --allow-run --allow-net=127.0.0.1 extensions/behaviors scripts",
     "test:app": "cd app && npm ci --no-audit --no-fund && npm run typecheck && npm test",

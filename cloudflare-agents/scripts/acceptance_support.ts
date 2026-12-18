@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 /** What the acceptance steps share: processes, repositories, and checks. @module */
 import { writeApp } from "../extensions/behaviors/_lib/app_files.ts";
-import type { Provider } from "../extensions/behaviors/_lib/schemas.ts";
-import { git, GitServer } from "./git_server.ts";
-import type { ModelServer } from "./model_server.ts";
+import { git } from "./git_server.ts";
 
 export const APP_PORT = 8971;
 export const PROXY_PORT = 8972;
@@ -12,8 +10,6 @@ export const APP = `http://127.0.0.1:${APP_PORT}`;
 export const PROXY = `http://127.0.0.1:${PROXY_PORT}`;
 export const ROOT = new URL("..", import.meta.url).pathname;
 export const TOKEN = crypto.randomUUID() + crypto.randomUUID();
-/** The Git server's token, which no file may have afterwards. */
-export const GIT_TOKEN = `canary-${crypto.randomUUID()}`;
 export const LONG_PROMPT =
   "Write the numbers from 1 to 150 in words, one per line. Nothing else.";
 
@@ -69,90 +65,85 @@ export async function killTree(child: Deno.ChildProcess): Promise<void> {
   await child.status;
 }
 
-/** Keys of the two model providers, which no container may see. */
-export const ANTHROPIC_KEY = `canary-${crypto.randomUUID()}`;
-export const OPENAI_KEY = `canary-${crypto.randomUUID()}`;
-
-/**
- * The app with one more route, which stops one agent's object as Cloudflare
- * does when it moves or updates it. The session's container keeps running.
- */
-const CRASH = `
-import app, { ClaudeAgent as Claude, CodexAgent as Codex } from "./index.ts";
-export * from "./index.ts";
-export class ClaudeAgent extends Claude {
-  crash() { this.ctx.abort("crash"); }
+interface RepoInfo {
+  name: string;
+  remote: string;
+  token: string;
 }
-export class CodexAgent extends Codex {
-  crash() { this.ctx.abort("crash"); }
-}
-export default {
-  async fetch(request, env) {
-    const [, route, name, session] = new URL(request.url).pathname.split("/");
-    if (route !== "crash") return app.fetch(request, env);
-    await env[name].getByName(session).crash().catch(() => {});
-    return Response.json({ crashed: true });
-  },
-};
-`;
 
-export interface DevOptions {
-  /** Start Claude Code and Codex in containers, with this model. */
-  model?: ModelServer;
+/** Creates repos and tokens in the app's local Artifacts namespace. */
+export class ArtifactsHelper {
+  async create(name: string): Promise<RepoInfo> {
+    const response = await fetch(`${APP}/_/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return await response.json() as RepoInfo;
+  }
+
+  async token(
+    repo: string,
+    scope: "read" | "write",
+    ttl = 600,
+  ): Promise<{ remote: string; token: string }> {
+    const response = await fetch(`${APP}/_/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo, scope, ttl }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return await response.json() as { remote: string; token: string };
+  }
 }
 
 /**
  * The app as a deployment would write it, in `wrangler dev`, with storage that
- * survives a restart.
+ * survives a restart, plus a test-only Worker that shares its Artifacts
+ * namespace and passes the app's own requests through.
  */
 export class DevServer {
   #child?: Deno.ChildProcess;
 
-  constructor(
-    private readonly dir: string,
-    private readonly options: DevOptions = {},
-  ) {}
+  constructor(private readonly dir: string) {}
 
-  /** Put the app and its secrets in place. */
+  /** Put the app in place. */
   async prepare(): Promise<void> {
-    const { model } = this.options;
-    const secrets = {
-      AGENT_TOKEN: TOKEN,
-      ...(model && {
-        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
-        OPENAI_API_KEY: OPENAI_KEY,
-      }),
-    };
     const app = `${this.dir}/app`;
     await Deno.mkdir(app);
     await writeApp(app, (path) => `${ROOT}${path}`, {
       workerName: "acceptance-agents",
       owner: "acceptance",
-      secrets: Object.keys(secrets),
-      containers: model !== undefined,
-      vars: {
-        ALLOW_LOCAL_REMOTES: "true",
-        ...(model && {
-          CONTAINER_PROVIDERS: "claude,codex",
-          ANTHROPIC_BASE_URL: model.url,
-          OPENAI_BASE_URL: model.url,
-        }),
-      },
+      secrets: ["AGENT_TOKEN"],
+      artifactsNamespace: "default",
+      vars: {},
     });
-    if (model) {
-      await Deno.writeTextFile(`${app}/src/crash.ts`, CRASH);
-      const config = JSON.parse(
-        await Deno.readTextFile(`${app}/wrangler.json`),
-      );
-      config.main = "src/crash.ts";
-      await Deno.writeTextFile(`${app}/wrangler.json`, JSON.stringify(config));
-    }
+    // A secondary Worker in one Wrangler session does not get the env file, so
+    // the test token goes into this temporary configuration as a plain var.
+    // The scripted model replaces Workers AI, so no model is billed.
+    const file = `${app}/wrangler.json`;
+    const config = JSON.parse(await Deno.readTextFile(file));
+    config.vars = { ...config.vars, AGENT_TOKEN: TOKEN };
+    delete config.secrets;
+    delete config.ai;
+    config.main = "src/acceptance_model.ts";
+    await Deno.writeTextFile(file, JSON.stringify(config, null, 2));
+    await Deno.copyFile(
+      `${ROOT}scripts/acceptance_model.txt`,
+      `${app}/src/acceptance_model.ts`,
+    );
     await Deno.symlink(`${ROOT}app/node_modules`, `${app}/node_modules`);
-    const lines = Object.entries(secrets)
-      .map(([name, value]) => `${name}=${value}\n`);
-    await Deno.writeTextFile(`${this.dir}/env`, lines.join(""), {
-      mode: 0o600,
-    });
+    const helper = `${this.dir}/helper`;
+    await Deno.mkdir(helper);
+    await Deno.copyFile(
+      `${ROOT}scripts/wrangler.acceptance_helper.json`,
+      `${helper}/wrangler.json`,
+    );
+    await Deno.copyFile(
+      `${ROOT}scripts/acceptance_helper.ts`,
+      `${helper}/acceptance_helper.ts`,
+    );
   }
 
   async start(): Promise<void> {
@@ -165,10 +156,13 @@ export class DevServer {
       args: [
         "node_modules/wrangler/bin/wrangler.js",
         "dev",
+        "-c",
+        `${this.dir}/helper/wrangler.json`,
+        "-c",
+        "wrangler.json",
         "--ip=127.0.0.1",
         `--port=${APP_PORT}`,
         `--persist-to=${this.dir}/state`,
-        `--env-file=${this.dir}/env`,
         "--show-interactive-dev-session=false",
       ],
       // Killed, it leaves its temporary files: keep them where they go away.
@@ -194,8 +188,7 @@ export class DevServer {
         (await app("/v3/info").catch(() => undefined))?.status === 200
           ? true
           : undefined,
-      // The first start builds the image.
-      this.options.model ? 900_000 : 120_000,
+      120_000,
     );
   }
 
@@ -269,7 +262,6 @@ export class Proxy {
 /** A throwaway Swamp repository with one runner behavior, `agent`. */
 export class Repo {
   #workspace?: string;
-  readonly #agents = new Set<Provider>();
 
   constructor(
     readonly dir: string,
@@ -325,18 +317,6 @@ export class Repo {
     ]);
   }
 
-  /** Add a behavior for one more agent, under the agent's name. */
-  async agent(provider: Provider): Promise<void> {
-    if (this.#agents.has(provider)) return;
-    this.#agents.add(provider);
-    await this.swamp([
-      ...["behavior", "create", "@josh/cloudflare-agents/runner", provider],
-      ...["--global-arg", `url=${PROXY}`],
-      ...["--global-arg", `provider=${provider}`],
-      ...["--global-arg", 'token=${{ vault.get("default", "AGENT_TOKEN") }}'],
-    ]);
-  }
-
   method(
     name: string,
     inputs: Record<string, string>,
@@ -378,23 +358,31 @@ export class Repo {
 
 /** The inputs of a run on a checkout's snapshot. */
 export type CheckoutInputs = {
-  codeRemote: string;
-  codeToken: string;
+  codeRepo: string;
   codeCommit: string;
   codeBranch: string;
 };
+
+let checkouts = 0;
 
 /** A checkout with work that was never committed, and its snapshot. */
 export class Checkout {
   private constructor(
     private readonly dir: string,
+    readonly repo: string,
     readonly remote: string,
     readonly commit: string,
+    private readonly helper: ArtifactsHelper,
   ) {}
 
-  /** Takes the snapshot with plain Git and pushes it to the server. */
-  static async create(dir: string, server: GitServer): Promise<Checkout> {
+  /** Takes the snapshot with plain Git and pushes it to the local Artifacts repo. */
+  static async create(
+    dir: string,
+    helper: ArtifactsHelper,
+  ): Promise<Checkout> {
     await Deno.mkdir(dir);
+    const name = `code-${++checkouts}-${crypto.randomUUID().slice(0, 8)}`;
+    const created = await helper.create(name);
     git(dir, "init", "--quiet", "-b", "main");
     await Deno.writeTextFile(`${dir}/greeting.txt`, "hello world\n");
     await Deno.writeTextFile(`${dir}/LICENSE`, "Do what you like.\n");
@@ -412,16 +400,22 @@ export class Checkout {
       dir,
       ...["commit-tree", "-p", "HEAD", "-m", "snapshot", tree],
     );
-    const checkout = new Checkout(dir, server.empty(), snapshot);
-    await checkout.#remote("push", `${snapshot}:refs/heads/snapshot`);
+    const checkout = new Checkout(
+      dir,
+      created.name,
+      created.remote,
+      snapshot,
+      helper,
+    );
+    const { token } = await helper.token(name, "write");
+    await checkout.#remote("push", `${snapshot}:refs/heads/snapshot`, token);
     return checkout;
   }
 
   /** The inputs of a run on this snapshot. */
   inputs(branch: string): CheckoutInputs {
     return {
-      codeRemote: this.remote,
-      codeToken: GIT_TOKEN,
+      codeRepo: this.repo,
       codeCommit: this.commit,
       codeBranch: branch,
     };
@@ -429,7 +423,8 @@ export class Checkout {
 
   /** Fetch a result branch; returns its commits and its diff. */
   async fetch(branch: string): Promise<{ commits: string[]; diff: string }> {
-    await this.#remote("fetch", `${branch}:${branch}`);
+    const { token } = await this.helper.token(this.repo, "read");
+    await this.#remote("fetch", `${branch}:${branch}`, token);
     const range = `${this.commit}..${branch}`;
     return {
       commits: git(this.dir, "rev-list", range).split("\n").filter(Boolean),
@@ -437,9 +432,8 @@ export class Checkout {
     };
   }
 
-  /** Not with `git`, which would stop the server in this same process. */
-  async #remote(command: string, refs: string): Promise<void> {
-    const basic = btoa(`x-access-token:${GIT_TOKEN}`);
+  /** Not with the Git server in this process: Artifacts is a real remote. */
+  async #remote(command: string, refs: string, token: string): Promise<void> {
     const { success, stderr } = await new Deno.Command("git", {
       args: [command, "--quiet", this.remote, refs],
       cwd: this.dir,
@@ -447,7 +441,7 @@ export class Checkout {
         GIT_TERMINAL_PROMPT: "0",
         GIT_CONFIG_COUNT: "1",
         GIT_CONFIG_KEY_0: "http.extraHeader",
-        GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+        GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`,
       },
     }).output();
     if (!success) {
@@ -481,14 +475,10 @@ export function checkDiff(diff: string): void {
 }
 
 /** The runner gives each operation a session with the operation's own id. */
-export const sessionPath = (id: string, provider: Provider = "pi") =>
-  `/v3/agents/${provider}-agent/${id}`;
+export const sessionPath = (id: string) => `/v3/agents/pi-agent/${id}`;
 /** What the app says about an operation: its status, or an error code. */
-export async function statusOf(
-  id: string,
-  provider?: Provider,
-): Promise<string> {
-  const { body } = await app(`${sessionPath(id, provider)}/operations/${id}`);
+export async function statusOf(id: string): Promise<string> {
+  const { body } = await app(`${sessionPath(id)}/operations/${id}`);
   return body.operation?.status ?? body.error.code;
 }
 
@@ -517,10 +507,9 @@ export async function checkOneAnswer(id: string): Promise<void> {
 export async function untilPhase(
   id: string,
   phase: string,
-  provider?: Provider,
 ): Promise<void> {
   await until(`${id} to be ${phase}`, async () => {
-    const { body } = await app(`${sessionPath(id, provider)}/operations/${id}`);
+    const { body } = await app(`${sessionPath(id)}/operations/${id}`);
     const { status, code } = body.operation ?? {};
     if (status && status !== "running") {
       throw new Error(`It ended before it was ${phase}: ${status}`);
@@ -531,12 +520,10 @@ export async function untilPhase(
 
 export interface World {
   dir: string;
-  git: GitServer;
+  artifacts: ArtifactsHelper;
   dev: DevServer;
   proxy: Proxy;
   repo: Repo;
-  /** Only in a run with containers. */
-  model?: ModelServer;
 }
 
 /** A title and what it does, by name. */

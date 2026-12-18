@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc && tsc -p container",
+    "typecheck": "tsc",
     "test": "vitest run"
   },
   "engines": {

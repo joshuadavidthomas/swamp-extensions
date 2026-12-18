@@ -6,11 +6,10 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.14";
-import { inert, type JsonObject } from "../../scripts/spec_report.ts";
+import { type JsonObject } from "../../scripts/spec_report.ts";
 import {
   AGENT_IMPORTS,
   APP_PACKAGES,
-  CONTAINER_PACKAGES,
   fetchLatest,
   isBehind,
   type Latest,
@@ -47,11 +46,6 @@ function pinned(): Pinned {
       ["wrangler", "4.175.0"],
       ["@cloudflare/workers-types", "5.20261216.1"],
     ]),
-    container: new Map([
-      ["agents", "0.37.1"],
-      ["@anthropic-ai/claude-code", "2.1.289"],
-      ["@openai/codex", "0.157.0"],
-    ]),
   };
 }
 
@@ -60,8 +54,6 @@ function latest(): Map<string, Latest> {
     ["agents", "0.37.1"],
     ["wrangler", "4.175.0"],
     ["@cloudflare/workers-types", "5.20261216.1"],
-    ["@anthropic-ai/claude-code", "2.1.289"],
-    ["@openai/codex", "0.157.0"],
   ];
   return new Map(
     versions.map(([name, version]) => [
@@ -71,37 +63,14 @@ function latest(): Map<string, Latest> {
   );
 }
 
-Deno.test("the pinned versions are read from both lock files", async () => {
+Deno.test("the pinned versions are read from the app's lock file", async () => {
   const versions = await readPinned();
   for (const name of APP_PACKAGES) {
     assertMatch(versions.app.get(name) ?? "", /^\d+\.\d+\.\d+$/);
   }
-  for (const name of CONTAINER_PACKAGES) {
-    assertMatch(versions.container.get(name) ?? "", /^\d+\.\d+\.\d+$/);
-  }
-  assertEquals(
-    versions.container.get("agents"),
-    versions.app.get("agents"),
-  );
-});
-
-Deno.test("the container's agents package must equal the app's", async () => {
-  await assertRejects(
-    () =>
-      readPinned((lockFile, name) =>
-        Promise.resolve(
-          name === "agents" && lockFile.includes("container")
-            ? "0.38.0"
-            : "0.37.1",
-        )
-      ),
-    Error,
-    "container's agents package",
-  );
 });
 
 Deno.test("versions compare numerically and reject non-stable versions", async () => {
-  assert(isBehind("0.157.0", "0.179.0"));
   assert(isBehind("4.175.0", "4.176.0"));
   assert(isBehind("5.20261215.9", "5.20261216.1"));
   assertEquals(isBehind("0.37.1", "0.37.1"), false);
@@ -129,25 +98,11 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
     version: "4.176.0",
     manifest: manifest("wrangler", "4.176.0"),
   });
-  current.set("@anthropic-ai/claude-code", {
-    version: "2.1.352",
-    manifest: manifest("@anthropic-ai/claude-code", "2.1.352"),
-  });
-  current.set("@openai/codex", {
-    version: "0.179.0",
-    manifest: manifest("@openai/codex", "0.179.0"),
-  });
   const body = report(pinned(), current) ?? "";
   for (
     const line of [
-      "- `agents` (app and container): pinned `0.37.1`, latest `0.38.0`",
-      "- `wrangler` (app): pinned `4.175.0`, latest `4.176.0`",
-      `- \`${
-        inert("@anthropic-ai/claude-code")
-      }\` (container): pinned \`2.1.289\`, latest \`2.1.352\``,
-      `- \`${
-        inert("@openai/codex")
-      }\` (container): pinned \`0.157.0\`, latest \`0.179.0\``,
+      "- `agents`: pinned `0.37.1`, latest `0.38.0`",
+      "- `wrangler`: pinned `4.175.0`, latest `4.176.0`",
       "deno task pack",
     ]
   ) assertStringIncludes(body, line);
@@ -155,14 +110,12 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
     body.split("\n").filter((line) => line.startsWith("- `agents`")).length,
     1,
   );
-  assert(!body.includes("workers-types` (app): pinned"));
+  assert(!body.includes("workers-types`:"));
 });
 
 Deno.test("a removed agents export is drift", () => {
   const current = latest();
-  const kept = AGENT_IMPORTS.filter((subpath) =>
-    subpath !== "agents/harness/container/runtime"
-  );
+  const kept = AGENT_IMPORTS.filter((subpath) => subpath !== "agents/tasks");
   current.set("agents", {
     version: "0.38.0",
     manifest: manifest("agents", "0.38.0", exportsMap(kept)),
@@ -170,7 +123,7 @@ Deno.test("a removed agents export is drift", () => {
   const body = report(pinned(), current) ?? "";
   assertStringIncludes(body, "## Exports no longer offered");
   assertStringIncludes(body, "`0.38.0`");
-  assertStringIncludes(body, "- `agents/harness/container/runtime`");
+  assertStringIncludes(body, "- `agents/tasks`");
   assertEquals(missingExports(exportsMap()), []);
 });
 
@@ -189,15 +142,15 @@ Deno.test("subpath exports handle the root, null entries, and patterns", async (
   );
   assertEquals(
     missingExports({ "./harness/*": "./dist/harness/*/index.js" }, [
-      "agents/harness/container/runtime",
+      "agents/harness/pi",
     ]),
     [],
   );
   assertEquals(
     missingExports({ "./other/*": "./dist/other/*.js" }, [
-      "agents/harness/container/runtime",
+      "agents/harness/pi",
     ]),
-    ["agents/harness/container/runtime"],
+    ["agents/harness/pi"],
   );
   await assertRejects(
     () => Promise.resolve().then(() => missingExports(undefined)),
@@ -231,8 +184,6 @@ Deno.test("fetchLatest reads each latest manifest from the registry", async () =
       "@earendil-works/pi-telemetry",
       "wrangler",
       "@cloudflare/workers-types",
-      "@anthropic-ai/claude-code",
-      "@openai/codex",
     ].map(latestUrl).sort(),
   );
   assertEquals(found.get("agents")?.version, "1.2.3");
@@ -278,9 +229,9 @@ Deno.test("the exit status tells drift from no drift", async () => {
     0,
   );
   const behind = latest();
-  behind.set("@openai/codex", {
-    version: "0.179.0",
-    manifest: manifest("@openai/codex", "0.179.0"),
+  behind.set("wrangler", {
+    version: "4.176.0",
+    manifest: manifest("wrangler", "4.176.0"),
   });
   assertEquals(
     await run(
@@ -294,12 +245,7 @@ Deno.test("the exit status tells drift from no drift", async () => {
 
 async function importedSubpaths(): Promise<string[]> {
   const found = new Set<string>();
-  for (
-    const folder of [
-      new URL("../app/src/", import.meta.url),
-      new URL("../app/container/", import.meta.url),
-    ]
-  ) {
+  for (const folder of [new URL("../app/src/", import.meta.url)]) {
     for await (const entry of Deno.readDir(folder)) {
       if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
       const source = await Deno.readTextFile(new URL(entry.name, folder));

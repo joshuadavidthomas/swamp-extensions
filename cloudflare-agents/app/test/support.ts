@@ -5,6 +5,7 @@ import { inject } from "vitest";
 import type { Branch, Fault, Files, Seen } from "../../scripts/git_types.ts";
 import app from "../src/index.ts";
 import type { CodeSource, SubmitRequest } from "../src/protocol.ts";
+import { ARTIFACTS, GIT_TOKEN } from "./artifacts.ts";
 import { ai, says } from "./worker.ts";
 
 export const TOKEN = "test-token-0123456789";
@@ -33,7 +34,11 @@ export async function call(path: string, options: Call = {}) {
     `https://app.example${path}`,
     { method, headers, body },
   );
-  const response = await app.fetch(request, { ...env, ...options.env });
+  const response = await app.fetch(request, {
+    ...env,
+    ...options.env,
+    ARTIFACTS,
+  });
   // deno-lint-ignore no-explicit-any
   return { status: response.status, body: await response.json<any>() };
 }
@@ -51,10 +56,8 @@ export function session() {
       }),
     read: (waitMs = 10_000, operationId = "op") =>
       call(`${base}/operations/${operationId}?waitMs=${waitMs}`),
-    retry: (token: string, operationId = "op") =>
-      call(`${base}/operations/${operationId}/retry`, {
-        body: JSON.stringify({ token }),
-      }),
+    retry: (operationId = "op") =>
+      call(`${base}/operations/${operationId}/retry`, { method: "POST" }),
     abort: (operationId = "op") =>
       call(`${base}/operations/${operationId}/abort`, { method: "POST" }),
     remove: (query = "") => call(`${base}${query}`, { method: "DELETE" }),
@@ -79,7 +82,7 @@ export const codeOf = ({ status, body }: Awaited<ReturnType<typeof call>>) => [
 
 /** The Git server's address and the token it wants. */
 export const GIT = inject("gitServer");
-export const GIT_TOKEN = inject("gitToken");
+export { ARTIFACTS, GIT_TOKEN };
 
 /** A value the Git server's control route can take. */
 type ControlValue =
@@ -103,21 +106,25 @@ async function control(action: string, input: ControlBody = {}): Promise<any> {
   return await response.json();
 }
 
+let repos = 0;
+
 /** A new repository on the Git server, with one commit per entry. */
 export async function repository(...history: Files[]) {
   const { remote, commits }: { remote: string; commits: string[] } =
     await control("create", { history });
+  const repo = `repo${++repos}`;
+  ARTIFACTS.register(repo, remote);
   const path = new URL(remote).pathname;
   const commit = commits.at(-1)!;
   const seen = (): Promise<Seen[]> => control("seen", { match: path });
   return {
+    repo,
     remote,
     commit,
     commits,
     /** What to send as `code`. */
     code: (change: Partial<CodeSource> = {}): CodeSource => ({
-      remote,
-      token: GIT_TOKEN,
+      repo,
       commit,
       branch: "result",
       ...change,
@@ -131,7 +138,6 @@ export async function repository(...history: Files[]) {
       control("fault", { match, fault, times, path }),
     /** Run a script before each push. */
     hook: (script: string) => control("hook", { remote, script }),
-    bearerOnly: () => control("bearer", { remote }),
     seen,
     /** Whether a request whose address has `match` has come in. */
     reached: (match: string) => async () =>

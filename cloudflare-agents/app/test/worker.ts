@@ -2,6 +2,7 @@
 /** The app with a scripted model in place of Workers AI. @module */
 import app from "../src/index.ts";
 import { PiAgent as RealPiAgent } from "../src/pi.ts";
+import { ARTIFACTS } from "./artifacts.ts";
 
 /** The parts of a model request a test looks at. */
 export interface ModelRequest {
@@ -133,7 +134,7 @@ const binding = {
 
 export class PiAgent extends RealPiAgent {
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, Object.assign({}, env, { AI: binding }));
+    super(ctx, Object.assign({}, env, { AI: binding, ARTIFACTS }));
   }
 }
 

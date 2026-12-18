@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The routes of one agent object, the same for every harness. A subclass adds
- * the harness: the SDK's `PiHarness`, or its `ContainerHarness` for Claude Code
- * and Codex.
+ * The routes of one agent object, the same for every contract. Pi's Durable
+ * Object adds the SDK's `PiHarness`.
  *
  * @module
  */
@@ -19,7 +18,6 @@ import {
   type Outcome,
   type Receipt,
   reply,
-  RetrySchema,
   type SubmitRequest,
   SubmitSchema,
   type TranscriptMessage,
@@ -93,13 +91,13 @@ const KINDS = {
 const kindOf = ({ code }: SubmitRequest): SessionKind =>
   code ? code.branch ? "code" : "review" : "plain";
 
-/** What makes two submissions the same. A token may be a new one. */
+/** What makes two submissions the same. */
 async function digest(
-  { prompt, model, effort, outputSchema, code }: SubmitRequest,
+  { prompt, model, effort, code }: SubmitRequest,
 ): Promise<string> {
   const same = [
-    ...[prompt, model, effort, outputSchema],
-    ...[code?.remote, code?.commit, code?.branch],
+    ...[prompt, model, effort],
+    ...[code?.repo, code?.commit, code?.branch],
   ];
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -109,10 +107,7 @@ async function digest(
 }
 
 /** A prompt with what the agent needs to know about it. */
-export type Ask = Pick<
-  SubmitRequest,
-  "operationId" | "prompt" | "effort" | "outputSchema"
->;
+export type Ask = Pick<SubmitRequest, "operationId" | "prompt" | "effort">;
 
 /** One session of one agent, addressed by its Durable Object's name. */
 export abstract class SessionAgent extends DurableObject<Env> {
@@ -186,8 +181,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
       route === "operations" && request.method === "POST" &&
       rest.length === 1 && rest[0] === "retry"
     ) {
-      const { token } = await readBody(request, RetrySchema);
-      const receipt = await this.#inTurn(() => this.#retry(id!, token));
+      const receipt = await this.#inTurn(() => this.#retry(id!));
       return reply({ receipt });
     }
     if (
@@ -254,7 +248,7 @@ export abstract class SessionAgent extends DurableObject<Env> {
         `${KINDS[fixed]} Start a new session for this.`,
       );
     }
-    if (code) this.code.check(operationId, code);
+    if (code) this.code.check(operationId);
     kv.put(KIND_KEY, kind);
     try {
       await this.prepare(request);
@@ -271,9 +265,9 @@ export abstract class SessionAgent extends DurableObject<Env> {
     return this.#receipt(operationId, accepted);
   }
 
-  async #retry(operationId: string, token: string): Promise<Receipt> {
+  async #retry(operationId: string): Promise<Receipt> {
     if (!this.code.get(operationId)) throw unknownOperation(operationId);
-    await this.code.retry(operationId, token);
+    await this.code.retry(operationId);
     return this.#receipt(operationId, false);
   }
 
@@ -349,8 +343,8 @@ export abstract class SessionAgent extends DurableObject<Env> {
     if (!record) throw unknownOperation(operationId);
     const { phase, finished, failure, result } = record;
     const identity = { operationId, session: this.ctx.id.name! };
-    const { remote, startCommit, branch } = record;
-    const code = { remote, startCommit, branch, ...result };
+    const { repo, startCommit: start, branch } = record;
+    const code = { repo, startCommit: start, branch, ...result };
     if (!finished) {
       return { ...identity, status: "running", code: { ...code, phase } };
     }

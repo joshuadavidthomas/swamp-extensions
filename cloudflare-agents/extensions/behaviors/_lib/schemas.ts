@@ -27,8 +27,6 @@ export const INFO_PATH = "/v3/info";
 /** Agents an app can run, with each one's path segment. */
 export const AGENT_PATHS = {
   pi: "pi-agent",
-  claude: "claude-agent",
-  codex: "codex-agent",
 } as const;
 /** An agent an app can run. */
 export type Provider = keyof typeof AGENT_PATHS;
@@ -74,7 +72,7 @@ export const EffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
 /** How hard an agent should think. */
 export type Effort = z.output<typeof EffortSchema>;
 
-const ProviderSchema = z.enum(["pi", "claude", "codex"]);
+const ProviderSchema = z.literal("pi");
 
 const count = z.number().int().nonnegative().optional();
 
@@ -110,7 +108,9 @@ const ChangedFilesSchema = z.array(z.object({
 
 /** What became of an operation's code. */
 const CodeResultSchema = z.object({
-  remote: z.string(),
+  repo: z.string().describe(
+    "Name of the Artifacts repo in the app's namespace.",
+  ),
   startCommit: z.string(),
   branch: z.string().optional().describe(
     "Missing when the agent could only read.",
@@ -200,16 +200,15 @@ export const OperationRecordSchema = z.object({
   ),
   model: z.string().optional(),
   effort: EffortSchema.optional(),
-  outputSchema: JsonObject.optional(),
   isReview: z.boolean().optional().describe(
     "true when the answer is recorded as a review.",
   ),
   code: z.object({
-    remote: z.string(),
+    repo: z.string(),
     commit: z.string(),
     branch: z.string().optional(),
   }).optional().describe(
-    "The code it works on. The remote's token is never stored.",
+    "The code it works on, in the app's Artifacts namespace.",
   ),
   status: z.enum([
     "recorded",
@@ -240,7 +239,7 @@ export type OperationRecord = z.output<typeof OperationRecordSchema>;
  */
 export const RunResultSchema = z.object({
   output: z.string().describe(
-    "The final answer; empty when unanswered. JSON text when there was an outputSchema.",
+    "The final answer; empty when unanswered.",
   ),
   exitCode: z.number().int().describe(
     "0 when answered and any code is pushed, otherwise 1.",

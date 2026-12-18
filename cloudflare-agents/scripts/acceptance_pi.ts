@@ -8,7 +8,6 @@ import {
   checkOneAnswer,
   Checkout,
   CODE_TASK,
-  GIT_TOKEN,
   killTree,
   LONG_PROMPT,
   sessionPath,
@@ -16,7 +15,6 @@ import {
   statusOf,
   type Steps,
   TOKEN,
-  until,
   untilPhase,
 } from "./acceptance_support.ts";
 
@@ -173,8 +171,8 @@ export const piSteps = {
 
   code: [
     "The agent changes uncommitted work, and its changes come back",
-    async ({ repo, dir, git }) => {
-      const checkout = await Checkout.create(`${dir}/code`, git);
+    async ({ repo, dir, artifacts }) => {
+      const checkout = await Checkout.create(`${dir}/code`, artifacts);
       const result = await repo.run("run", {
         name: "code",
         prompt: CODE_TASK,
@@ -183,6 +181,11 @@ export const piSteps = {
       console.log(`      ${JSON.stringify(result.output)}`);
       console.log(`      ${JSON.stringify(result.code)}`);
       check(result.exitCode === 0 && result.output !== "", "it has an answer");
+      check(
+        result.code.repo === checkout.repo,
+        "the result names the repo",
+        result.code,
+      );
       check(
         result.code.changed && result.code.changedFileCount === 2,
         "the result lists two changed files",
@@ -200,15 +203,9 @@ export const piSteps = {
   ],
 
   codekill: [
-    "The dev server dies during the agent's work and during the push",
-    async ({ repo, dir, git, dev, proxy }) => {
-      const checkout = await Checkout.create(`${dir}/codekill`, git);
-      // Git takes the push, and the app never hears of it.
-      const push = "/git-receive-pack";
-      const before = git.seen.length;
-      const pushes = () =>
-        git.seen.slice(before).filter(({ path }) => path.endsWith(push));
-      git.faults.push({ match: push, fault: "hang-reply", times: 1 });
+    "The dev server dies during the agent's work and the run still finishes",
+    async ({ repo, dir, artifacts, dev, proxy }) => {
+      const checkout = await Checkout.create(`${dir}/codekill`, artifacts);
       const polled = proxy.seeNext("GET");
       const child = repo.spawn(repo.method("run", {
         name: "codekill",
@@ -224,19 +221,6 @@ export const piSteps = {
       check(working === "running", "killed during the agent's work", working);
       await dev.start();
 
-      await until(
-        "the push",
-        () => Promise.resolve(pushes().length ? true : undefined),
-        180_000,
-      );
-      await sleep(1_000);
-      const taken = (await checkout.fetch("result")).commits;
-      check(taken.length === 1, "Git has taken the push", taken);
-      const pushing = await statusOf(id);
-      await dev.kill();
-      check(pushing === "running", "killed during the push", pushing);
-      await dev.start();
-
       const { success, stdout, stderr } = await done;
       const text = new TextDecoder().decode(success ? stdout : stderr);
       check(success, "the same run still returns the result", text);
@@ -247,55 +231,30 @@ export const piSteps = {
         "the branch has one commit on top of the snapshot",
         commits,
       );
-      check(pushes().length === 1, "the push was not made twice");
       checkDiff(diff);
       await checkOneAnswer(id);
     },
   ],
 
-  coderetry: [
-    "A refused push is retried without the agent, then a follow-up runs",
-    async ({ repo, dir, git }) => {
-      const checkout = await Checkout.create(`${dir}/coderetry`, git);
-      const match = "service=git-receive-pack";
-      git.faults.push({ match, fault: "echo", times: 1 });
-      const inputs = { name: "coderetry", prompt: CODE_TASK };
-      const failed = await repo.run("run", {
-        ...inputs,
+  followup: [
+    "A follow-up in the same session knows what came before",
+    async ({ repo, dir, artifacts }) => {
+      const checkout = await Checkout.create(`${dir}/followup`, artifacts);
+      const first = await repo.run("run", {
+        name: "followup-start",
+        prompt: CODE_TASK,
         ...checkout.inputs("result"),
-      }).then(() => "nothing", (error) => String(error));
-      check(
-        failed.includes("push_token_refused"),
-        "run fails and says why",
-        failed,
-      );
-      const stored = await repo.stored("run-coderetry");
-      check(stored.output !== "", "the answer is recorded", stored);
-      const { body: before } = await app(
-        `${sessionPath(stored.sessionId)}/transcript`,
-      );
-
-      const result = await repo.run("wait", {
-        name: "coderetry",
-        codeToken: GIT_TOKEN,
       });
-      check(result.exitCode === 0, "wait with a token finishes it", result);
-      const { body: after } = await app(
-        `${sessionPath(stored.sessionId)}/transcript`,
-      );
-      check(
-        after.messages.length === before.messages.length,
-        "the agent was not asked again",
-      );
+      check(first.exitCode === 0, "the first run has an answer", first);
       checkDiff((await checkout.fetch("result")).diff);
 
       const next = await repo.run("run", {
         name: "followup",
         prompt:
           "Now delete the file you created before, and change nothing else.",
-        session: result.sessionId,
+        session: first.sessionId,
         ...checkout.inputs("result"),
-        codeCommit: result.code.commit,
+        codeCommit: first.code.commit,
       });
       const [file, ...others] = next.code.changedFiles;
       check(
@@ -307,6 +266,14 @@ export const piSteps = {
       check(
         (await checkout.fetch("result")).commits.length === 2,
         "its commit is on top of the first one",
+      );
+      const { body: after } = await app(
+        `${sessionPath(first.sessionId)}/transcript`,
+      );
+      check(
+        after.messages.filter(({ role }: { role: string }) => role === "user")
+          .length === 2,
+        "the session has two prompts",
       );
     },
   ],

@@ -15,11 +15,10 @@ import {
   Operations,
   type StoredOperation,
 } from "./_lib/operations.ts";
-import { REVIEW_JSON_SCHEMA, reviewPrompt } from "./_lib/reviews.ts";
+import { reviewPrompt } from "./_lib/reviews.ts";
 import {
   type Effort,
   isSafeUrl,
-  type JsonRecord,
   type OperationRecord,
   OperationRecordSchema,
   type Provider,
@@ -35,10 +34,8 @@ interface PromptArgs {
   prompt: string;
   model?: string;
   effort?: Effort;
-  outputSchema?: JsonRecord;
   session?: string;
-  codeRemote?: string;
-  codeToken?: string;
+  codeRepo?: string;
   codeCommit?: string;
   codeBranch?: string;
   readOnly: boolean;
@@ -47,7 +44,6 @@ type RunArgs = PromptArgs & { waitTimeoutMs: number };
 interface WaitArgs {
   name?: string;
   session?: string;
-  codeToken?: string;
   waitTimeoutMs: number;
 }
 interface ReviewArgs {
@@ -58,8 +54,7 @@ interface ReviewArgs {
   files?: string[];
   model?: string;
   effort?: Effort;
-  codeRemote?: string;
-  codeToken?: string;
+  codeRepo?: string;
   codeCommit?: string;
   waitTimeoutMs: number;
 }
@@ -73,32 +68,26 @@ async function start(
   args: PromptArgs & { isReview?: boolean },
   ctx: BehaviorContext,
 ): Promise<StoredOperation & { operations: Operations }> {
-  const { codeRemote: remote, codeCommit: commit, codeBranch: branch } = args;
-  const { codeToken, readOnly } = args;
-  const given = [remote, codeToken, commit]
-    .filter((part) => part !== undefined).length;
-  if (given % 3 !== 0 || (branch !== undefined && given === 0)) {
+  const { codeRepo: repo, codeCommit: commit, codeBranch: branch } = args;
+  const { readOnly } = args;
+  const given = [repo, commit].filter((part) => part !== undefined).length;
+  if (given === 1 || (branch !== undefined && given === 0)) {
     throw new CloudflareAgentsError(
-      "Give codeRemote, codeToken, and codeCommit together, or none of them.",
+      "Give codeRepo and codeCommit together, or none of them.",
     );
   }
   if (readOnly && (branch !== undefined || given === 0)) {
     throw new CloudflareAgentsError(
-      "readOnly is for a run on code, and pushes nothing: give it codeRemote, codeToken, and codeCommit, and no codeBranch.",
+      "readOnly is for a run on code, and pushes nothing: give it codeRepo and codeCommit, and no codeBranch.",
     );
   }
-  if (args.outputSchema && ctx.globalArgs.provider === "pi") {
-    throw new CloudflareAgentsError(
-      "Pi cannot be held to an outputSchema. Ask for JSON in the prompt, or use provider claude or codex.",
-    );
-  }
-  const code = remote !== undefined && commit !== undefined
-    ? { remote, commit, branch, readOnly }
+  const code = repo !== undefined && commit !== undefined
+    ? { repo, commit, branch, readOnly }
     : undefined;
-  const { name, prompt, model, effort, outputSchema, session, isReview } = args;
-  const operations = new Operations(ctx, codeToken);
+  const { name, prompt, model, effort, session, isReview } = args;
+  const operations = new Operations(ctx);
   const recorded = await operations.record({
-    ...{ name, prompt, model, effort, outputSchema, session, isReview },
+    ...{ name, prompt, model, effort, session, isReview },
     code,
   });
   return { operations, ...await operations.send(recorded) };
@@ -128,10 +117,10 @@ async function findRun(
 }
 
 async function wait(
-  { waitTimeoutMs, codeToken, ...which }: WaitArgs,
+  { waitTimeoutMs, ...which }: WaitArgs,
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
-  const operations = new Operations(ctx, codeToken);
+  const operations = new Operations(ctx);
   const { operation } = await operations
     .send(await findRun(which, operations));
   return { dataHandles: [await operations.collect(operation, waitTimeoutMs)] };
@@ -158,20 +147,16 @@ async function review(
   if ((diff === undefined) === !files?.length) {
     throw new CloudflareAgentsError("Give what to review as diff or as files.");
   }
-  const hasCode = rest.codeRemote !== undefined;
+  const hasCode = rest.codeRepo !== undefined;
   if (files?.length && !hasCode) {
     throw new CloudflareAgentsError(
-      "The agent does not run on this machine, so files needs codeRemote, codeToken, and codeCommit. Without code, give a diff.",
+      "The agent does not run on this machine, so files needs codeRepo and codeCommit. Without code, give a diff.",
     );
   }
   const instructions = prompt ?? await Deno.readTextFile(promptFile!);
   return await run({
     ...rest,
     prompt: reviewPrompt(instructions, { diff, files }),
-    // Pi cannot be held to one. It gets the same format in the prompt.
-    outputSchema: ctx.globalArgs.provider === "pi"
-      ? undefined
-      : REVIEW_JSON_SCHEMA,
     readOnly: hasCode,
     isReview: true,
   }, ctx);
@@ -190,10 +175,9 @@ async function abort(
 async function findSession(
   { name, session }: SessionArgs,
   operations: Operations,
-  ctx: BehaviorContext,
 ): Promise<{ provider: Provider; session: string; run?: OperationRecord }> {
   if (name === undefined && session !== undefined) {
-    return { provider: ctx.globalArgs.provider, session };
+    return { provider: "pi", session };
   }
   const run = await findRun({ name, session }, operations);
   return { provider: run.provider, session: run.session, run };
@@ -204,7 +188,7 @@ async function messages(
   ctx: BehaviorContext,
 ): Promise<MethodResult> {
   const operations = new Operations(ctx);
-  const { provider, session } = await findSession(args, operations, ctx);
+  const { provider, session } = await findSession(args, operations);
   const handle = await ctx.writeResource(
     "transcript",
     `transcript-${session}`,
@@ -228,7 +212,7 @@ async function deleteSession(
     );
   }
   const operations = new Operations(ctx);
-  const { provider, session, run } = await findSession(which, operations, ctx);
+  const { provider, session, run } = await findSession(which, operations);
   // Any run in the session goes with it, not only the one named.
   const open = run && !operations.hasResult(run)
     ? run
@@ -251,8 +235,6 @@ async function deleteSession(
 
 /** Ids that fit in a URL path. */
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const CODE_TOKEN = /^[\x21-\x7e]{8,4096}$/;
-const CODE_TOKEN_RULE = "Use 8 or more printable characters without spaces.";
 
 /** Runs prompts on one agent app and records what it answers. */
 export const behavior = {
@@ -269,11 +251,8 @@ export const behavior = {
     ).meta({ sensitive: true }).describe(
       "The app's AGENT_TOKEN; use a vault reference.",
     ),
-    provider: z.enum(["pi", "claude", "codex"]).default("pi").describe(
-      "Agent that runs prompts. claude and codex need an app that is deployed with containers.",
-    ),
     defaultModel: z.string().min(1).max(256).optional().describe(
-      "Model for prompts that name none: a Workers AI id for pi, or the provider's own for claude and codex. Defaults to the app's.",
+      "Workers AI model for prompts that name none. Defaults to the app's.",
     ),
     timeoutMs: z.number().int().min(1_000).max(600_000).default(30_000)
       .describe("Limit for each request, not for a whole wait."),
@@ -326,27 +305,20 @@ export const behavior = {
           .describe(
             "How hard the agent thinks. Models differ in what they have; with pi, a session keeps the one it started with.",
           ),
-        outputSchema: z.record(z.string(), z.unknown()).optional().describe(
-          "JSON Schema that the answer must match; output is then JSON text. Only for claude and codex.",
-        ),
         session: z.string().regex(SESSION).optional().describe(
           "Session to continue: the sessionId of an earlier result. By default each run has its own.",
         ),
-        codeRemote: z.string().max(2048).refine(
-          isSafeUrl,
-          "Use an https URL without credentials, query, or fragment. Plain http works only for this machine.",
+        codeRepo: z.string().min(1).max(256).regex(
+          /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+          "Use the repo's name in the app's Artifacts namespace.",
         ).optional().describe(
-          "Git repository to work on. The agent's changes are pushed there. Needs codeToken and codeCommit.",
+          "Artifacts repo in the app's namespace to work on. The agent's changes are pushed there. Needs codeCommit.",
         ),
-        codeToken: z.string().regex(CODE_TOKEN, CODE_TOKEN_RULE).optional()
-          .meta({ sensitive: true }).describe(
-            "Token that can read and push to codeRemote. Swamp does not store it; use a vault reference or another behavior's output.",
-          ),
         codeCommit: z.string().regex(
           /^[0-9a-f]{40}$/,
           "Use a full commit id of 40 characters.",
         ).optional().describe(
-          "Full id of the commit to start from. A branch on codeRemote must have it.",
+          "Full id of the commit to start from. A branch in codeRepo must have it.",
         ),
         codeBranch: z.string().min(1).max(200).optional().describe(
           "Branch for the result: a new one, or one that is at codeCommit. Defaults to agent/<operation id>.",
@@ -374,27 +346,20 @@ export const behavior = {
           .describe(
             "How hard the agent thinks. Models differ in what they have; with pi, a session keeps the one it started with.",
           ),
-        outputSchema: z.record(z.string(), z.unknown()).optional().describe(
-          "JSON Schema that the answer must match; output is then JSON text. Only for claude and codex.",
-        ),
         session: z.string().regex(SESSION).optional().describe(
           "Session to continue: the sessionId of an earlier result. By default each run has its own.",
         ),
-        codeRemote: z.string().max(2048).refine(
-          isSafeUrl,
-          "Use an https URL without credentials, query, or fragment. Plain http works only for this machine.",
+        codeRepo: z.string().min(1).max(256).regex(
+          /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+          "Use the repo's name in the app's Artifacts namespace.",
         ).optional().describe(
-          "Git repository to work on. The agent's changes are pushed there. Needs codeToken and codeCommit.",
+          "Artifacts repo in the app's namespace to work on. The agent's changes are pushed there. Needs codeCommit.",
         ),
-        codeToken: z.string().regex(CODE_TOKEN, CODE_TOKEN_RULE).optional()
-          .meta({ sensitive: true }).describe(
-            "Token that can read and push to codeRemote. Swamp does not store it; use a vault reference or another behavior's output.",
-          ),
         codeCommit: z.string().regex(
           /^[0-9a-f]{40}$/,
           "Use a full commit id of 40 characters.",
         ).optional().describe(
-          "Full id of the commit to start from. A branch on codeRemote must have it.",
+          "Full id of the commit to start from. A branch in codeRepo must have it.",
         ),
         codeBranch: z.string().min(1).max(200).optional().describe(
           "Branch for the result: a new one, or one that is at codeCommit. Defaults to agent/<operation id>.",
@@ -415,10 +380,6 @@ export const behavior = {
         session: z.string().regex(SESSION).optional().describe(
           "Needed only after a process was killed, if the run was given one.",
         ),
-        codeToken: z.string().regex(CODE_TOKEN, CODE_TOKEN_RULE).optional()
-          .meta({ sensitive: true }).describe(
-            "Lets a run go on whose code could not be cloned or pushed, without asking the agent again.",
-          ),
         waitTimeoutMs: z.number().int().min(1).max(2_147_483_647)
           .default(1_800_000).describe("Limit for the whole wait."),
       }),
@@ -450,21 +411,17 @@ export const behavior = {
           .describe(
             "How hard the agent thinks. Models differ in what they have.",
           ),
-        codeRemote: z.string().max(2048).refine(
-          isSafeUrl,
-          "Use an https URL without credentials, query, or fragment. Plain http works only for this machine.",
+        codeRepo: z.string().min(1).max(256).regex(
+          /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+          "Use the repo's name in the app's Artifacts namespace.",
         ).optional().describe(
-          "Git repository that the agent can read, and not change. Needs codeToken and codeCommit.",
+          "Artifacts repo in the app's namespace that the agent can read, and not change. Needs codeCommit.",
         ),
-        codeToken: z.string().regex(CODE_TOKEN, CODE_TOKEN_RULE).optional()
-          .meta({ sensitive: true }).describe(
-            "Token that can read codeRemote. Swamp does not store it; use a vault reference or another behavior's output.",
-          ),
         codeCommit: z.string().regex(
           /^[0-9a-f]{40}$/,
           "Use a full commit id of 40 characters.",
         ).optional().describe(
-          "Full id of the commit to read. A branch on codeRemote must have it.",
+          "Full id of the commit to read. A branch in codeRepo must have it.",
         ),
         waitTimeoutMs: z.number().int().min(1).max(2_147_483_647)
           .default(1_800_000).describe("Limit for the whole wait."),

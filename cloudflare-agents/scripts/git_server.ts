@@ -127,8 +127,6 @@ export class GitServer {
     fault: Fault;
     times: number;
   }[] = [];
-  /** Repositories that take the token only as a bearer token. */
-  readonly bearerOnly: Set<string> = new Set();
   readonly #server: Server;
   #repos = 0;
 
@@ -275,14 +273,8 @@ export class GitServer {
       }
     }
 
-    const basic = Buffer.from(`x-access-token:${this.token}`)
-      .toString("base64");
-    const bearer = [...this.bearerOnly].some((remote) =>
-      pathname.startsWith(new URL(remote).pathname)
-    );
-    const expected = bearer ? `Bearer ${this.token}` : `Basic ${basic}`;
-    if (authorization !== expected) {
-      response.writeHead(401, { "WWW-Authenticate": "Basic" }).end("No");
+    if (authorization !== `Bearer ${this.token}`) {
+      response.writeHead(401, { "WWW-Authenticate": "Bearer" }).end("No");
       return;
     }
     await this.#backend(request, response, {
@@ -360,9 +352,6 @@ export class GitServer {
         const { remote, script } = HookControl.parse(input);
         return this.hook(remote, script);
       }
-      case "bearer":
-        this.bearerOnly.add(RemoteControl.parse(input).remote);
-        return;
       case "fault":
         this.faults.push(FaultControl.parse(input));
         return;

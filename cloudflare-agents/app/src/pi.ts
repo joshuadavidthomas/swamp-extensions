@@ -136,15 +136,8 @@ export class PiAgent extends SessionAgent {
    * and only then.
    */
   protected async prepare(
-    { model: id, effort, outputSchema, code }: SubmitRequest,
+    { model: id, effort, code }: SubmitRequest,
   ): Promise<void> {
-    if (outputSchema) {
-      throw new ApiError(
-        400,
-        "not_supported",
-        "Pi cannot hold an answer to an outputSchema. Ask for JSON in the prompt, or use Claude Code or Codex.",
-      );
-    }
     const choice: AgentChange = {
       ...(id && { model: this.#modelOf(id) }),
       ...(effort && { thinkingLevel: effort }),

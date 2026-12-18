@@ -24,11 +24,9 @@ import { pause } from "./pause.ts";
 import { reviewOf } from "./reviews.ts";
 import {
   type Effort,
-  type JsonRecord,
   type Messages,
   type OperationRecord,
   OperationRecordSchema,
-  type Provider,
   type ReviewResult,
   ReviewResultSchema,
   type RunResult,
@@ -48,7 +46,6 @@ const ATTEMPTS = 5;
 export interface Globals {
   url: string;
   token: string;
-  provider: Provider;
   defaultModel?: string;
   timeoutMs: number;
 }
@@ -70,12 +67,11 @@ export interface Prompt {
   /** Session to continue; without one the prompt gets its own. */
   session?: string;
   effort?: Effort;
-  outputSchema?: JsonRecord;
   /** Read the answer as a review. */
   isReview?: boolean;
-  /** Code to work on, without the remote's token. */
+  /** Code to work on, in the app's Artifacts namespace. */
   code?: {
-    remote: string;
+    repo: string;
     commit: string;
     branch?: string;
     /** The agent can only read it, and nothing is pushed. */
@@ -88,29 +84,18 @@ const trimUrl = (url: string): string => url.replace(/\/+$/, "");
 const retryDelay = (failures: number): number =>
   Math.min(500 * 2 ** (failures - 1), MAX_RETRY_MS);
 
-/** Set when the container was lost with the agent's work: nothing to retry. */
-const isGone = (
-  { status, reason }: Pick<OperationRecord, "status" | "reason">,
-) => status === "failed" && reason?.endsWith("_workspace_lost") === true;
-
 /** Whether the next run of this name is a new one. */
 const isFinished = (operation: OperationRecord): boolean =>
-  ["done", "unanswered", "refused", "lost"].includes(operation.status) ||
-  isGone(operation);
+  ["done", "unanswered", "refused", "lost"].includes(operation.status);
 
 /** Whether a recorded run is on this code. Its branch may go unnamed. */
 const isSameCode = (
   recorded: OperationRecord["code"],
   given: Prompt["code"],
 ): boolean =>
-  recorded?.remote === given?.remote && recorded?.commit === given?.commit &&
+  recorded?.repo === given?.repo && recorded?.commit === given?.commit &&
   (recorded?.branch === undefined) === (!given || given.readOnly === true) &&
   (!given?.branch || given.branch === recorded?.branch);
-
-const isSameJson = (
-  a: JsonRecord | undefined,
-  b: JsonRecord | undefined,
-): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 async function hash(...parts: (string | undefined)[]): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(parts));
@@ -122,16 +107,11 @@ async function hash(...parts: (string | undefined)[]): Promise<string> {
 export class Operations {
   readonly #client: AppClient;
 
-  /** `codeToken` is the token of the code's remote. It is sent, never stored. */
-  constructor(
-    private readonly ctx: BehaviorContext,
-    private readonly codeToken?: string,
-  ) {
+  constructor(private readonly ctx: BehaviorContext) {
     const { url, token, timeoutMs } = ctx.globalArgs;
     this.#client = new AppClient({
       url,
       token,
-      codeToken,
       timeoutMs,
       signal: ctx.signal,
     });
@@ -166,7 +146,7 @@ export class Operations {
         model,
         code: code &&
           {
-            remote: code.remote,
+            repo: code.repo,
             commit: code.startCommit,
             branch: code.branch,
           },
@@ -184,24 +164,22 @@ export class Operations {
    * operation with the same name and prompt is continued instead.
    */
   async record(request: Prompt): Promise<OperationRecord> {
-    const { provider, defaultModel } = this.ctx.globalArgs;
+    const { defaultModel } = this.ctx.globalArgs;
     const { prompt, model = defaultModel, session, code } = request;
-    const { effort, outputSchema, isReview } = request;
-    const parts = [provider, model, prompt];
-    if (session || code) parts.push(session, code?.remote, code?.commit);
-    if (effort || outputSchema || code?.readOnly) {
-      parts.push(effort, JSON.stringify(outputSchema), String(code?.readOnly));
+    const { effort, isReview } = request;
+    const parts = [model, prompt];
+    if (session || code) parts.push(session, code?.repo, code?.commit);
+    if (effort || code?.readOnly) {
+      parts.push(effort, String(code?.readOnly));
     }
     const name = request.name ??
       `prompt-${(await hash(...parts)).slice(0, 12)}`;
     const previous = await this.#recorded(name);
     const isSame = previous?.prompt === prompt && previous.model === model &&
-      previous.provider === provider && previous.effort === effort &&
-      previous.isReview === isReview &&
-      isSameJson(previous.outputSchema, outputSchema) &&
+      previous.effort === effort && previous.isReview === isReview &&
       (session ?? previous.operationId) === previous.session &&
       isSameCode(previous.code, code);
-    const given = { prompt, model, effort, outputSchema, isReview };
+    const given = { prompt, model, effort, isReview };
     if (
       !previous || isFinished(previous) ||
       // A failed run is there to be retried, but it holds up nothing else.
@@ -232,8 +210,7 @@ export class Operations {
 
   /** Make sure the app has the operation. Safe to repeat: it has an id. */
   async send(operation: OperationRecord): Promise<StoredOperation> {
-    const { name, prompt, model, effort, outputSchema, code, status, reason } =
-      operation;
+    const { name, prompt, model, effort, code, status, reason } = operation;
     if (status === "refused" || status === "lost") {
       throw new CloudflareAgentsError(
         `"${name}" has no result: the app ${
@@ -249,20 +226,13 @@ export class Operations {
         `"${name}" may already have been sent to ${operation.url}. Set url back to finish it, or run the prompt under another name.`,
       );
     }
-    const token = this.codeToken;
-    if (code && token === undefined) {
-      throw new CloudflareAgentsError(
-        `"${name}" has not reached the app yet, and its code needs a token, which is never stored. Give codeToken.`,
-      );
-    }
     try {
       const { accepted } = await this.#retry(() =>
         this.#client.submit(operation, {
           prompt,
           model,
           effort,
-          outputSchema,
-          code: code && { ...code, token: token! },
+          code,
         })
       );
       if (!accepted) {
@@ -283,7 +253,6 @@ export class Operations {
           prompt: undefined,
           model: undefined,
           effort: undefined,
-          outputSchema: undefined,
           code: undefined,
           status: "submitted",
         });
@@ -294,19 +263,14 @@ export class Operations {
     }
   }
 
-  /** Let a sent operation go on if it failed and there is a token for it. */
+  /** Let a sent operation go on from the failed step of its code work. */
   async #resume(operation: OperationRecord): Promise<StoredOperation> {
-    const token = this.codeToken;
-    // A lost workspace has nothing to go on from: the next run is a new one.
-    if (token === undefined || isGone(operation)) {
-      return await this.#save(operation);
-    }
     try {
       const { status } = await this.#retry(() =>
         this.#client.read(operation, 0)
       );
       if (status !== "failed") return await this.#save(operation);
-      await this.#retry(() => this.#client.retry(operation, token));
+      await this.#retry(() => this.#client.retry(operation));
     } catch (error) {
       // Following it reports this, and says what to do.
       if (error instanceof UnknownOperationError) {
@@ -346,7 +310,7 @@ export class Operations {
         `"${name}" is not finished (${reason}).`,
         error,
         isAnswered && "The agent's answer is recorded.",
-        !isGone(result) && "Call wait with codeToken to go on from there.",
+        "Call wait again to retry from there.",
       ));
     }
     return handle;
@@ -534,7 +498,7 @@ export class Operations {
       operationId: id,
       // By default one of its own, so no run sees another's conversation.
       session: session ?? id,
-      provider: globalArgs.provider,
+      provider: "pi",
       url: trimUrl(globalArgs.url),
       status: "recorded",
       createdAt: now(),
@@ -637,8 +601,8 @@ function targetOf(
   operationId: string,
 ): OperationRecord["code"] {
   if (!code) return undefined;
-  const { remote, commit, branch = `agent/${operationId}`, readOnly } = code;
-  return { remote, commit, branch: readOnly ? undefined : branch };
+  const { repo, commit, branch = `agent/${operationId}`, readOnly } = code;
+  return { repo, commit, branch: readOnly ? undefined : branch };
 }
 
 function toReview(result: RunResult): ReviewResult {

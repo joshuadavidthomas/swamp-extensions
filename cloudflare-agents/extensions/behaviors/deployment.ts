@@ -50,52 +50,12 @@ export const behavior = {
     piModel: z.string().min(1).max(256).optional().describe(
       "Workers AI model id for prompts that name none. Defaults to the app's.",
     ),
-    containers: z.enum(["none", "claude", "codex", "claude,codex"])
-      .default("none").describe(
-        "Agents that run in containers. Containers need the Workers Paid plan, and Docker where deploy runs.",
-      ),
-    containerSize: z.enum([
-      "lite",
-      "standard-1",
-      "standard-2",
-      "standard-3",
-      "standard-4",
-    ]).optional().describe("Size of each container, standard-1 by default."),
-    agentInternet: z.boolean().default(false).describe(
-      "Let commands in the containers reach the Internet, not only the model.",
+    artifactsNamespace: z.string().regex(
+      /^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$/,
+      "Use 2 to 63 letters, digits, dots, underscores, or dashes, starting with a letter or digit.",
+    ).default("default").describe(
+      "Artifacts namespace where the app's binding finds the repos runs work on.",
     ),
-    anthropicApiKey: z.string().min(1).meta({ sensitive: true }).optional()
-      .describe(
-        "Anthropic API key; use a vault reference. The containers never see it.",
-      ),
-    anthropicBaseUrl: z.string().refine(
-      isSafeUrl,
-      "Use an https URL without credentials, query, or fragment.",
-    ).optional().describe(
-      "Address of Anthropic's API other than its own, such as an AI Gateway's.",
-    ),
-    claudeModel: z.string().regex(/^[\w.:/@-]{1,128}$/, "Use a model id.")
-      .optional().describe(
-        "Model of Claude Code for prompts that name none. Defaults to the app's.",
-      ),
-    openaiApiKey: z.string().min(1).meta({ sensitive: true }).optional()
-      .describe(
-        "OpenAI API key; use a vault reference. The containers never see it.",
-      ),
-    openaiBaseUrl: z.string().refine(
-      isSafeUrl,
-      "Use an https URL without credentials, query, or fragment.",
-    ).optional().describe(
-      "Address of OpenAI's API other than its own, such as an AI Gateway's.",
-    ),
-    codexModel: z.string().regex(/^[\w.:/@-]{1,128}$/, "Use a model id.")
-      .optional().describe(
-        "Model of Codex for prompts that name none. Defaults to the app's.",
-      ),
-    aiGatewayToken: z.string().min(1).meta({ sensitive: true }).optional()
-      .describe(
-        "Token of an authenticated AI Gateway at the base URLs; use a vault reference. With it, an agent needs no key of its own.",
-      ),
   }),
   resources: {
     deployment: {
@@ -113,9 +73,6 @@ export const behavior = {
         takeOver: z.boolean().default(false).describe(
           "Replace a Worker of this name that this behavior did not make.",
         ),
-        dropContainers: z.boolean().default(false).describe(
-          "Turn off agents whose containers run now. Their containers are deleted, with unfinished runs and changes that were not pushed.",
-        ),
         readyTimeoutMs: z.number().int().min(1).max(3_600_000)
           .default(180_000).describe(
             "How long the new version may take to answer.",
@@ -125,7 +82,6 @@ export const behavior = {
         args: {
           takeOver: boolean;
           readyTimeoutMs: number;
-          dropContainers: boolean;
         },
         ctx: DeploymentContext,
       ): Promise<MethodResult> => new Deployment(ctx).deploy(args),
@@ -140,8 +96,7 @@ export const behavior = {
       ): Promise<MethodResult> => new Deployment(ctx).status(),
     },
     delete: {
-      description:
-        "Delete the app, its containers and their images, and every conversation in it, for good",
+      description: "Delete the app and every conversation in it, for good",
       // Not "delete": swamp would mark the record deleted and refuse status
       // and deploy until a create. The method records the deletion itself.
       kind: "action",

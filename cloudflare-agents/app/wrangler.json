@@ -9,6 +9,7 @@
   "preview_urls": false,
   "ai": { "binding": "AI", "remote": true },
   "version_metadata": { "binding": "VERSION" },
+  "artifacts": [{ "binding": "ARTIFACTS", "namespace": "default" }],
   "durable_objects": {
     "bindings": [{ "name": "PiAgent", "class_name": "PiAgent" }]
   },
@@ -16,9 +17,7 @@
     "PiAgent": { "type": "durable-object", "storage": "sqlite" }
   },
   "vars": {
-    "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
-    "CLAUDE_MODEL": "claude-sonnet-5-5",
-    "CODEX_MODEL": "gpt-6-astra"
+    "PI_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
   },
   "secrets": { "required": ["AGENT_TOKEN"] }
 }

@@ -5,13 +5,9 @@ import { parse } from "jsr:@std/yaml@1.3.0";
 import { z } from "npm:zod@4";
 import { MAX_POLL_MS } from "../extensions/behaviors/_lib/operations.ts";
 import { PROTOCOL_VERSION } from "../extensions/behaviors/_lib/schemas.ts";
-import {
-  APP_FILES,
-  NPM_FILES,
-} from "../extensions/behaviors/_lib/app_files.ts";
+import { APP_FILES } from "../extensions/behaviors/_lib/app_files.ts";
 import { behavior as deployment } from "../extensions/behaviors/deployment.ts";
 import { behavior as runner } from "../extensions/behaviors/runner.ts";
-import { locked } from "./lockfile.ts";
 import { pack, PACKED } from "./pack.ts";
 
 const root = new URL("..", import.meta.url);
@@ -54,25 +50,16 @@ async function filesIn(dir: string): Promise<string[]> {
 }
 
 Deno.test("the manifest ships every file the app is built from, and deploy uses them", async () => {
-  const npm = new Set<string>(NPM_FILES);
   const names = [
     "tsconfig.json",
     "wrangler.json",
     ...await filesIn("src"),
-    ...(await filesIn("container")).filter((path) => !npm.has(path)),
   ];
   assertEquals(
     manifest.additionalFiles.filter((path) => path.startsWith("app/")).sort(),
     ["packages.json", ...names].map((name) => `app/${name}`).sort(),
   );
   assertEquals([...APP_FILES].sort(), names.sort());
-});
-
-Deno.test("the container's agents package is the app's", async () => {
-  assertEquals(
-    await locked("app/container/package-lock.json", "agents"),
-    await locked("app/package-lock.json", "agents"),
-  );
 });
 
 Deno.test("the copy of npm's files is current; if not, run `deno task pack`", async () => {

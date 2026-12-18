@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: MIT
 /**
- * The Git remote a caller names, and every request the app makes to it. The
- * remote's token exists only here: it goes into one header, so Git's own
- * configuration, errors, and files never have it.
+ * The Git remote of the app's Artifacts repository, and every request the app
+ * makes to it. The repo token is minted for one operation and exists only
+ * here: it goes into one header, so Git's own configuration, errors, and files
+ * never have it.
  *
  * @module
  */
-import type { CodeSource, Failure } from "./protocol.ts";
+import type { Failure } from "./protocol.ts";
 
 const MAX_REFS_BYTES = 8 * 1_048_576;
 const MAX_MESSAGE_LENGTH = 500;
+
+/** Artifacts' limits for one push. */
+export const PUSH_LIMITS = {
+  bytes: 64 * 1_048_576,
+  objects: 50_000,
+  fileBytes: 32 * 1_048_576,
+} as const;
 
 /** Why work with a remote failed, in words that are safe to send and store. */
 export class CodeError extends Error {
@@ -21,33 +29,6 @@ export class CodeError extends Error {
   ) {
     super(message);
   }
-}
-
-/**
- * Say why an address is not one the app may call, if it is not. Workers cannot
- * reach private networks; names and addresses that point into one are refused
- * here too, so the app never depends on that alone.
- */
-export function remoteProblem(
-  remote: string,
-  allowLocal: boolean,
-): string | undefined {
-  const url = URL.parse(remote);
-  if (!url) return "it is not a URL";
-  if (url.username || url.password) return "it contains credentials";
-  if (url.search || url.hash) return "it has a query or a fragment";
-  if (url.pathname === "/") return "it names no repository";
-  const host = url.hostname.replace(/\.$/, "").toLowerCase();
-  if (allowLocal && /^(localhost|127(\.\d+){3}|\[::1\])$/.test(host)) {
-    return undefined;
-  }
-  if (url.protocol !== "https:") return "it is not an https URL";
-  if (/^\[|^[\d.]+$/.test(host)) return "its host is an IP address";
-  if (
-    !host.includes(".") ||
-    /\.(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)
-  ) return "its host is not a public name";
-  return undefined;
 }
 
 /** Every way the token can appear in text, the longest first. */
@@ -69,10 +50,11 @@ export function scrub(text: string, token: string): string {
     .slice(0, MAX_MESSAGE_LENGTH);
 }
 
-type Scheme = "Basic" | "Bearer";
 type Service = "git-upload-pack" | "git-receive-pack";
 
-export interface RemoteOptions extends Pick<CodeSource, "remote" | "token"> {
+export interface RemoteOptions {
+  remote: string;
+  token: string;
   signal: AbortSignal;
   /** Most that one answer may have. */
   maxBytes: number;
@@ -88,13 +70,11 @@ interface Advertisement {
   capabilities: Set<string>;
 }
 
-/** One step's connection to a remote. */
+/** One step's connection to the app's Artifacts repository. */
 export class Remote {
   readonly url: string;
   /** The first thing that went wrong; Git's own error says less. */
   problem?: CodeError;
-  /** GitHub takes only Basic, and some servers take only Bearer. */
-  #scheme: Scheme = "Basic";
 
   constructor(private readonly options: RemoteOptions) {
     this.url = options.remote.replace(/\/+$/, "");
@@ -106,6 +86,10 @@ export class Remote {
     const { headers } = new Request(url, { headers: init.headers });
     if (init.method === "POST") {
       const body = await new Response(init.body).arrayBuffer();
+      if (url === `${this.url}/git-receive-pack`) {
+        const problem = pushProblem(body);
+        if (problem) throw this.fail(problem);
+      }
       return await this.#send(url, { method: "POST", headers, body });
     }
     const response = await this.#send(url, { headers });
@@ -146,22 +130,6 @@ export class Remote {
     );
   }
 
-  /** Send one of Git's two requests, and return what the remote answers. */
-  async post(
-    service: Service,
-    body: string | ReadableStream<Uint8Array>,
-  ): Promise<ReadableStream<Uint8Array>> {
-    const response = await this.#send(`${this.url}/${service}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": `application/x-${service}-request`,
-        Accept: `application/x-${service}-result`,
-      },
-      body,
-    });
-    return response.body ?? new Blob([]).stream();
-  }
-
   scrub(text: string): string {
     return scrub(text, this.options.token);
   }
@@ -187,12 +155,7 @@ export class Remote {
         new CodeError("failed", "Git asked for an unexpected address."),
       );
     }
-    let response = await this.#request(url, init);
-    if (response.status === 401 && isRefs && this.#scheme === "Basic") {
-      await response.body?.cancel();
-      this.#scheme = "Bearer";
-      response = await this.#request(url, init);
-    }
+    const response = await this.#request(url, init);
     if (!response.ok) {
       await response.body?.cancel();
       throw this.fail(problemOf(response.status));
@@ -209,12 +172,7 @@ export class Remote {
   async #request(url: string, init: RequestInit): Promise<Response> {
     const { token, signal } = this.options;
     const headers = new Headers(init.headers);
-    headers.set(
-      "Authorization",
-      this.#scheme === "Bearer"
-        ? `Bearer ${token}`
-        : `Basic ${btoa(`x-access-token:${token}`)}`,
-    );
+    headers.set("Authorization", `Bearer ${token}`);
     try {
       return await fetch(url, {
         ...init,
@@ -283,6 +241,56 @@ export class Remote {
     });
     return new Response(limited, { status, headers });
   }
+}
+
+/** Check a push against Artifacts' limits, before any of it is sent. */
+export function pushProblem(body: ArrayBuffer): CodeError | undefined {
+  if (body.byteLength > PUSH_LIMITS.bytes) {
+    const size = (body.byteLength / 1_048_576).toFixed(1);
+    return new CodeError(
+      "too_large",
+      `The push is ${size} MiB, and Artifacts allows ${
+        PUSH_LIMITS.bytes / 1_048_576
+      } MiB per push.`,
+    );
+  }
+  const objects = packObjects(new Uint8Array(body));
+  if (objects !== undefined && objects > PUSH_LIMITS.objects) {
+    return new CodeError(
+      "too_large",
+      `The push has ${objects} objects, and Artifacts allows ${PUSH_LIMITS.objects} per push.`,
+    );
+  }
+  return undefined;
+}
+
+/** How many objects the push's packfile has, or undefined without one. */
+function packObjects(body: Uint8Array): number | undefined {
+  let at = 0;
+  for (;;) {
+    if (at + 4 > body.length) return undefined;
+    const length = Number.parseInt(ascii(body, at, at + 4), 16);
+    if (!Number.isInteger(length)) return undefined;
+    if (length === 0) {
+      at += 4;
+      break;
+    }
+    if (length < 4 || at + length > body.length) return undefined;
+    at += length;
+  }
+  if (at + 12 > body.length || ascii(body, at, at + 4) !== "PACK") {
+    return undefined;
+  }
+  const view = new DataView(
+    body.buffer,
+    body.byteOffset + at,
+    body.byteLength - at,
+  );
+  return view.getUint32(8);
+}
+
+function ascii(bytes: Uint8Array, start: number, end: number): string {
+  return String.fromCharCode(...bytes.subarray(start, end));
 }
 
 /** The refs a Git server lists, by full name. An empty repository has none. */

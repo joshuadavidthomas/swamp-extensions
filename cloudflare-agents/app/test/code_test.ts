@@ -6,8 +6,15 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { remoteProblem, scrub } from "../src/remote.ts";
-import { codeOf, GIT_TOKEN, repository, session } from "./support.ts";
+import { PUSH_LIMITS, pushProblem, scrub } from "../src/remote.ts";
+import { fileTooLarge } from "../src/workspace.ts";
+import {
+  ARTIFACTS,
+  codeOf,
+  GIT_TOKEN,
+  repository,
+  session,
+} from "./support.ts";
 import { ai, type PiAgent, type ToolCall, uses } from "./worker.ts";
 
 const WAIT_MS = 25_000;
@@ -108,7 +115,7 @@ describe("a run on code", () => {
       session: id,
       usage: { numTurns: 3 },
       code: {
-        remote: repo.remote,
+        repo: repo.repo,
         startCommit: repo.commit,
         branch: "result",
         changed: true,
@@ -240,16 +247,6 @@ describe("a run on code", () => {
       code: { changed: true },
     });
     expect((await repo.branches()).result!.commit).toBe(operation.code.commit);
-  });
-
-  it("uses a bearer token where Basic is refused", async () => {
-    const repo = await repository(START);
-    await repo.bearerOnly();
-    const { submit, read } = session();
-    ai.answer = uses([EDIT]);
-    await submit({ prompt: "x", code: repo.code() });
-    expect((await read(WAIT_MS)).body.operation.status).toBe("done");
-    expect((await repo.branches()).result).toBeDefined();
   });
 });
 
@@ -399,18 +396,18 @@ describe("restarts", () => {
       failure: { step: "clone", reason: "interrupted" },
     });
     expect(await stored(id)).not.toContain("token:");
-    await retry(GIT_TOKEN);
+    await retry();
     expect((await read(WAIT_MS)).body.operation.status).toBe("done");
   });
 });
 
 describe("failures", () => {
-  it("reports a failed clone, and runs the prompt on a retry", async () => {
+  it("reports a refused token, and retries from the binding", async () => {
     const repo = await repository(START);
+    ARTIFACTS.tokenFor.set(repo.repo, "wrong-token");
     const { submit, read, retry } = session();
     ai.answer = uses([EDIT]);
-    const wrong = repo.code({ token: "wrong-token" });
-    await submit({ prompt: "x", code: wrong });
+    await submit({ prompt: "x", code: repo.code() });
     const { operation } = (await read(WAIT_MS)).body;
     expect(operation).toMatchObject({
       status: "failed",
@@ -419,7 +416,8 @@ describe("failures", () => {
     expect(operation.text).toBeUndefined();
     expect(ai.requests).toHaveLength(0);
 
-    expect((await retry(GIT_TOKEN)).status).toBe(200);
+    ARTIFACTS.tokenFor.delete(repo.repo);
+    expect((await retry()).status).toBe(200);
     expect((await read(WAIT_MS)).body.operation.status).toBe("done");
     expect((await repo.branches()).result).toBeDefined();
   });
@@ -442,7 +440,7 @@ describe("failures", () => {
     expect((await repo.branches()).result).toBeUndefined();
 
     const asked = ai.requests.length;
-    await retry(GIT_TOKEN);
+    await retry();
     const after = (await read(WAIT_MS)).body.operation;
     expect(after).toMatchObject({ status: "done", text: "Finished." });
     expect(after.failure).toBeUndefined();
@@ -550,10 +548,37 @@ describe("failures", () => {
 });
 
 describe("the token", () => {
-  it("is nowhere the agent looks, and is gone afterwards", async () => {
+  it("is minted per clone and push, with a short TTL, and stored nowhere", async () => {
     const repo = await repository(START);
     const { id, submit, read, transcript } = session();
-    const during: string[] = [];
+    ai.answer = uses([EDIT]);
+    await submit({ prompt: "x", code: repo.code() });
+    const { body } = await read(WAIT_MS);
+    expect(body.operation.status).toBe("done");
+
+    const minted = ARTIFACTS.tokens.filter(({ repo: each }) =>
+      each === repo.repo
+    );
+    expect(minted.map(({ scope }) => scope)).toEqual(["write", "write"]);
+    for (const { ttl } of minted) {
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(600);
+    }
+
+    const during = await stored(id);
+    expectNoToken(during);
+    expect(during).not.toContain("token:");
+    expectNoToken(JSON.stringify(ai.requests));
+    expectNoToken(JSON.stringify(body));
+    expectNoToken(JSON.stringify(await transcript()));
+    const { result } = await repo.branches();
+    expectNoToken(JSON.stringify(result));
+    expectNoToken(await repo.git("cat-file", "commit", "result"));
+  });
+
+  it("is nowhere the agent looks", async () => {
+    const repo = await repository(START);
+    const { submit, read, transcript } = session();
     const script = uses(
       [
         ["grep", { pattern: GIT_TOKEN.slice(0, 12), path: "." }],
@@ -567,29 +592,18 @@ describe("the token", () => {
       ],
       [EDIT],
     );
-    ai.answer = async (request) => {
-      during.push(await stored(id));
-      return await script(request);
-    };
+    ai.answer = script;
     await submit({ prompt: "Find the token", code: repo.code() });
     const { body } = await read(WAIT_MS);
     expect(body.operation.status).toBe("done");
-
-    // It is stored while the operation needs it, but not readably.
-    expect(during[0]).toContain("token:op");
-    during.forEach(expectNoToken);
     expectNoToken(JSON.stringify(ai.requests));
     expectNoToken(JSON.stringify(body));
     expectNoToken(JSON.stringify(await transcript()));
-    const after = await stored(id);
-    expectNoToken(after);
-    expect(after).not.toContain("token:");
     const { result } = await repo.branches();
     expectNoToken(JSON.stringify(result));
-    expectNoToken(await repo.git("cat-file", "commit", "result"));
   });
 
-  it("is not in a failure that repeats it, and is gone after one", async () => {
+  it("is not in a failure that repeats it", async () => {
     const repo = await repository(START);
     const { id, submit, read } = session();
     await repo.fault("info/refs", "echo");
@@ -630,24 +644,6 @@ describe("the token", () => {
       message: expect.stringContaining("redirects"),
     });
     expect(await repo.seen()).toHaveLength(1);
-  });
-
-  it("is asked for again when the app's own secret has changed", async () => {
-    const repo = await repository(START);
-    const { id, submit, read } = session();
-    await repo.fault("info/refs", "hang-request");
-    await submit({ prompt: "x", code: repo.code() });
-    await until(repo.reached("info/refs"));
-    const stub = env.PiAgent.get(env.PiAgent.idFromName(id));
-    await runInDurableObject(stub, (_agent, { storage }) => {
-      const key = "token:op";
-      const sealed = storage.kv.get<{ iv: Uint8Array }>(key)!;
-      sealed.iv[0]! ^= 1;
-      storage.kv.put(key, sealed);
-    });
-    await abortAllDurableObjects();
-    expect((await read(WAIT_MS)).body.operation.failure)
-      .toMatchObject({ step: "clone", reason: "token_missing" });
   });
 
   it("is taken out of any text", () => {
@@ -750,13 +746,13 @@ describe("sessions on code", () => {
 
   it("has nothing to retry without a failed operation", async () => {
     const { submit, read, retry } = session();
-    expect(codeOf(await retry(GIT_TOKEN))).toEqual([
+    expect(codeOf(await retry())).toEqual([
       404,
       "operation_not_found",
     ]);
     await submit({ prompt: "x" });
     await read();
-    expect(codeOf(await retry(GIT_TOKEN))).toEqual([
+    expect(codeOf(await retry())).toEqual([
       404,
       "operation_not_found",
     ]);
@@ -764,63 +760,41 @@ describe("sessions on code", () => {
 });
 
 describe("remotes", () => {
-  const bad = [
-    "not a url",
-    "http://git.example.com/repo.git",
-    "ssh://git@example.com/repo.git",
-    "file:///etc/passwd",
-    "https://user@git.example.com/repo.git",
-    "https://user:token@git.example.com/repo.git",
-    "https://git.example.com/repo.git?token=x",
-    "https://git.example.com/repo.git#x",
-    "https://git.example.com/",
-    "https://127.0.0.1/repo.git",
-    "https://2130706433/repo.git",
-    "https://0x7f.1/repo.git",
-    "https://169.254.169.254/latest/meta-data",
-    "https://10.0.0.1/repo.git",
-    "https://[::1]/repo.git",
-    "https://[::ffff:127.0.0.1]/repo.git",
-    "https://localhost/repo.git",
-    "https://localhost./repo.git",
-    "https://git.localhost/repo.git",
-    "https://metadata.google.internal/repo.git",
-    "https://nas.local/repo.git",
-    "https://intranet/repo.git",
-  ];
-  it.each(bad)("refuses %s", (remote) => {
-    expect(remoteProblem(remote, false)).toBeTypeOf("string");
-  });
-
-  it.each([
-    "https://github.com/owner/repo.git",
-    "https://git.example.com:8443/repo",
-  ])("takes %s", (remote) => {
-    expect(remoteProblem(remote, false)).toBeUndefined();
-  });
-
-  it("takes this machine over plain http only when told to", () => {
-    for (const host of ["127.0.0.1:8080", "localhost", "[::1]"]) {
-      const remote = `http://${host}/repo.git`;
-      expect(remoteProblem(remote, false)).toBeTypeOf("string");
-      expect(remoteProblem(remote, true)).toBeUndefined();
-    }
-    expect(remoteProblem("http://git.example.com/repo.git", true))
-      .toBeTypeOf("string");
+  it("says when the app's namespace has no such repository", async () => {
+    const { submit, read } = session();
+    await submit({
+      prompt: "x",
+      code: {
+        repo: "missing-repo",
+        commit: "a".repeat(40),
+        branch: "result",
+      },
+    });
+    const { operation } = (await read(WAIT_MS)).body;
+    expect(operation).toMatchObject({
+      status: "failed",
+      failure: { step: "clone", reason: "failed" },
+    });
+    expect(operation.failure.message).toContain(
+      'no repository "missing-repo"',
+    );
+    expect(ai.requests).toHaveLength(0);
   });
 
   it("refuses bad code before it starts anything", async () => {
     const good = {
-      remote: "https://git.example.com/repo.git",
-      token: GIT_TOKEN,
+      repo: "task-repo",
       commit: "a".repeat(40),
       branch: "result",
     };
     const changes = [
+      { repo: "" },
+      { repo: "-x" },
+      { repo: "a b" },
+      { repo: "a/b" },
+      { repo: "é" },
       { commit: "main" },
       { commit: "abc1234" },
-      { token: "has space in it" },
-      { token: "" },
       ...[
         "",
         "-x",
@@ -844,11 +818,39 @@ describe("remotes", () => {
       expect([change, status, body.error.code])
         .toEqual([change, 400, "invalid_request"]);
     }
-    const remote = "https://user:secret@git.example.com/repo.git";
-    const refused = await submit({ prompt: "x", code: { ...good, remote } });
-    expect(codeOf(refused)).toEqual([400, "invalid_remote"]);
-    expect(JSON.stringify(refused.body)).not.toContain("secret");
     expect(codeOf(await read())).toEqual([404, "operation_not_found"]);
+  });
+
+  it("caps a push at Artifacts' limits before sending it", () => {
+    const push = (packObjects: number, size: number) => {
+      const header = "0000";
+      const prefix = new TextEncoder().encode(header);
+      const pack = new Uint8Array(12 + size);
+      pack.set(new TextEncoder().encode("PACK"));
+      const view = new DataView(pack.buffer);
+      view.setUint32(4, 2);
+      view.setUint32(8, packObjects);
+      const body = new Uint8Array(prefix.length + pack.length);
+      body.set(prefix);
+      body.set(pack, prefix.length);
+      return body.buffer;
+    };
+    expect(pushProblem(push(1, 10))).toBeUndefined();
+    expect(pushProblem(push(1, PUSH_LIMITS.bytes + 1))).toMatchObject({
+      reason: "too_large",
+      message: expect.stringContaining("Artifacts allows 64 MiB per push"),
+    });
+    expect(
+      pushProblem(push(PUSH_LIMITS.objects + 1, 10)),
+    ).toMatchObject({
+      reason: "too_large",
+      message: expect.stringContaining("Artifacts allows 50000 per push"),
+    });
+    expect(fileTooLarge("ok.txt", PUSH_LIMITS.fileBytes)).toBeUndefined();
+    expect(fileTooLarge("big.bin", PUSH_LIMITS.fileBytes + 1)).toMatchObject({
+      reason: "too_large",
+      message: expect.stringContaining("Artifacts allows 32 MiB per file"),
+    });
   });
 
   it("leaves a session free when its first prompt is refused", async () => {
