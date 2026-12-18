@@ -475,9 +475,10 @@ function parseRefs(body: Uint8Array): Map<string, string> {
 }
 
 /**
- * Add a HEAD to a list of refs that has none, as when the default branch was
- * never pushed. Without it Computer's Git fails to clone with "Could not find
- * HEAD.", though it needs none.
+ * Add a HEAD to a list of refs that has none. Cloudflare's local Artifacts
+ * simulator lists none; real Artifacts does, and then this changes nothing.
+ * Without it Computer's Git fails to clone with "Could not find HEAD.", though
+ * it needs none.
  */
 function withHead(body: Uint8Array): Uint8Array {
   const refs = parseRefs(body);
