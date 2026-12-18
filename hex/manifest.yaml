@@ -1,0 +1,67 @@
+manifestVersion: 1
+name: "@josh/hex"
+version: "2026.12.18.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behaviors for the [Hex](https://hexapp.com) app's `hex` command. List
+  recorded meetings and the meeting in progress, read one meeting's transcript,
+  chapters, recording folder, and manifest audio and invitee data, search
+  transcripts, read settings and status, and take a screenshot. Read-only toward
+  Hex: no method changes settings, records, stops, or deletes anything.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/hex
+  ```
+
+  ## Usage
+
+  The behavior uses the Hex app's bundled `hex` command by default. Create a
+  behavior and read what Hex has stored:
+
+  ```sh
+  swamp behavior create @josh/hex/hex hex \
+    --global-arg binary=/Applications/Hex.app/Contents/MacOS/hex
+  swamp behavior run hex list
+  swamp behavior run hex show --input meetingId=<id>
+  swamp behavior run hex search --input query=roadmap --input limit=10
+  swamp behavior run hex settings
+  swamp behavior run hex status
+  ```
+
+  Recordings are read from `~/Library/Application Support/hex/meetings/<id>/`.
+  Set `meetingsDir` if they live elsewhere. The `show` record holds the meeting
+  metadata, transcript entries, chapters, the recording folder path, and from
+  `manifest.json` each audio stream's path, start offsets, sample rate, sample
+  count, dropped packets, and gaps, plus the calendar title and attendees. No
+  audio is copied.
+
+  ## Behaviors
+
+  | Type | Methods |
+  | --- | --- |
+  | `@josh/hex/hex` | `list`, `show`, `search`, `settings`, `status`, `screenshot` |
+
+  `list` writes a `meetings` record and a `live` record (the id, title, and
+  start time of a meeting in progress, or null fields when none is). `show`
+  writes `show-<meetingId>`. The other methods write `search`, `settings`,
+  `status`, and `screenshot`.
+
+behaviors:
+  - extensions/behaviors/hex.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms: []
+labels:
+  - hex
+  - macos
+  - meetings
