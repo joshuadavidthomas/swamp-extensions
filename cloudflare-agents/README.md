@@ -340,6 +340,38 @@ prices, not a bill, and only some agents and models report one. `capacityStop`
 is true when the run ended on a rate limit or an overloaded provider.
 `truncated` is true when the answer stopped at the model's output limit.
 
+## Example workflow
+
+`@josh/cloudflare-agents/review-and-fix` reviews files at a commit, fixes the
+findings when the review's verdict is `fail`, and reports the result. It uses
+the `runner` behavior named by `behavior` (default `agent`), created above. The
+Git token is read from a vault in each step, so it is never a workflow input.
+
+```sh
+swamp vault put default GIT_TOKEN
+swamp workflow run @josh/cloudflare-agents/review-and-fix \
+  --input codeRemote=https://github.com/example/project.git \
+  --input codeCommit=0123456789abcdef0123456789abcdef01234567 \
+  --input 'files=["README.md"]' \
+  --input 'prompt=Look for bugs in these files.'
+```
+
+| Input | Meaning |
+| --- | --- |
+| `codeRemote` | HTTPS Git repository. Required. |
+| `codeCommit` | Full 40-character commit id. Required. |
+| `files` | JSON array of paths at `codeCommit` to review. Required. |
+| `prompt` | Review instructions. The fix step addresses the review's findings. Required. |
+| `behavior` | `runner` behavior name. Defaults to `agent`. |
+| `vaultName` | Vault holding the Git token. Defaults to `default`. |
+| `secretKey` | Vault key of the Git token. Defaults to `GIT_TOKEN`. |
+
+The `review` step runs read-only on the code. The `fix` step is skipped unless
+the review verdict is `fail`; it pushes the fix to a new `agent/<operation id>`
+branch. The final `report` assert's message names the branch and commit of the
+fix, or says nothing changed. Read it from the run's `assertResult.message`, or
+follow the `review-findings` and `run-fix` data records.
+
 ## What survives
 
 ### A killed Swamp process

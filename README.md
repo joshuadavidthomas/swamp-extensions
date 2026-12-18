@@ -54,6 +54,12 @@ Merging a new `version` in `t3code/manifest.yaml` publishes the extension. Do no
 
 Arguments that several methods share are written once, in `_lib/fields.ts` or a constant. Swamp's registry only finds arguments written inside the behavior's own file, so CI first runs `deno task publish:prepare`, which writes them out in full. The task edits the behaviors in place, so run it only in a copy of the repository.
 
+### Cloudflare Agents dependency changes
+
+The `cloudflare-agents` app and container lock `agents`, `wrangler`, `@cloudflare/workers-types`, `@anthropic-ai/claude-code`, and `@openai/codex`. Each Tuesday the `cloudflare-agents-drift` workflow compares the pinned versions with the latest stable releases on npm and checks that the latest `agents` package still exports every subpath the app imports. It opens or updates one issue when any package is behind or an export is gone. A failed run means that the comparison could not be made.
+
+From `cloudflare-agents/`, run `deno task drift:report` to print the differences (exit status 10 when there are any). It only reads the lock files and the npm registry. Update the versions and lock files, then run `deno task pack` to refresh `app/packages.json`.
+
 ### Sprites API spec changes
 
 `sprites/spec/` holds normalized snapshots of the Sprites v1 OpenAPI and AsyncAPI specs and the list of known API versions. Each Monday the `sprites-drift` workflow compares them with what Fly publishes and opens or updates one issue when they differ. A failed run means that the comparison could not be made.

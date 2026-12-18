@@ -10,8 +10,8 @@
 #                  Open an issue with REPORT as its body, or update the one
 #                  already open. Needs GH_TOKEN and GITHUB_REPOSITORY.
 #
-# PACKAGE is sprites or t3code. REPORT and RECORD hold text from outside this
-# repository: pass them only as files.
+# PACKAGE is sprites, t3code or cloudflare-agents. REPORT and RECORD hold text
+# from outside this repository: pass them only as files.
 set -euo pipefail
 
 usage() {
@@ -32,21 +32,28 @@ case "$package" in
     title="Sprites API spec changed"
     failed="Sprites spec check failed"
     subject="The published specs"
+    task=(spec:report)
     ;;
   t3code)
     title="T3 Code release changed what t3code uses"
     failed="T3 Code release check failed"
     subject="The latest release"
+    task=(spec:report)
+    ;;
+  cloudflare-agents)
+    title="Cloudflare Agents dependencies changed"
+    failed="Cloudflare Agents dependency check failed"
+    subject="The locked npm packages"
+    task=(drift:report)
     ;;
   *) usage ;;
 esac
 
-# Exit status of a package's `spec:report` and `spec:compare` on drift.
+# Exit status of a package's report task on drift.
 drift_status=10
 
 case "$cmd" in
   check)
-    task=(spec:report)
     if [ -n "$record" ]; then
       # The task runs in the package's folder.
       task=(spec:compare "$(cd "$(dirname "$record")" && pwd)/$(basename "$record")")

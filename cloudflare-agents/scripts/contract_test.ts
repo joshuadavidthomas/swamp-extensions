@@ -11,6 +11,7 @@ import {
 } from "../extensions/behaviors/_lib/app_files.ts";
 import { behavior as deployment } from "../extensions/behaviors/deployment.ts";
 import { behavior as runner } from "../extensions/behaviors/runner.ts";
+import { locked } from "./lockfile.ts";
 import { pack, PACKED } from "./pack.ts";
 
 const root = new URL("..", import.meta.url);
@@ -66,19 +67,6 @@ Deno.test("the manifest ships every file the app is built from, and deploy uses 
   );
   assertEquals([...APP_FILES].sort(), names.sort());
 });
-
-/** The version of an npm package that a lock file installs. */
-async function locked(lockFile: string, name: string): Promise<string> {
-  const lock = z.object({
-    packages: z.record(
-      z.string(),
-      z.object({ version: z.string().optional() }),
-    ),
-  }).parse(JSON.parse(await read(lockFile)));
-  const version = lock.packages[`node_modules/${name}`]?.version;
-  assert(version, `${lockFile} has no ${name}`);
-  return version;
-}
 
 Deno.test("the container's agents package is the app's", async () => {
   assertEquals(

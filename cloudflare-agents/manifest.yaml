@@ -42,6 +42,9 @@ behaviors:
   - extensions/behaviors/deployment.ts
   - extensions/behaviors/runner.ts
 
+workflows:
+  - workflows/review-and-fix.yaml
+
 additionalFiles:
   - LICENSE.md
   - README.md

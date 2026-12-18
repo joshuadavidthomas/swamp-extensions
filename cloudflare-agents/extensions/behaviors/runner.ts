@@ -503,7 +503,9 @@ export const behavior = {
     },
     deleteSession: {
       description: "Delete a finished session from the app, for good",
-      kind: "delete",
+      // Swamp's delete kind marks every resource of the model deleted; this
+      // model keeps every session's records, so avoid it here.
+      kind: "action",
       arguments: z.object({
         name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional().describe(
           "Run whose session to delete, with every other run in it.",
