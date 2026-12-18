@@ -396,16 +396,23 @@ const notFound = () => failure(404, 10200, "Repository not found");
  * files behind.
  */
 export class Workshop implements AsyncDisposable {
-  readonly #before = { HOME: "", TMPDIR: "" };
+  /** The variables set here, as they were before: undefined when unset. */
+  readonly #before = new Map<string, string | undefined>();
   readonly temporary: string;
 
   private constructor(readonly dir: string) {
     this.temporary = `${dir}/tmp`;
-    for (const name of ["HOME", "TMPDIR"] as const) {
-      this.#before[name] = Deno.env.get(name) ?? "/tmp";
+    // Git reads the user's files from XDG_CONFIG_HOME when it is set, as it is
+    // on GitHub's runners, and from HOME otherwise.
+    const set = {
+      HOME: dir,
+      TMPDIR: this.temporary,
+      XDG_CONFIG_HOME: `${dir}/.config`,
+    };
+    for (const [name, value] of Object.entries(set)) {
+      this.#before.set(name, Deno.env.get(name));
+      Deno.env.set(name, value);
     }
-    Deno.env.set("HOME", dir);
-    Deno.env.set("TMPDIR", this.temporary);
   }
 
   static async open(): Promise<Workshop> {
@@ -426,8 +433,9 @@ export class Workshop implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    for (const [name, value] of Object.entries(this.#before)) {
-      Deno.env.set(name, value);
+    for (const [name, value] of this.#before) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
     }
     const left = Array.from(Deno.readDirSync(this.temporary));
     await Deno.remove(this.dir, { recursive: true });
