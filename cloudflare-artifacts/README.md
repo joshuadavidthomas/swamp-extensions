@@ -44,7 +44,7 @@ holds it, and the branch on which the result is expected:
 | `remote` | The repo's Git URL, without credentials. |
 | `commit`, `branch` | The root commit of the checkout's files and the default branch that holds it. |
 | `resultBranch` | The branch on which the agent's work is expected, unique to this snapshot. |
-| `files`, `count`, `bytes`, `packBytes` | What was sent, and how large it was. |
+| `files`, `count`, `bytes` | What was sent, and its uncompressed size. |
 | `excluded`, `allowedSecretFiles` | Files left out by `exclude`, and secret-looking files sent with `allowSecretFiles`. |
 
 ## Round trip with @josh/cloudflare-agents
@@ -127,12 +127,12 @@ A fresh repo has no default branch yet, so pushing the root commit creates it. U
 | Untracked files that Git does not ignore | Sent as they are on disk. |
 | Staged content that differs from the file on disk | The file on disk is sent. No staging state, history, branches, or stashes are sent. |
 | A nested Git repository or submodule folder | Not sent. |
-| A file over 32 MiB, more than 64 MiB in total once packed, or more than 50,000 Git objects | The method fails before it pushes. These are [Cloudflare's limits](https://developers.cloudflare.com/artifacts/platform/limits/). |
+| A file over 32 MiB or more than 50,000 Git objects | The method fails before it pushes. These are [Cloudflare's limits](https://developers.cloudflare.com/artifacts/platform/limits/). A push over 64 MiB in total is refused by Artifacts, and Git's error is shown. |
 | SHA-256 repositories and file names that are not UTF-8 | The method fails. |
 
 `exclude` and `allowSecretFiles` take files and folders relative to `path`, not patterns. As JSON: `--input 'exclude=["notes", ".env"]'`.
 
-Git writes the commit with a clean configuration of its own, so your hooks, credential helpers, signing, and URL rewriting do not run. A `.gitattributes` file in the checkout can still affect how line endings are stored.
+Git builds the commit in a temporary repository with its own author identity, turns off hooks and fsmonitor, and gives the push no credential helper. A `.gitattributes` file in the checkout can still affect how line endings are stored.
 
 ## Tokens
 
@@ -157,7 +157,7 @@ Cloudflare also makes a write token for every new repo. This extension throws it
 
 ## When something goes wrong
 
-- A busy server and a failed connection are tried again a few times.
+- Cloudflare API calls are tried again a few times when the server is busy. A failed Git push is not retried: the method fails with Git's error, and can be run again.
 - Cancelling a method stops Git, revokes the token, and deletes the temporary folder. After `kill -9`, the folder `swamp-artifacts-*` stays in the system's temporary folder, and the token works until it expires, `timeoutMs` plus one minute after it was made.
 - Creating a repo in a namespace that does not exist also creates the namespace, without a jurisdiction. If the global argument `jurisdiction` is set, `createRepo` and `sendCheckout` first check that the namespace has it. Run the type's own `create` method to make such a namespace.
 - The type's own `delete` deletes the namespace, and Swamp then marks all records of the behavior as deleted.

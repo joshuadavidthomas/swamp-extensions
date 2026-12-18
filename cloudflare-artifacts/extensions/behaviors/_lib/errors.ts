@@ -52,8 +52,3 @@ export class GitError extends ArtifactsError {
     super(message);
   }
 }
-
-/** A `git` command wrote more than was allowed. */
-export class OutputLimitError extends ArtifactsError {
-  override name = "OutputLimitError";
-}

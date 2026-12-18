@@ -315,50 +315,34 @@ export async function sendCheckout(
     if (repo.read_only) {
       throw new MismatchError(`The repo "${name}" is read-only.`);
     }
-    const snapshot = await createCommit({
-      path,
-      exclude,
-      allowSecretFiles,
-      workDir,
-      signal,
-    });
+    const [repoDir, commit, top, files, bytes, excluded, allowed] =
+      await createCommit(path, exclude, allowSecretFiles, workDir, signal);
     ctx.logger.info("Sending {files} files, {bytes} bytes", {
-      files: snapshot.files.length,
-      bytes: snapshot.bytes,
+      files: files.length,
+      bytes,
     });
-    if (snapshot.allowedSecretFiles.length) {
+    if (allowed.length) {
       ctx.logger.warning(
         "Sending files whose names look like secrets: {paths}",
-        { paths: some(snapshot.allowedSecretFiles) },
+        { paths: some(allowed) },
       );
     }
-    if (snapshot.excluded.length) {
+    if (excluded.length) {
       ctx.logger.info("Not sending files left out by exclude: {paths}", {
-        paths: some(snapshot.excluded),
+        paths: some(excluded),
       });
     }
     // Every snapshot has a branch of its own for the result, so that an old
     // result can never be taken for the result of a new snapshot.
-    const suffix = snapshot.commit.slice(0, 12);
-    const resultBranch = `result/${suffix}`;
+    const resultBranch = `result/${commit.slice(0, 12)}`;
     await withToken(name, "write", (token) =>
-      pushCommit({
-        repoDir: snapshot.repoDir,
-        remote: { url: repo.remote, token },
-        commit: snapshot.commit,
-        branch: repo.default_branch,
+      pushCommit(
+        repoDir,
+        { url: repo.remote, token },
+        commit,
+        repo.default_branch,
         signal,
-      }));
-    const {
-      repoDir: _repoDir,
-      commit,
-      path: top,
-      files,
-      bytes,
-      packBytes,
-      excluded,
-      allowedSecretFiles: allowed,
-    } = snapshot;
+      ));
     return {
       repo: name,
       remote: repo.remote,
@@ -369,7 +353,6 @@ export async function sendCheckout(
       files,
       count: files.length,
       bytes,
-      packBytes,
       excluded,
       allowedSecretFiles: allowed,
       sentAt: now(),

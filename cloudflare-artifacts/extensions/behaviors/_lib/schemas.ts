@@ -136,7 +136,6 @@ export const SnapshotSchema = z.object({
   files: z.array(z.string()).describe("Every file that was sent."),
   count: z.number().int(),
   bytes: z.number().int().describe("Size of the files, uncompressed."),
-  packBytes: z.number().int().describe("Size of the pack Git made of them."),
   excluded: z.array(z.string()).describe("Left out by `exclude`."),
   allowedSecretFiles: z.array(z.string()).describe(
     "Files sent although their names look like secrets.",

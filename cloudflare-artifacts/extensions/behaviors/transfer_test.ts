@@ -84,13 +84,6 @@ class World implements AsyncDisposable {
 }
 
 const files = (dir: string) => inventory(dir, false);
-const bytes = (size: number) => {
-  const result = new Uint8Array(size);
-  for (let at = 0; at < size; at += 65_536) {
-    crypto.getRandomValues(result.subarray(at, at + 65_536));
-  }
-  return result;
-};
 
 Deno.test("the files on disk go out as one root commit", async () => {
   await using world = await World.open();
@@ -255,12 +248,6 @@ Deno.test("what Artifacts would refuse is refused before anything is sent", asyn
   await assertRejects(send, CheckoutError, '"big.bin"');
 
   await Deno.remove(`${dir}/big.bin`);
-  for (const name of ["1", "2", "3"]) {
-    await write(dir, { [name]: bytes(24_000_000) });
-  }
-  await assertRejects(send, CheckoutError, "when packed");
-
-  for (const name of ["1", "2", "3"]) await write(dir, { [name]: null });
   // One file under enough unique folders exceeds the object limit.
   for (let group = 0; group < 200; group++) {
     const name = String.fromCharCode(97 + group % 26) +
@@ -357,14 +344,18 @@ exit $code
     );
     const error = await assertRejects(() => world.send(dir), GitError);
     assertStringIncludes(error.message, "[redacted]");
+    const logged = await Deno.readTextFile(log);
+    assertStringIncludes(
+      logged,
+      `push ${world.cloud.repos.get("app")!.info.remote}`,
+    );
     const seen = [
-      await Deno.readTextFile(log),
+      logged,
       error.message,
       error.stderr,
       ...world.store.logs,
       JSON.stringify([...world.store.records.values()]),
     ].join("\n");
-    assertStringIncludes(seen, "push --quiet");
     assert(world.cloud.secrets.length >= 2);
     assert(!/art_v2|cf-api-token/.test(seen), seen);
   } finally {
@@ -372,13 +363,21 @@ exit $code
   }
 });
 
-Deno.test("a push is tried again when the server is busy", async () => {
+Deno.test("a failed push shows Git's reason and is not retried", async () => {
   await using world = await World.open();
   const dir = await world.shop.checkout({ "a.txt": "a\n" });
-  world.cloud.fail(/info\/refs/, () => new Response("busy", { status: 503 }));
-  const snapshot = await world.send(dir);
-  assertEquals(snapshot.files, ["a.txt"]);
-  assertEquals(world.cloud.seen(/info\/refs/).length >= 2, true);
+  world.cloud.fail(
+    /info\/refs/,
+    () =>
+      new Response("the pack is over 64 MiB", {
+        status: 413,
+        headers: { "Content-Type": "text/plain" },
+      }),
+  );
+  const error = await assertRejects(() => world.send(dir), GitError);
+  assertStringIncludes(error.message, "the pack is over 64 MiB");
+  assertStringIncludes(error.stderr, "the pack is over 64 MiB");
+  assertEquals(world.cloud.seen(/info\/refs/).length, 1);
 });
 
 Deno.test("a cancelled or late push stops, and its token is revoked", async () => {
