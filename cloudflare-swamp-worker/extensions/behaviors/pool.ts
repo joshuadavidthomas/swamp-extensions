@@ -294,7 +294,9 @@ export const behavior = {
     delete: {
       description:
         "Delete the app, its container application, and its images from Cloudflare",
-      kind: "delete",
+      // Not "delete": swamp would mark the record deleted and refuse status
+      // and deploy until a create. The method records the deletion itself.
+      kind: "action",
       arguments: z.object({
         force: z.boolean().default(false).describe(
           "Delete it even if workers are running or the app does not answer.",
