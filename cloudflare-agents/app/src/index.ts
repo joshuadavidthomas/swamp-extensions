@@ -12,7 +12,7 @@ import {
 } from "./protocol.ts";
 
 export { PiAgent } from "./pi.ts";
-export { WorkspaceProxy, WorkspaceServiceProxy } from "@cloudflare/computer";
+export { WorkspaceProxy } from "@cloudflare/computer";
 
 /** The Durable Object class of the one agent. */
 const CLASSES: ReadonlySet<string> = new Set(["PiAgent"]);

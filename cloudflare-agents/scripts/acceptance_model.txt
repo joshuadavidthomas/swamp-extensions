@@ -9,7 +9,7 @@
 import app from "./index.ts";
 import { PiAgent as RealPiAgent } from "./pi.ts";
 
-export { WorkspaceProxy, WorkspaceServiceProxy } from "@cloudflare/computer";
+export { WorkspaceProxy } from "@cloudflare/computer";
 
 interface ModelRequest {
   messages: { role: string; content?: unknown }[];
@@ -130,15 +130,6 @@ export default async function () {
   await fs.writeFile("/workspace/codemode.txt", "from codemode\\n");
   return 42;
 }`,
-        }],
-      ]);
-    }
-    if (round === 1) {
-      return stream("", "tool_calls", [
-        ["exec", {
-          backend: "worker-shell",
-          command:
-            "cat /workspace/greeting.txt && printf 'from worker shell\\n' > /workspace/worker-shell.txt",
         }],
       ]);
     }

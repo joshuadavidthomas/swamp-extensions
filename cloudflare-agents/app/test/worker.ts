@@ -4,7 +4,7 @@ import app from "../src/index.ts";
 import { PiAgent as RealPiAgent } from "../src/pi.ts";
 import { ARTIFACTS } from "./artifacts.ts";
 
-export { WorkspaceProxy, WorkspaceServiceProxy } from "@cloudflare/computer";
+export { WorkspaceProxy } from "@cloudflare/computer";
 
 /** The parts of a model request a test looks at. */
 export interface ModelRequest {

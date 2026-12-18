@@ -113,7 +113,7 @@ export default defineConfig({
   worker: {
     name: "acceptance-helper",
     compatibilityDate: "2026-12-10",
-    compatibilityFlags: ["nodejs_compat", "experimental"],
+    compatibilityFlags: ["nodejs_compat"],
     entrypoint: "helper/acceptance_helper.ts",
     env: {
       ARTIFACTS: bindings.artifacts({
@@ -143,7 +143,7 @@ export default defineConfig({
           config: {
             name: "acceptance-agents",
             compatibilityDate: "2026-12-10",
-            compatibilityFlags: ["nodejs_compat", "experimental"],
+            compatibilityFlags: ["nodejs_compat"],
             entrypoint: "src/acceptance_model.ts",
             workersDev: true,
             previewUrls: false,

@@ -281,7 +281,7 @@ export const piSteps = {
   ],
 
   ladder: [
-    "Commands on codemode and the worker shell start no container",
+    "Commands on codemode start no container",
     async ({ repo, dir, artifacts }) => {
       const checkout = await Checkout.create(`${dir}/ladder`, artifacts);
       const before = await dockerContainers("acceptance-agents-PiAgent");
@@ -303,18 +303,15 @@ export const piSteps = {
         result,
       );
       check(
-        result.code?.changed && result.code.changedFileCount === 2 &&
+        result.code?.changed && result.code.changedFileCount === 1 &&
           result.code.changedFiles.some(({ path }: { path: string }) =>
             path === "codemode.txt"
-          ) &&
-          result.code.changedFiles.some(({ path }: { path: string }) =>
-            path === "worker-shell.txt"
           ),
-        "the run changed the two files it wrote",
+        "the run changed the file codemode wrote",
         result.code,
       );
       const results = await toolResults(result.operationId);
-      check(results.length === 2, "two exec calls ran", results);
+      check(results.length === 1, "one exec call ran", results);
       check(
         results[0].includes('"backend":"codemode"') &&
           results[0].includes('"result":42') &&
@@ -323,15 +320,8 @@ export const piSteps = {
         results[0],
       );
       check(
-        results[1].includes('"backend":"worker-shell"') &&
-          results[1].includes("hello world") &&
-          results[1].includes('"exitCode":0'),
-        "the shell command ran on worker-shell",
-        results[1],
-      );
-      check(
         !results.join("\n").includes('"backend":"container-shell"'),
-        "neither call used the container",
+        "the call did not use the container",
         results,
       );
       const { commits } = await checkout.fetch("result");
@@ -341,12 +331,6 @@ export const piSteps = {
         codemode === "from codemode",
         "the codemode file is in the pushed commit",
         codemode,
-      );
-      const shell = checkout.show("result", "worker-shell.txt");
-      check(
-        shell === "from worker shell",
-        "the worker-shell file is in the pushed commit",
-        shell,
       );
     },
   ],

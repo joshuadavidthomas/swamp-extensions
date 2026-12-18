@@ -133,11 +133,6 @@ export class PiAgent extends SessionAgent {
     return new WorkspaceContainerAPI(this.ctx);
   }
 
-  /** The host stub a worker-shell command reaches the workspace through. */
-  async __getWorkspaceStub() {
-    return await this.place().workspaceStub();
-  }
-
   /** Route the container's egress WebSocket, then all normal requests. */
   override async fetch(request: Request): Promise<Response> {
     if (new URL(request.url).pathname === "/api") {

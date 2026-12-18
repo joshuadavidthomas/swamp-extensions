@@ -64,17 +64,16 @@ command to `container-shell`.
 | --- | --- | --- |
 | 0 | files only (`read`, `ls`, `find`, `grep`, and file mutations) | stable |
 | 1 | `CodemodeBackend`, with `codemode:git` | stable |
-| 2 | `WorkerShellBackend` in a Worker Loader Dynamic Worker, using `just-bash` | experimental |
-| 3 | `ContainerBackend` in a Cloudflare Container, scheduled by the Durable Object | experimental |
+| 2 | `ContainerBackend` in a Cloudflare Container, scheduled by the Durable Object | experimental |
 
 - **codemode** is for JavaScript and Git work. It evaluates an ECMAScript
   module in an isolated Worker with `node:fs/promises` and `codemode:git`.
-- **worker-shell** is for ordinary shell commands: `cat`, `grep`, `sed`, `awk`,
-  `jq`, `find`, text transformations, and its built-in `git`. It cannot run
-  `npm`, `node`, `python`, or other binaries outside its command set.
 - **container-shell** is for real binaries, package installs, tests, and
   builds. It runs in a full Linux container with direct internet access and
-  starts much more slowly than the other two.
+  starts much more slowly than codemode.
+
+The worker shell is left out because Cloudflare refuses the `experimental`
+compatibility flag it needs on deployed Workers, error 10021.
 
 Read-only runs (reviews and `readOnly` prompts) keep only the read tools
 `read`, `ls`, `find`, and `grep`; they have no `exec` tool.
@@ -261,8 +260,8 @@ Git call. It is never stored, sealed, logged, or sent through Swamp.
 The app clones the start commit into a Cloudflare Computer workspace, lets Pi
 work, commits all changed files as one commit on top of `codeCommit`, and
 pushes it to the result branch. A run is finished only after the push. Pi has
-file tools and an `exec` tool that uses codemode, worker-shell, or
-container-shell as described above; Git cloning, committing, and pushing stay in
+file tools and an `exec` tool that uses codemode or container-shell as
+described above; Git cloning, committing, and pushing stay in
 the Durable Object. Git's directory is hidden from Pi while it works. Read-only
 runs have only read tools and no `exec`. Nothing is pushed when nothing
 changed; that is not an error.
@@ -420,7 +419,7 @@ Swamp process retries unreachable or transient server errors until
   `/workspace`; `.git` is moved out of its reach while it works. Read-only runs
   have only the read tools and no `exec` tool. The container backend runs in a
   container with direct internet access but no Cloudflare or Git credentials;
-  codemode and worker-shell have no network access.
+  codemode has no network access.
 - **The Git token never reaches the agent or Swamp.** The Durable Object mints
   a short-lived Artifacts repo token from its binding for each clone or push.
   The token is passed only in the `Authorization` header of that Git call and

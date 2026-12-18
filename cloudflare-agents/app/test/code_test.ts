@@ -155,15 +155,14 @@ describe("a run on code", () => {
     expect(JSON.stringify(first!.messages)).not.toContain("There is no shell");
     const exec = tools.find(({ function: { name } }) => name === "exec")!
       .function.description;
-    expect(exec).toContain("Use this first for JavaScript and Git work");
-    expect(exec).toContain("ordinary shell commands");
+    expect(exec).toContain("Use this first for scripted work");
     expect(exec).toContain(
       "real binaries, package installs, tests, and builds",
     );
     expect(exec).toContain('"codemode"');
-    expect(exec).toContain('"worker-shell"');
     expect(exec).toContain('"container-shell"');
     expect(exec).toContain("codemode:git");
+    expect(exec).not.toContain("worker-shell");
     expect(second!.tools ?? []).toEqual([]);
     expect(JSON.stringify(second!.messages)).not.toContain("/workspace");
   });

@@ -32,7 +32,7 @@ export default defineConfig(({ mode }) => {
       worker: {
         name: TEST_WORKER_NAME,
         compatibilityDate: COMPATIBILITY_DATE,
-        compatibilityFlags: ["nodejs_compat", "experimental"],
+        compatibilityFlags: ["nodejs_compat"],
         entrypoint: "test/worker.ts",
         exports: {
           PiAgent: exports.durableObject({ storage: "sqlite" }),
@@ -54,7 +54,7 @@ export default defineConfig(({ mode }) => {
     worker: {
       name: appName,
       compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: ["nodejs_compat", "experimental"],
+      compatibilityFlags: ["nodejs_compat"],
       entrypoint: "src/index.ts",
       workersDev: true,
       previewUrls: false,

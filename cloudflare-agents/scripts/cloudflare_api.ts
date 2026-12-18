@@ -472,7 +472,7 @@ export class FakeCloudflare {
         return {
           bindings: live.metadata.bindings,
           compatibility_date: "2026-12-10",
-          compatibility_flags: ["nodejs_compat", "experimental"],
+          compatibility_flags: ["nodejs_compat"],
         };
       }
       return {};
