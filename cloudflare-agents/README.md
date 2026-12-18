@@ -499,9 +499,10 @@ include 409 `operation_conflict` (same id with another prompt or options), 409
   500 MiB and limit each request to 8 minutes; an agent's changed files may take
   at most 100 MiB as a Git pack. `changedFiles` lists at most 1,000 files while
   `changedFileCount` counts all.
-- Nothing in this extension has been deployed to real Cloudflare yet. Tests and
-  acceptance use local `wrangler dev`, local Docker, and a fake Cloudflare API.
-  Unconfirmed until a real deploy: whether Cloudflare accepts a Durable Object
+- On real Cloudflare, only the app without containers has been deployed, run,
+  and deleted. The container agents have run only in local `wrangler dev` and
+  Docker, and their deploy only against a fake Cloudflare API. Unconfirmed until
+  a real deploy with containers: whether Cloudflare accepts a Durable Object
   class kept without its container, and whether deleting one image tag removes
   other tags of the same image (the code works either way).
 
