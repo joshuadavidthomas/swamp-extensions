@@ -1,0 +1,80 @@
+id: 2067e463-1b9a-41d0-bb32-f3572ef35ca7
+name: "@josh/cloudflare-agents/review-and-fix"
+description: Review files at a commit in an Artifacts repo, fix the findings on a result branch when the review fails, and report what changed.
+inputs:
+  type: object
+  properties:
+    codeRepo:
+      type: string
+      description: Name of the Artifacts repo in the app's namespace.
+    codeCommit:
+      type: string
+      maxLength: 40
+      pattern: "^[0-9a-f]{40}$"
+      description: Full 40-character commit id to review and start the fix from.
+    files:
+      type: array
+      items: { type: string }
+      minItems: 1
+      description: Paths at codeCommit to review.
+    prompt:
+      type: string
+      minLength: 1
+      description: Instructions for the review. The fix step addresses the review's findings.
+    behavior:
+      type: string
+      default: agent
+      description: Runner behavior that talks to the app.
+  required: [codeRepo, codeCommit, files, prompt]
+jobs:
+  - name: review-and-fix
+    description: Review the code read-only, fix a failing review, and report the result.
+    steps:
+      - name: review
+        description: Review the selected files at codeCommit without changing them.
+        task:
+          type: behavior
+          behavior: ${{ inputs.behavior }}
+          methodName: review
+          inputs:
+            name: findings
+            prompt: ${{ inputs.prompt }}
+            files: ${{ inputs.files }}
+            codeRepo: ${{ inputs.codeRepo }}
+            codeCommit: ${{ inputs.codeCommit }}
+      - name: fix
+        description: Fix the review findings and push the commit to the result branch.
+        dependsOn:
+          - step: review
+            condition: { type: succeeded }
+        guard: >-
+          ${{ data.latest(inputs.behavior, "review-findings").attributes.verdict != "fail" }}
+        task:
+          type: behavior
+          behavior: ${{ inputs.behavior }}
+          methodName: run
+          inputs:
+            name: fix
+            prompt: >-
+              ${{ "Fix the findings from this review and commit the changes:\n\n" + data.latest(inputs.behavior, "review-findings").attributes.body }}
+            codeRepo: ${{ inputs.codeRepo }}
+            codeCommit: ${{ inputs.codeCommit }}
+      - name: report
+        description: Name the branch and commit with the fix, or say nothing changed.
+        dependsOn:
+          - step: review
+            condition: { type: succeeded }
+          - step: fix
+            condition: { type: completed }
+        task:
+          type: assert
+          expr: >-
+            data.latest(inputs.behavior, "review-findings").attributes.verdict != "fail"
+            || data.latest(inputs.behavior, "run-fix").?attributes.?status.orValue("") == "done"
+          message: >-
+            ${{ data.latest(inputs.behavior, "review-findings").attributes.verdict != "fail"
+                ? "Review passed; nothing changed."
+                : (data.latest(inputs.behavior, "run-fix").?attributes.?code.?changed.orValue(false)
+                  ? "Changes pushed to " + data.latest(inputs.behavior, "run-fix").?attributes.?code.?branch.orValue("") + " at " + data.latest(inputs.behavior, "run-fix").?attributes.?code.?commit.orValue("")
+                  : "The agent made no changes; nothing changed.") }}
+          severity: high

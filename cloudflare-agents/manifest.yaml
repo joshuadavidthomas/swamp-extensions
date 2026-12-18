@@ -1,0 +1,81 @@
+manifestVersion: 1
+name: "@josh/cloudflare-agents"
+version: "2026.12.17.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Run [Pi](https://pi.dev) on a [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
+  app from Swamp. Pi runs inside a Durable Object on Workers AI, editing the
+  files of a [Cloudflare Computer](https://blog.cloudflare.com/cloudflare-computer/)
+  workspace. Code reaches Pi through a throwaway Cloudflare Artifacts repo:
+  Swamp creates a fresh repo per task, copies local files into it as one
+  commit, runs Pi on it, reads the result branch back, and deletes the repo.
+  The app mints its own short-lived Artifacts tokens from its binding, so no
+  Git token goes through Swamp.
+
+  The extension ships a Worker app, a `deployment` behavior that deploys,
+  checks, and deletes it with Cloudflare's `cf` CLI, and a `runner` behavior
+  that sends prompts, code work, and reviews and records their results. It
+  needs Node.js 22.19 or newer and a Cloudflare login or API token.
+
+  Claude Code and Codex are available on Cloudflare through
+  `@josh/cloudflare-swamp-worker`, which runs the real `@swamp/agent-runner`.
+
+  ## Usage
+
+  With the app token in a vault:
+
+  ```sh
+  swamp behavior create @josh/cloudflare-agents/deployment app \
+    --global-arg 'agentToken=${{ vault.get("default", "AGENT_TOKEN") }}'
+  swamp behavior run app deploy
+  swamp behavior create @josh/cloudflare-agents/runner agent \
+    --global-arg 'url=${{ data.latest("app", "deployment").attributes.url }}' \
+    --global-arg 'token=${{ vault.get("default", "AGENT_TOKEN") }}'
+  swamp behavior run agent run \
+    --input name=haiku --input 'prompt=Write a haiku about queues.'
+  swamp data query 'behavior("agent") && name == "run-haiku"' --select content
+  ```
+
+  The README covers a run on code, reviews, sessions, the HTTP contract, and
+  every argument.
+
+behaviors:
+  - extensions/behaviors/deployment.ts
+  - extensions/behaviors/runner.ts
+
+binaries:
+  # The extension quality gate allows only text extensions in additionalFiles;
+  # binaries carry the extensionless Dockerfile to deployments unchanged.
+  - app/container/Dockerfile
+
+workflows:
+  - workflows/review-and-fix.yaml
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+  - app/packages.json
+  - app/cloudflare.config.ts
+  - app/src/agent.ts
+  - app/src/auth.ts
+  - app/src/code.ts
+  - app/src/env.d.ts
+  - app/src/index.ts
+  - app/src/pi.ts
+  - app/src/protocol.ts
+  - app/src/remote.ts
+  - app/src/workspace.ts
+  - app/tsconfig.json
+  - app/vite.config.ts
+
+platforms: []
+labels:
+  - agents
+  - artifacts
+  - cloudflare
+  - workers-ai

@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Operations that work on code: clone, let the agent work, commit, push.
+ *
+ * Each one is a run of the SDK's `Tasks`, which carries on after the object is
+ * stopped at any point. Finished steps are not repeated, and an unfinished step
+ * can be: cloning starts over, a commit is made again from the same files, and
+ * a push sends the same commit again.
+ *
+ * @module
+ */
+import { Tasks, type TaskStep, type TaskStepAttempt } from "agents/tasks";
+import { z } from "zod";
+import {
+  ApiError,
+  type CodeSource,
+  type CodeState,
+  type Failure,
+  type SubmitRequest,
+} from "./protocol.ts";
+import { CodeError } from "./remote.ts";
+import type {
+  CodePlace,
+  CodeTarget,
+  CommitResult,
+  GitRemote,
+} from "./workspace.ts";
+
+const PREFIX = "code:";
+const PROMPT_PREFIX = "prompt:";
+
+/** Tries at one step. Being stopped in the middle of it counts as one. */
+const ATTEMPTS = 5;
+const RETRIES = {
+  retries: { limit: ATTEMPTS, delay: "1 second", backoff: "exponential" },
+} as const;
+
+/** What is stored about one operation. */
+interface CodeRecord extends CodeTarget {
+  repo: string;
+  /** Number of the Task run that works on it: a retry starts the next one. */
+  run: number;
+  phase: NonNullable<CodeState["phase"]>;
+  /** The code is checked out, so the agent may have changed it. */
+  cloned?: boolean;
+  /** The agent has the prompt. */
+  asked?: boolean;
+  result?: CommitResult;
+  failure?: Failure;
+  /** Nothing more is done, and changes are not pushed. */
+  aborted?: boolean;
+  finished: boolean;
+}
+
+/** Kept until the code is there and the agent can have it. */
+type StoredPrompt = Pick<SubmitRequest, "prompt" | "effort">;
+
+type TaskInput = { operationId: string; run: number };
+
+const STEP_OF = {
+  cloning: "clone",
+  working: "run",
+  pushing: "push",
+} as const;
+
+/** What these operations need from the agent. */
+export interface PromptRunner {
+  /** Give the agent a prompt. Safe to repeat. */
+  ask(operationId: string, prompt: StoredPrompt): Promise<unknown>;
+  /** Resolves once the agent is done with it. */
+  settled(operationId: string): Promise<unknown>;
+  /** Stop working on it. */
+  abort(operationId: string): Promise<unknown>;
+}
+
+export interface CodeRunsOptions {
+  storage: DurableObjectStorage;
+  env: Pick<Env, "ARTIFACTS">;
+  workspace: () => CodePlace;
+  agent: PromptRunner;
+}
+
+/** How long a token minted for one clone or push may work. */
+const TOKEN_TTL_SECONDS = 300;
+/** The shape of an Artifacts binding error. */
+const ArtifactsProblem = z.object({ code: z.string() });
+
+export class CodeRuns {
+  readonly tasks = new Tasks({
+    definitions: {
+      "code@v1": (input: TaskInput, step: TaskStep) => this.#run(input, step),
+    },
+    onError: () => this.sweep(),
+  });
+  readonly #kv: DurableObjectStorage["kv"];
+  /** Reads that wait for an operation to finish. */
+  readonly #waiting = new Map<string, Set<() => void>>();
+  /** Operations whose Task run is being stored right now. */
+  readonly #starting = new Set<string>();
+
+  constructor(private readonly options: CodeRunsOptions) {
+    this.#kv = options.storage.kv;
+  }
+
+  /** Refuse code this session cannot take now; throws before anything starts. */
+  check(operationId: string): void {
+    this.checkFree({ except: operationId });
+  }
+
+  /** Refuse while other work needs this session's code. */
+  checkFree({ except, discardChanges }: {
+    except?: string;
+    discardChanges?: boolean;
+  }): void {
+    for (const { operationId, finished, failure, cloned } of this.#records()) {
+      if (operationId === except) continue;
+      if (!finished) {
+        throw new ApiError(
+          409,
+          "session_busy",
+          `Operation ${operationId} still works on this session's code. Wait for it, or use another session.`,
+        );
+      }
+      if (failure && cloned && !discardChanges) {
+        throw new ApiError(
+          409,
+          "session_busy",
+          `Operation ${operationId} has changes that were not pushed. Retry it, or use another session.`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Store an operation and start it, or go on with it if it failed.
+   *
+   * @returns Whether it is new.
+   */
+  async submit(
+    operationId: string,
+    { repo, commit, branch }: CodeSource,
+    { prompt, effort }: StoredPrompt,
+  ): Promise<boolean> {
+    if (this.get(operationId)) {
+      await this.retry(operationId);
+      return false;
+    }
+    // As bytes: a value may be 2 MB, and some strings take two bytes a letter.
+    const stored = JSON.stringify({ prompt, effort });
+    this.#kv.put(PROMPT_PREFIX + operationId, new TextEncoder().encode(stored));
+    await this.#start({
+      operationId,
+      repo,
+      startCommit: commit,
+      branch,
+      run: 0,
+      phase: "cloning",
+      finished: false,
+    });
+    return true;
+  }
+
+  /** Go on from the failed step of an operation. */
+  async retry(operationId: string): Promise<void> {
+    await this.sweep();
+    const record = this.get(operationId);
+    if (!record || (record.finished && !record.failure)) return;
+    if (record.finished) await this.#start(record);
+  }
+
+  /**
+   * Stop an operation. Its changes are not pushed, unless the agent was done
+   * and they already are on their way.
+   *
+   * @returns Whether there was something to stop.
+   */
+  async abort(operationId: string): Promise<boolean> {
+    await this.sweep();
+    const record = this.get(operationId);
+    if (!record || record.finished || record.result) return false;
+    this.#update(operationId, { aborted: true });
+    if (record.asked) await this.options.agent.abort(operationId);
+    return true;
+  }
+
+  get(operationId: string): CodeRecord | undefined {
+    return this.#kv.get<CodeRecord>(PREFIX + operationId);
+  }
+
+  /** Wait up to `waitMs` for an operation to finish. */
+  async wait(operationId: string, waitMs: number): Promise<void> {
+    await this.sweep();
+    if (waitMs === 0 || this.get(operationId)?.finished !== false) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const waiting = this.#waiting.get(operationId) ?? new Set();
+    this.#waiting.set(operationId, waiting.add(resolve));
+    const timer = setTimeout(resolve, waitMs);
+    await promise;
+    clearTimeout(timer);
+    waiting.delete(resolve);
+  }
+
+  /**
+   * Fail every operation that nothing works on any more: its Task run was never
+   * stored, or ended without saying how. It runs when the object starts, after
+   * each alarm, and before each read.
+   */
+  async sweep(): Promise<void> {
+    for (const { operationId, run, finished } of this.#records()) {
+      if (finished) continue;
+      const task = await this.tasks.get(`${operationId}.${run}`);
+      if (task?.status === "pending" || task?.status === "running") continue;
+      if (this.#starting.has(operationId)) continue;
+      const record = this.get(operationId);
+      if (!record || record.finished || record.run !== run) continue;
+      this.#finish(operationId, {
+        step: STEP_OF[record.phase],
+        reason: "interrupted",
+        message:
+          "The app was stopped in the middle of this and could not go on. Retry to carry on from there.",
+      });
+    }
+  }
+
+  #records(): CodeRecord[] {
+    return [...this.#kv.list<CodeRecord>({ prefix: PREFIX })]
+      .map(([, record]) => record);
+  }
+
+  #update(operationId: string, change: Partial<CodeRecord>): CodeRecord {
+    const record = { ...this.get(operationId)!, ...change };
+    this.#kv.put(PREFIX + operationId, record);
+    return record;
+  }
+
+  async #start(record: CodeRecord): Promise<void> {
+    const { operationId } = record;
+    const run = record.run + 1;
+    this.#starting.add(operationId);
+    try {
+      this.#kv.put<CodeRecord>(PREFIX + operationId, {
+        ...record,
+        run,
+        failure: undefined,
+        finished: false,
+      });
+      await this.tasks.run("code@v1", { operationId, run }, {
+        runId: `${operationId}.${run}`,
+      });
+    } finally {
+      this.#starting.delete(operationId);
+    }
+  }
+
+  #finish(operationId: string, failure: Failure | undefined): void {
+    if (this.get(operationId)?.finished !== false) return;
+    this.#update(operationId, { failure, finished: true });
+    for (const resolve of this.#waiting.get(operationId) ?? []) resolve();
+    this.#waiting.delete(operationId);
+  }
+
+  async #run({ operationId, run }: TaskInput, step: TaskStep): Promise<void> {
+    const current = this.get(operationId);
+    // Stopped after its last write, and perhaps retried since.
+    if (!current || current.finished || current.run !== run) return;
+    const failure = await this.#work(operationId, step);
+    // After a failure the agent's changes are kept for the retry.
+    if (!failure || !this.get(operationId)!.cloned) {
+      await this.clear();
+    }
+    this.#finish(operationId, failure ?? undefined);
+  }
+
+  /** Delete the code of finished operations. */
+  async clear(): Promise<void> {
+    await this.options.workspace().clear().catch((error) =>
+      console.warn("Could not delete the code", error)
+    );
+  }
+
+  /** Everything up to the push; a retry skips what is already done. */
+  async #work(operationId: string, step: TaskStep): Promise<Failure | null> {
+    const workspace = this.options.workspace();
+    const { agent } = this.options;
+
+    const policy = { ...RETRIES, timeout: workspace.limits.timeoutMs * 1.2 };
+    const isAborted = () => this.get(operationId)!.aborted === true;
+
+    const cloneFailure = await step.do("clone", policy, (attempt) => {
+      if (this.get(operationId)!.cloned || isAborted()) return null;
+      return this.#try(operationId, "clone", attempt, async () => {
+        const record = this.get(operationId)!;
+        const remote = await this.#remote(operationId, "read", attempt);
+        await workspace.clone(remote, record);
+        this.#update(operationId, { cloned: true, phase: "working" });
+      });
+    });
+    if (cloneFailure || isAborted()) return cloneFailure;
+
+    // Not a step: the agent keeps its own journal, and may take hours.
+    if (!this.get(operationId)!.asked) {
+      const stored = new TextDecoder().decode(
+        this.#kv.get<Uint8Array>(PROMPT_PREFIX + operationId),
+      );
+      await agent.ask(operationId, JSON.parse(stored) as StoredPrompt);
+      this.#update(operationId, { asked: true });
+      this.#kv.delete(PROMPT_PREFIX + operationId);
+      // Aborted while the agent was being asked.
+      if (isAborted()) await agent.abort(operationId);
+    }
+    await agent.settled(operationId);
+    if (isAborted()) return null;
+
+    const commitFailure = await step.do("commit", policy, (attempt) => {
+      const record = this.#update(operationId, { phase: "pushing" });
+      if (record.result || isAborted()) return null;
+      return this.#try(operationId, "commit", attempt, async () => {
+        const message = `Agent run ${operationId}`;
+        const result = await workspace.commit(record, message);
+        this.#update(operationId, { result });
+      });
+    });
+    if (commitFailure || isAborted()) return commitFailure;
+
+    return await step.do("push", policy, (attempt) => {
+      const record = this.get(operationId)!;
+      if (!record.result?.commit || !record.branch) return null;
+      return this.#try(operationId, "push", attempt, async () => {
+        const remote = await this.#remote(operationId, "write", attempt);
+        await workspace.push(remote, record);
+      });
+    });
+  }
+
+  async #remote(
+    operationId: string,
+    scope: "read" | "write",
+    { signal }: TaskStepAttempt,
+  ): Promise<GitRemote> {
+    const record = this.get(operationId)!;
+    const { ARTIFACTS } = this.options.env;
+    try {
+      using repo = await ARTIFACTS.get(record.repo);
+      const { remote } = await repo.info();
+      const { plaintext } = await repo.createToken(scope, TOKEN_TTL_SECONDS);
+      return {
+        url: remote.replace(/\/+$/, ""),
+        headers: { Authorization: `Bearer ${plaintext}` },
+        signal,
+      };
+    } catch (cause) {
+      if (cause instanceof CodeError) throw cause;
+      const problem = ArtifactsProblem.safeParse(cause);
+      if (problem.success && problem.data.code === "NOT_FOUND") {
+        throw new CodeError(
+          "failed",
+          `The app's Artifacts namespace has no repository "${record.repo}".`,
+        );
+      }
+      throw new CodeError(
+        "failed",
+        `The app could not open "${record.repo}" in its Artifacts namespace: ${
+          messageOf(cause)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Make one attempt at a step. A problem that may pass is thrown, so that the
+   * Task tries again later; any other one is the step's result.
+   */
+  async #try(
+    operationId: string,
+    step: Failure["step"],
+    attempt: TaskStepAttempt,
+    work: () => Promise<void>,
+  ): Promise<Failure | null> {
+    const last = attempt.attempt >= ATTEMPTS;
+    if (attempt.attempt > ATTEMPTS) {
+      return {
+        step,
+        reason: "interrupted",
+        message:
+          `The app was stopped ${ATTEMPTS} times during this step. The repository probably needs more memory or time than the app has.`,
+      };
+    }
+    try {
+      await work();
+      return null;
+    } catch (cause) {
+      const problem = codeErrorOf(cause);
+      const message = problem?.message ?? messageOf(cause);
+      if ((problem?.transient ?? true) && !last) {
+        console.warn("Trying again", { operationId, step, message });
+        // Unchanged where possible: the SDK recognizes the platform's errors.
+        throw problem ? new Error(message) : cause;
+      }
+      return { step, reason: problem?.reason ?? "failed", message };
+    }
+  }
+}
+
+/** The first cause: the Git client can take it for something it is not. */
+function messageOf(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause);
+  return cause.cause ? messageOf(cause.cause) : cause.message;
+}
+
+/** The app's own error, which Computer's Git may have wrapped. */
+function codeErrorOf(cause: unknown): CodeError | undefined {
+  if (cause instanceof CodeError) return cause;
+  if (cause instanceof Error && cause.cause) return codeErrorOf(cause.cause);
+  return undefined;
+}
