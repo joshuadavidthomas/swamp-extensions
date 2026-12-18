@@ -274,13 +274,17 @@ except when Codex's own sandbox is on. The agent therefore cannot read the
 worker's tokens, the git token, the model key, or serve's environment.
 
 Containers with the `durable_object` scheduling policy give every process
-root's capabilities. The image drops them. Only a real deployment on Cloudflare
-can confirm what the platform actually grants.
+root's capabilities. The image drops them. On a real Cloudflare deployment, a
+worker's steps ran as `swamp` with every capability set empty, no `sudo`, and
+no access to the startup environment or `/etc/shadow`.
 
 ## Status
 
-Nothing in this extension has been deployed to real Cloudflare yet. Every proof
-uses a fake Cloudflare API on this machine.
+On real Cloudflare, the pool app has been deployed with a Wrangler login, has
+run a worker for a workflow, and has been deleted. The proofs, including the
+example workflow with Codex and Claude Code and a scripted model, use Docker and
+a fake Cloudflare API on this machine. No agent has yet run on a real
+deployment with a real model.
 
 ## Development
 
