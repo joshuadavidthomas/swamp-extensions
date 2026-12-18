@@ -89,14 +89,24 @@ const BindingSchema = z.looseObject({
   text: z.string().optional(),
   value: z.string().optional(),
 });
+/** A Worker variable's text, or nothing when the entry is not plain text. */
 const EnvValueSchema = z.union([
   z.string(),
   z.looseObject({
     type: z.string().optional(),
     text: z.string().optional(),
     value: z.string().optional(),
-  }),
+  }).transform((entry) =>
+    entry.type === "plain_text" || entry.type === "text"
+      ? entry.text ?? entry.value
+      : undefined
+  ),
 ]);
+/** The envelope the Cloudflare API puts around some answers. */
+const EnvelopeSchema = z.looseObject({
+  success: z.boolean(),
+  result: z.custom<JsonValue>(),
+});
 const VersionSchema = z.object({
   id: z.string(),
   metadata: z.looseObject({
@@ -186,25 +196,15 @@ function varsOf(version: Version): Record<string, string> {
       if (plain !== undefined) vars[name] = plain;
     }
   }
-  for (const [name, entry] of Object.entries(version.env ?? {})) {
-    if (typeof entry === "string") {
-      vars[name] = entry;
-    } else if (entry.type === "plain_text" || entry.type === "text") {
-      const plain = entry.text ?? entry.value;
-      if (plain !== undefined) vars[name] = plain;
-    }
+  for (const [name, plain] of Object.entries(version.env ?? {})) {
+    if (plain !== undefined) vars[name] = plain;
   }
   return vars;
 }
 
 function resultOf(value: JsonValue | undefined): JsonValue | undefined {
-  if (
-    value !== null && typeof value === "object" && !Array.isArray(value) &&
-    "result" in value && "success" in value
-  ) {
-    return value.result;
-  }
-  return value;
+  const envelope = EnvelopeSchema.safeParse(value);
+  return envelope.success ? envelope.data.result : value;
 }
 
 /** Runs Cloudflare commands in a folder that has the app. */
@@ -361,7 +361,7 @@ export class Cf implements Cloudflare {
     await this.#run(["workers", "delete", workerName, "--force"]);
   }
 
-  #env(): Record<string, string> {
+  #env() {
     const { apiToken, accountId } = this.account;
     const inherited = pick(INHERITED);
     const signIn = apiToken
@@ -371,16 +371,16 @@ export class Cf implements Cloudflare {
           name !== "CLOUDFLARE_API_TOKEN"
         ),
       );
-    return {
+    const env = {
       ...inherited,
       ...this.appEnv,
       ...signIn,
-      ...(accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}),
       CI: "true",
       NO_COLOR: "1",
       CF_SEND_TELEMETRY: "false",
       DO_NOT_TRACK: "1",
     };
+    return accountId ? { ...env, CLOUDFLARE_ACCOUNT_ID: accountId } : env;
   }
 
   async #run(args: string[]): Promise<string> {
