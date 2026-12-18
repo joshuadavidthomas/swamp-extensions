@@ -1,0 +1,129 @@
+id: 27c4c36f-e2f1-4e7b-8619-58313e2d9f02
+name: "@josh/cloudflare-artifacts/code-task"
+description: Copy a local checkout to a throwaway Artifacts repo, let an agent work on it, store its work as a patch, and delete the repo.
+inputs:
+  type: object
+  properties:
+    repo:
+      type: string
+      description: Name of the Cloudflare Artifacts repo for this task. Its namespace must be the one the agents app's Artifacts binding uses.
+    path:
+      type: string
+      description: Absolute path of the local checkout's top folder.
+    prompt:
+      type: string
+      description: What the agent should do in the checkout.
+    code:
+      type: string
+      default: code
+      description: Name of the @swamp/cloudflare/artifacts/namespaces behavior.
+    agent:
+      type: string
+      default: agent
+      description: Name of the @josh/cloudflare-agents/runner behavior.
+  required: [repo, path, prompt]
+jobs:
+  - name: task
+    description: Copy the checkout, run the prompt, and record the result as a patch.
+    steps:
+      - name: repo
+        description: Create the Artifacts repo, or adopt the one with that name.
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: createRepo
+          inputs:
+            repo: ${{ inputs.repo }}
+      - name: send
+        description: Copy the checkout's files into the repo as one commit.
+        dependsOn:
+          - step: repo
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: sendCheckout
+          inputs:
+            repo: ${{ inputs.repo }}
+            path: ${{ inputs.path }}
+      - name: agent
+        description: Have the agent work on the checkout and push its result.
+        dependsOn:
+          - step: send
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.agent }}
+          methodName: run
+          inputs:
+            name: ${{ inputs.repo }}
+            prompt: ${{ inputs.prompt }}
+            codeRepo: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.repo }}
+            codeCommit: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.commit }}
+            codeBranch: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.resultBranch }}
+      - name: token-read
+        description: Make a read token for cloning the result.
+        dependsOn:
+          - step: agent
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: createToken
+          inputs:
+            repo: ${{ inputs.repo }}
+            scope: read
+      - name: clone
+        description: Clone the result branch into a scratch folder.
+        dependsOn:
+          - step: token-read
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behaviorType: "@swamp/git"
+          behaviorName: code-task-clone
+          methodName: clone
+          inputs:
+            url: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.remote }}
+            branch: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.resultBranch }}
+            path: ${{ "/tmp/cloudflare-artifacts-" + run.id }}
+            token: ${{ data.latest(inputs.code, "token-" + inputs.repo + "-read").attributes.token }}
+      - name: diff
+        description: Record the agent's work as a patch.
+        dependsOn:
+          - step: clone
+            condition:
+              type: succeeded
+        task:
+          type: behavior
+          behaviorType: "@swamp/git"
+          behaviorName: code-task-diff
+          methodName: diff
+          globalArgs:
+            repoPath: ${{ "/tmp/cloudflare-artifacts-" + run.id }}
+          inputs:
+            base: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.commit }}
+            head: ${{ data.latest(inputs.code, "snapshot-" + inputs.repo).attributes.resultBranch }}
+        # @swamp/git keeps a diff only for the length of the run.
+        dataOutputOverrides:
+          - specName: diffResult
+            lifetime: 30d
+  - name: cleanup
+    description: Delete the throwaway repo, whether the task worked or failed.
+    dependsOn:
+      - job: task
+        condition:
+          type: completed
+    steps:
+      - name: delete
+        description: Delete the repo.
+        task:
+          type: behavior
+          behavior: ${{ inputs.code }}
+          methodName: deleteRepo
+          inputs:
+            repo: ${{ inputs.repo }}

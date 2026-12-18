@@ -7,6 +7,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 | Extension | Description |
 | --- | --- |
 | [`@josh/cloudflare-agents`](cloudflare-agents/) | Cloudflare Agents SDK: run Pi on Workers AI, and Claude Code and Codex in Cloudflare Containers; deploy and delete the app, send prompts and code work, and get reviews. |
+| [`@josh/cloudflare-artifacts`](cloudflare-artifacts/) | Cloudflare Artifacts: repos and tokens, and a local checkout sent to an agent elsewhere, whose work comes back as a patch. |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 
@@ -59,6 +60,12 @@ Arguments that several methods share are written once, in `_lib/fields.ts` or a 
 The `cloudflare-agents` app and container lock `agents`, `@cloudflare/computer`, the Pi packages (`@earendil-works/pi-ai`, `pi-durable`, `pi-schema`, `pi-telemetry`, and `chord`), `wrangler`, `@cloudflare/workers-types`, `@anthropic-ai/claude-code`, and `@openai/codex`. Each Tuesday the `cloudflare-agents-drift` workflow compares the pinned versions with the latest stable releases on npm and checks that the latest `agents` package still exports every subpath the app imports. It opens or updates one issue when any package is behind or an export is gone. A failed run means that the comparison could not be made.
 
 From `cloudflare-agents/`, run `deno task drift:report` to print the differences (exit status 10 when there are any). It only reads the lock files and the npm registry. Update the versions and lock files, then run `deno task pack` to refresh `app/packages.json`.
+
+### Cloudflare Artifacts
+
+From `cloudflare-artifacts/`, `deno task test` runs the methods against a fake of Cloudflare's REST API, with real Git behind it.
+
+`deno task acceptance` sends a dirty checkout, lets a separate clone push work on it, and applies the result, all with the real `swamp` command. It uses Cloudflare's own Artifacts simulator in `cf dev`, so run `npm ci` in `simulator/` first. It needs `jq` and the network, to pull the extended type, but no Cloudflare login, and it creates nothing at Cloudflare.
 
 ### Sprites API spec changes
 

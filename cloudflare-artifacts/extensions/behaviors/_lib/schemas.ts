@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+/** Shapes Cloudflare returns and the records Swamp stores. @module */
+import { z } from "npm:zod@4";
+
+/** A plain JSON object. */
+export const JsonObject = z.record(z.string(), z.unknown());
+/** A plain JSON object. */
+export type JsonRecord = z.output<typeof JsonObject>;
+
+/** What a token may do with one repo. */
+export const ScopeSchema = z.enum(["read", "write"]);
+/** What a token may do with one repo. */
+export type Scope = z.output<typeof ScopeSchema>;
+
+// What Cloudflare returns. Field names and patterns are from its published
+// OpenAPI schema; only the fields used here are listed.
+
+/** What every response starts with. */
+export const EnvelopeSchema = z.object({
+  success: z.boolean(),
+  errors: z.array(z.object({ code: z.number(), message: z.string() })),
+  result: z.unknown(),
+  result_info: z.object({
+    cursor: z.string().optional(),
+    page: z.number().optional(),
+    total_pages: z.number().optional(),
+  }).nullish(),
+});
+
+/** A namespace. */
+export const ApiNamespaceSchema = z.object({
+  namespace: z.string(),
+  jurisdiction: z.string(),
+});
+
+/** A repo. The reply to creating one leaves out everything optional. */
+export const ApiRepoSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  remote: z.string(),
+  default_branch: z.string(),
+  description: z.string().nullish(),
+  read_only: z.boolean().optional(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+  last_push_at: z.string().nullish(),
+});
+/** A repo, as Cloudflare describes it. */
+export type ApiRepo = z.output<typeof ApiRepoSchema>;
+
+const tokenId = z.string().regex(/^[0-9a-zA-Z_-]{1,128}$/);
+
+/** A listed token, without its secret. */
+export const ApiTokenInfoSchema = z.object({ id: tokenId, scope: ScopeSchema });
+/** A listed token, without its secret. */
+export type ApiTokenInfo = z.output<typeof ApiTokenInfoSchema>;
+
+/** A new token. */
+export const ApiTokenSchema = ApiTokenInfoSchema.extend({
+  // It is put in a header, so it must not be able to start another one.
+  plaintext: z.string().regex(/^[\x21-\x7e]{1,4096}$/),
+  expires_at: z.string(),
+});
+/** A new token. */
+export type ApiToken = z.output<typeof ApiTokenSchema>;
+
+// What Swamp stores.
+
+const repoFields = {
+  repo: z.string(),
+  id: z.string().optional(),
+  remote: z.string().optional().describe("Git URL, without credentials."),
+  defaultBranch: z.string().optional(),
+  description: z.string().optional(),
+  readOnly: z.boolean().optional(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  lastPushAt: z.string().optional(),
+};
+
+/** One repo, as last seen. */
+export const RepoRecordSchema = z.object({
+  ...repoFields,
+  exists: z.boolean(),
+  created: z.boolean().optional().describe(
+    "From createRepo: false when the repo was there already.",
+  ),
+  deleted: z.boolean().optional().describe(
+    "From deleteRepo: false when the repo was gone already.",
+  ),
+  checkedAt: z.iso.datetime(),
+});
+/** One repo, as last seen. */
+export type RepoRecord = z.output<typeof RepoRecordSchema>;
+
+/** Every repo of the namespace that matched. */
+export const RepoListSchema = z.object({
+  repos: z.array(z.object(repoFields)),
+  count: z.number().int(),
+  search: z.string().optional(),
+  truncated: z.boolean().describe("true when there are more than were read."),
+  checkedAt: z.iso.datetime(),
+});
+
+/** A token for one repo. */
+export const TokenRecordSchema = z.object({
+  repo: z.string(),
+  remote: z.string(),
+  scope: ScopeSchema,
+  id: z.string(),
+  token: z.string().meta({ sensitive: true }).describe(
+    "Bearer token for Git. Swamp keeps it in a vault.",
+  ),
+  expiresAt: z.string(),
+});
+
+/** What revokeTokens did. */
+export const RevocationSchema = z.object({
+  repo: z.string(),
+  scope: ScopeSchema.optional(),
+  revoked: z.array(z.string()).describe("Ids of the tokens."),
+  count: z.number().int(),
+  revokedAt: z.iso.datetime(),
+});
+
+/** What sendCheckout sent. */
+export const SnapshotSchema = z.object({
+  repo: z.string(),
+  remote: z.string().describe("Git URL, without credentials."),
+  commit: z.string().describe("The snapshot: the only commit in the repo."),
+  branch: z.string().describe("Branch that holds the snapshot."),
+  resultBranch: z.string().describe(
+    "Branch on which the agent's work is expected.",
+  ),
+  path: z.string().describe("The local directory."),
+  files: z.array(z.string()).describe("Every file that was sent."),
+  count: z.number().int(),
+  bytes: z.number().int().describe("Size of the files, uncompressed."),
+  excluded: z.array(z.string()).describe("Left out by `exclude`."),
+  allowedSecretFiles: z.array(z.string()).describe(
+    "Files sent although their names look like secrets.",
+  ),
+  sentAt: z.iso.datetime(),
+});
+/** What sendCheckout sent. */
+export type SnapshotRecord = z.output<typeof SnapshotSchema>;
