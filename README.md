@@ -48,7 +48,7 @@ Arguments that several methods share are written once, in `_lib/fields.ts` or a 
 
 ### Cloudflare Swamp Worker dependency changes
 
-The `cloudflare-swamp-worker` image pins `@openai/codex` and `@anthropic-ai/claude-code`, and its app locks `wrangler` and `@cloudflare/workers-types`. Each Wednesday the `cloudflare-swamp-worker-drift` workflow compares the versions pinned in `image/Dockerfile`, `app/wrangler.json`, and `app/package-lock.json` with the latest stable releases on npm. It also fails when the Dockerfile and Wrangler config disagree, and opens or updates one issue when any package is behind. A failed run means that the comparison could not be made.
+The `cloudflare-swamp-worker` image pins `@openai/codex` and `@anthropic-ai/claude-code`, and its app locks `cf`, `@cloudflare/vite-plugin`, and `@cloudflare/workers-types`. Each Wednesday the `cloudflare-swamp-worker-drift` workflow compares the versions pinned in `image/Dockerfile`, `app/config-values.json`, and `app/package-lock.json` with the latest stable releases on npm. It also fails when the Dockerfile and app config values disagree, and opens or updates one issue when any package is behind. A failed run means that the comparison could not be made.
 
 From `cloudflare-swamp-worker/`, run `deno task drift:report` to print the differences (exit status 10 when there are any). It only reads the pinned files and the npm registry. Update the versions and checksums, refresh the lock file, then run `deno task pack` to refresh `app/packages.json`.
 

@@ -40,10 +40,8 @@ ENV CODEX_VERSION=0.179.0 CLAUDE_VERSION=2.1.352
 `;
 }
 
-function wrangler(codex = "0.179.0", claude = "2.1.352"): string {
-  return JSON.stringify({
-    vars: { CODEX_VERSION: codex, CLAUDE_VERSION: claude },
-  });
+function configValues(codex = "0.179.0", claude = "2.1.352"): string {
+  return JSON.stringify({ CODEX_VERSION: codex, CLAUDE_VERSION: claude });
 }
 
 function lock(versions: Record<string, string>): string {
@@ -62,7 +60,8 @@ function lock(versions: Record<string, string>): string {
 
 function locked() {
   return {
-    wrangler: "4.176.0",
+    cf: "1.2.0",
+    "@cloudflare/vite-plugin": "2.2.0",
     "@cloudflare/workers-types": "5.20261216.1",
   };
 }
@@ -70,7 +69,7 @@ function locked() {
 function fakeRead(overrides: Record<string, string> = {}) {
   const files = new Map<string, string>([
     ["image/Dockerfile", dockerfile()],
-    ["app/wrangler.json", wrangler()],
+    ["app/config-values.json", configValues()],
     ["app/package-lock.json", lock(locked())],
     ...Object.entries(overrides),
   ]);
@@ -90,7 +89,8 @@ function pinned(): Pinned {
       ["@anthropic-ai/claude-code", "2.1.352"],
     ]),
     app: new Map([
-      ["wrangler", "4.176.0"],
+      ["cf", "1.2.0"],
+      ["@cloudflare/vite-plugin", "2.2.0"],
       ["@cloudflare/workers-types", "5.20261216.1"],
     ]),
   };
@@ -100,7 +100,8 @@ function latest(): Map<string, Latest> {
   const versions: Array<[string, string]> = [
     ["@openai/codex", "0.179.0"],
     ["@anthropic-ai/claude-code", "2.1.352"],
-    ["wrangler", "4.176.0"],
+    ["cf", "1.2.0"],
+    ["@cloudflare/vite-plugin", "2.2.0"],
     ["@cloudflare/workers-types", "5.20261216.1"],
   ];
   return new Map(
@@ -111,7 +112,7 @@ function latest(): Map<string, Latest> {
   );
 }
 
-Deno.test("the pinned versions are read from the image, Wrangler and lock file", async () => {
+Deno.test("the pinned versions are read from the image, config values and lock file", async () => {
   const versions = await readPinned();
   for (const name of IMAGE_PACKAGES) {
     assertMatch(versions.image.get(name) ?? "", /^\d+\.\d+\.\d+$/);
@@ -122,19 +123,24 @@ Deno.test("the pinned versions are read from the image, Wrangler and lock file",
   assertEquals(await readPinned(fakeRead()), pinned());
 });
 
-Deno.test("Dockerfile ENV, Dockerfile URLs and wrangler.json must agree", async () => {
+Deno.test("Dockerfile ENV, Dockerfile URLs and config-values.json must agree", async () => {
   await assertRejects(
-    () => readPinned(fakeRead({ "app/wrangler.json": wrangler("0.180.0") })),
+    () =>
+      readPinned(
+        fakeRead({ "app/config-values.json": configValues("0.180.0") }),
+      ),
     Error,
-    "app/wrangler.json CODEX_VERSION",
+    "app/config-values.json CODEX_VERSION",
   );
   await assertRejects(
     () =>
       readPinned(
-        fakeRead({ "app/wrangler.json": wrangler("0.179.0", "2.1.353") }),
+        fakeRead({
+          "app/config-values.json": configValues("0.179.0", "2.1.353"),
+        }),
       ),
     Error,
-    "app/wrangler.json CLAUDE_VERSION",
+    "app/config-values.json CLAUDE_VERSION",
   );
   await assertRejects(
     () =>
@@ -216,7 +222,8 @@ Deno.test("Dockerfile ENV, Dockerfile URLs and wrangler.json must agree", async 
 Deno.test("versions compare numerically and reject non-stable versions", async () => {
   assert(isBehind("0.178.0", "0.179.0"));
   assert(isBehind("2.1.345", "2.1.352"));
-  assert(isBehind("4.175.0", "4.176.0"));
+  assert(isBehind("1.1.0", "1.2.0"));
+  assert(isBehind("2.1.0", "2.2.0"));
   assert(isBehind("5.20261215.9", "5.20261216.1"));
   assertEquals(isBehind("0.179.0", "0.179.0"), false);
   assertEquals(isBehind("2.0.0", "1.9.9"), false);
@@ -243,9 +250,13 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
     version: "2.1.355",
     manifest: manifest("@anthropic-ai/claude-code", "2.1.355"),
   });
-  current.set("wrangler", {
-    version: "4.177.0",
-    manifest: manifest("wrangler", "4.177.0"),
+  current.set("cf", {
+    version: "1.3.0",
+    manifest: manifest("cf", "1.3.0"),
+  });
+  current.set("@cloudflare/vite-plugin", {
+    version: "2.3.0",
+    manifest: manifest("@cloudflare/vite-plugin", "2.3.0"),
   });
   current.set("@cloudflare/workers-types", {
     version: "5.20261217.1",
@@ -260,11 +271,14 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
       `- \`${
         inert("@anthropic-ai/claude-code")
       }\` (image): pinned \`2.1.352\`, latest \`2.1.355\``,
-      "- `wrangler` (app): pinned `4.176.0`, latest `4.177.0`",
+      "- `cf` (app): pinned `1.2.0`, latest `1.3.0`",
+      `- \`${
+        inert("@cloudflare/vite-plugin")
+      }\` (app): pinned \`2.2.0\`, latest \`2.3.0\``,
       `- \`${
         inert("@cloudflare/workers-types")
       }\` (app): pinned \`5.20261216.1\`, latest \`5.20261217.1\``,
-      "app/wrangler.json",
+      "app/config-values.json",
       "image/Dockerfile",
       "deno task pack",
     ]
@@ -273,13 +287,14 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
 
 Deno.test("only packages that are behind are reported", () => {
   const current = latest();
-  current.set("wrangler", {
-    version: "4.177.0",
-    manifest: manifest("wrangler", "4.177.0"),
+  current.set("cf", {
+    version: "1.3.0",
+    manifest: manifest("cf", "1.3.0"),
   });
   const body = report(pinned(), current) ?? "";
-  assertStringIncludes(body, "- `wrangler` (app): pinned `4.176.0`");
+  assertStringIncludes(body, "- `cf` (app): pinned `1.2.0`");
   assert(!body.includes("`@openai/codex` (image)"));
+  assert(!body.includes("`@cloudflare/vite-plugin` (app)"));
   assert(!body.includes("`@cloudflare/workers-types` (app)"));
 });
 
@@ -299,11 +314,12 @@ Deno.test("fetchLatest reads each latest manifest from the registry", async () =
     [
       "@openai/codex",
       "@anthropic-ai/claude-code",
-      "wrangler",
+      "cf",
+      "@cloudflare/vite-plugin",
       "@cloudflare/workers-types",
     ].map(latestUrl).sort(),
   );
-  assertEquals(found.get("wrangler")?.version, "1.2.3");
+  assertEquals(found.get("cf")?.version, "1.2.3");
 });
 
 Deno.test("a failed fetch or bad manifest rejects", async (t) => {

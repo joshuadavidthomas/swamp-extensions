@@ -30,7 +30,7 @@ The extension needs Swamp 20261026.182207.0 or newer.
 
 - A Cloudflare account on the Workers Paid plan, because Containers require it.
 - Docker and Node.js 22.19 or newer on the machine that runs `deploy`.
-- A Cloudflare login that Wrangler uses, or an API token that can edit Workers
+- A Cloudflare login that `cf` uses, or an API token that can edit Workers
   Scripts and Containers passed as `apiToken`. Only `deploy` and `delete` need
   Cloudflare credentials. Without `accountId`, they use
   `CLOUDFLARE_ACCOUNT_ID` or the login's only account; a login with several
@@ -64,7 +64,7 @@ such as a Cloudflare Access service token. The worker's first check of
 
 ## Deploy
 
-Store the app's control password in a vault. If you do not use Wrangler's own
+Store the app's control password in a vault. If you do not use `cf`'s own
 login, store a Cloudflare API token there too. `swamp vault put` prompts for
 the value:
 
@@ -75,7 +75,7 @@ swamp vault put default CLOUDFLARE_API_TOKEN
 
 Make up `POOL_TOKEN` with at least 32 printable characters without spaces. The
 app refuses every request without it. Then create a `pool` behavior and deploy.
-Give `accountId` and `apiToken`, or omit them to use Wrangler's login and its
+Give `accountId` and `apiToken`, or omit them to use `cf`'s login and its
 only account:
 
 ```sh
@@ -88,9 +88,10 @@ swamp behavior run pool deploy
 ```
 
 `deploy` copies the app and image into a temporary directory, installs the
-pinned Wrangler with `npm ci`, builds and pushes the image with your Docker, and
-deploys the Worker and its container application. It writes `POOL_TOKEN` as a
-Worker secret and waits until the new version answers with the expected
+pinned `cf` and Cloudflare Vite plugin with `npm ci`, builds and pushes the
+image with your Docker through `cf deploy`, and deploys the Worker and its
+container application. It writes `POOL_TOKEN` as a Worker secret with
+`--secrets-file` and waits until the new version answers with the expected
 versions and worker limit. It records the app's address in the `deployment`
 resource; later methods use it unless the global argument `url` is set.
 
@@ -206,12 +207,11 @@ swamp behavior run pool delete
 ```
 
 `delete` uses the same credentials as `deploy`: `apiToken` when set, otherwise
-Wrangler's login, and `accountId` when set or the login's only account. It
+`cf`'s login, and `accountId` when set or the login's only account. It
 refuses if workers are running or if the app does not answer; pass
 `force: true` to delete anyway. It removes the
-container application and its images, then the Worker last. `wrangler delete`
-leaves the container application behind, so `delete` calls the Cloudflare API
-to remove the application as well. It deletes every image under the app's
+container application and its images with `cf containers`, then the Worker
+last with `cf workers delete`. It deletes every image under the app's
 container name, including images left by earlier deploys.
 
 ## Arguments
@@ -228,8 +228,8 @@ Methods refuse arguments they do not take.
 | `serveUrl` | Required | Address of this `swamp serve` for the workers. Must be WSS without credentials, query, or fragment; plain WS works only for `host.docker.internal`. |
 | `serveHeaders` | None | Headers the workers send to serve. Up to 100 characters per header name, printable values up to 4096 characters. Use vault references for secrets. |
 | `tokenVault` | `default` | Vault that holds each worker's tokens while it runs. |
-| `accountId` | None | Cloudflare account id: 32 lowercase hex characters. Only `deploy` and `delete` need it. Without it, they use `CLOUDFLARE_ACCOUNT_ID`, or the Wrangler login's only account; a login with several accounts needs it. |
-| `apiToken` | None | Cloudflare API token, 20 or more printable characters without spaces, that can edit Workers Scripts and Containers. Only `deploy` and `delete` need it. Without it, Wrangler's own login is used. |
+| `accountId` | None | Cloudflare account id: 32 lowercase hex characters. Only `deploy` and `delete` need it. Without it, they use `CLOUDFLARE_ACCOUNT_ID`, or the `cf` login's only account; a login with several accounts needs it. |
+| `apiToken` | None | Cloudflare API token, 20 or more printable characters without spaces, that can edit Workers Scripts and Containers. Only `deploy` and `delete` need it. Without it, `cf`'s own login is used. |
 | `timeoutMs` | `30000` | Limit for each request, in milliseconds. Between 1000 and 600000. |
 
 ### Methods
@@ -280,7 +280,7 @@ no access to the startup environment or `/etc/shadow`.
 
 ## Status
 
-On real Cloudflare, the pool app has been deployed with a Wrangler login, has
+On real Cloudflare, the pool app has been deployed with a `cf` login, has
 run a worker for a workflow, and has been deleted. The proofs, including the
 example workflow with Codex and Claude Code and a scripted model, use Docker and
 a fake Cloudflare API on this machine. No agent has yet run on a real
@@ -299,16 +299,16 @@ Run these from `cloudflare-swamp-worker/`:
 | `deno task verify:contracts` | Checks that Swamp can read the behavior's argument schemas. |
 | `deno task test` | Runs the contract check and the behavior and script tests. |
 | `deno task test:app` | Installs the app's npm dependencies, type-checks it, and runs its tests. |
-| `deno task drift:report` | Compares the Codex, Claude Code, Wrangler, and Workers types versions pinned in the image and app with the latest stable releases on npm. Exits 10 when any is behind. |
+| `deno task drift:report` | Compares the Codex, Claude Code, `cf`, Cloudflare Vite plugin, and Workers types versions pinned in the image and app with the latest stable releases on npm. Exits 10 when any is behind. |
 | `deno task prove` | Runs the `patch` and `pool` proofs. |
 | `deno task prove:all` | Runs every proof. |
 
 The weekly `cloudflare-swamp-worker-drift` workflow runs
 `deno task drift:report` and opens or updates an issue when the pins are behind.
 To bump them, update the Codex and Claude Code versions, URLs, checksums, and
-`ENV` in `image/Dockerfile` and the matching vars in `app/wrangler.json`, update
-the app's npm dependencies with their lock file, and run `deno task pack` to
-refresh `app/packages.json`.
+`ENV` in `image/Dockerfile` and the matching values in
+`app/config-values.json`, update the app's npm dependencies with their lock
+file, and run `deno task pack` to refresh `app/packages.json`.
 
 The proofs need macOS with Docker (OrbStack or Docker Desktop), Deno, Node,
 git, OpenSSL, and Swamp signed in with `swamp auth login`. On Linux the local
@@ -333,7 +333,7 @@ The parts are `patch`, `pool`, `pool-failures`, `deploy`, `lifetime`, `faults`,
 behavior.
 
 The app's own tests are in `app/test/` and use Vitest with Cloudflare's test
-plugin.
+plugin and `cloudflare.config.ts`.
 
 ## Layout
 
@@ -341,7 +341,7 @@ plugin.
 | --- | --- |
 | `manifest.yaml` | Extension manifest. |
 | `extensions/behaviors/pool.ts` | The `pool` behavior and its library files. |
-| `app/` | The Cloudflare Worker and its Durable Objects. |
+| `app/` | The Cloudflare Worker, its Durable Objects, and `cloudflare.config.ts`. |
 | `image/` | The container image. |
 | `workflows/agent-patch.yaml` | The example workflow. |
 | `proof/` | End-to-end proofs and fake servers. |

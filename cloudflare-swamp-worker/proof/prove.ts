@@ -10,7 +10,7 @@
  *
  * Everything runs on this machine: a throwaway swamp repository and serve, a
  * private git server, a scripted model behind the real agent CLIs, and the real
- * Wrangler, which runs the app locally and deploys it to a fake Cloudflare.
+ * `cf`, which runs the app locally and deploys it to a fake Cloudflare.
  */
 
 import { startGitServer } from "./git_server.ts";

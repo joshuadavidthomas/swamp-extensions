@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/** Bindings of `wrangler.json`, written by hand so that Swamp can check them. */
+/** Bindings of `cloudflare.config.ts`, written by hand so that Swamp can check them. */
 import type * as Main from "./index.ts";
 
 declare global {

@@ -45,10 +45,8 @@ Deno.test("the behavior has the manifest's version and type", () => {
 Deno.test("the app and the behavior speak the same protocol", async () => {
   assertEquals(await appConstant("PROTOCOL_VERSION"), PROTOCOL_VERSION);
   assertEquals(await appConstant("MAX_LIFETIME_MS"), MAX_LIFETIME_MS);
-  const wrangler = await json<{ vars: Record<string, string> }>(
-    "app/wrangler.json",
-  );
-  assertEquals(wrangler.vars.APP, APP);
+  const values = await json<{ APP: string }>("app/config-values.json");
+  assertEquals(values.APP, APP);
 });
 
 Deno.test("the manifest ships every file the app and image are built from", async () => {
@@ -152,10 +150,10 @@ Deno.test("the npm and image pins agree everywhere they are written", async () =
     "zod in deno.lock and app/package-lock.json",
   );
 
-  const wrangler = await json<{ vars: Record<string, string> }>(
-    "app/wrangler.json",
+  const values = await json<Record<string, string>>(
+    "app/config-values.json",
   );
-  const { SWAMP_VERSION, CODEX_VERSION, CLAUDE_VERSION } = wrangler.vars;
+  const { SWAMP_VERSION, CODEX_VERSION, CLAUDE_VERSION } = values;
   const dockerfile = await read("image/Dockerfile");
   const swarmImage = /^ARG SWAMP_IMAGE=(\S+)/m.exec(dockerfile)?.[1];
   assert(swarmImage, "image/Dockerfile has no SWAMP_IMAGE");

@@ -6,7 +6,7 @@ import {
   assertRejects,
 } from "jsr:@std/assert@1.0.14";
 import { z } from "npm:zod@4";
-import { CloudflareClient } from "./_lib/cloudflare.ts";
+import { CfClient } from "./_lib/cloudflare.ts";
 import { run } from "./_lib/commands.ts";
 import type { Globals } from "./_lib/context.ts";
 import {
@@ -35,9 +35,11 @@ import {
 } from "./_lib/test_support.ts";
 import { behavior } from "./pool.ts";
 
-const WRANGLER = JSON.parse(
-  await Deno.readTextFile(new URL("../../app/wrangler.json", import.meta.url)),
-) as { vars: Record<string, string> };
+const CONFIG = JSON.parse(
+  await Deno.readTextFile(
+    new URL("../../app/config-values.json", import.meta.url),
+  ),
+) as Record<string, string>;
 
 type ArgumentValue =
   | string
@@ -73,29 +75,32 @@ const GLOBAL_VALUES = {
 /** The outside a deploy or delete test runs with. */
 function deploymentOutside(
   commands: FakeCommands,
-  cloudflare: FakeCloudflare,
   hostEnv: Record<string, string> = {},
 ) {
   const host = fakeHost({
     PATH: "/usr/bin:/bin",
     HOME: "/nonexistent",
-    SWAMP_BUILD_VERSION: WRANGLER.vars.SWAMP_VERSION,
+    SWAMP_BUILD_VERSION: CONFIG.SWAMP_VERSION,
     ...hostEnv,
   });
-  return { run: commands.run, host, apiUrl: cloudflare.apiUrl, env: {} };
+  return { run: commands.run, host, env: {} };
 }
 
-/** The commands that ran Wrangler, without its node wrapper. */
-const wranglerCommands = (commands: FakeCommands) =>
+/** The commands that ran cf, without npx. */
+const cfCommands = (commands: FakeCommands) =>
   commands.commands.filter(({ program, args }) =>
-    program === "node" && args[0] === "node_modules/wrangler/bin/wrangler.js"
-  );
+    program === "npx" && args[0] === "cf"
+  ).map((command) => ({ ...command, args: command.args.slice(1) }));
 
-/** The app's info, as `wrangler.json` describes it. */
+/** The deletes that changed the fake Cloudflare account. */
+const deletesOf = (cloudflare: FakeCloudflare) =>
+  cloudflare.changes.filter(({ method }) => method.startsWith("DELETE"));
+
+/** The app's info, as `config-values.json` describes it. */
 const deployedInfo = () => ({
-  swampVersion: WRANGLER.vars.SWAMP_VERSION,
-  codexVersion: WRANGLER.vars.CODEX_VERSION,
-  claudeVersion: WRANGLER.vars.CLAUDE_VERSION,
+  swampVersion: CONFIG.SWAMP_VERSION,
+  codexVersion: CONFIG.CODEX_VERSION,
+  claudeVersion: CONFIG.CLAUDE_VERSION,
   maxWorkers: 2,
 });
 
@@ -282,8 +287,8 @@ Deno.test("argument schemas refuse values the app cannot use", async (t) => {
   );
 });
 
-Deno.test("deploy and delete use Wrangler's login when credentials are not given", async () => {
-  await using cloudflare = new FakeCloudflare({ apiToken: LOGIN_TOKEN });
+Deno.test("deploy and delete use cf's login when credentials are not given", async () => {
+  await using cloudflare = new FakeCloudflare();
   await using app = new FakePoolApp({ info: deployedInfo() });
   const commands = new FakeCommands(cloudflare);
   commands.workerUrl = app.url;
@@ -294,44 +299,33 @@ Deno.test("deploy and delete use Wrangler's login when credentials are not given
     serveUrl: SERVE_URL,
     url: app.url,
   });
-  const outside = deploymentOutside(commands, cloudflare, {
+  const outside = deploymentOutside(commands, {
     XDG_CONFIG_HOME: "/nonexistent/xdg",
   });
   await withOutside(outside, async () => {
     const result = await call.deploy({
       maxWorkers: 2,
-      swampVersion: WRANGLER.vars.SWAMP_VERSION,
+      swampVersion: CONFIG.SWAMP_VERSION,
     }, ctx);
     assertEquals(result.dataHandles.map(({ name }) => name), ["deployment"]);
     assertEquals(store.latest("deployment")?.status, "deployed");
     assertEquals(commands.secretsFiles, [{ POOL_TOKEN: TOKEN }]);
-    assertEquals(cloudflare.calls.length > 0, true);
-    assertEquals(
-      cloudflare.calls.every(({ authorization }) =>
-        authorization === `Bearer ${LOGIN_TOKEN}`
-      ),
-      true,
-    );
+    assertEquals(cloudflare.workers.has("test-workers"), true);
 
-    const wrangler = wranglerCommands(commands);
+    const first = cfCommands(commands);
     assertEquals(
-      wrangler.filter(({ args }) => args[1] === "whoami").length,
-      1,
-    );
-    assertEquals(
-      wrangler.filter(({ args }) => args[1] === "auth" && args[2] === "token")
+      first.filter(({ args }) => args[0] === "auth" && args[1] === "whoami")
         .length,
       1,
     );
-    for (const command of wrangler) {
+    for (const command of first) {
       assertEquals(command.env.CLOUDFLARE_API_TOKEN, undefined);
       assertEquals(command.env.HOME, "/nonexistent");
       assertEquals(command.env.XDG_CONFIG_HOME, "/nonexistent/xdg");
     }
-    const deployCommand = wrangler.find(({ args }) => args[1] === "deploy");
+    const deployCommand = first.find(({ args }) => args[0] === "deploy");
     assert(deployCommand);
     assertEquals(deployCommand.env.CLOUDFLARE_ACCOUNT_ID, ACCOUNT);
-    assert(deployCommand.secrets.includes(LOGIN_TOKEN));
     assert(deployCommand.secrets.includes(TOKEN));
 
     const image = "test-workers-workercontainer-worker";
@@ -341,19 +335,20 @@ Deno.test("deploy and delete use Wrangler's login when credentials are not given
     assertEquals(store.latest("deployment")?.status, "deleted");
     assertEquals(commands.deletedImages, [`${image}:tag1`]);
     assertEquals(cloudflare.workers.has("test-workers"), false);
+    const all = cfCommands(commands);
     assertEquals(
-      cloudflare.calls.every(({ authorization }) =>
-        authorization === `Bearer ${LOGIN_TOKEN}`
-      ),
-      true,
+      all.filter(({ args }) => args[0] === "auth" && args[1] === "whoami")
+        .length,
+      2,
     );
-    for (const command of wranglerCommands(commands)) {
+    for (const command of all) {
       assertEquals(command.env.CLOUDFLARE_API_TOKEN, undefined);
       assertEquals(command.env.HOME, "/nonexistent");
     }
     assert(
-      wranglerCommands(commands).some(({ args, secrets }) =>
-        args[1] === "containers" && secrets.includes(LOGIN_TOKEN)
+      all.some(({ args }) =>
+        args[0] === "containers" && args[1] === "images" &&
+        args[2] === "delete"
       ),
     );
   });
@@ -361,10 +356,10 @@ Deno.test("deploy and delete use Wrangler's login when credentials are not given
   const visible = [
     ...store.logs,
     JSON.stringify(store.writes),
-    ...commands.configs,
-    ...commands.commands.flatMap(({ args, env }) => [
+    ...commands.commands.flatMap(({ args, env, secrets }) => [
       ...args,
       ...Object.values(env),
+      ...secrets,
     ]),
   ].join("\n");
   assertEquals(visible.includes(LOGIN_TOKEN), false);
@@ -373,7 +368,7 @@ Deno.test("deploy and delete use Wrangler's login when credentials are not given
 
 Deno.test("a login with several accounts and no accountId fails before anything changes", async (t) => {
   await t.step("fails clearly", async () => {
-    await using cloudflare = new FakeCloudflare({ apiToken: LOGIN_TOKEN });
+    await using cloudflare = new FakeCloudflare();
     const commands = new FakeCommands(cloudflare);
     commands.loginAccounts = [ACCOUNT, "fedcba9876543210fedcba9876543210"];
     const store = new Store();
@@ -383,14 +378,14 @@ Deno.test("a login with several accounts and no accountId fails before anything 
       serveUrl: SERVE_URL,
     });
     await withOutside(
-      deploymentOutside(commands, cloudflare),
+      deploymentOutside(commands),
       async () => {
         for (
           const attempt of [
             () =>
               call.deploy({
                 maxWorkers: 2,
-                swampVersion: WRANGLER.vars.SWAMP_VERSION,
+                swampVersion: CONFIG.SWAMP_VERSION,
               }, ctx),
             () => call.delete({ force: true }, ctx),
           ]
@@ -404,15 +399,18 @@ Deno.test("a login with several accounts and no accountId fails before anything 
         }
       },
     );
-    assertEquals(cloudflare.calls, []);
+    assertEquals(cloudflare.changes, []);
     assertEquals(store.writes, []);
-    const wrangler = wranglerCommands(commands);
-    assert(wrangler.length > 0);
-    assertEquals(wrangler.every(({ args }) => args[1] === "whoami"), true);
+    const cf = cfCommands(commands);
+    assert(cf.length > 0);
+    assertEquals(
+      cf.every(({ args }) => args[0] === "auth" && args[1] === "whoami"),
+      true,
+    );
   });
 
   await t.step("CLOUDFLARE_ACCOUNT_ID selects the account", async () => {
-    await using cloudflare = new FakeCloudflare({ apiToken: LOGIN_TOKEN });
+    await using cloudflare = new FakeCloudflare();
     await using app = new FakePoolApp({ info: deployedInfo() });
     const commands = new FakeCommands(cloudflare);
     commands.loginAccounts = [ACCOUNT, "fedcba9876543210fedcba9876543210"];
@@ -425,96 +423,88 @@ Deno.test("a login with several accounts and no accountId fails before anything 
       url: app.url,
     });
     await withOutside(
-      deploymentOutside(commands, cloudflare, {
+      deploymentOutside(commands, {
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT,
       }),
       () =>
         call.deploy({
           maxWorkers: 2,
-          swampVersion: WRANGLER.vars.SWAMP_VERSION,
+          swampVersion: CONFIG.SWAMP_VERSION,
         }, ctx),
     );
     assertEquals(store.latest("deployment")?.status, "deployed");
-    const wrangler = wranglerCommands(commands);
-    assertEquals(wrangler.every(({ args }) => args[1] !== "whoami"), true);
-    assert(
-      wrangler.some(({ args }) => args[1] === "auth" && args[2] === "token"),
+    const cf = cfCommands(commands);
+    assertEquals(
+      cf.some(({ args }) => args[0] === "auth" && args[1] === "whoami"),
+      false,
     );
-    const deployCommand = wrangler.find(({ args }) => args[1] === "deploy");
+    const deployCommand = cf.find(({ args }) => args[0] === "deploy");
     assert(deployCommand);
     assertEquals(deployCommand.env.CLOUDFLARE_ACCOUNT_ID, ACCOUNT);
     assertEquals(deployCommand.env.CLOUDFLARE_API_TOKEN, undefined);
   });
 });
 
-Deno.test("given accountId and apiToken are used without reading Wrangler's login", async () => {
+Deno.test("given accountId and apiToken are used without reading cf's login", async () => {
   await using cloudflare = new FakeCloudflare();
   await using app = new FakePoolApp({ info: deployedInfo() });
   const commands = new FakeCommands(cloudflare);
   commands.workerUrl = app.url;
   commands.loginAccounts = [ACCOUNT, "fedcba9876543210fedcba9876543210"];
-  commands.loginToken = LOGIN_TOKEN;
   const store = new Store();
   const ctx = store.context({ ...GLOBALS, url: app.url });
   await withOutside(
-    deploymentOutside(commands, cloudflare),
+    deploymentOutside(commands),
     () =>
       call.deploy({
         maxWorkers: 2,
-        swampVersion: WRANGLER.vars.SWAMP_VERSION,
+        swampVersion: CONFIG.SWAMP_VERSION,
       }, ctx),
   );
   assertEquals(store.latest("deployment")?.status, "deployed");
-  const wrangler = wranglerCommands(commands);
+  const cf = cfCommands(commands);
   assertEquals(
-    wrangler.some(({ args }) => args[1] === "whoami" || args[1] === "auth"),
+    cf.some(({ args }) => args[0] === "auth"),
     false,
   );
-  const deployCommand = wrangler.find(({ args }) => args[1] === "deploy");
+  const deployCommand = cf.find(({ args }) => args[0] === "deploy");
   assert(deployCommand);
   assertEquals(deployCommand.env.CLOUDFLARE_API_TOKEN, API_TOKEN);
   assertEquals(deployCommand.env.CLOUDFLARE_ACCOUNT_ID, ACCOUNT);
   assert(deployCommand.secrets.includes(API_TOKEN));
-  assert(
-    cloudflare.calls.every(({ authorization }) =>
-      authorization === `Bearer ${API_TOKEN}`
-    ),
+  assertEquals(
+    cf.every(({ env }) => env.CLOUDFLARE_API_TOKEN === API_TOKEN),
+    true,
   );
 });
 
-Deno.test("Cloudflare API errors redact a token taken from Wrangler's login", async () => {
-  await using cloudflare = new FakeCloudflare({ apiToken: LOGIN_TOKEN });
-  cloudflare.faults.push(() =>
-    Response.json(
-      { success: false, errors: [{ message: `bad token ${LOGIN_TOKEN}` }] },
-      { status: 500 },
-    )
-  );
+Deno.test("Cloudflare command errors redact the given API token", async () => {
+  await using cloudflare = new FakeCloudflare();
   const commands = new FakeCommands(cloudflare);
-  const store = new Store();
-  const ctx = store.context({
-    appName: "test-workers",
-    token: TOKEN,
-    serveUrl: SERVE_URL,
+  commands.faults.push({
+    prefix: ["workers", "versions", "get"],
+    message: `bad token ${API_TOKEN}`,
   });
+  const store = new Store();
+  const ctx = store.context({ ...GLOBALS });
   await withOutside(
-    deploymentOutside(commands, cloudflare),
+    deploymentOutside(commands),
     async () => {
       const error = await assertRejects(
         () =>
           call.deploy({
             maxWorkers: 2,
-            swampVersion: WRANGLER.vars.SWAMP_VERSION,
+            swampVersion: CONFIG.SWAMP_VERSION,
           }, ctx),
         CloudflareError,
         "[redacted]",
       );
       assert(error.message.includes("[redacted]"));
-      assertEquals(error.message.includes(LOGIN_TOKEN), false);
+      assertEquals(error.message.includes(API_TOKEN), false);
     },
   );
   assertEquals(store.writes, []);
-  assertEquals(store.logs.join("\n").includes(LOGIN_TOKEN), false);
+  assertEquals(store.logs.join("\n").includes(API_TOKEN), false);
 });
 
 Deno.test("deploy and delete refuse a Worker the behavior did not make", async () => {
@@ -526,7 +516,7 @@ Deno.test("deploy and delete refuse a Worker the behavior did not make", async (
     ...GLOBALS,
     url: "https://app.example.com",
   });
-  await withOutside(deploymentOutside(commands, cloudflare), async () => {
+  await withOutside(deploymentOutside(commands), async () => {
     await assertRejects(
       () => call.deploy({ maxWorkers: 2 }, ctx),
       PoolError,
@@ -538,19 +528,32 @@ Deno.test("deploy and delete refuse a Worker the behavior did not make", async (
       "is not a pool app",
     );
   });
-  assertEquals(commands.commands, []);
+  assertEquals(cloudflare.changes, []);
+  assertEquals(cloudflare.workers.has("test-workers"), true);
   assertEquals(store.writes, []);
-  assertEquals(cloudflare.called("GET").length, 2);
-  assertEquals(cloudflare.called("DELETE"), []);
+  const cf = cfCommands(commands);
+  assertEquals(
+    cf.filter(({ args }) =>
+      args[0] === "workers" && args[1] === "versions" && args[2] === "get"
+    ).length,
+    2,
+  );
+  assertEquals(
+    cf.some(({ args }) =>
+      args[0] === "deploy" || args[0] === "workers" &&
+        args[1] === "delete"
+    ),
+    false,
+  );
 });
 
 Deno.test("deploy sends the pool token only as a secret and records the deployment", async () => {
   await using cloudflare = new FakeCloudflare();
   await using app = new FakePoolApp({
     info: {
-      swampVersion: WRANGLER.vars.SWAMP_VERSION,
-      codexVersion: WRANGLER.vars.CODEX_VERSION,
-      claudeVersion: WRANGLER.vars.CLAUDE_VERSION,
+      swampVersion: CONFIG.SWAMP_VERSION,
+      codexVersion: CONFIG.CODEX_VERSION,
+      claudeVersion: CONFIG.CLAUDE_VERSION,
       maxWorkers: 3,
     },
   });
@@ -559,11 +562,11 @@ Deno.test("deploy sends the pool token only as a secret and records the deployme
   const store = new Store();
   const ctx = store.context({ ...GLOBALS, url: app.url });
   const result = await withOutside(
-    deploymentOutside(commands, cloudflare),
+    deploymentOutside(commands),
     () =>
       call.deploy({
         maxWorkers: 3,
-        swampVersion: WRANGLER.vars.SWAMP_VERSION,
+        swampVersion: CONFIG.SWAMP_VERSION,
       }, ctx),
   );
   assertEquals(result.dataHandles.map(({ name }) => name), ["deployment"]);
@@ -573,9 +576,9 @@ Deno.test("deploy sends the pool token only as a secret and records the deployme
   assertEquals(record.url, app.url);
   assertEquals(record.status, "deployed");
   assertEquals(record.maxWorkers, 3);
-  assertEquals(record.swampVersion, WRANGLER.vars.SWAMP_VERSION);
-  assertEquals(record.codexVersion, WRANGLER.vars.CODEX_VERSION);
-  assertEquals(record.claudeVersion, WRANGLER.vars.CLAUDE_VERSION);
+  assertEquals(record.swampVersion, CONFIG.SWAMP_VERSION);
+  assertEquals(record.codexVersion, CONFIG.CODEX_VERSION);
+  assertEquals(record.claudeVersion, CONFIG.CLAUDE_VERSION);
   assertEquals(record.versionId, commands.versionId);
 
   assertEquals(commands.secretsFiles, [{ POOL_TOKEN: TOKEN }]);
@@ -598,14 +601,21 @@ Deno.test("deploy sends the pool token only as a secret and records the deployme
       .map(({ name, text }) => [name, text]),
   );
   assertEquals(plain.APP, APP);
-  assertEquals(plain.SWAMP_VERSION, WRANGLER.vars.SWAMP_VERSION);
+  assertEquals(plain.SWAMP_VERSION, CONFIG.SWAMP_VERSION);
   assertEquals(plain.MAX_WORKERS, "3");
-  const config = JSON.parse(commands.configs[0]);
-  assertEquals(config.name, "test-workers");
-  assertEquals(config.containers[0].name, "test-workers-workercontainer");
-  assertEquals(config.containers[0].images.worker, {
-    dockerfile: "../image/Dockerfile",
-  });
+  const deployCommand = cfCommands(commands).find(({ args }) =>
+    args[0] === "deploy"
+  );
+  assert(deployCommand);
+  assertEquals(deployCommand.env.SWAMP_WORKER_APP_NAME, "test-workers");
+  assertEquals(deployCommand.env.SWAMP_WORKER_MAX_WORKERS, "3");
+  assertEquals(
+    deployCommand.env.SWAMP_WORKER_SWAMP_VERSION,
+    CONFIG.SWAMP_VERSION,
+  );
+  assert(deployCommand.args.includes("--secrets-file"));
+  assert(deployCommand.args.includes("--containers-rollout"));
+  assertEquals(deployCommand.args.includes(TOKEN), false);
 
   const visible = [
     ...commands.commands.flatMap(({ args, env }) => [
@@ -614,13 +624,12 @@ Deno.test("deploy sends the pool token only as a secret and records the deployme
     ]),
     ...store.logs,
     JSON.stringify(store.writes),
-    ...commands.configs,
   ].join("\n");
   assertEquals(visible.includes(TOKEN), false);
   assert(commands.commands.every(({ secrets }) => secrets.includes(TOKEN)));
 
   const root = commands.commands.find(({ program, args }) =>
-    program === "node" && args[0] === "node_modules/wrangler/bin/wrangler.js"
+    program === "npx" && args[0] === "cf" && args[1] === "deploy"
   )?.cwd?.replace(/\/app$/, "");
   assert(root);
   await assertRejects(() => Deno.stat(root), Deno.errors.NotFound);
@@ -630,9 +639,9 @@ Deno.test("deploying again replaces the same app and another version builds that
   await using cloudflare = new FakeCloudflare();
   await using app = new FakePoolApp({
     info: {
-      swampVersion: WRANGLER.vars.SWAMP_VERSION,
-      codexVersion: WRANGLER.vars.CODEX_VERSION,
-      claudeVersion: WRANGLER.vars.CLAUDE_VERSION,
+      swampVersion: CONFIG.SWAMP_VERSION,
+      codexVersion: CONFIG.CODEX_VERSION,
+      claudeVersion: CONFIG.CLAUDE_VERSION,
       maxWorkers: 2,
     },
   });
@@ -640,16 +649,11 @@ Deno.test("deploying again replaces the same app and another version builds that
   commands.workerUrl = app.url;
   const store = new Store();
   const ctx = store.context({ ...GLOBALS, url: app.url });
-  await withOutside(deploymentOutside(commands, cloudflare), async () => {
+  await withOutside(deploymentOutside(commands), async () => {
     await call.deploy({ maxWorkers: 2 }, ctx);
     await call.deploy({ maxWorkers: 2 }, ctx);
     assertEquals(cloudflare.workers.size, 1);
     assertEquals(cloudflare.applications.size, 1);
-    assertEquals(
-      commands.configs.filter((config) => !config.includes("build_vars"))
-        .length,
-      2,
-    );
     app.info.swampVersion = "20200101.000000.0";
     await call.deploy(
       { maxWorkers: 2, swampVersion: "20200101.000000.0" },
@@ -658,11 +662,25 @@ Deno.test("deploying again replaces the same app and another version builds that
   });
   assertEquals(cloudflare.workers.size, 1);
   assertEquals(cloudflare.applications.size, 1);
-  const last = JSON.parse(commands.configs.at(-1)!);
-  assertEquals(last.containers[0].images.worker, {
-    dockerfile: "../image/Dockerfile",
-    build_vars: { SWAMP_IMAGE: "swampclub/swamp:20200101.000000.0" },
-  });
+  const deploys = cfCommands(commands).filter(({ args }) =>
+    args[0] === "deploy"
+  );
+  assertEquals(deploys.length, 3);
+  assertEquals(
+    deploys.slice(0, 2).every(({ env }) =>
+      env.SWAMP_WORKER_SWAMP_VERSION === CONFIG.SWAMP_VERSION
+    ),
+    true,
+  );
+  assertEquals(
+    deploys[2]?.env.SWAMP_WORKER_SWAMP_VERSION,
+    "20200101.000000.0",
+  );
+  const bindings = cloudflare.workers.get("test-workers")?.bindings ?? [];
+  assertEquals(
+    bindings.find(({ name }) => name === "SWAMP_VERSION")?.text,
+    "20200101.000000.0",
+  );
   assertEquals(
     store.writes.filter(({ spec }) => spec === "deployment").length,
     3,
@@ -709,13 +727,13 @@ Deno.test("delete asks first, removes only its own app and images, and repeats c
     over: false,
     workers: [{ id: "l1-1", state: "running" }],
   });
-  await withOutside(deploymentOutside(commands, cloudflare), async () => {
+  await withOutside(deploymentOutside(commands), async () => {
     await assertRejects(
       () => call.delete({}, ctx),
       PoolError,
       "Workers are still running",
     );
-    assertEquals(cloudflare.called("DELETE"), []);
+    assertEquals(deletesOf(cloudflare), []);
     assertEquals(store.latest("deployment")?.status, "deployed");
 
     const result = await call.delete({ force: true }, ctx);
@@ -723,9 +741,9 @@ Deno.test("delete asks first, removes only its own app and images, and repeats c
     assertEquals(store.latest("deployment")?.status, "deleted");
     behavior.resources.deployment.schema.parse(store.latest("deployment"));
 
-    const deletes = cloudflare.called("DELETE").map(({ path }) => path);
+    const deletes = deletesOf(cloudflare).map(({ path }) => path);
     assert(deletes[0]?.includes("/containers/applications/app-test-workers"));
-    assert(deletes.at(-1)?.includes("/workers/scripts/test-workers"));
+    assert(deletes.at(-1)?.includes("/workers/workers/test-workers"));
     assert(deletes.every((path) => !path.includes("other-workers")));
     assertEquals(cloudflare.workers.has("test-workers"), false);
     assertEquals(cloudflare.workers.has("other-workers"), true);
@@ -751,13 +769,13 @@ Deno.test("delete asks first, removes only its own app and images, and repeats c
     );
     assertEquals(store.logs.join("\n").includes(TOKEN), false);
 
-    const before = commands.commands.length;
-    const deleteCount = cloudflare.called("DELETE").length;
+    const before = cloudflare.changes.length;
+    const deleteCount = deletesOf(cloudflare).length;
     const again = await call.delete({ force: true }, ctx);
     assertEquals(again.dataHandles.map(({ name }) => name), ["deployment"]);
     assertEquals(store.latest("deployment")?.status, "deleted");
-    assertEquals(commands.commands.length, before);
-    assertEquals(cloudflare.called("DELETE").length, deleteCount);
+    assertEquals(cloudflare.changes.length, before);
+    assertEquals(deletesOf(cloudflare).length, deleteCount);
     assert(store.logs.some((line) => line.includes("There is no app")));
   });
 });
@@ -775,13 +793,13 @@ Deno.test("deleting again is fine, even with a url that no longer answers", asyn
     "deployment",
     deploymentRecord(app.url),
   );
-  await withOutside(deploymentOutside(commands, cloudflare), async () => {
+  await withOutside(deploymentOutside(commands), async () => {
     const first = await call.delete({}, ctx);
     assertEquals(first.dataHandles.map(({ name }) => name), ["deployment"]);
     assertEquals(store.latest("deployment")?.status, "deleted");
     assertEquals(cloudflare.workers.has("test-workers"), false);
-    const before = commands.commands.length;
-    const deleteCount = cloudflare.called("DELETE").length;
+    const before = cloudflare.changes.length;
+    const deleteCount = deletesOf(cloudflare).length;
     const second = await call.delete({}, ctx);
     assertEquals(second.dataHandles.map(({ name }) => name), ["deployment"]);
     // The deleted app's address answers nothing now.
@@ -789,8 +807,8 @@ Deno.test("deleting again is fine, even with a url that no longer answers", asyn
     const third = await call.delete({}, gone);
     assertEquals(third.dataHandles.map(({ name }) => name), ["deployment"]);
     assertEquals(store.latest("deployment")?.status, "deleted");
-    assertEquals(commands.commands.length, before);
-    assertEquals(cloudflare.called("DELETE").length, deleteCount);
+    assertEquals(cloudflare.changes.length, before);
+    assertEquals(deletesOf(cloudflare).length, deleteCount);
     assert(store.logs.some((line) => line.includes("There is no app")));
   });
 });
@@ -810,7 +828,7 @@ Deno.test("a listed image that delete says is missing counts as deleted, and oth
         ...GLOBALS,
         url: "https://app.example.com",
       });
-      await withOutside(deploymentOutside(commands, cloudflare), async () => {
+      await withOutside(deploymentOutside(commands), async () => {
         const result = await call.delete({ force: true }, ctx);
         assertEquals(result.dataHandles, []);
       });
@@ -831,7 +849,7 @@ Deno.test("a listed image that delete says is missing counts as deleted, and oth
       ...GLOBALS,
       url: "https://app.example.com",
     });
-    await withOutside(deploymentOutside(commands, cloudflare), async () => {
+    await withOutside(deploymentOutside(commands), async () => {
       await assertRejects(
         () => call.delete({ force: true }, ctx),
         CommandError,
@@ -1376,13 +1394,17 @@ Deno.test("status reports what the fake Cloudflare app has", async () => {
 
 Deno.test("the Cloudflare client tells missing, owned, and foreign Workers apart and redacts errors", async () => {
   await using cloudflare = new FakeCloudflare();
-  const client = new CloudflareClient({
-    baseUrl: cloudflare.apiUrl,
-    accountId: ACCOUNT,
-    apiToken: API_TOKEN,
-    timeoutMs: 5_000,
-    signal: new AbortController().signal,
-  });
+  const commands = new FakeCommands(cloudflare);
+  const store = new Store();
+  const ctx = store.context({});
+  const client = new CfClient((args) =>
+    commands.run({
+      program: "npx",
+      args: ["cf", ...args],
+      env: {},
+      secrets: [API_TOKEN],
+    }, ctx)
+  );
   assertEquals(await client.ownership("test-workers"), "missing");
   cloudflare.addForeignWorker("test-workers");
   assertEquals(await client.ownership("test-workers"), "foreign");
@@ -1390,7 +1412,7 @@ Deno.test("the Cloudflare client tells missing, owned, and foreign Workers apart
   assertEquals(await client.ownership("test-workers"), "ours");
   const ownApp = cloudflare.addContainer("test-workers");
   cloudflare.addContainer("other-workers");
-  assertEquals(await client.applications("test-workers"), [
+  assertEquals(await client.applications("test-workers-workercontainer"), [
     { id: ownApp, name: "test-workers-workercontainer" },
   ]);
   await client.deleteApplication(ownApp);
@@ -1398,12 +1420,10 @@ Deno.test("the Cloudflare client tells missing, owned, and foreign Workers apart
   await client.deleteWorker("test-workers");
   assertEquals(cloudflare.workers.has("test-workers"), false);
 
-  cloudflare.faults.push(() =>
-    Response.json(
-      { success: false, errors: [{ message: `bad token ${API_TOKEN}` }] },
-      { status: 500 },
-    )
-  );
+  commands.faults.push({
+    prefix: ["workers", "versions", "get"],
+    message: `bad token ${API_TOKEN}`,
+  });
   const error = await assertRejects(
     () => client.ownership("test-workers"),
     CloudflareError,
@@ -1411,23 +1431,21 @@ Deno.test("the Cloudflare client tells missing, owned, and foreign Workers apart
   assert(error.message.includes("[redacted]"));
   assertEquals(error.message.includes(API_TOKEN), false);
 
-  cloudflare.faults.push(() =>
-    Response.json(
-      { success: false, errors: [{ message: "Authentication error" }] },
-      { status: 403 },
-    )
-  );
+  commands.faults.push({
+    prefix: ["workers", "versions", "get"],
+    message: "Authentication error (403)",
+  });
   const denied = await assertRejects(
     () => client.ownership("test-workers"),
     CloudflareError,
   );
   assert(denied.message.includes("permissions named in the README"));
 
-  cloudflare.faults.push(() =>
-    Response.json({ success: true, result: { bindings: "no" } })
+  const invalid = new CfClient(() =>
+    Promise.resolve(JSON.stringify({ bindings: "no" }))
   );
   await assertRejects(
-    () => client.ownership("test-workers"),
+    () => invalid.ownership("test-workers"),
     CloudflareError,
     "not valid",
   );

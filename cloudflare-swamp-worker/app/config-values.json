@@ -1,0 +1,11 @@
+{
+  "APP": "@josh/cloudflare-swamp-worker",
+  "SWAMP_VERSION": "20261214.183429.0-sha.7af46dc9",
+  "CODEX_VERSION": "0.179.0",
+  "CLAUDE_VERSION": "2.1.352",
+  "MAX_WORKERS": "5",
+  "COMPATIBILITY_DATE": "2026-12-10",
+  "DEFAULT_APP_NAME": "swamp-workers",
+  "TEST_APP_NAME": "swamp-workers-test",
+  "TEST_POOL_TOKEN": "test-token-0123456789-0123456789-0123"
+}

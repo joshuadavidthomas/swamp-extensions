@@ -1,7 +1,7 @@
 /**
  * A stand-in for Cloudflare's API and image registry, with the calls that the
- * pinned Wrangler makes to deploy and delete a Worker with a container. It
- * keeps what a deployment creates, and no image layers.
+ * pinned `cf` makes to deploy and delete a Worker with a container. It keeps
+ * what a deployment creates, and no image layers.
  */
 
 import { createHash } from "node:crypto";
@@ -98,22 +98,29 @@ export function startCloudflareServer(options: {
     });
   }
 
-  const versionOf = (name: string) => ({
-    id: "00000000-0000-4000-8000-000000000001",
-    number: 1,
-    metadata: {},
-    resources: {
-      script: {},
-      script_runtime: { containers: workers.get(name)?.containers },
-      bindings: (workers.get(name)?.bindings ?? []).map((binding) => ({
-        ...binding,
-        namespace_id: [...namespaces]
-          .find(([, item]) =>
-            item.script === name && item.class === binding.class_name
-          )?.[0],
-      })),
-    },
-  });
+  const versionOf = (name: string) => {
+    const bindings = (workers.get(name)?.bindings ?? []).map((binding) => ({
+      ...binding,
+      namespace_id: [...namespaces]
+        .find(([, item]) =>
+          item.script === name && item.class === binding.class_name
+        )?.[0],
+    }));
+    return {
+      id: "00000000-0000-4000-8000-000000000001",
+      number: 1,
+      metadata: {},
+      bindings,
+      env: Object.fromEntries(
+        bindings.map(({ name, ...binding }) => [name, binding]),
+      ),
+      resources: {
+        script: {},
+        script_runtime: { containers: workers.get(name)?.containers },
+        bindings,
+      },
+    };
+  };
 
   async function api(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -150,7 +157,7 @@ export function startCloudflareServer(options: {
           id: name,
           default_environment: {
             environment: "production",
-            script: { id: name, tag: "tag", last_deployed_from: "wrangler" },
+            script: { id: name, tag: "tag", last_deployed_from: "cf" },
           },
         });
       }
@@ -189,13 +196,51 @@ export function startCloudflareServer(options: {
         }
         return ok(null);
       }
-      case "GET workers/workers":
+      case "GET workers/workers": {
+        if (!name) {
+          return ok(
+            [...workers].map(([workerName]) => ({
+              id: workerName,
+              name: workerName,
+              script: workerName,
+              preview: undefined,
+              dispatch_namespace: undefined,
+            })),
+            {
+              page: 1,
+              per_page: 1000,
+              total_pages: workers.size === 0 ? 0 : 1,
+              total_count: workers.size,
+            },
+          );
+        }
+        const worker = workers.get(name);
+        if (!worker) return fail(404, 10007, "This Worker does not exist");
+        if (deeper === "versions/latest") return ok(versionOf(name));
+        if (deeper === "versions") {
+          return ok({ items: [versionOf(name)] });
+        }
+        return ok({
+          id: name,
+          name,
+          subdomain: { enabled: true, previews_enabled: false },
+        });
+      }
       case "PATCH workers/workers":
         return ok({
           id: name,
           name,
           subdomain: { enabled: true, previews_enabled: false },
         });
+      case "DELETE workers/workers": {
+        if (!name || !workers.delete(name)) {
+          return fail(404, 10007, "This Worker does not exist");
+        }
+        for (const [id, { script }] of namespaces) {
+          if (script === name) namespaces.delete(id);
+        }
+        return ok(null);
+      }
       case "GET containers/me":
         return ok({
           account_id: accountId,
@@ -263,7 +308,7 @@ export function startCloudflareServer(options: {
     return fail(404, 7003, `The fake has no ${method} ${path}`);
   }
 
-  /** The parts of the registry protocol that `docker push` and Wrangler use. */
+  /** The parts of the registry protocol that `docker push` and `cf` use. */
   async function registry(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const { method } = request;

@@ -2,7 +2,7 @@
 /**
  * Compare the npm packages pinned by the Cloudflare Swamp Worker image and app
  * with the latest stable releases on npm, and check that the Dockerfile, the
- * app's Wrangler vars, and its lock file agree.
+ * app's config values, and its lock file agree.
  *
  *   report   Print the differences as Markdown.
  *
@@ -17,7 +17,6 @@ import {
   fetchPublic,
   fetchText,
   inert,
-  isObject,
   type JsonObject,
   parseObject,
   runCheck,
@@ -32,7 +31,8 @@ export const IMAGE_PACKAGES = [
 
 /** The packages the app's lock file pins. */
 export const APP_PACKAGES = [
-  "wrangler",
+  "cf",
+  "@cloudflare/vite-plugin",
   "@cloudflare/workers-types",
 ] as const;
 
@@ -134,28 +134,27 @@ export function parseDockerfile(dockerfile: string): DockerPins {
 const VersionString = z.string();
 const LatestManifestSchema = z.object({ version: z.string() });
 
-/** Read the Codex and Claude Code versions from the app's Wrangler config. */
-export function parseWrangler(text: string): DockerPins {
-  const wrangler = parseObject(text, "app/wrangler.json");
-  const vars = isObject(wrangler.vars) ? wrangler.vars : {};
-  const codex = VersionString.safeParse(vars.CODEX_VERSION);
+/** Read the Codex and Claude Code versions from the app's config values. */
+export function parseConfigValues(text: string): DockerPins {
+  const config = parseObject(text, "app/config-values.json");
+  const codex = VersionString.safeParse(config.CODEX_VERSION);
   if (!codex.success) {
-    throw new Error("app/wrangler.json has no vars.CODEX_VERSION.");
+    throw new Error("app/config-values.json has no CODEX_VERSION.");
   }
-  const claude = VersionString.safeParse(vars.CLAUDE_VERSION);
+  const claude = VersionString.safeParse(config.CLAUDE_VERSION);
   if (!claude.success) {
-    throw new Error("app/wrangler.json has no vars.CLAUDE_VERSION.");
+    throw new Error("app/config-values.json has no CLAUDE_VERSION.");
   }
   return { codex: codex.data, claude: claude.data };
 }
 
-/** Read the pinned versions from the Dockerfile, Wrangler config and lock file. */
+/** Read the pinned versions from the Dockerfile, config values and lock file. */
 export async function readPinned(
   read: Reader = readFile,
 ): Promise<Pinned> {
-  const [dockerfileText, wranglerText, app] = await Promise.all([
+  const [dockerfileText, configText, app] = await Promise.all([
     read("image/Dockerfile"),
-    read("app/wrangler.json"),
+    read("app/config-values.json"),
     Promise.all(
       APP_PACKAGES.map(async (name) =>
         [name, await locked("app/package-lock.json", name, read)] as const
@@ -163,15 +162,15 @@ export async function readPinned(
     ),
   ]);
   const dockerfile = parseDockerfile(dockerfileText);
-  const wrangler = parseWrangler(wranglerText);
-  if (wrangler.codex !== dockerfile.codex) {
+  const config = parseConfigValues(configText);
+  if (config.codex !== dockerfile.codex) {
     throw new Error(
-      `app/wrangler.json CODEX_VERSION (${wrangler.codex}) does not match image/Dockerfile (${dockerfile.codex}).`,
+      `app/config-values.json CODEX_VERSION (${config.codex}) does not match image/Dockerfile (${dockerfile.codex}).`,
     );
   }
-  if (wrangler.claude !== dockerfile.claude) {
+  if (config.claude !== dockerfile.claude) {
     throw new Error(
-      `app/wrangler.json CLAUDE_VERSION (${wrangler.claude}) does not match image/Dockerfile (${dockerfile.claude}).`,
+      `app/config-values.json CLAUDE_VERSION (${config.claude}) does not match image/Dockerfile (${dockerfile.claude}).`,
     );
   }
   return {
@@ -268,9 +267,9 @@ const INSTRUCTIONS = `
 ## What to do
 
 1. Update the Codex and Claude Code versions, URLs, checksums, and \`ENV\` in
-   \`image/Dockerfile\` and the matching vars in \`app/wrangler.json\`.
-2. Update \`wrangler\` or \`@cloudflare/workers-types\` in \`app/package.json\`
-   and refresh \`app/package-lock.json\`.
+   \`image/Dockerfile\` and the matching values in \`app/config-values.json\`.
+2. Update \`cf\`, \`@cloudflare/vite-plugin\`, or \`@cloudflare/workers-types\`
+   in \`app/package.json\` and refresh \`app/package-lock.json\`.
 3. Run \`deno task pack\` to update \`app/packages.json\`.
 4. Run \`deno task check\`, \`deno task test\` and \`deno task test:app\`, and fix
    what fails.

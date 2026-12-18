@@ -18,6 +18,8 @@ export interface Command {
   secrets?: (string | undefined)[];
   /** Log what it prints while it runs. */
   log?: boolean;
+  /** Return stderr with stdout, for programs that report there. */
+  captureStderr?: boolean;
 }
 
 /** Runs a program and returns its output. Tests replace it. */
@@ -40,7 +42,15 @@ async function readLines(
 
 /** Run a program; a canceled method ends it with everything it started. */
 export const run: Run = async (command, { signal, logger }) => {
-  const { program, args, cwd, env, secrets = [], log = false } = command;
+  const {
+    program,
+    args,
+    cwd,
+    env,
+    secrets = [],
+    log = false,
+    captureStderr = false,
+  } = command;
   const clean = (text: string) =>
     secrets.filter((secret) => secret !== undefined)
       .reduce((all, secret) => all.replaceAll(secret, "[redacted]"), text);
@@ -50,7 +60,7 @@ export const run: Run = async (command, { signal, logger }) => {
   signal.throwIfAborted();
   let child: Deno.ChildProcess;
   try {
-    // swamp-quality-ignore deno-command: deploy must run Wrangler, npm, node and docker without a shell; README documents them
+    // swamp-quality-ignore deno-command: deploy must run cf, npm, node and docker without a shell; README documents them
     child = new Deno.Command(program, {
       args,
       cwd,
@@ -122,7 +132,7 @@ export const run: Run = async (command, { signal, logger }) => {
         ),
       );
     }
-    return stdout;
+    return captureStderr ? `${stdout}\n${stderr}` : stdout;
   } finally {
     signal.removeEventListener("abort", cancel);
     if (stopping) await stopping;

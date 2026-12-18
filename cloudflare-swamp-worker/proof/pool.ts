@@ -1,5 +1,5 @@
 /**
- * Proves the pool: the real app and its containers run in `wrangler dev`, and
+ * Proves the pool: the real app and its containers run in `cf dev`, and
  * the real swamp launches and stops them.
  */
 
@@ -45,7 +45,7 @@ import {
 
 const APP = `swamp-proof-${crypto.randomUUID().slice(0, 8)}`;
 const MAX_WORKERS = 3;
-/** Wrangler always builds for the architecture Cloudflare runs. */
+/** Cloudflare runs linux/amd64 containers. */
 const AMD_IMAGE = `${IMAGE}-amd64`;
 
 // The app
@@ -60,7 +60,7 @@ let dev: Deno.ChildProcess | undefined;
 
 async function stopApp() {
   if (!dev) return;
-  // Wrangler leaves workerd behind unless the whole group is told to end.
+  // cf dev leaves workerd behind unless the whole group is told to end.
   for (const signal of ["SIGTERM", "SIGKILL"] as const) {
     try {
       Deno.kill(-dev.pid, signal);
@@ -81,7 +81,7 @@ async function stopApp() {
     `name=${APP}`,
   );
   const ids = left.split("\n").filter(Boolean);
-  // Wrangler may still be removing them too.
+  // cf dev may still be removing them too.
   if (ids.length > 0) await exec("docker", ["rm", "--force", ...ids]);
 }
 
@@ -112,43 +112,48 @@ ENV GIT_SSL_CAINFO=/etc/proof-ca.pem
 `,
   );
   await Deno.mkdir(app, { recursive: true });
+  for (
+    const file of [
+      "cloudflare.config.ts",
+      "config-values.json",
+      "package-lock.json",
+      "package.json",
+      "tsconfig.json",
+      "vite.config.ts",
+    ]
+  ) {
+    await Deno.copyFile(`${ROOT}app/${file}`, `${app}/${file}`);
+  }
   await must("cp", ["-R", `${ROOT}app/src`, app]);
   await must("ln", ["-sfn", `${ROOT}app/node_modules`, `${app}/node_modules`]);
   const config = JSON.parse(
-    await Deno.readTextFile(`${ROOT}app/wrangler.json`),
+    await Deno.readTextFile(`${ROOT}app/config-values.json`),
   );
-  config.name = APP;
-  config.vars.MAX_WORKERS = String(MAX_WORKERS);
-  config.vars.SWAMP_VERSION = swampVersion ?? config.vars.SWAMP_VERSION;
-  config.containers[0].images.worker = { dockerfile: `${image}/Dockerfile` };
-  await Deno.writeTextFile(`${app}/wrangler.json`, JSON.stringify(config));
-  await Deno.writeTextFile(`${work}/app.env`, `POOL_TOKEN=${POOL_TOKEN}\n`, {
+  await Deno.writeTextFile(`${app}/.dev.vars`, `POOL_TOKEN=${POOL_TOKEN}\n`, {
     mode: 0o600,
   });
   dev = new Deno.Command("/bin/sh", {
     args: [
       "-c",
-      'exec node node_modules/wrangler/bin/wrangler.js "$@" >> "$LOG" 2>&1',
-      "wrangler",
-      "dev",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(APP_PORT),
-      "--env-file",
-      `${work}/app.env`,
-      "--persist-to",
-      `${work}/app-state`,
+      'exec npx cf dev -- --host 127.0.0.1 --port "$PORT" >> "$LOG" 2>&1',
+      "cf-dev",
     ],
     cwd: app,
     clearEnv: true,
     env: {
       HOME: Deno.env.get("HOME") ?? "",
       PATH: Deno.env.get("PATH") ?? "",
+      TMPDIR: work,
       LOG: `${work}/app.log`,
+      PORT: String(APP_PORT),
       CI: "true",
-      WRANGLER_LOG_PATH: `${work}/wrangler-logs`,
-      WRANGLER_SEND_METRICS: "false",
+      NO_COLOR: "1",
+      CF_SEND_TELEMETRY: "false",
+      DO_NOT_TRACK: "1",
+      SWAMP_WORKER_APP_NAME: APP,
+      SWAMP_WORKER_MAX_WORKERS: String(MAX_WORKERS),
+      SWAMP_WORKER_SWAMP_VERSION: swampVersion ?? config.SWAMP_VERSION,
+      SWAMP_WORKER_DOCKERFILE: `${image}/Dockerfile`,
     },
     stdin: "null",
     stdout: "null",
@@ -157,8 +162,8 @@ ENV GIT_SSL_CAINFO=/etc/proof-ca.pem
   }).spawn();
   let ended = false;
   dev.status.then(() => ended = true);
-  await until("wrangler dev", async () => {
-    if (ended) throw new Error("wrangler dev ended");
+  await until("cf dev", async () => {
+    if (ended) throw new Error("cf dev ended");
     try {
       const response = await fetch(`http://127.0.0.1:${APP_PORT}/v1/info`, {
         headers: { Authorization: `Bearer ${POOL_TOKEN}` },
@@ -235,7 +240,7 @@ async function secretsWritten(
     }
   };
   const decoder = new TextDecoder("latin1");
-  for (const place of [repo, `${work}/app-state`]) {
+  for (const place of [repo, `${work}/app/.cloudflare`]) {
     for await (const path of files(place)) {
       search(path, decoder.decode(await Deno.readFile(path)));
     }
@@ -431,7 +436,7 @@ async function proveKill() {
 }
 
 export async function provePool() {
-  heading("The pool, with the app in wrangler dev");
+  heading("The pool, with the app in cf dev");
   await docker(
     "build",
     "--platform",
@@ -442,7 +447,7 @@ export async function provePool() {
   );
   const started = performance.now();
   await startApp();
-  note(`wrangler dev is ready after ${seconds(started)}`);
+  note(`cf dev is ready after ${seconds(started)}`);
   await proveExample("codex");
   await proveExample("claude");
   await proveRepeats();

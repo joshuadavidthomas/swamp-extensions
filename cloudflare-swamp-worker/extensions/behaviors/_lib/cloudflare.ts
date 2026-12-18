@@ -1,58 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
- * The few calls of Cloudflare's API that find out what a deployment consists
- * of and remove it. `wrangler delete` leaves the container application, which
- * can go on running containers.
+ * Cloudflare resource operations through the project's `cf` command. `cf`
+ * resolves the account and login itself; this module runs it, reads its JSON
+ * answers, and reports failures with secrets redacted.
  *
  * @module
  */
 import { z } from "npm:zod@4";
-import { CloudflareError } from "./errors.ts";
+import { CloudflareError, CommandError } from "./errors.ts";
 import { APP, type JsonValue } from "./schemas.ts";
-
-/** Cloudflare's API. */
-export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
-const PER_PAGE = 100;
-
-/** How to reach one account. */
-export interface CloudflareOptions {
-  baseUrl: string;
-  accountId: string;
-  /** A bearer token. Give this or `apiKey`. */
-  apiToken?: string;
-  /** A global API key and the email it belongs to. Give this or `apiToken`. */
-  apiKey?: { key: string; email: string };
-  timeoutMs: number;
-  signal: AbortSignal;
-}
-
-const EnvelopeSchema = z.object({
-  success: z.boolean(),
-  result: z.unknown().optional(),
-  errors: z.array(z.object({
-    code: z.number().optional(),
-    message: z.string(),
-  })).nullish(),
-});
-
-const SettingsSchema = z.object({
-  bindings: z.array(z.object({
-    type: z.string(),
-    name: z.string().optional(),
-    text: z.string().optional(),
-  })).nullish(),
-});
-
-const NamespacesSchema = z.array(z.object({
-  id: z.string(),
-  script: z.string().nullish(),
-}));
-
-const ApplicationsSchema = z.array(z.object({
-  id: z.string(),
-  name: z.string(),
-  durable_objects: z.object({ namespace_id: z.string() }).nullish(),
-}));
 
 /** Who a Worker belongs to. */
 export type Ownership = "missing" | "ours" | "foreign";
@@ -63,122 +19,174 @@ export interface ContainerApplication {
   name: string;
 }
 
-/** One account's API. */
-export class CloudflareClient {
-  constructor(private readonly options: CloudflareOptions) {}
+/** An image in the account's registry. */
+export interface CfImage {
+  name: string;
+  tags: string[];
+}
+
+/** Runs `npx cf` with the arguments and returns what it printed. */
+export type CfRun = (args: string[]) => Promise<string>;
+
+const BindingSchema = z.object({
+  type: z.string(),
+  name: z.string().optional(),
+  text: z.string().optional(),
+});
+const VersionSchema = z.object({
+  bindings: z.array(BindingSchema).nullish(),
+});
+const ApplicationsSchema = z.array(z.object({
+  id: z.string(),
+  name: z.string(),
+}));
+const ImagesSchema = z.array(z.object({
+  name: z.string(),
+  tags: z.array(z.string()),
+}));
+
+/** Remove terminal colors from a program's output. */
+function plainText(text: string): string {
+  return text.replaceAll(
+    new RegExp(String.fromCharCode(27) + String.raw`\[[0-9;]*m`, "g"),
+    "",
+  );
+}
+
+/** Read the JSON that a `cf` command prints. */
+export function parseCfJson(stdout: string): JsonValue | undefined {
+  const clean = plainText(stdout);
+  const start = clean.search(/^[[{]/m);
+  if (start < 0) return undefined;
+  try {
+    return JSON.parse(clean.slice(start)) as JsonValue;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What `cf deploy` said it deployed. */
+export interface DeployedOutput {
+  url: string | undefined;
+  versionId: string | undefined;
+}
+
+/** Read what `cf deploy` said it deployed. */
+export function parseDeployOutput(stdout: string): DeployedOutput {
+  const text = plainText(stdout);
+  const versionId = /(?:Current|Worker) Version ID:\s*(\S+)/.exec(text)?.[1];
+  const urls = [...text.matchAll(/^\s*(https?:\/\/\S+)\s*$/gm)]
+    .map((match) => match[1]?.replace(/\/+$/, ""))
+    .filter((url): url is string => url !== undefined);
+  const url = urls.find((candidate) => candidate.includes(".workers.dev")) ??
+    urls[0];
+  return { url, versionId };
+}
+
+/** Cloudflare resources of one account, through `npx cf`. */
+export class CfClient {
+  constructor(private readonly run: CfRun) {}
 
   /** Tell whether a Worker is a pool app, by a variable that `deploy` sets. */
   async ownership(appName: string): Promise<Ownership> {
-    const path = `/workers/scripts/${appName}/settings`;
-    const settings = await this.#call("GET", path, SettingsSchema);
-    if (!settings) return "missing";
-    const ours = settings.bindings?.some(({ type, name, text }) =>
-      type === "plain_text" && name === "APP" && text === APP
-    );
+    let stdout: string;
+    try {
+      stdout = await this.run([
+        "workers",
+        "versions",
+        "get",
+        "latest",
+        "--worker",
+        appName,
+      ]);
+    } catch (error) {
+      if (!(error instanceof CommandError)) throw error;
+      if (/404|not found|does not exist|10007/i.test(error.message)) {
+        return "missing";
+      }
+      throw this.#refused(["workers", "versions", "get"], error);
+    }
+    const parsed = VersionSchema.safeParse(parseCfJson(stdout));
+    if (!parsed.success) {
+      throw new CloudflareError(
+        "Cloudflare's answer to cf workers versions get is not valid.",
+      );
+    }
+    const ours =
+      parsed.data.bindings?.some(({ type, name, text }) =>
+        type === "plain_text" && name === "APP" && text === APP
+      ) ?? false;
     return ours ? "ours" : "foreign";
   }
 
-  /** Find a Worker's container applications through its Durable Objects. */
-  async applications(appName: string): Promise<ContainerApplication[]> {
-    const namespaces = new Set<string>();
-    for (let page = 1;; page++) {
-      const path =
-        `/workers/durable_objects/namespaces?page=${page}&per_page=${PER_PAGE}`;
-      const found = await this.#call("GET", path, NamespacesSchema) ?? [];
-      for (const { id, script } of found) {
-        if (script === appName) namespaces.add(id);
-      }
-      if (found.length < PER_PAGE) break;
+  /** Container applications with this name. */
+  async applications(name: string): Promise<ContainerApplication[]> {
+    const stdout = await this.#call([
+      "containers",
+      "applications",
+      "list",
+      "--name",
+      name,
+    ]);
+    const parsed = ApplicationsSchema.safeParse(parseCfJson(stdout));
+    if (!parsed.success) {
+      throw new CloudflareError(
+        "Cloudflare's answer to cf containers applications list is not valid.",
+      );
     }
-    const path = "/containers/applications";
-    return (await this.#call("GET", path, ApplicationsSchema) ?? [])
-      .filter(({ durable_objects }) =>
-        durable_objects && namespaces.has(durable_objects.namespace_id)
-      )
+    return parsed.data
+      .filter((application) => application.name === name)
       .map(({ id, name }) => ({ id, name }));
   }
 
-  /** Delete a container application with all its containers. */
-  async deleteApplication(id: string): Promise<void> {
-    await this.#call("DELETE", `/containers/applications/${id}`, z.unknown());
-  }
-
-  /** Delete a Worker with its Durable Objects. */
-  async deleteWorker(appName: string): Promise<void> {
-    const path = `/workers/scripts/${appName}?force=true`;
-    await this.#call("DELETE", path, z.unknown());
-  }
-
-  /** Undefined when there is no such thing. */
-  async #call<S extends z.ZodType>(
-    method: string,
-    path: string,
-    schema: S,
-  ): Promise<z.output<S> | undefined> {
-    const { baseUrl, accountId, apiToken, apiKey, timeoutMs, signal } =
-      this.options;
-    const headers: Record<string, string> = apiToken
-      ? { Authorization: `Bearer ${apiToken}` }
-      : apiKey
-      ? { "X-Auth-Email": apiKey.email, "X-Auth-Key": apiKey.key }
-      : {};
-    const what = `${method} ${path.replace(/\?.*/, "")}`;
-    let status: number, text: string;
-    try {
-      const response = await fetch(
-        `${baseUrl}/accounts/${accountId}${path}`,
-        {
-          method,
-          headers,
-          redirect: "manual",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-        },
-      );
-      status = response.status;
-      text = await response.text();
-    } catch (error) {
-      signal.throwIfAborted();
-      throw new CloudflareError(
-        `Cloudflare did not answer ${what}: ${this.#clean(String(error))}`,
-      );
-    }
-    if (status === 404) return undefined;
-    const body = EnvelopeSchema.safeParse(parseJson(text)).data;
-    if (!body?.success) {
-      const reason = body?.errors?.map(({ message }) => message).join("; ");
-      throw new CloudflareError(
-        `Cloudflare refused ${what} (${status}): ${
-          this.#clean(reason || "no reason given")
-        }${
-          status === 401 || status === 403
-            ? " The API token needs the permissions named in the README."
-            : ""
-        }`,
-      );
-    }
-    const parsed = schema.safeParse(body.result);
+  /** Every image tag in the account's registry. */
+  async images(): Promise<CfImage[]> {
+    const stdout = await this.#call(["containers", "images", "list"]);
+    const parsed = ImagesSchema.safeParse(parseCfJson(stdout));
     if (!parsed.success) {
-      throw new CloudflareError(`Cloudflare's answer to ${what} is not valid.`);
+      throw new CloudflareError(
+        "Cloudflare's answer to cf containers images list is not valid.",
+      );
     }
     return parsed.data;
   }
 
-  #clean(text: string): string {
-    const secrets = [
-      this.options.apiToken,
-      this.options.apiKey?.key,
-    ].filter((secret): secret is string => secret !== undefined);
-    return secrets.reduce(
-      (clean, secret) => clean.replaceAll(secret, "[redacted]"),
-      text,
-    ).slice(0, 500);
+  /** Delete a container application with all its containers. */
+  async deleteApplication(id: string): Promise<void> {
+    await this.#call(["containers", "applications", "delete", id, "--force"]);
   }
-}
 
-function parseJson(text: string): JsonValue | undefined {
-  try {
-    return JSON.parse(text) as JsonValue;
-  } catch {
-    return undefined;
+  /** Delete a Worker with its Durable Objects. */
+  async deleteWorker(appName: string): Promise<void> {
+    await this.#call(["workers", "delete", appName, "--force"]);
+  }
+
+  /** Delete an image tag. A missing tag throws the command's error. */
+  async deleteImage(reference: string): Promise<void> {
+    await this.run(["containers", "images", "delete", reference, "--force"]);
+  }
+
+  async #call(args: string[]): Promise<string> {
+    try {
+      return await this.run(args);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        throw this.#refused(args, error);
+      }
+      throw error;
+    }
+  }
+
+  #refused(args: string[], cause: CommandError): CloudflareError {
+    const hint = /\b40[13]\b|authentication|unauthorized|forbidden/i.test(
+        cause.message,
+      )
+      ? " The API token needs the permissions named in the README."
+      : "";
+    return new CloudflareError(
+      `Cloudflare refused cf ${
+        args.slice(0, 3).join(" ")
+      }: ${cause.message}${hint}`,
+    );
   }
 }

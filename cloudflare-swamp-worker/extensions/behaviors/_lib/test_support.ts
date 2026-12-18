@@ -16,7 +16,6 @@ import {
   APP,
   type Info,
   type JsonRecord,
-  type JsonValue,
   type LaunchState,
   PROTOCOL_VERSION,
   type WorkerState,
@@ -28,7 +27,7 @@ export const TOKEN = "test-pool-token-0123456789-abcdef";
 export const ACCOUNT = "0123456789abcdef0123456789abcdef";
 /** A test Cloudflare API token: long enough for the behavior's schema. */
 export const API_TOKEN = "test-api-token-0123456789-abcdef";
-/** A test token that Wrangler's login returns. */
+/** A test token that a Cloudflare login might hold. */
 export const LOGIN_TOKEN = "test-login-token-0123456789-abcdef";
 /** A serve address the behavior accepts. */
 export const SERVE_URL = "wss://swamp.example.com";
@@ -222,11 +221,10 @@ export class FakePoolApp implements AsyncDisposable {
   }
 }
 
-/** One request the fake Cloudflare API received. */
-export interface CloudflareCall {
+/** One request that changed something. */
+export interface Change {
   method: string;
   path: string;
-  authorization: string | null;
 }
 
 interface WorkerBindings {
@@ -239,29 +237,18 @@ type ContainerApplication = {
   durable_objects: { namespace_id: string };
 };
 
-/** A small fake of the Cloudflare API calls `_lib/cloudflare.ts` makes. */
+/** A small in-memory fake of one Cloudflare account. */
 export class FakeCloudflare implements AsyncDisposable {
   readonly accountId: string;
   readonly apiToken: string;
   readonly workers = new Map<string, WorkerBindings>();
   readonly namespaces = new Map<string, { script: string }>();
   readonly applications = new Map<string, ContainerApplication>();
-  readonly calls: CloudflareCall[] = [];
-  readonly faults: Fault[] = [];
-  readonly unknown: string[] = [];
-  readonly #server: Deno.HttpServer<Deno.NetAddr>;
+  readonly changes: Change[] = [];
 
   constructor(options: { accountId?: string; apiToken?: string } = {}) {
     this.accountId = options.accountId ?? ACCOUNT;
     this.apiToken = options.apiToken ?? API_TOKEN;
-    this.#server = Deno.serve(
-      { hostname: "127.0.0.1", port: 0, onListen: () => {} },
-      (request) => this.#answer(request),
-    );
-  }
-
-  get apiUrl(): string {
-    return `http://127.0.0.1:${this.#server.addr.port}/client/v4`;
   }
 
   /** Make a Worker that this extension owns. */
@@ -301,92 +288,7 @@ export class FakeCloudflare implements AsyncDisposable {
     this.addContainer(appName, containerName);
   }
 
-  /** Calls of one method, for checking order and targets. */
-  called(method: string): CloudflareCall[] {
-    return this.calls.filter((call) => call.method === method);
-  }
-
-  async #answer(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const path = url.pathname.replace("/client/v4", "");
-    const call: CloudflareCall = {
-      method: request.method,
-      path,
-      authorization: request.headers.get("Authorization"),
-    };
-    this.calls.push(call);
-    const fault = await this.faults.shift()?.({
-      method: call.method,
-      path,
-      token: call.authorization,
-      body: undefined,
-    });
-    if (fault) return fault;
-    const ok = (result: JsonValue) =>
-      Response.json({ success: true, errors: [], result });
-    const fail = (status: number, code: number, message: string) =>
-      Response.json(
-        { success: false, errors: [{ code, message }] },
-        { status },
-      );
-    if (call.authorization !== `Bearer ${this.apiToken}`) {
-      return fail(403, 10000, "Authentication error");
-    }
-    const prefix = `/accounts/${this.accountId}`;
-    if (!path.startsWith(prefix)) {
-      this.unknown.push(`${call.method} ${path}`);
-      return fail(404, 7003, `The fake has no ${call.method} ${path}`);
-    }
-    const segments = path.slice(prefix.length).split("/").filter(Boolean);
-    const [area, kind, name, ...rest] = segments;
-    if (call.method === "GET" && area === "workers" && kind === "scripts") {
-      const worker = this.workers.get(name);
-      if (!worker) return fail(404, 10007, "This Worker does not exist");
-      if (rest.join("/") === "settings") {
-        return ok({ bindings: worker.bindings });
-      }
-    }
-    if (
-      call.method === "GET" && area === "workers" &&
-      kind === "durable_objects" &&
-      name === "namespaces"
-    ) {
-      return ok(
-        [...this.namespaces].map(([id, { script }]) => ({ id, script })),
-      );
-    }
-    if (
-      call.method === "GET" && area === "containers" && kind === "applications"
-    ) {
-      if (!name) return ok([...this.applications.values()]);
-    }
-    if (
-      call.method === "DELETE" && area === "containers" &&
-      kind === "applications" && name
-    ) {
-      return this.applications.delete(name)
-        ? ok({})
-        : fail(404, 1000, "APPLICATION_NOT_FOUND");
-    }
-    if (
-      call.method === "DELETE" && area === "workers" && kind === "scripts" &&
-      name
-    ) {
-      if (!this.workers.delete(name)) {
-        return fail(404, 10007, "This Worker does not exist");
-      }
-      for (const [id, namespace] of this.namespaces) {
-        if (namespace.script === name) this.namespaces.delete(id);
-      }
-      return ok(null);
-    }
-    this.unknown.push(`${call.method} ${path}`);
-    return fail(404, 7003, `The fake has no ${call.method} ${path}`);
-  }
-
-  async [Symbol.asyncDispose](): Promise<void> {
-    await this.#server.shutdown();
-  }
+  async [Symbol.asyncDispose](): Promise<void> {}
 }
 
 /** One command the fake runner saw. */
@@ -415,13 +317,13 @@ export class FakeCommands {
   readonly deletedImages: string[] = [];
   readonly secretsFiles: JsonRecord[] = [];
   readonly secretsFileModes: number[] = [];
-  readonly configs: string[] = [];
+  /** Command failures, matched by the start of the cf arguments. */
+  readonly faults: { prefix: string[]; message: string }[] = [];
   workerUrl = "https://app.example.com";
   versionId = "version-1";
   nodeVersion = "v22.19.0";
-  /** What `wrangler auth token --json` says it signs in with. */
-  loginToken = LOGIN_TOKEN;
-  /** Accounts that `wrangler whoami --json` lists. */
+  authenticated = true;
+  /** Accounts that `cf auth whoami --json` lists. */
   loginAccounts: string[] = [ACCOUNT];
 
   constructor(private readonly cloudflare?: FakeCloudflare) {}
@@ -430,7 +332,7 @@ export class FakeCommands {
     this.images.set(`${name}:${tag}`, digest);
   }
 
-  readonly run: Run = (command: Command, _ctx: BehaviorContext) => {
+  readonly run: Run = async (command: Command, _ctx: BehaviorContext) => {
     const snapshot: RecordedCommand = {
       program: command.program,
       args: [...command.args],
@@ -442,7 +344,18 @@ export class FakeCommands {
       log: command.log ?? false,
     };
     this.commands.push(snapshot);
-    return this.#answer(snapshot);
+    try {
+      return await this.#answer(snapshot);
+    } catch (error) {
+      if (error instanceof CommandError) {
+        const clean = snapshot.secrets.reduce(
+          (text, secret) => text.replaceAll(secret, "[redacted]"),
+          error.message,
+        );
+        throw new CommandError(clean);
+      }
+      throw error;
+    }
   };
 
   async #answer(command: Command): Promise<string> {
@@ -455,11 +368,8 @@ export class FakeCommands {
         ? "unix:///var/run/docker.sock\n"
         : "ok\n";
     }
-    if (
-      command.program === "node" &&
-      command.args[0] === "node_modules/wrangler/bin/wrangler.js"
-    ) {
-      return await this.#wrangler(command.args.slice(1), command);
+    if (command.program === "npx" && command.args[0] === "cf") {
+      return await this.#cf(command.args.slice(1), command);
     }
     throw new CommandError(`fake runner has no answer for ${command.program}`);
   }
@@ -479,95 +389,178 @@ export class FakeCommands {
     );
   }
 
-  async #wrangler(args: string[], command: Command): Promise<string> {
-    if (args[0] === "auth" && args[1] === "token") {
-      if (!args.includes("--json")) {
-        throw new CommandError("fake auth token needs --json");
-      }
-      return JSON.stringify({ type: "oauth", token: this.loginToken });
+  async #cf(args: string[], command: Command): Promise<string> {
+    const faultIndex = this.faults.findIndex(({ prefix }) =>
+      prefix.every((arg, index) => args[index] === arg)
+    );
+    const fault = faultIndex >= 0
+      ? this.faults.splice(faultIndex, 1)[0]
+      : undefined;
+    if (fault) {
+      throw new CommandError(
+        `npx cf ${args.join(" ")} failed with exit code 1: ${fault.message}`,
+      );
     }
-    if (args[0] === "whoami") {
+    const [group, sub, ...rest] = args;
+    if (group === "auth" && sub === "whoami") {
       if (!args.includes("--json")) {
         throw new CommandError("fake whoami needs --json");
       }
       return JSON.stringify({
+        authenticated: this.authenticated,
         accounts: this.loginAccounts.map((id) => ({ id })),
       });
     }
-    if (args[0] === "deploy") {
-      const at = args.indexOf("--secrets-file");
-      const secretsPath = at >= 0 ? args[at + 1] : undefined;
-      let secrets: JsonRecord = {};
-      if (secretsPath) {
-        const text = await Deno.readTextFile(secretsPath);
-        secrets = JSON.parse(text) as JsonRecord;
-        this.secretsFiles.push(secrets);
-        this.secretsFileModes.push((await Deno.stat(secretsPath)).mode ?? 0);
+    if (group === "workers" && sub === "versions" && rest[0] === "get") {
+      const at = args.indexOf("--worker");
+      const name = at >= 0 ? args[at + 1] : undefined;
+      const worker = name ? this.cloudflare?.workers.get(name) : undefined;
+      if (!worker) {
+        throw new CommandError(
+          "npx cf workers versions get failed with exit code 1: This Worker does not exist (404)",
+        );
       }
-      const configText = await Deno.readTextFile(
-        `${command.cwd}/wrangler.json`,
-      );
-      this.configs.push(configText);
-      const config = JSON.parse(configText) as {
-        name: string;
-        vars: Record<string, string>;
-        containers: { name: string }[];
-      };
-      const bindings = [
-        ...Object.entries(config.vars).map(([name, text]) => ({
-          type: "plain_text",
-          name,
-          text,
-        })),
-        ...Object.entries(secrets).map(([name, text]) => ({
-          type: "secret_text",
-          name,
-          text: String(text),
-        })),
-      ];
-      this.cloudflare?.deployWorker(
-        config.name,
-        bindings,
-        config.containers[0]?.name ?? `${config.name}-workercontainer`,
-      );
-      const output = command.env.WRANGLER_OUTPUT_FILE_PATH;
-      if (!output) throw new CommandError("no WRANGLER_OUTPUT_FILE_PATH");
-      await Deno.writeTextFile(
-        output,
-        JSON.stringify({
-          type: "deploy",
-          version_id: this.versionId,
-          targets: [this.workerUrl],
-        }) + "\n",
-      );
-      return "";
+      return JSON.stringify({ bindings: worker.bindings });
+    }
+    if (group === "workers" && sub === "delete") {
+      const name = rest[0];
+      if (
+        !name || !this.cloudflare || !this.cloudflare.workers.has(name)
+      ) {
+        throw new CommandError(
+          "npx cf workers delete failed with exit code 1: This Worker does not exist (404)",
+        );
+      }
+      this.cloudflare.workers.delete(name);
+      for (const [id, namespace] of this.cloudflare.namespaces) {
+        if (namespace.script === name) this.cloudflare.namespaces.delete(id);
+      }
+      this.cloudflare.changes.push({
+        method: "DELETE",
+        path: `/workers/workers/${name}`,
+      });
+      return JSON.stringify(null);
     }
     if (
-      args[0] === "containers" && args[1] === "images" && args[2] === "list"
+      group === "containers" && sub === "applications" && rest[0] === "list"
     ) {
+      const at = args.indexOf("--name");
+      const name = at >= 0 ? args[at + 1] : undefined;
+      return JSON.stringify(
+        [...this.cloudflare?.applications.values() ?? []].filter(
+          (application) => !name || application.name === name,
+        ),
+      );
+    }
+    if (
+      group === "containers" && sub === "applications" &&
+      rest[0] === "delete"
+    ) {
+      const id = rest[1];
+      if (!id || !this.cloudflare?.applications.delete(id)) {
+        throw new CommandError(
+          "npx cf containers applications delete failed with exit code 1: APPLICATION_NOT_FOUND (404)",
+        );
+      }
+      this.cloudflare.changes.push({
+        method: "DELETE",
+        path: `/containers/applications/${id}`,
+      });
+      return JSON.stringify({});
+    }
+    if (group === "containers" && sub === "images" && rest[0] === "list") {
       return JSON.stringify(this.#listImages());
     }
-    if (
-      args[0] === "containers" && args[1] === "images" && args[2] === "delete"
-    ) {
-      const reference = args[3];
+    if (group === "containers" && sub === "images" && rest[0] === "delete") {
+      const reference = rest[1];
       const fault = this.imageFaults.shift();
       if (fault) {
         if (fault.gone) this.#forgetImage(reference);
         throw new CommandError(
-          `wrangler containers images delete ${reference} failed with exit code 1: ${fault.message}`,
+          `npx cf containers images delete ${reference} failed with exit code 1: ${fault.message}`,
         );
       }
-      if (!this.images.has(reference)) {
+      if (!reference || !this.images.has(reference)) {
         throw new CommandError(
-          `wrangler containers images delete ${reference} failed with exit code 1: 404 Not Found`,
+          `npx cf containers images delete ${reference} failed with exit code 1: 404 Not Found`,
         );
       }
       this.#forgetImage(reference);
       this.deletedImages.push(reference);
-      return "";
+      this.cloudflare?.changes.push({
+        method: "DELETE IMAGE",
+        path: reference,
+      });
+      return JSON.stringify({ image: reference });
     }
-    throw new CommandError(`fake runner has no answer for wrangler ${args}`);
+    if (group === "deploy") {
+      return await this.#deploy(args, command);
+    }
+    throw new CommandError(`fake runner has no answer for npx cf ${args}`);
+  }
+
+  async #deploy(args: string[], command: Command): Promise<string> {
+    const at = args.indexOf("--secrets-file");
+    const secretsPath = at >= 0 ? args[at + 1] : undefined;
+    let secrets: JsonRecord = {};
+    if (secretsPath) {
+      const text = await Deno.readTextFile(secretsPath);
+      secrets = JSON.parse(text) as JsonRecord;
+      this.secretsFiles.push(secrets);
+      this.secretsFileModes.push((await Deno.stat(secretsPath)).mode ?? 0);
+    }
+    const values = JSON.parse(
+      await Deno.readTextFile(`${command.cwd}/config-values.json`),
+    ) as {
+      APP: string;
+      SWAMP_VERSION: string;
+      CODEX_VERSION: string;
+      CLAUDE_VERSION: string;
+      MAX_WORKERS: string;
+    };
+    const appName = command.env.SWAMP_WORKER_APP_NAME;
+    if (!appName) throw new CommandError("no SWAMP_WORKER_APP_NAME");
+    const bindings = [
+      { type: "plain_text", name: "APP", text: values.APP },
+      {
+        type: "plain_text",
+        name: "SWAMP_VERSION",
+        text: command.env.SWAMP_WORKER_SWAMP_VERSION ?? values.SWAMP_VERSION,
+      },
+      {
+        type: "plain_text",
+        name: "CODEX_VERSION",
+        text: values.CODEX_VERSION,
+      },
+      {
+        type: "plain_text",
+        name: "CLAUDE_VERSION",
+        text: values.CLAUDE_VERSION,
+      },
+      {
+        type: "plain_text",
+        name: "MAX_WORKERS",
+        text: command.env.SWAMP_WORKER_MAX_WORKERS ?? values.MAX_WORKERS,
+      },
+      ...Object.entries(secrets).map(([name, text]) => ({
+        type: "secret_text",
+        name,
+        text: String(text),
+      })),
+    ];
+    this.cloudflare?.deployWorker(
+      appName,
+      bindings,
+      `${appName}-workercontainer`,
+    );
+    this.cloudflare?.changes.push({
+      method: "PUT",
+      path: `/workers/workers/${appName}`,
+    });
+    return `Uploaded ${appName}\n` +
+      `Current Version ID: ${this.versionId}\n` +
+      `Deployed ${appName} triggers\n` +
+      `  ${this.workerUrl}\n`;
   }
 
   /** Delete a tag and every tag that has its digest. */
@@ -727,7 +720,6 @@ export async function withOutside<T>(
   const saved: Outside = {
     run: defaultOutside.run,
     host: defaultOutside.host,
-    apiUrl: defaultOutside.apiUrl,
     env: { ...defaultOutside.env },
   };
   Object.assign(defaultOutside, outside);
@@ -736,7 +728,6 @@ export async function withOutside<T>(
   } finally {
     defaultOutside.run = saved.run;
     defaultOutside.host = saved.host;
-    defaultOutside.apiUrl = saved.apiUrl;
     defaultOutside.env = saved.env;
   }
 }

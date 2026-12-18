@@ -1,6 +1,6 @@
 /**
- * Proves `deploy` and `delete`: the real Wrangler and Docker build the image
- * and send everything to a fake Cloudflare on this machine. The behavior has no
+ * Proves `deploy` and `delete`: the real `cf` and Docker build the image and
+ * send everything to a fake Cloudflare on this machine. The behavior has no
  * way to be pointed at another Cloudflare, so this calls its code directly.
  */
 
@@ -41,10 +41,10 @@ async function errorOf(attempt: Promise<object | boolean>): Promise<string> {
 
 export async function proveDeploy() {
   heading("Deploy and delete, with a fake Cloudflare");
-  const { vars } = JSON.parse(
-    await Deno.readTextFile(`${ROOT}app/wrangler.json`),
-  );
-  const version: string = vars.SWAMP_VERSION;
+  const values = JSON.parse(
+    await Deno.readTextFile(`${ROOT}app/config-values.json`),
+  ) as Record<string, string>;
+  const version = values.SWAMP_VERSION;
 
   // Answers for the deployed Worker with the variables that were uploaded.
   const app = Deno.serve(
@@ -78,11 +78,14 @@ export async function proveDeploy() {
 
   const lines: string[] = [];
   const commands: Command[] = [];
-  const configs: string[] = [];
+  const deployCommands: Command[] = [];
   const recorded: Run = async (command, ctx) => {
     commands.push(command);
-    if (command.args.includes("--secrets-file")) {
-      configs.push(await Deno.readTextFile(`${command.cwd}/wrangler.json`));
+    if (
+      command.program === "npx" && command.args[0] === "cf" &&
+      command.args[1] === "deploy"
+    ) {
+      deployCommands.push(command);
     }
     return await run(command, ctx);
   };
@@ -129,26 +132,21 @@ export async function proveDeploy() {
   const deployment = (signal = new AbortController().signal) =>
     new AppDeployment(context(signal, false), {
       run: recorded,
-      apiUrl: cloudflare.apiUrl,
       env: baseEnv,
     });
 
-  // Wrangler's own login, answered by a fake so no real login is read.
+  // cf's own login, answered by a fake so no real login is read.
   const loginHome = `${work}/login-home`;
   await Deno.mkdir(loginHome);
   const loginRequests: string[] = [];
   const loginRun: Run = async (command, ctx) => {
-    const wrangler = command.program === "node" &&
-      command.args[0] === "node_modules/wrangler/bin/wrangler.js";
-    if (wrangler && command.args[1] === "whoami") {
+    const cf = command.program === "npx" && command.args[0] === "cf";
+    if (cf && command.args[1] === "auth" && command.args[2] === "whoami") {
       loginRequests.push("whoami");
-      return JSON.stringify({ accounts: [{ id: ACCOUNT }] });
-    }
-    if (
-      wrangler && command.args[1] === "auth" && command.args[2] === "token"
-    ) {
-      loginRequests.push("auth token");
-      return JSON.stringify({ type: "oauth", token: API_TOKEN });
+      return JSON.stringify({
+        authenticated: true,
+        accounts: [{ id: ACCOUNT }],
+      });
     }
     return await recorded(command, ctx);
   };
@@ -166,8 +164,7 @@ export async function proveDeploy() {
           return Deno.env.get(name) ?? undefined;
         },
       },
-      apiUrl: cloudflare.apiUrl,
-      // Real Wrangler still needs a token to reach the fake Cloudflare.
+      // Real cf still needs a token to reach the fake Cloudflare.
       env: { ...baseEnv, CLOUDFLARE_API_TOKEN: API_TOKEN },
     });
   const temporary = async () => {
@@ -219,7 +216,7 @@ export async function proveDeploy() {
     const stopped = errorOf(
       other.deploy({ ...options, swampVersion: "20200101.000000.0" }),
     );
-    while (configs.length < 3) {
+    while (deployCommands.length < 3) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -234,20 +231,18 @@ export async function proveDeploy() {
     const late = cloudflare.changes.slice(changes);
     check(
       reason === "canceled" && late.length === 0 && surviving.length === 0,
-      `canceling ends Wrangler and everything it started in ${
-        seconds(started)
-      }`,
+      `canceling ends cf and everything it started in ${seconds(started)}`,
       [
         `reason: ${reason}`,
         ...surviving.map((line) => `process: ${line}`),
         ...late.map(({ method, path }) => `change: ${method} ${path}`),
       ],
     );
-    const image = JSON.parse(configs[2]).containers[0].images.worker;
+    const otherDeploy = deployCommands[2];
     check(
-      image.build_vars.SWAMP_IMAGE === "swampclub/swamp:20200101.000000.0",
-      "another swampVersion builds the image from that version of swamp",
-      JSON.stringify(image),
+      otherDeploy?.env.SWAMP_WORKER_SWAMP_VERSION === "20200101.000000.0",
+      "another swampVersion is passed to the image build",
+      JSON.stringify(otherDeploy?.env.SWAMP_WORKER_SWAMP_VERSION),
     );
 
     const deleted = await deployment().delete();
@@ -258,7 +253,7 @@ export async function proveDeploy() {
       deleted && cloudflare.workers.size === 0 &&
         cloudflare.applications.size === 0 && cloudflare.tags.size === 0 &&
         order[0]?.endsWith("applications") === true &&
-        order.at(-1)?.endsWith("scripts") === true,
+        order.at(-1)?.endsWith("workers") === true,
       "delete removes the application, the images, and last the Worker",
       order,
     );
@@ -271,16 +266,16 @@ export async function proveDeploy() {
     check(
       loginDeployed.status === "deployed" && cloudflare.workers.size === 1 &&
         cloudflare.applications.size === 1 &&
-        loginRequests.join() === "whoami,auth token",
-      "with no accountId or apiToken, deploy reads the fake Wrangler login's account and token",
+        loginRequests.join() === "whoami",
+      "with no accountId or apiToken, deploy reads the fake cf login's account",
       loginRequests,
     );
     const loginDeleted = await loginDeployment().delete();
     check(
       loginDeleted && cloudflare.workers.size === 0 &&
         cloudflare.applications.size === 0 && cloudflare.tags.size === 0 &&
-        loginRequests.join() === "whoami,auth token,whoami,auth token",
-      "delete uses the fake Wrangler login too",
+        loginRequests.join() === "whoami,whoami",
+      "delete uses the fake cf login too",
       loginRequests,
     );
 
@@ -303,20 +298,19 @@ export async function proveDeploy() {
     const secrets = [API_TOKEN, POOL_TOKEN];
     const shown = [
       ...lines,
-      ...configs,
       ...commands.flatMap(({ args }) => args),
     ];
     check(
       shown.length > 0 &&
         !shown.some((text) => secrets.some((secret) => text.includes(secret))),
-      "no token is in an argument, the configuration, or the log",
+      "no token is in an argument or the log",
     );
     const inherited = new Set(
       commands.flatMap(({ env }) => Object.keys(env)),
     );
     const left = (await temporary()).filter((name) => !before.includes(name));
     check(left.length === 0, "nothing is left on this machine", left);
-    note(`Wrangler's environment: ${[...inherited].sort().join(", ")}`);
+    note(`cf's environment: ${[...inherited].sort().join(", ")}`);
     check(
       cloudflare.unknown.length === 0,
       "the fake knew every call",
@@ -331,7 +325,8 @@ export async function proveDeploy() {
       "{{.Repository}}:{{.Tag}}",
     ]);
     const images = stdout.split("\n").filter((name) =>
-      name.includes(`${APP_NAME}-workercontainer`)
+      name.includes(`${APP_NAME}-workercontainer`) ||
+      name.includes("cloudflare-build/")
     );
     if (images.length > 0) await exec("docker", ["rmi", ...images]);
   }

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: MIT
 /**
- * Deploys the app and its image with a pinned Wrangler, and removes them.
+ * Deploys the app and its image with the project's pinned `cf` command, and
+ * removes them.
  *
- * Wrangler runs in a temporary copy of the app. It uses its own login unless
+ * `cf` runs in a temporary copy of the app. It uses its own login unless
  * apiToken is given; Docker credentials are kept in the temporary directory.
  *
  * @module
  */
 import { z } from "npm:zod@4";
 import { AppClient } from "./client.ts";
-import { CLOUDFLARE_API, CloudflareClient } from "./cloudflare.ts";
+import { CfClient, parseCfJson, parseDeployOutput } from "./cloudflare.ts";
 import { type Command, type Run, run } from "./commands.ts";
 import { type BehaviorContext, type Host, thisProcess } from "./context.ts";
 import { CommandError, PoolError, UnavailableError } from "./errors.ts";
 import { pause } from "./pause.ts";
-import {
-  APP,
-  type Deployment,
-  type Info,
-  type JsonRecord,
-  type JsonValue,
-} from "./schemas.ts";
+import { type Deployment, type Info } from "./schemas.ts";
 
 /** npm's files, which ship together in `app/packages.json`. */
 export const NPM_FILES = [
@@ -30,6 +25,8 @@ export const NPM_FILES = [
 
 /** Every other file that `deploy` needs, as the manifest ships it. */
 export const APP_FILES = [
+  "app/cloudflare.config.ts",
+  "app/config-values.json",
   "app/src/auth.ts",
   "app/src/env.d.ts",
   "app/src/exits.ts",
@@ -38,7 +35,7 @@ export const APP_FILES = [
   "app/src/protocol.ts",
   "app/src/worker.ts",
   "app/tsconfig.json",
-  "app/wrangler.json",
+  "app/vite.config.ts",
 ];
 /** The image's build context. */
 export const IMAGE_FILES = [
@@ -60,8 +57,7 @@ const MIN_NODE = [22, 19];
 export interface Outside {
   run: Run;
   host: Host;
-  apiUrl: string;
-  /** More environment for Wrangler. */
+  /** More environment for `cf` and the programs it runs. */
   env: Record<string, string>;
 }
 
@@ -69,45 +65,31 @@ export interface Outside {
 export const defaultOutside: Outside = {
   run,
   host: thisProcess,
-  apiUrl: CLOUDFLARE_API,
   env: {},
 };
 
-const ConfigSchema = z.looseObject({
-  containers: z.tuple([z.looseObject({})]),
-  vars: z.looseObject({
-    SWAMP_VERSION: z.string(),
-    CODEX_VERSION: z.string(),
-    CLAUDE_VERSION: z.string(),
-  }),
+const ConfigValuesSchema = z.object({
+  SWAMP_VERSION: z.string(),
+  CODEX_VERSION: z.string(),
+  CLAUDE_VERSION: z.string(),
 });
 
 const PackedSchema = z.record(z.string(), z.json());
-
-/** The lines of Wrangler's output file that matter here. */
-const OutputSchema = z.object({
-  type: z.literal("deploy"),
-  version_id: z.string().nullish(),
-  targets: z.array(z.string()).nullish(),
-});
 
 const ImagesSchema = z.array(
   z.object({ name: z.string(), tags: z.array(z.string()) }),
 );
 
-/** What `wrangler auth token --json` says it signs in with. */
-const AuthSchema = z.union([
-  z.object({ type: z.enum(["api_token", "oauth"]), token: z.string() }),
-  z.object({ type: z.literal("api_key"), key: z.string(), email: z.string() }),
-]);
+/** What `cf auth whoami --json` says about the login. */
 const WhoamiSchema = z.looseObject({
-  accounts: z.array(z.looseObject({ id: z.string() })),
+  authenticated: z.boolean().optional(),
+  accounts: z.array(z.looseObject({ id: z.string() })).optional(),
 });
 
-/** The operator's login configuration and network settings for Wrangler. */
+/** The operator's login configuration and network settings for `cf`. */
 const LOGIN_ENV = [
   ...["HOME", "USER", "LOGNAME", "LANG", "LC_ALL"],
-  ...["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "WRANGLER_HOME"],
+  ...["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"],
   ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"],
   ...["http_proxy", "https_proxy", "no_proxy"],
   ...["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"],
@@ -115,37 +97,23 @@ const LOGIN_ENV = [
   ...["CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL"],
 ] as const;
 
-/** How to authenticate to Cloudflare. */
-type Auth =
-  | { type: "token"; token: string }
-  | { type: "key"; key: string; email: string };
+/** Where `cf deploy` put the app. */
+interface DeployedLocation {
+  url: string;
+  versionId?: string;
+}
 
 /** One account and the credentials for it. */
 interface Account {
   accountId: string;
-  auth: Auth;
-  /** `apiToken` was given on the behavior, not taken from Wrangler's login. */
-  given: boolean;
+  /** Set when the behavior was given the token, rather than using `cf`'s login. */
+  apiToken?: string;
 }
 
 interface Connection {
   account: Account;
-  api: CloudflareClient;
-  /** Wrangler's temporary workshop, when the login was needed to resolve. */
+  /** The temporary workshop made to read the login, when one was needed. */
   workshop?: Workshop;
-}
-
-const authSecrets = (auth: Auth): string[] =>
-  auth.type === "token" ? [auth.token] : [auth.key];
-
-function parseWranglerJson(stdout: string): JsonValue | undefined {
-  const start = stdout.search(/^[[{]/m);
-  if (start < 0) return undefined;
-  try {
-    return JSON.parse(stdout.slice(start));
-  } catch {
-    return undefined;
-  }
 }
 
 /** The container application's name, which its images' names start with. */
@@ -176,7 +144,7 @@ export class AppDeployment {
     await this.#connect();
   }
 
-  /** Dispose any temporary Wrangler workshop created to read the login. */
+  /** Dispose any temporary workshop created to read the login. */
   async close(): Promise<void> {
     const connection = this.#connection;
     this.#connection = undefined;
@@ -202,12 +170,7 @@ export class AppDeployment {
     const hostId = host.env("CLOUDFLARE_ACCOUNT_ID") || undefined;
     const knownId = givenId ?? hostId;
     if (givenToken && knownId) {
-      const account: Account = {
-        accountId: knownId,
-        auth: { type: "token", token: givenToken },
-        given: true,
-      };
-      return { account, api: this.#client(account) };
+      return { account: { accountId: knownId, apiToken: givenToken } };
     }
     const workshop = new Workshop(
       this.ctx,
@@ -216,38 +179,37 @@ export class AppDeployment {
     );
     try {
       await workshop.prepare();
-      const accountId = knownId ?? await workshop.loginAccount();
-      const auth: Auth = givenToken
-        ? { type: "token", token: givenToken }
-        : await workshop.authToken();
-      const account: Account = {
-        accountId,
-        auth,
-        given: givenToken !== undefined,
-      };
-      return { account, api: this.#client(account), workshop };
+      if (knownId) {
+        return {
+          account: { accountId: knownId, apiToken: givenToken },
+          workshop,
+        };
+      }
+      const whoami = await workshop.whoami(givenToken);
+      if (!whoami.authenticated) {
+        throw new PoolError(
+          givenToken
+            ? "cf did not accept the apiToken."
+            : "cf is not logged in. Run cf auth login or set apiToken.",
+        );
+      }
+      const accountId = knownId ?? workshop.onlyAccount(whoami);
+      const account: Account = { accountId, apiToken: givenToken };
+      return { account, workshop };
     } catch (error) {
       await workshop[Symbol.asyncDispose]();
       throw error;
     }
   }
 
-  #client(account: Account): CloudflareClient {
-    return new CloudflareClient({
-      baseUrl: this.#outside.apiUrl,
-      accountId: account.accountId,
-      timeoutMs: this.ctx.globalArgs.timeoutMs,
-      signal: this.ctx.signal,
-      ...(account.auth.type === "token"
-        ? { apiToken: account.auth.token }
-        : { apiKey: { key: account.auth.key, email: account.auth.email } }),
-    });
+  #client(workshop: Workshop, account: Account): CfClient {
+    return new CfClient((args) => workshop.cf(args, account));
   }
 
   /** Refuse to touch a Worker that is not a pool app. */
-  async #owned(api: CloudflareClient): Promise<boolean> {
+  async #owned(workshop: Workshop, account: Account): Promise<boolean> {
     const { appName } = this.ctx.globalArgs;
-    const ownership = await api.ownership(appName);
+    const ownership = await this.#client(workshop, account).ownership(appName);
     if (ownership === "foreign") {
       throw new PoolError(
         `The account has a Worker called "${appName}" that is not a pool app. Choose another appName.`,
@@ -270,40 +232,43 @@ export class AppDeployment {
     const connection = await this.#connect();
     let own: Workshop | undefined;
     try {
-      await this.#owned(connection.api);
       const workshop = connection.workshop ?? (own = await this.#workshop());
+      const { account } = connection;
+      await this.#owned(workshop, account);
       await workshop.docker();
-      const config = ConfigSchema.parse(
-        JSON.parse(await Deno.readTextFile(`${workshop.app}/wrangler.json`)),
-      );
-      const { vars } = config;
-      await Deno.writeTextFile(
-        `${workshop.app}/wrangler.json`,
-        JSON.stringify(
-          configure(config, { appName, maxWorkers, swampVersion }),
+      const values = ConfigValuesSchema.parse(
+        JSON.parse(
+          await Deno.readTextFile(`${workshop.app}/config-values.json`),
         ),
       );
       const secrets = `${workshop.root}/secrets.json`;
       await Deno.writeTextFile(secrets, JSON.stringify({ POOL_TOKEN: token }), {
         mode: 0o600,
       });
-      await workshop.wrangler(
+      const stdout = await workshop.cf(
         [
           "deploy",
-          "--config",
-          "wrangler.json",
           "--secrets-file",
           secrets,
-          "--strict",
+          "--containers-rollout",
+          "immediate",
         ],
-        connection.account,
-        { log: true },
+        account,
+        {
+          log: true,
+          captureStderr: true,
+          env: {
+            SWAMP_WORKER_APP_NAME: appName,
+            SWAMP_WORKER_SWAMP_VERSION: swampVersion,
+            SWAMP_WORKER_MAX_WORKERS: String(maxWorkers),
+          },
+        },
       );
-      const { url, versionId } = await workshop.deployed();
+      const { url, versionId } = workshop.deployed(stdout);
       const wanted = {
         swampVersion,
-        codexVersion: vars.CODEX_VERSION,
-        claudeVersion: vars.CLAUDE_VERSION,
+        codexVersion: values.CODEX_VERSION,
+        claudeVersion: values.CLAUDE_VERSION,
         maxWorkers,
       };
       await this.#answers(this.ctx.globalArgs.url ?? url, wanted);
@@ -349,24 +314,20 @@ export class AppDeployment {
     const connection = await this.#connect();
     let own: Workshop | undefined;
     try {
-      const { api, account } = connection;
-      if (!await this.#owned(api)) return false;
-      for (const { id, name } of await api.applications(appName)) {
-        await api.deleteApplication(id);
+      const workshop = connection.workshop ?? (own = await this.#workshop());
+      const { account } = connection;
+      const client = this.#client(workshop, account);
+      if (!await this.#owned(workshop, account)) return false;
+      const container = containerName(appName);
+      for (const { id, name } of await client.applications(container)) {
+        await client.deleteApplication(id);
         logger.info("Deleted the container application {name}", { name });
       }
-      const workshop = connection.workshop ?? (own = await this.#workshop());
+      const imageName = `${container}-worker`;
       const listImages = async () =>
-        ImagesSchema.parse(
-          JSON.parse(
-            await workshop.wrangler([
-              "containers",
-              "images",
-              "list",
-              "--json",
-            ], account),
-          ),
-        ).filter(({ name }) => name === `${containerName(appName)}-worker`);
+        ImagesSchema.parse(await client.images()).filter(({ name }) =>
+          name === imageName || name.endsWith(`/${imageName}`)
+        );
       const attempted = new Set<string>();
       for (;;) {
         // List again after each deletion, since one tag's deletion may take
@@ -379,13 +340,7 @@ export class AppDeployment {
           image.tags.find((tag) => !attempted.has(`${image.name}:${tag}`))
         }`;
         try {
-          await workshop.wrangler([
-            "containers",
-            "images",
-            "delete",
-            reference,
-            "--skip-confirmation",
-          ], account);
+          await client.deleteImage(reference);
         } catch (error) {
           // A tag that was listed but is already gone counts as deleted.
           if (
@@ -401,7 +356,7 @@ export class AppDeployment {
           tag: reference.slice(image.name.length + 1),
         });
       }
-      await api.deleteWorker(appName);
+      await client.deleteWorker(appName);
       logger.info("Deleted the Worker {name}", { name: appName });
       return true;
     } finally {
@@ -410,7 +365,7 @@ export class AppDeployment {
     }
   }
 
-  /** A temporary copy of the app, with Wrangler installed. */
+  /** A temporary copy of the app, with its npm packages installed. */
   async #workshop(): Promise<Workshop> {
     const workshop = new Workshop(
       this.ctx,
@@ -427,42 +382,9 @@ export class AppDeployment {
   }
 }
 
-/** The Wrangler configuration of one deployment. */
-export function configure(
-  config: z.output<typeof ConfigSchema>,
-  { appName, maxWorkers, swampVersion }: {
-    appName: string;
-    maxWorkers: number;
-    swampVersion: string;
-  },
-): JsonRecord {
-  const [container] = config.containers;
-  const image: JsonRecord = { dockerfile: "../image/Dockerfile" };
-  // The Dockerfile pins the image of the version this extension was made with.
-  if (swampVersion !== config.vars.SWAMP_VERSION) {
-    image.build_vars = { SWAMP_IMAGE: `swampclub/swamp:${swampVersion}` };
-  }
-  return {
-    ...config,
-    name: appName,
-    vars: {
-      ...config.vars,
-      APP,
-      SWAMP_VERSION: swampVersion,
-      MAX_WORKERS: String(maxWorkers),
-    },
-    containers: [{
-      ...container,
-      name: containerName(appName),
-      images: { worker: image },
-    }],
-  };
-}
-
 /** The directory a deployment is made in, and the programs run there. */
 class Workshop implements AsyncDisposable {
   readonly app: string;
-  readonly #output: string;
   readonly #env: Record<string, string>;
   #disposed = false;
 
@@ -472,7 +394,6 @@ class Workshop implements AsyncDisposable {
     readonly root: string,
   ) {
     this.app = `${root}/app`;
-    this.#output = `${root}/output.ndjson`;
     this.#env = {
       PATH: outside.host.env("PATH") ?? "/usr/local/bin:/usr/bin:/bin",
       HOME: `${root}/home`,
@@ -514,21 +435,21 @@ class Workshop implements AsyncDisposable {
       .map(Number);
     if (major < MIN_NODE[0] || (major === MIN_NODE[0] && minor < MIN_NODE[1])) {
       throw new PoolError(
-        `Wrangler needs Node ${
+        `cf needs Node ${
           MIN_NODE.join(".")
         } or newer, and this is ${version.trim()}.`,
       );
     }
     await this.#run({
       program: "npm",
-      args: ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+      args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
       cwd: this.app,
     });
   }
 
   /**
    * Find this user's Docker and its build plugin, but not their logins. The
-   * one that Wrangler makes stays in the temporary directory.
+   * one that `cf` makes stays in the temporary directory.
    */
   async docker(): Promise<void> {
     const { host } = this.outside;
@@ -550,7 +471,7 @@ class Workshop implements AsyncDisposable {
       JSON.stringify({
         cliPluginsExtraDirs: [`${home}/cli-plugins`],
         // Without any entry, Docker would look for a keychain to put
-        // Wrangler's short-lived registry login in.
+        // cf's short-lived registry login in.
         auths: { "unused.invalid": {} },
       }),
     );
@@ -558,107 +479,88 @@ class Workshop implements AsyncDisposable {
     await this.#run({ program: "docker", args: ["version"] });
   }
 
-  /** The only account Wrangler's login has, or a clear refusal. */
-  async loginAccount(): Promise<string> {
-    const stdout = await this.#wrangler(["whoami", "--json"], undefined);
-    const parsed = WhoamiSchema.safeParse(parseWranglerJson(stdout));
-    if (!parsed.success) {
-      throw new PoolError(
-        "Wrangler did not say which accounts it is logged in to.",
-      );
-    }
-    const { accounts } = parsed.data;
-    if (accounts.length === 1) return accounts[0].id;
-    throw new PoolError(
-      `The Wrangler login has ${accounts.length} Cloudflare accounts. Set accountId to the one to use.`,
-    );
-  }
-
-  /** The credential Wrangler's login uses, from `wrangler auth token`. */
-  async authToken(): Promise<Auth> {
-    const stdout = await this.#wrangler(
-      ["auth", "token", "--json"],
+  /** What `cf auth whoami --json` says about the login. */
+  async whoami(apiToken: string | undefined): Promise<
+    { authenticated: boolean; accounts: string[] }
+  > {
+    const stdout = await this.cf(
+      ["auth", "whoami", "--json"],
       undefined,
+      { apiToken },
     );
-    const parsed = AuthSchema.safeParse(parseWranglerJson(stdout));
+    const parsed = WhoamiSchema.safeParse(parseCfJson(stdout));
     if (!parsed.success) {
-      throw new PoolError(
-        "Wrangler did not say how it signs in. Run wrangler login or set apiToken.",
-      );
+      throw new PoolError("cf did not say which accounts it is logged in to.");
     }
-    const auth = parsed.data;
-    return auth.type === "api_key"
-      ? { type: "key", key: auth.key, email: auth.email }
-      : { type: "token", token: auth.token };
+    const accounts = (parsed.data.accounts ?? []).map(({ id }) => id);
+    return {
+      authenticated: parsed.data.authenticated ?? accounts.length > 0,
+      accounts,
+    };
   }
 
-  async wrangler(
-    args: string[],
-    account: Account,
-    { log = false }: { log?: boolean } = {},
-  ): Promise<string> {
-    return await this.#wrangler(args, account, log);
+  /** The only account of the login or API token, or a clear refusal. */
+  onlyAccount(whoami: { accounts: string[] }): string {
+    if (whoami.accounts.length === 1) return whoami.accounts[0];
+    if (whoami.accounts.length === 0) {
+      throw new PoolError("The Cloudflare credentials access no accounts.");
+    }
+    throw new PoolError(
+      `The cf login has ${whoami.accounts.length} Cloudflare accounts. Set accountId to the one to use.`,
+    );
   }
 
-  async #wrangler(
+  async cf(
     args: string[],
     account: Account | undefined,
-    log = false,
+    { log = false, apiToken, env = {}, captureStderr = false }: {
+      log?: boolean;
+      apiToken?: string;
+      env?: Record<string, string>;
+      captureStderr?: boolean;
+    } = {},
   ): Promise<string> {
     return await this.#run({
-      program: "node",
-      args: ["node_modules/wrangler/bin/wrangler.js", ...args],
+      program: "npx",
+      args: ["cf", ...args],
       cwd: this.app,
       log,
-      env: this.#wranglerEnv(account),
-    }, account ? authSecrets(account.auth) : []);
+      captureStderr,
+      env: { ...this.#cfEnv(account, apiToken), ...env },
+    }, [account?.apiToken, apiToken]);
   }
 
-  #wranglerEnv(account: Account | undefined) {
+  #cfEnv(account: Account | undefined, explicitToken?: string) {
     const login: Record<string, string> = {};
     for (const name of LOGIN_ENV) {
       const value = this.outside.host.env(name);
       if (value !== undefined) login[name] = value;
     }
-    const token: Record<string, string> = account?.given
-      ? account.auth.type === "token"
-        ? { CLOUDFLARE_API_TOKEN: account.auth.token }
-        : {
-          CLOUDFLARE_API_KEY: account.auth.key,
-          CLOUDFLARE_EMAIL: account.auth.email,
-        }
-      : {};
+    const token = account?.apiToken ?? explicitToken;
     const env = {
       ...this.#env,
       ...login,
+      CF_SEND_TELEMETRY: "false",
+      DO_NOT_TRACK: "1",
+      ...this.outside.env,
     };
-    if (account) {
-      env.CLOUDFLARE_ACCOUNT_ID = account.accountId;
-      Object.assign(env, token);
-    }
-    env.WRANGLER_LOG_PATH = `${this.root}/logs`;
-    env.WRANGLER_OUTPUT_FILE_PATH = this.#output;
-    env.WRANGLER_SEND_METRICS = "false";
-    env.WRANGLER_SEND_ERROR_REPORTS = "false";
-    return { ...env, ...this.outside.env };
+    const withAccount = account
+      ? { ...env, CLOUDFLARE_ACCOUNT_ID: account.accountId }
+      : env;
+    return token !== undefined
+      ? { ...withAccount, CLOUDFLARE_API_TOKEN: token }
+      : withAccount;
   }
 
-  /** What Wrangler says it deployed, for programs. */
-  async deployed(): Promise<{ url: string; versionId?: string }> {
-    const text = await Deno.readTextFile(this.#output).catch(() => "");
-    const deployed = text.split("\n").filter(Boolean)
-      .map((line) => OutputSchema.safeParse(JSON.parse(line)).data)
-      .find((line) => line !== undefined);
-    const url = deployed?.targets?.find((target) => isAddress(target));
-    if (!deployed || !url) {
+  /** What `cf deploy` said it deployed. */
+  deployed(stdout: string): DeployedLocation {
+    const { url, versionId } = parseDeployOutput(stdout);
+    if (!url) {
       throw new PoolError(
-        "Wrangler did not say where the app is. Does the account have a workers.dev subdomain?",
+        "cf did not say where the app is. Does the account have a workers.dev subdomain?",
       );
     }
-    return {
-      url: url.replace(/\/+$/, ""),
-      versionId: deployed.version_id ?? undefined,
-    };
+    return { url, versionId };
   }
 
   async #run(
@@ -680,5 +582,3 @@ class Workshop implements AsyncDisposable {
     });
   }
 }
-
-const isAddress = (target: string): boolean => /^https?:\/\//.test(target);

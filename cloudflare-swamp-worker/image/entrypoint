@@ -45,8 +45,8 @@ ask_serve() {
     <<< "${SWAMP_SERVE_EXTRA_HEADERS:-}" 2> "$answer.error"
 }
 
-# A worker's tokens work once, so a second start has nothing to do. `wrangler
-# dev` tries one after every failure, until it sees success.
+# A worker's tokens work once, so a second start has nothing to do. `cf dev`
+# tries one after every failure, until it sees success.
 if ! mkdir --mode 711 /run/swamp-worker 2> /dev/null; then
   echo "worker-entrypoint: this container has run before" >&2
   exit 0
