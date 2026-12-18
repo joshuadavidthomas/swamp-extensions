@@ -56,7 +56,7 @@ It needs:
 
 - this extension, which installs `@swamp/cloudflare/artifacts` and `@swamp/git`
 - `@josh/cloudflare-agents` (which installs the `runner` behavior)
-- a deployed Cloudflare Agents SDK app (see `@josh/cloudflare-agents`), or a local `wrangler dev` app, ready to take prompts
+- a deployed Cloudflare Agents SDK app (see `@josh/cloudflare-agents`), or a local `cf dev` app, ready to take prompts
 - a Cloudflare API token with Artifacts: Edit, and the app's `AGENT_TOKEN`, in a vault
 - the app's Artifacts binding on the same namespace as the `code` behavior's `namespace` global argument
 - two behavior definitions: one for the Artifacts methods (default name `code`) and one for the runner (default name `agent`)

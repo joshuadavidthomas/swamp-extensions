@@ -93,7 +93,7 @@ function credentials(globals: Globals): RequestHeaders {
   );
 }
 
-/** Where the API is. Wrangler reads the same variable. */
+/** Where the API is. `cf` reads the same variable too. */
 function baseUrl(): URL {
   const value = Deno.env.get("CLOUDFLARE_API_BASE_URL") || DEFAULT_BASE;
   const url = URL.parse(value.replace(/\/+$/, ""));
