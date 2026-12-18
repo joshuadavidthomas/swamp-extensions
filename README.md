@@ -8,6 +8,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 | --- | --- |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
+| [`@josh/voice-separator`](voice-separator/) | Local voice separation: a WAV in, voice segments out, with the engine and pinned model owned by the definition, the network denied, and checks for LM Studio idle, the model hash, and the audio format. |
 
 See each extension's README for installation, usage, and requirements.
 

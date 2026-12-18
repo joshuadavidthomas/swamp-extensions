@@ -1,0 +1,69 @@
+manifestVersion: 1
+name: "@josh/voice-separator"
+version: "2026.12.18.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behavior that separates the voices in one WAV with a local
+  speaker-diarization engine: speakrs, FluidAudio (offline or Sortformer),
+  sherpa-onnx, or SpeakerKit. The definition owns the engine and its pinned
+  model; a call gives only the WAV. The WAV is read in place and the engine runs
+  under a macOS sandbox with the network denied, so no audio leaves the
+  machine. The result is the voice segments (start and end in milliseconds on
+  the WAV's own clock, plus a voice), the voice count, the model hash, wall time
+  and peak memory. No audio and no voice embeddings are stored.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/voice-separator
+  ```
+
+  ## Usage
+
+  Install an engine and its model, hash the model folder (see the README for
+  how the pin is made), and create a definition. For speakrs:
+
+  ```sh
+  swamp behavior create @josh/voice-separator/separator separator \
+    --global-arg engine=speakrs \
+    --global-arg binary=~/.local/share/voice/speakrs/bin/speakrs \
+    --global-arg modelDir=~/.local/share/voice/speakrs/models \
+    --global-arg modelSha256=<64 hex digits>
+  swamp behavior run separator separate \
+    --input wavPath=/path/to/system.wav --input key=meeting-1
+  ```
+
+  ## Behaviors
+
+  | Type | Methods |
+  | --- | --- |
+  | `@josh/voice-separator/separator` | `separate` |
+
+  `separate` writes `split-<key>`. Before it runs, three pre-flight checks pass
+  or refuse it: `local-llm-idle` (LM Studio has nothing generating, queued or,
+  with `llmPolicy: unloaded`, loaded), `model-pinned` (the model files match
+  `modelSha256`) and `audio-present` (the WAV exists and is 16 kHz mono 32-bit
+  float).
+
+  Requires macOS (`/usr/bin/sandbox-exec` and `/usr/bin/time`) and the chosen
+  engine installed locally.
+
+behaviors:
+  - extensions/behaviors/voice_separator.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms:
+  - darwin-aarch64
+labels:
+  - audio
+  - speaker-diarization
+  - macos
+  - local
