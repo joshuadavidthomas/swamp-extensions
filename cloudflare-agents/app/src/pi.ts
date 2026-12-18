@@ -17,6 +17,7 @@ import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { createAI } from "agents/models/pi-ai";
 import { z } from "zod";
+import { WorkspaceContainerAPI } from "@cloudflare/computer/backends/container";
 import { type Ask, SessionAgent } from "./agent.ts";
 import {
   ApiError,
@@ -119,7 +120,30 @@ export class PiAgent extends SessionAgent {
 
   #workspace?: CodeWorkspace;
   protected place(): CodeWorkspace {
-    return this.#workspace ??= new CodeWorkspace(this.ctx.storage);
+    return this.#workspace ??= new CodeWorkspace({
+      storage: this.ctx.storage,
+      loader: this.env.LOADER,
+      ctx: this.ctx,
+      container: () => this,
+    });
+  }
+
+  /** The container host surface `ContainerBackend` dials. */
+  getWorkspaceContainer(): WorkspaceContainerAPI {
+    return new WorkspaceContainerAPI(this.ctx);
+  }
+
+  /** The host stub a worker-shell command reaches the workspace through. */
+  async __getWorkspaceStub() {
+    return await this.place().workspaceStub();
+  }
+
+  /** Route the container's egress WebSocket, then all normal requests. */
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/api") {
+      return await this.place().handleFetch(request);
+    }
+    return await this.lifecycle.fetch(request);
   }
 
   /** Install the file tools, and return them for a new session to select. */

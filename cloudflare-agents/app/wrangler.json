@@ -3,16 +3,24 @@
   "name": "swamp-agents",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-10",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "experimental"],
   "upload_source_maps": true,
   "workers_dev": true,
   "preview_urls": false,
   "ai": { "binding": "AI", "remote": true },
   "version_metadata": { "binding": "VERSION" },
   "artifacts": [{ "binding": "ARTIFACTS", "namespace": "default" }],
+  "worker_loaders": [{ "binding": "LOADER" }],
   "durable_objects": {
     "bindings": [{ "name": "PiAgent", "class_name": "PiAgent" }]
   },
+  "containers": [
+    {
+      "class_name": "PiAgent",
+      "scheduling_policy": "durable_object",
+      "images": { "app": { "dockerfile": "./container/Dockerfile" } }
+    }
+  ],
   "exports": {
     "PiAgent": { "type": "durable-object", "storage": "sqlite" }
   },

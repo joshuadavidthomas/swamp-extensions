@@ -48,21 +48,44 @@ export const AGENT_IMPORTS = [
   "agents/tasks",
 ] as const;
 
-/** Locked versions, by the lock file they came from. */
+/** The image whose tag must match the pinned `@cloudflare/computer` version. */
+export const COMPUTERD_IMAGE =
+  "ghcr.io/cloudflare/computer-computerd-linux-x64";
+
+/** Locked versions, and the computerd image tag, from the files they came from. */
 export interface Pinned {
   app: Map<string, string>;
+  computerd?: string;
 }
 
-/** Read the pinned versions from the app's lock file. */
+/** The computerd image tag a Dockerfile names. */
+export function computerdOf(dockerfile: string): string {
+  const from = new RegExp(
+    `^FROM\\s+${escapeRegExp(COMPUTERD_IMAGE)}:([^\\s@]+)`,
+    "m",
+  ).exec(dockerfile);
+  if (!from?.[1]) {
+    throw new Error(
+      `app/container/Dockerfile has no FROM ${COMPUTERD_IMAGE}:<version>.`,
+    );
+  }
+  return from[1];
+}
+
+/** Read the pinned versions from the app's lock file and Dockerfile. */
 export async function readPinned(
   read: (lockFile: string, name: string) => Promise<string> = locked,
+  readText: (path: URL) => Promise<string> = (path) => Deno.readTextFile(path),
 ): Promise<Pinned> {
   const app = await Promise.all(
     APP_PACKAGES.map(async (name) =>
       [name, await read("app/package-lock.json", name)] as const
     ),
   );
-  return { app: new Map(app) };
+  const dockerfile = await readText(
+    new URL("../app/container/Dockerfile", import.meta.url),
+  );
+  return { app: new Map(app), computerd: computerdOf(dockerfile) };
 }
 
 interface Version {
@@ -173,7 +196,8 @@ const INSTRUCTIONS = `
 ## What to do
 
 1. On a new branch, update the package versions in \`app/package.json\` and
-   refresh its lock file.
+   refresh its lock file. Make the \`computerd\` image tag in
+   \`app/container/Dockerfile\` match the locked \`@cloudflare/computer\` version.
 2. Run \`deno task pack\` to update \`app/packages.json\`.
 3. Run \`deno task check\`, \`deno task test\` and \`deno task test:app\`, and fix
    what fails. If an \`agents\` export is gone, update the imports in \`app/src/\`
@@ -206,9 +230,24 @@ export function report(
   }
   const removed = missingExports(agentsLatest.manifest.exports);
   const pinnedAgents = pinned.app.get("agents") ?? "";
+  const installedComputer = pinned.app.get("@cloudflare/computer");
   const sections: string[] = [];
   if (behind.length) {
     sections.push(`## Packages behind\n\n${behind.join("\n")}\n`);
+  }
+  if (
+    pinned.computerd !== undefined && installedComputer !== undefined &&
+    pinned.computerd !== installedComputer
+  ) {
+    sections.push(
+      `## computerd image differs\n\nThe Dockerfile uses \`${
+        inert(COMPUTERD_IMAGE)
+      }:${
+        inert(pinned.computerd)
+      }\`, but \`@cloudflare/computer\` is pinned at \`${
+        inert(installedComputer)
+      }\`. Use the same version for the image tag.\n`,
+    );
   }
   if (removed.length) {
     sections.push(
@@ -222,7 +261,7 @@ export function report(
     );
   }
   if (!sections.length) return null;
-  return `Cloudflare Agents depends on npm packages that differ from the latest stable releases on npm.\n\n${
+  return `Cloudflare Agents depends on npm packages or a container image that differ from the versions the app pins.\n\n${
     sections.join("\n")
   }${INSTRUCTIONS}`;
 }

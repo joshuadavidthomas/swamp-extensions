@@ -16,6 +16,7 @@ const read = (path: string) => Deno.readTextFile(new URL(path, root));
 const manifest = z.object({
   version: z.string(),
   additionalFiles: z.array(z.string()),
+  binaries: z.array(z.string()).default([]),
 }).parse(parse(await read("manifest.yaml")));
 
 /** The value of an exported number in the app's contract. */
@@ -51,14 +52,19 @@ async function filesIn(dir: string): Promise<string[]> {
 
 Deno.test("the manifest ships every file the app is built from, and deploy uses them", async () => {
   const names = [
+    "container/Dockerfile",
     "tsconfig.json",
     "wrangler.json",
     ...await filesIn("src"),
   ];
   assertEquals(
     manifest.additionalFiles.filter((path) => path.startsWith("app/")).sort(),
-    ["packages.json", ...names].map((name) => `app/${name}`).sort(),
+    [
+      "packages.json",
+      ...names.filter((name) => name !== "container/Dockerfile"),
+    ].map((name) => `app/${name}`).sort(),
   );
+  assertEquals(manifest.binaries, ["app/container/Dockerfile"]);
   assertEquals([...APP_FILES].sort(), names.sort());
 });
 

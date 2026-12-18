@@ -10,6 +10,8 @@ import { type JsonObject } from "../../scripts/spec_report.ts";
 import {
   AGENT_IMPORTS,
   APP_PACKAGES,
+  COMPUTERD_IMAGE,
+  computerdOf,
   fetchLatest,
   isBehind,
   type Latest,
@@ -43,15 +45,18 @@ function pinned(): Pinned {
   return {
     app: new Map([
       ["agents", "0.37.1"],
+      ["@cloudflare/computer", "0.11.6"],
       ["wrangler", "4.175.0"],
       ["@cloudflare/workers-types", "5.20261216.1"],
     ]),
+    computerd: "0.11.6",
   };
 }
 
 function latest(): Map<string, Latest> {
   const versions: Array<[string, string]> = [
     ["agents", "0.37.1"],
+    ["@cloudflare/computer", "0.11.6"],
     ["wrangler", "4.175.0"],
     ["@cloudflare/workers-types", "5.20261216.1"],
   ];
@@ -63,10 +68,26 @@ function latest(): Map<string, Latest> {
   );
 }
 
-Deno.test("the pinned versions are read from the app's lock file", async () => {
+Deno.test("the pinned versions and computerd image tag are read from the app", async () => {
   const versions = await readPinned();
   for (const name of APP_PACKAGES) {
     assertMatch(versions.app.get(name) ?? "", /^\d+\.\d+\.\d+$/);
+  }
+  assertMatch(versions.computerd ?? "", /^\d+\.\d+\.\d+$/);
+  assertEquals(versions.computerd, versions.app.get("@cloudflare/computer"));
+});
+
+Deno.test("computerdOf reads the image tag and refuses a missing image", async () => {
+  assertEquals(
+    computerdOf(`FROM ${COMPUTERD_IMAGE}:0.11.6 AS computerd\n`),
+    "0.11.6",
+  );
+  for (const dockerfile of ["FROM debian:trixie-slim\n", ""]) {
+    await assertRejects(
+      () => Promise.resolve().then(() => computerdOf(dockerfile)),
+      Error,
+      "has no FROM",
+    );
   }
 });
 
@@ -84,8 +105,25 @@ Deno.test("versions compare numerically and reject non-stable versions", async (
   }
 });
 
-Deno.test("matching versions and exports are not drift", () => {
+Deno.test("matching versions, image tag, and exports are not drift", () => {
   assertEquals(report(pinned(), latest()), null);
+});
+
+Deno.test("a computerd image tag that differs from the package is drift", async () => {
+  const current = { ...pinned(), computerd: "0.11.5" };
+  const body = report(current, latest()) ?? "";
+  assertStringIncludes(body, "## computerd image differs");
+  assertStringIncludes(body, `${COMPUTERD_IMAGE}:0.11.5`);
+  assertStringIncludes(body, "`@cloudflare/computer` is pinned at `0.11.6`");
+  assertStringIncludes(body, "app/container/Dockerfile");
+  assertEquals(
+    await run(
+      () => Promise.resolve(current),
+      () => Promise.resolve(latest()),
+      () => {},
+    ),
+    10,
+  );
 });
 
 Deno.test("every package behind is reported with pinned and latest versions", () => {

@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: MIT
 /**
- * Proves the extension against the real app, the real model, and the real
+ * Proves the extension against the real app, a scripted model, and the real
  * `swamp` command, with processes killed at the worst moments.
  *
  *   deno task acceptance          # every step
  *   deno task acceptance kill     # only the steps named
  *
- * It needs `npm ci` in `app/`, a signed-in `swamp`, and Git; the Pi steps need
- * a Wrangler login with Workers AI. The app runs in `wrangler dev` beside a
- * test-only Worker, both on Cloudflare's local Artifacts simulator: nothing is
- * deployed to Cloudflare.
+ * It needs `npm ci` in `app/`, a signed-in `swamp`, Git, and Docker for the
+ * container backend; the Pi steps use their scripted Workers AI stand-in, so
+ * they spend no model tokens. The app runs in `wrangler dev` beside a test-only
+ * Worker, both on Cloudflare's local Artifacts simulator: nothing is deployed
+ * to Cloudflare.
  *
  * The steps, in groups that are cheap to repeat on their own:
  *
- *   auth run kill unsent restart alarm     # Pi on Workers AI
- *   code codekill followup                 # Pi on Workers AI, with code
+ *   auth run kill unsent restart alarm     # Pi on a scripted model
+ *   code codekill followup                 # Pi on code
+ *   ladder container readonly              # Pi's backends and read-only mode
  *   deploy                                 # Wrangler, against a fake account
  *
- * Only the Pi steps reach a real model, billed as Workers AI usage: a full run
- * sends seven small prompts, several of them on code. `restart`, `alarm`, and
- * `codekill` kill the app while the model answers, so the model is asked for
- * that turn again. `deploy` holds its one prompt before it gets to the app: it
- * costs nothing.
+ * `kill`, `restart`, and `codekill` kill the app while the model answers, so
+ * the turn is replayed or asked again. `deploy` holds its one prompt before it
+ * gets to the app: it costs nothing.
  *
  * @module
  */
@@ -93,7 +93,11 @@ async function main(names: string[]): Promise<void> {
     failed = true;
     console.error(`\nFAILED ${error instanceof Error ? error.message : error}`);
   } finally {
-    await dev.kill();
+    try {
+      await dev.kill();
+    } finally {
+      await dev.clean();
+    }
     await proxy.close();
     await repo.forget();
     if (failed) console.error(`Kept ${dir}`);

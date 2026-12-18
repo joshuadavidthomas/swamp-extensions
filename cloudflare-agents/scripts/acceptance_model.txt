@@ -9,8 +9,11 @@
 import app from "./index.ts";
 import { PiAgent as RealPiAgent } from "./pi.ts";
 
+export { WorkspaceProxy, WorkspaceServiceProxy } from "@cloudflare/computer";
+
 interface ModelRequest {
   messages: { role: string; content?: unknown }[];
+  tools?: { function: { name: string } }[];
 }
 
 interface Chunk {
@@ -116,6 +119,60 @@ async function answer(
     return stream("", "tool_calls", [
       ["delete", { path: "notes/done.md" }],
     ]);
+  }
+  if (prompt.includes("Exercise the lightweight backends")) {
+    if (round === 0) {
+      return stream("", "tool_calls", [
+        ["exec", {
+          backend: "codemode",
+          command: `import fs from "node:fs/promises";
+export default async function () {
+  await fs.writeFile("/workspace/codemode.txt", "from codemode\\n");
+  return 42;
+}`,
+        }],
+      ]);
+    }
+    if (round === 1) {
+      return stream("", "tool_calls", [
+        ["exec", {
+          backend: "worker-shell",
+          command:
+            "cat /workspace/greeting.txt && printf 'from worker shell\\n' > /workspace/worker-shell.txt",
+        }],
+      ]);
+    }
+    return stream("Finished.", "stop");
+  }
+  if (prompt.includes("Run a command in the container")) {
+    if (round === 0) {
+      return stream("", "tool_calls", [
+        ["exec", {
+          backend: "container-shell",
+          command: "cat /workspace/greeting.txt",
+        }],
+      ]);
+    }
+    if (round === 1) {
+      return stream("", "tool_calls", [
+        ["exec", {
+          backend: "container-shell",
+          command:
+            "printf 'from container\\n' > /workspace/container-note.txt && cat /workspace/container-note.txt",
+        }],
+      ]);
+    }
+    return stream("Finished.", "stop");
+  }
+  if (prompt.includes("Inspect the repository without changing it")) {
+    if (round === 0) {
+      return stream("", "tool_calls", [
+        ["read", { path: "greeting.txt" }],
+      ]);
+    }
+    const names = (request.tools ?? []).map(({ function: { name } }) => name)
+      .sort().join(",");
+    return stream(`TOOLS:${names}`, "stop");
   }
   return stream("4", "stop");
 }

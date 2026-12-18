@@ -23,6 +23,7 @@ const INHERITED = [
   ...["http_proxy", "https_proxy", "no_proxy"],
   ...["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"],
   ...["NPM_CONFIG_REGISTRY", "npm_config_registry", "NPM_CONFIG_USERCONFIG"],
+  "WRANGLER_DOCKER_BIN",
   // The `@swamp/cloudflare` types read this one too.
   "CLOUDFLARE_API_BASE_URL",
 ] as const;

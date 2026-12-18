@@ -148,10 +148,22 @@ describe("a run on code", () => {
     await plain.read();
 
     const [first, second] = ai.requests;
-    expect(first!.tools!.map((tool) => tool.function.name).sort()).toEqual(
-      ["delete", "edit", "find", "grep", "ls", "read", "write"],
+    const tools = first!.tools!;
+    expect(tools.map((tool) => tool.function.name).sort()).toEqual(
+      ["delete", "edit", "exec", "find", "grep", "ls", "read", "write"],
     );
-    expect(JSON.stringify(first!.messages)).toContain("There is no shell");
+    expect(JSON.stringify(first!.messages)).not.toContain("There is no shell");
+    const exec = tools.find(({ function: { name } }) => name === "exec")!
+      .function.description;
+    expect(exec).toContain("Use this first for JavaScript and Git work");
+    expect(exec).toContain("ordinary shell commands");
+    expect(exec).toContain(
+      "real binaries, package installs, tests, and builds",
+    );
+    expect(exec).toContain('"codemode"');
+    expect(exec).toContain('"worker-shell"');
+    expect(exec).toContain('"container-shell"');
+    expect(exec).toContain("codemode:git");
     expect(second!.tools ?? []).toEqual([]);
     expect(JSON.stringify(second!.messages)).not.toContain("/workspace");
   });

@@ -55,6 +55,9 @@ describe("a session that only looks at code", () => {
     expect(operation.code.branch).toBeUndefined();
     const tools = ai.requests[0]!.tools!.map((tool) => tool.function.name);
     expect(tools.sort()).toEqual(["find", "grep", "ls", "read"]);
+    expect(JSON.stringify(ai.requests[0]!.messages)).not.toContain(
+      "There is no shell",
+    );
     const last = JSON.stringify(ai.requests.at(-1)!.messages);
     expect(last).toContain("hello");
     expect(last).not.toContain("new.md written");

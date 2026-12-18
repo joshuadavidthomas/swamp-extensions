@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/** Acceptance steps with Pi and a real model. @module */
+/** Acceptance steps with Pi and its scripted model. @module */
 import {
   app,
   APP_PORT,
@@ -8,6 +8,7 @@ import {
   checkOneAnswer,
   Checkout,
   CODE_TASK,
+  dockerContainers,
   killTree,
   LONG_PROMPT,
   sessionPath,
@@ -15,6 +16,7 @@ import {
   statusOf,
   type Steps,
   TOKEN,
+  toolResults,
   untilPhase,
 } from "./acceptance_support.ts";
 
@@ -274,6 +276,170 @@ export const piSteps = {
         after.messages.filter(({ role }: { role: string }) => role === "user")
           .length === 2,
         "the session has two prompts",
+      );
+    },
+  ],
+
+  ladder: [
+    "Commands on codemode and the worker shell start no container",
+    async ({ repo, dir, artifacts }) => {
+      const checkout = await Checkout.create(`${dir}/ladder`, artifacts);
+      const before = await dockerContainers("acceptance-agents-PiAgent");
+      const result = await repo.run("run", {
+        name: "ladder",
+        prompt: "Exercise the lightweight backends.",
+        ...checkout.inputs("result"),
+      });
+      const after = await dockerContainers("acceptance-agents-PiAgent");
+      const started = [...after].filter((id) => !before.has(id));
+      check(
+        started.length === 0,
+        "no container started during the run",
+        started,
+      );
+      check(
+        result.exitCode === 0 && result.output === "Finished.",
+        "the run finished",
+        result,
+      );
+      check(
+        result.code?.changed && result.code.changedFileCount === 2 &&
+          result.code.changedFiles.some(({ path }: { path: string }) =>
+            path === "codemode.txt"
+          ) &&
+          result.code.changedFiles.some(({ path }: { path: string }) =>
+            path === "worker-shell.txt"
+          ),
+        "the run changed the two files it wrote",
+        result.code,
+      );
+      const results = await toolResults(result.operationId);
+      check(results.length === 2, "two exec calls ran", results);
+      check(
+        results[0].includes('"backend":"codemode"') &&
+          results[0].includes('"result":42') &&
+          !results[0].includes('"error"'),
+        "the JavaScript ran on codemode",
+        results[0],
+      );
+      check(
+        results[1].includes('"backend":"worker-shell"') &&
+          results[1].includes("hello world") &&
+          results[1].includes('"exitCode":0'),
+        "the shell command ran on worker-shell",
+        results[1],
+      );
+      check(
+        !results.join("\n").includes('"backend":"container-shell"'),
+        "neither call used the container",
+        results,
+      );
+      const { commits } = await checkout.fetch("result");
+      check(commits.length === 1, "the branch has one commit", commits);
+      const codemode = checkout.show("result", "codemode.txt");
+      check(
+        codemode === "from codemode",
+        "the codemode file is in the pushed commit",
+        codemode,
+      );
+      const shell = checkout.show("result", "worker-shell.txt");
+      check(
+        shell === "from worker shell",
+        "the worker-shell file is in the pushed commit",
+        shell,
+      );
+    },
+  ],
+
+  container: [
+    "A command runs in the container and its file is pushed",
+    async ({ repo, dir, artifacts }) => {
+      const checkout = await Checkout.create(`${dir}/container`, artifacts);
+      const before = await dockerContainers("acceptance-agents-PiAgent");
+      const result = await repo.run("run", {
+        name: "container",
+        prompt: "Run a command in the container.",
+        ...checkout.inputs("result"),
+      }, "agent");
+      const after = await dockerContainers("acceptance-agents-PiAgent");
+      console.log(
+        `      containers started: ${
+          [...after].filter((id) => !before.has(id)).length
+        }`,
+      );
+      check(
+        result.exitCode === 0 && result.output === "Finished.",
+        "the run finished",
+        result,
+      );
+      const results = await toolResults(result.operationId);
+      check(results.length === 2, "two container exec calls ran", results);
+      check(
+        results[0].includes('"backend":"container-shell"') &&
+          results[0].includes("hello world") &&
+          results[0].includes('"exitCode":0'),
+        "the container saw the cloned repository's file",
+        results[0],
+      );
+      check(
+        results[1].includes('"backend":"container-shell"') &&
+          results[1].includes("from container") &&
+          results[1].includes('"exitCode":0'),
+        "the container wrote and read its file",
+        results[1],
+      );
+      check(
+        result.code?.changed && result.code.changedFileCount === 1 &&
+          result.code.changedFiles[0]?.path === "container-note.txt",
+        "the result names the file the container wrote",
+        result.code,
+      );
+      const { commits } = await checkout.fetch("result");
+      check(
+        commits.length === 1 && commits[0] === result.code.commit,
+        "the branch has one commit on top of the snapshot",
+        commits,
+      );
+      const note = checkout.show("result", "container-note.txt");
+      check(
+        note === "from container",
+        "the file the container wrote is in the pushed commit",
+        note,
+      );
+    },
+  ],
+
+  readonly: [
+    "A read-only run has no exec tool",
+    async ({ repo, dir, artifacts }) => {
+      const checkout = await Checkout.create(`${dir}/readonly`, artifacts);
+      const result = await repo.run("run", {
+        name: "readonly",
+        prompt: "Inspect the repository without changing it.",
+        readOnly: "true",
+        codeRepo: checkout.repo,
+        codeCommit: checkout.commit,
+      });
+      check(
+        result.exitCode === 0 && result.output === "TOOLS:find,grep,ls,read",
+        "the model only saw the read tools, with no exec",
+        result,
+      );
+      check(
+        result.code?.changed === false && result.code.branch === undefined,
+        "nothing changed and no branch was pushed",
+        result.code,
+      );
+      const results = await toolResults(result.operationId);
+      check(
+        results.length === 1 && results[0].includes("hello world"),
+        "the read tool read the repository's file",
+        results,
+      );
+      check(
+        !Object.keys(await checkout.branches()).includes("result"),
+        "the remote has no result branch",
+        await checkout.branches(),
       );
     },
   ],

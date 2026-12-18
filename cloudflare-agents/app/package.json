@@ -20,6 +20,7 @@
     "@earendil-works/pi-telemetry": "1.10.0",
     "@platformatic/vfs": "0.5.0",
     "agents": "0.37.1",
+    "just-bash": "3.6.5",
     "wrangler": "4.176.0",
     "zod": "4.6.7"
   },

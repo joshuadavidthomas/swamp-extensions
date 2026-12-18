@@ -8,6 +8,8 @@ extension ships:
   Object on Workers AI. Pi works on the files of a
   [Cloudflare Computer](https://blog.cloudflare.com/cloudflare-computer/)
   workspace, and the app reaches code through a Cloudflare Artifacts binding.
+  Pi's `exec` tool steps through Computer's backends, using the cheapest one
+  that can do the job and starting a container only when one is needed.
 - `@josh/cloudflare-agents/deployment`, a behavior that deploys the app with
   Wrangler, reports its status, and deletes it.
 - `@josh/cloudflare-agents/runner`, a behavior that sends prompts, code work,
@@ -40,9 +42,53 @@ the vault that stores the app's token and the Cloudflare API token.
   AI; code runs use the app's Artifacts binding.
 - Node.js 22.19 or newer (`app/package.json` declares `>=22.19.0`) where
   `deployment` runs and for `deno task test:app`.
+- Docker where Wrangler deploys or where `wrangler dev` and `deno task
+  acceptance` need the container backend. Wrangler builds
+  `app/container/Dockerfile` and pushes it to Cloudflare's managed registry on
+  deploy, and builds and runs it locally for `wrangler dev`.
 - A Cloudflare login that Wrangler uses, or an API token that can edit Workers
   passed as `apiToken`. Use a vault reference for the token.
 - A Swamp vault for `AGENT_TOKEN` and the Cloudflare API token.
+
+## Backends and the container image
+
+Pi's `exec` tool uses Cloudflare Computer's backends registered on its
+Workspace. Each backend describes itself to Pi, and the app's plain-language
+guidance comes first so Pi picks the cheapest one that can do the job. Backends
+connect lazily: registering the container starts nothing until Pi sends a
+command to `container-shell`.
+
+| Step | Backend | Status |
+| --- | --- | --- |
+| 0 | files only (`read`, `ls`, `find`, `grep`, and file mutations) | stable |
+| 1 | `CodemodeBackend`, with `codemode:git` | stable |
+| 2 | `WorkerShellBackend` in a Worker Loader Dynamic Worker, using `just-bash` | experimental |
+| 3 | `ContainerBackend` in a Cloudflare Container, scheduled by the Durable Object | experimental |
+
+- **codemode** is for JavaScript and Git work. It evaluates an ECMAScript
+  module in an isolated Worker with `node:fs/promises` and `codemode:git`.
+- **worker-shell** is for ordinary shell commands: `cat`, `grep`, `sed`, `awk`,
+  `jq`, `find`, text transformations, and its built-in `git`. It cannot run
+  `npm`, `node`, `python`, or other binaries outside its command set.
+- **container-shell** is for real binaries, package installs, tests, and
+  builds. It runs in a full Linux container with direct internet access and
+  starts much more slowly than the other two.
+
+Read-only runs (reviews and `readOnly` prompts) keep only the read tools
+`read`, `ls`, `find`, and `grep`; they have no `exec` tool.
+
+The container image is the caller's choice. By default the app ships
+`app/container/Dockerfile`, Cloudflare's minimal recipe with `computerd` from
+`ghcr.io/cloudflare/computer-computerd-linux-x64:<version>` (matching the installed
+`@cloudflare/computer` version), `fuse3`, and `ca-certificates` on Debian
+`trixie-slim`. It has no Node.js, Git, or other tools; extend or replace it for
+what a repo needs.
+
+A caller's own image must run `computerd` as its `ENTRYPOINT`, copied from
+`ghcr.io/cloudflare/computer-computerd-linux-x64` at the same version as
+`@cloudflare/computer`, and provide libfuse 3.17 or newer (`fuse3` on Debian
+trixie or later). There is no deployment argument to choose a custom image
+yet; the next step moves deploys to Cloudflare's `cf` CLI and adds one.
 
 ## Deploy the app
 
@@ -80,6 +126,9 @@ A deploy creates:
   deploy is ready only when `/v3/info` answers with the same version id and the
   configured token. A `foreign` Worker, one this behavior did not make, is left
   alone unless `takeOver` is true.
+- A Durable Object-managed Container application for the `PiAgent` class,
+  built from `app/container/Dockerfile` and pushed to Cloudflare's managed
+  registry. The app is an experimental feature of Cloudflare Containers.
 - Worker secret `AGENT_TOKEN`. Secrets added to the Worker by hand are never
   removed.
 - SQLite Durable Object namespace `PiAgent`.
@@ -195,9 +244,11 @@ Git call. It is never stored, sealed, logged, or sent through Swamp.
 The app clones the start commit into a Cloudflare Computer workspace, lets Pi
 work, commits all changed files as one commit on top of `codeCommit`, and
 pushes it to the result branch. A run is finished only after the push. Pi has
-file tools and no shell, so it cannot run commands, tests, builds, or Git. The
-workspace roots Pi's tools at `/workspace` and hides `.git` from them. Nothing
-is pushed when nothing changed; that is not an error.
+file tools and an `exec` tool that uses codemode, worker-shell, or
+container-shell as described above; Git cloning, committing, and pushing stay in
+the Durable Object. Git's directory is hidden from Pi while it works. Read-only
+runs have only read tools and no `exec`. Nothing is pushed when nothing
+changed; that is not an error.
 
 Before pushing, the app checks Artifacts' limits: 64 MiB per push, 50,000
 objects per push, and 32 MiB per file. A file over the limit fails the commit
@@ -348,9 +399,11 @@ Swamp process retries unreachable or transient server errors until
 
 ## Security
 
-- **The agent has no credentials.** Pi runs with file tools and no shell in a
-  Computer workspace rooted at `/workspace`; `.git` is moved out of its reach
-  while it works.
+- **The agent has no credentials.** Pi runs in a Computer workspace rooted at
+  `/workspace`; `.git` is moved out of its reach while it works. Read-only runs
+  have only the read tools and no `exec` tool. The container backend runs in a
+  container with direct internet access but no Cloudflare or Git credentials;
+  codemode and worker-shell have no network access.
 - **The Git token never reaches the agent or Swamp.** The Durable Object mints
   a short-lived Artifacts repo token from its binding for each clone or push.
   The token is passed only in the `Authorization` header of that Git call and

@@ -12,6 +12,8 @@ declare global {
       ARTIFACTS: Artifacts;
       /** A secret, so it can be missing. */
       AGENT_TOKEN?: string;
+      /** Dynamic Workers for codemode and worker-shell. */
+      LOADER: WorkerLoader;
       PiAgent: DurableObjectNamespace;
     }
 

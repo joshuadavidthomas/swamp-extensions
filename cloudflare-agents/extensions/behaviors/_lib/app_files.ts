@@ -16,6 +16,7 @@ export const NPM_FILES = [
 
 /** Every other file the app is built from, relative to `app/`. */
 export const APP_FILES = [
+  "container/Dockerfile",
   "src/agent.ts",
   "src/auth.ts",
   "src/code.ts",

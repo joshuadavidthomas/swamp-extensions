@@ -105,8 +105,23 @@ export class ArtifactsHelper {
  */
 export class DevServer {
   #child?: Deno.ChildProcess;
+  #dockerBefore?: { containers: Set<string>; images: Set<string> };
+  #snapshotted = false;
 
   constructor(private readonly dir: string) {}
+
+  async #snapshotDocker(): Promise<void> {
+    if (this.#snapshotted) return;
+    this.#snapshotted = true;
+    try {
+      this.#dockerBefore = {
+        containers: await dockerContainers(),
+        images: await dockerImages(),
+      };
+    } catch {
+      this.#dockerBefore = undefined;
+    }
+  }
 
   /** Put the app in place. */
   async prepare(): Promise<void> {
@@ -147,6 +162,7 @@ export class DevServer {
   }
 
   async start(): Promise<void> {
+    await this.#snapshotDocker();
     const log = await Deno.open(`${this.dir}/dev.log`, {
       append: true,
       create: true,
@@ -198,6 +214,37 @@ export class DevServer {
     this.#child = undefined;
     const alive = await app("/v3/info").then(() => true, () => false);
     if (alive) throw new Error("The dev server survived being killed.");
+  }
+
+  /** Remove local containers and image tags this run created. */
+  async clean(): Promise<void> {
+    const before = this.#dockerBefore;
+    if (!before) return;
+    try {
+      const now = await dockerContainers("acceptance-agents-PiAgent");
+      for (const id of now) {
+        if (before.containers.has(id)) continue;
+        try {
+          await new Deno.Command("docker", { args: ["rm", "-f", id] })
+            .output();
+        } catch {
+          // Cleanup is best effort.
+        }
+      }
+    } catch {
+      // Cleanup is best effort.
+    }
+    try {
+      const now = await dockerImages();
+      for (const tag of now) {
+        if (before.images.has(tag)) continue;
+        if (!tag.startsWith("cloudflare-dev/piagent-app-")) continue;
+        await new Deno.Command("docker", { args: ["image", "rm", tag] })
+          .output();
+      }
+    } catch {
+      // Cleanup is best effort.
+    }
   }
 }
 
@@ -432,6 +479,35 @@ export class Checkout {
     };
   }
 
+  /** A file in a branch already fetched. */
+  show(branch: string, path: string): string {
+    return git(this.dir, "show", `${branch}:${path}`);
+  }
+
+  /** Names of the branches on the remote. */
+  async branches(): Promise<string[]> {
+    const { token } = await this.helper.token(this.repo, "read");
+    const { success, stdout, stderr } = await new Deno.Command("git", {
+      args: ["ls-remote", "--heads", this.remote],
+      cwd: this.dir,
+      env: {
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.extraHeader",
+        GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`,
+      },
+    }).output();
+    if (!success) {
+      throw new Error(`git ls-remote: ${new TextDecoder().decode(stderr)}`);
+    }
+    return new TextDecoder().decode(stdout).split("\n").flatMap((line) => {
+      const ref = line.split("\t")[1]?.trim();
+      return ref?.startsWith("refs/heads/")
+        ? [ref.slice("refs/heads/".length)]
+        : [];
+    });
+  }
+
   /** Not with the Git server in this process: Artifacts is a real remote. */
   async #remote(command: string, refs: string, token: string): Promise<void> {
     const { success, stderr } = await new Deno.Command("git", {
@@ -500,6 +576,44 @@ export async function checkOneAnswer(id: string): Promise<void> {
       prompts[0].operationId === id,
     "the transcript has the prompt once and one finished answer",
     body.messages.length,
+  );
+}
+
+/** Text of a session's tool results, oldest first. */
+export async function toolResults(id: string): Promise<string[]> {
+  const { body } = await app(`${sessionPath(id)}/transcript`);
+  return body.messages.filter((item: Json) => item.role === "toolResult")
+    .map((item: Json) => String(item.text));
+}
+
+/** Every Docker container that matches `match`, running or stopped. */
+export async function dockerContainers(
+  match = "",
+): Promise<Set<string>> {
+  const { success, stdout, stderr } = await new Deno.Command("docker", {
+    args: ["ps", "-a", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}"],
+  }).output();
+  if (!success) {
+    throw new Error(`docker ps: ${new TextDecoder().decode(stderr)}`);
+  }
+  return new Set(
+    new TextDecoder().decode(stdout).split("\n").flatMap((line) => {
+      const [id, name = ""] = line.split("\t");
+      return id && name.includes(match) ? [id] : [];
+    }),
+  );
+}
+
+/** Every Docker image tag on this machine. */
+export async function dockerImages(): Promise<Set<string>> {
+  const { success, stdout, stderr } = await new Deno.Command("docker", {
+    args: ["images", "--format", "{{.Repository}}:{{.Tag}}"],
+  }).output();
+  if (!success) {
+    throw new Error(`docker images: ${new TextDecoder().decode(stderr)}`);
+  }
+  return new Set(
+    new TextDecoder().decode(stdout).split("\n").filter((tag) => tag !== ""),
   );
 }
 

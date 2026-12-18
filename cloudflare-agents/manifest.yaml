@@ -48,6 +48,11 @@ behaviors:
   - extensions/behaviors/deployment.ts
   - extensions/behaviors/runner.ts
 
+binaries:
+  # The extension quality gate allows only text extensions in additionalFiles;
+  # binaries carry the extensionless Dockerfile to deployments unchanged.
+  - app/container/Dockerfile
+
 workflows:
   - workflows/review-and-fix.yaml
 

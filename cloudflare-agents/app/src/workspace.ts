@@ -9,7 +9,14 @@
  * @module
  */
 import { Workspace } from "@cloudflare/computer";
+import {
+  ContainerBackend,
+  type ContainerHostHolder,
+} from "@cloudflare/computer/backends/container";
+import { CodemodeBackend } from "@cloudflare/computer/backends/codemode";
+import { WorkerShellBackend } from "@cloudflare/computer/backends/worker-shell";
 import { createGitClient, type GitClient } from "@cloudflare/computer/git";
+import { createGitModule } from "@cloudflare/computer/modules/git";
 import { createPiTools } from "@cloudflare/computer/tools/pi-ai";
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { z } from "zod";
@@ -39,11 +46,32 @@ const READ_TOOLS = new Set(["read", "ls", "find", "grep"]);
 /** Tools that may run again after a crash cut them off. */
 const REPEATABLE = new Set(["read", "ls", "find", "grep", "write", "delete"]);
 
+/** Backend ids shared with the Workspace and the exec tool. */
+const CODEMODE = "codemode";
+const WORKER_SHELL = "worker-shell";
+const CONTAINER = "container-shell";
+
+/** What the model reads to pick the cheapest backend that fits. */
+const EXEC_BACKENDS = {
+  [CODEMODE]: {
+    description:
+      "Use this first for JavaScript and Git work: it runs an ECMAScript module against the workspace in an isolated Worker, with node:fs/promises and codemode:git. No container starts.",
+  },
+  [WORKER_SHELL]: {
+    description:
+      "Use this next for ordinary shell commands such as cat, grep, sed, awk, jq, find, and text transformations: a fast just-bash shell in a Worker, also with no container.",
+  },
+  [CONTAINER]: {
+    description:
+      "Use this only when you need a real Linux environment: real binaries, package installs, tests, and builds. It starts a full Linux container, so prefer codemode or worker-shell when either can do the job.",
+  },
+} as const;
+
 const INSTRUCTIONS =
-  `You work on a checked-out Git repository in ${ROOT}. Your tools read, search, write, edit, and delete files in it. There is no shell, so you cannot run commands, tests, builds, or Git. When you finish, all your changes are committed and pushed for you, except files that .gitignore excludes. End with a short summary of what you changed, and say what still needs to be run or checked.`;
+  `You work on a checked-out Git repository in ${ROOT}. Your tools read, search, write, edit, and delete files in it. For commands, use the exec tool's cheapest backend that can do the job: codemode for JavaScript and Git work, worker-shell for ordinary shell commands, and container-shell only for real binaries, package installs, tests, and builds. Git's directory is hidden while you work; when you finish, all your changes are committed and pushed for you, except files that .gitignore excludes. End with a short summary of what you changed, and say what still needs to be run or checked.`;
 
 const READ_INSTRUCTIONS =
-  `You look at a checked-out Git repository in ${ROOT}. Your tools read and search files in it, and nothing can change them. There is no shell.`;
+  `You look at a checked-out Git repository in ${ROOT}. Your tools only read and search files in it, and nothing can change them.`;
 
 const CHANGES = { A: "added", M: "modified", D: "deleted" } as const;
 
@@ -111,6 +139,15 @@ export interface CodePlace {
   clear(): Promise<void>;
 }
 
+/** What the Workspace's backends come from. */
+export interface CodeWorkspaceOptions {
+  storage: DurableObjectStorage;
+  loader: WorkerLoader;
+  ctx: DurableObjectState;
+  /** The object that owns the Durable Object's container. */
+  container: () => ContainerHostHolder;
+}
+
 /** Code in the Durable Object's own storage, for an agent that runs there. */
 export class CodeWorkspace implements CodePlace {
   /**
@@ -119,9 +156,47 @@ export class CodeWorkspace implements CodePlace {
    */
   readonly limits = { maxBytes: 10 * 1_048_576, timeoutMs: 120_000 };
   readonly #workspace: Workspace;
+  readonly #container: ContainerBackend;
 
-  constructor(storage: DurableObjectStorage) {
-    this.#workspace = new Workspace({ storage });
+  constructor(options: CodeWorkspaceOptions) {
+    const { storage, loader, ctx, container } = options;
+    const workspaceRef = { binding: "PiAgent", id: ctx.id.toString() };
+    this.#container = new ContainerBackend({
+      id: CONTAINER,
+      container,
+      workspace: workspaceRef,
+      egress: { mode: "direct" },
+    });
+    this.#workspace = new Workspace({
+      storage,
+      git: createGitClient(),
+      backends: [
+        new CodemodeBackend({
+          id: CODEMODE,
+          loader,
+          root: ROOT,
+          modules: { "codemode:git": createGitModule() },
+        }),
+        new WorkerShellBackend({
+          id: WORKER_SHELL,
+          loader,
+          workspace: workspaceRef,
+          ctx,
+        }),
+        this.#container,
+      ],
+    });
+  }
+
+  /** The stubs an in-Worker shell runs against. */
+  async workspaceStub() {
+    await this.#workspace.ready();
+    return this.#workspace.stub();
+  }
+
+  /** A request that the running container's egress loop routed back here. */
+  handleFetch(request: Request): Promise<Response> {
+    return this.#container.handleFetch(request);
   }
 
   /** The agent's file tools, as a Pi extension. */
@@ -129,8 +204,7 @@ export class CodeWorkspace implements CodePlace {
     const { tools, execute } = createPiTools({
       workspace: this.#workspace,
       root: ROOT,
-      // No command backend is installed: Pi has file tools only.
-      exec: { backends: {} },
+      exec: { backends: readOnly ? {} : EXEC_BACKENDS },
       readonly: readOnly,
     });
     const offered = readOnly

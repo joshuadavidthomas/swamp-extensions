@@ -26,6 +26,44 @@ const NAMESPACE = "acceptance-pi";
 
 const secret = (name: string) => `\${{ vault.get("default", "${name}") }}`;
 
+/** A Docker CLI that records no image and pushes nothing. */
+const FAKE_DOCKER = `#!/bin/sh
+DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+case "$1" in
+  build|login)
+    cat >/dev/null
+    exit 0
+    ;;
+  image)
+    if [ "$2" = "inspect" ]; then
+      case "$5" in
+        *RepoDigests*)
+          case "$3" in
+            registry.cloudflare.com/*)
+              printf '["%s@sha256:%s"]\\n' "\${3%:*}" "$DIGEST"
+              ;;
+            *)
+              echo '[]'
+              ;;
+          esac
+          ;;
+        *)
+          echo '1048576 2'
+          ;;
+      esac
+    fi
+    exit 0
+    ;;
+  manifest)
+    printf '{"Descriptor":{"digest":"sha256:%s"}}\\n' "$DIGEST"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`;
+
 /** Pack the extension as `swamp extension push` does, without publishing it. */
 async function pack(repo: Repo): Promise<FakeRegistry> {
   const { cacheHash } = await repo.swamp([
@@ -50,10 +88,14 @@ export const deploySteps = {
       const temp = `${dir}/deploy-tmp`;
       await Deno.mkdir(temp);
       await Deno.mkdir(`${dir}/installed`);
+      const docker = `${dir}/fake-docker`;
+      await Deno.writeTextFile(docker, FAKE_DOCKER, { mode: 0o755 });
+      await Deno.chmod(docker, 0o755);
       const env = {
         CLOUDFLARE_API_BASE_URL: cloudflare.url,
         SWAMP_CLUB_URL: registry.url,
         TMPDIR: temp,
+        WRANGLER_DOCKER_BIN: docker,
       };
       const repo = new Repo(`${dir}/installed`, env);
       const failure = (name: string, inputs: Record<string, string> = {}) =>
@@ -92,10 +134,12 @@ export const deploySteps = {
           return new Promise(() => {});
         };
         const child = repo.spawn(repo.method("deploy", {}, "app"));
-        await Promise.race([
-          uploaded.promise,
-          child.status.then(() => Promise.reject(new Error("It ended early"))),
-        ]);
+        const endedEarly = child.output().then(({ code, stdout, stderr }) => {
+          const text = new TextDecoder().decode(stdout) +
+            new TextDecoder().decode(stderr);
+          throw new Error(`It ended early (${code}): ${text}`);
+        });
+        await Promise.race([uploaded.promise, endedEarly]);
         await killTree(child);
         cloudflare.hook = () => {};
         check(

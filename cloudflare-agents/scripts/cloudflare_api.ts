@@ -16,7 +16,24 @@ const Binding = z.looseObject({
   type: z.string(),
   name: z.string(),
   text: z.string().optional(),
+  class_name: z.string().optional(),
+  namespace_id: z.string().optional(),
+  script_name: z.string().optional(),
 });
+const ApplicationInput = z.looseObject({
+  name: z.string(),
+  scheduling_policy: z.string(),
+  durable_objects: z.object({ namespace_id: z.string() }),
+});
+type ApplicationInput = z.output<typeof ApplicationInput>;
+const ApplicationPatch = z.looseObject({
+  name: z.string().optional(),
+  scheduling_policy: z.string().optional(),
+  durable_objects: z.object({ namespace_id: z.string() }).optional(),
+});
+interface Application extends ApplicationInput {
+  id: string;
+}
 const Metadata = z.looseObject({
   bindings: z.array(Binding),
   /** Kinds of binding that the version before keeps, as `secret_text`. */
@@ -67,6 +84,8 @@ export class FakeCloudflare {
   nextVersionId?: string;
   /** Runs when a request is done, before its answer; it may never return. */
   hook: (method: string, path: string) => Promise<void> | void = () => {};
+  readonly #namespaces = new Map<string, string>();
+  readonly #applications = new Map<string, Application>();
   readonly #server = Deno.serve(
     { hostname: "127.0.0.1", port: 0, onListen: () => {} },
     (request) => this.#serve(request),
@@ -114,12 +133,86 @@ export class FakeCloudflare {
     }
   }
 
+  #namespaceId(script: string): string {
+    let id = this.#namespaces.get(script);
+    if (id === undefined) {
+      id = crypto.randomUUID().replaceAll("-", "");
+      this.#namespaces.set(script, id);
+    }
+    return id;
+  }
+
   async #answer(request: Request, path: string): Promise<unknown> {
     const account = `/accounts/${ACCOUNT_ID}`;
+    const containers = `${account}/containers`;
+    if (path === `${containers}/me`) {
+      return {
+        external_account_id: ACCOUNT_ID,
+        limits: {
+          vcpu_per_deployment: 4,
+          memory_mib_per_deployment: 6144,
+          disk_mb_per_deployment: 20480,
+        },
+      };
+    }
+    if (
+      path.startsWith(`${containers}/registries/`) &&
+      path.endsWith("/credentials")
+    ) {
+      return { username: "fake", password: "fake-password" };
+    }
+    if (path === `${containers}/image-preparations`) {
+      return { status: "ready" };
+    }
+    const applications = `${containers}/applications`;
+    if (path === applications) {
+      if (request.method === "POST") {
+        const body = ApplicationInput.parse(await request.json());
+        const id = body.durable_objects.namespace_id;
+        const application = { ...body, id };
+        this.#applications.set(id, application);
+        return application;
+      }
+      return [...this.#applications.values()];
+    }
+    if (path.startsWith(`${applications}/`)) {
+      const id = path.slice(`${applications}/`.length);
+      if (request.method === "GET") {
+        const found = this.#applications.get(id);
+        if (found === undefined) {
+          throw new Refusal(404, 1000, "Application not found.");
+        }
+        return found;
+      }
+      if (request.method === "PATCH") {
+        const found = this.#applications.get(id);
+        if (found === undefined) {
+          throw new Refusal(404, 1000, "Application not found.");
+        }
+        const patch = ApplicationPatch.parse(await request.json());
+        const changed: Application = { ...found };
+        if (patch.name !== undefined) changed.name = patch.name;
+        if (patch.scheduling_policy !== undefined) {
+          changed.scheduling_policy = patch.scheduling_policy;
+        }
+        if (patch.durable_objects !== undefined) {
+          changed.durable_objects = patch.durable_objects;
+        }
+        this.#applications.set(id, changed);
+        return changed;
+      }
+      if (request.method === "DELETE") {
+        if (!this.#applications.delete(id)) {
+          throw new Refusal(404, 1000, "Application not found.");
+        }
+        return null;
+      }
+      throw new Refusal(400, 1001, "Unsupported application method.");
+    }
     if (path === `${account}/workers/subdomain`) return { subdomain: "fake" };
     if (path === `${account}/workers/durable_objects/namespaces`) {
       return [...this.workers].flatMap(([script]) => [{
-        id: crypto.randomUUID().replaceAll("-", ""),
+        id: this.#namespaceId(script),
         script,
         class: "PiAgent",
         name: `${script}_PiAgent`,
@@ -127,8 +220,6 @@ export class FakeCloudflare {
       }]);
     }
     if (path === `${account}/storage/kv/namespaces`) return [];
-    // Wrangler asks for container applications even when the Worker has none.
-    if (path === `${account}/containers/applications`) return [];
     if (path.startsWith(`${account}/workers/tails/by-consumer/`)) return [];
     const [, kind, name, rest = ""] =
       /^\/accounts\/\w+\/workers\/(scripts|services|workers)\/([^/]+)(?:\/(.+))?$/
@@ -167,15 +258,30 @@ export class FakeCloudflare {
       const version = worker.versions
         .find(({ id }) => id === rest.slice("versions/".length));
       if (!version) throw new Refusal(404, 10021, "No such version.");
+      const bindings = version.metadata.bindings
+        // Cloudflare never returns a secret's value.
+        .map((each) => {
+          const binding = each.type === "secret_text"
+            ? { ...each, text: undefined }
+            : { ...each };
+          if (
+            binding.type === "durable_object_namespace" &&
+            binding.class_name === "PiAgent" &&
+            binding.namespace_id === undefined
+          ) {
+            return {
+              ...binding,
+              namespace_id: this.#namespaceId(name),
+              script_name: name,
+            };
+          }
+          return binding;
+        });
       return {
         ...{ id: version.id, number: 1, annotations: {} },
         metadata: { created_on: version.createdAt },
         resources: {
-          bindings: version.metadata.bindings
-            // Cloudflare never returns a secret's value.
-            .map((each) =>
-              each.type === "secret_text" ? { ...each, text: undefined } : each
-            ),
+          bindings,
           script: { handlers: ["fetch"] },
           script_runtime: {},
         },
