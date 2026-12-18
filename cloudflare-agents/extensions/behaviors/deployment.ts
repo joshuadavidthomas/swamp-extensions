@@ -142,7 +142,9 @@ export const behavior = {
     delete: {
       description:
         "Delete the app, its containers and their images, and every conversation in it, for good",
-      kind: "delete",
+      // Not "delete": swamp would mark the record deleted and refuse status
+      // and deploy until a create. The method records the deletion itself.
+      kind: "action",
       arguments: z.object({
         deleteConversations: z.boolean().default(false).describe(
           "Must be true: the conversations, unfinished runs, and unpushed changes in the app go with it, and nothing can bring them back.",
