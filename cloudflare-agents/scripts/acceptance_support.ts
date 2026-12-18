@@ -40,7 +40,7 @@ export async function until<T>(
   throw new Error(`Timed out waiting for ${what}.`);
 }
 
-/** A process and all its descendants: `wrangler` leaves `workerd` behind. */
+/** A process and all its descendants: `cf dev` leaves Vite and `workerd` behind. */
 export async function tree(root: number): Promise<number[]> {
   const { stdout } = await new Deno.Command("ps", {
     args: ["-axo", "pid=,ppid="],
@@ -98,8 +98,89 @@ export class ArtifactsHelper {
   }
 }
 
+/** The test-only helper is the entry Worker; the app runs beside it. */
+const ACCEPTANCE_CONFIG = `// SPDX-License-Identifier: MIT
+import { bindings, defineConfig, defineContainer } from "cf/config";
+
+const container = defineContainer({
+  name: "acceptance-agents-piagent",
+  schedulingPolicy: "durable-object",
+  images: { app: { dockerfile: "./container/Dockerfile" } },
+  observability: { logs: { enabled: true } },
+});
+
+export default defineConfig({
+  worker: {
+    name: "acceptance-helper",
+    compatibilityDate: "2026-12-10",
+    compatibilityFlags: ["nodejs_compat", "experimental"],
+    entrypoint: "helper/acceptance_helper.ts",
+    env: {
+      ARTIFACTS: bindings.artifacts({
+        namespace: "default",
+        dev: { remote: false },
+      }),
+      APP: bindings.worker({ worker: "acceptance-agents" }),
+    },
+  },
+  containers: [container],
+});
+`;
+
+/** The app as an auxiliary Worker, with the scripted model as its entrypoint. */
+const ACCEPTANCE_VITE_CONFIG = `// SPDX-License-Identifier: MIT
+import { bindings } from "cf/config";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig } from "vite";
+
+const agentToken = process.env.SWAMP_AGENTS_AGENT_TOKEN ?? "";
+
+export default defineConfig({
+  plugins: [
+    cloudflare({
+      auxiliaryWorkers: [
+        {
+          config: {
+            name: "acceptance-agents",
+            compatibilityDate: "2026-12-10",
+            compatibilityFlags: ["nodejs_compat", "experimental"],
+            entrypoint: "src/acceptance_model.ts",
+            workersDev: true,
+            previewUrls: false,
+            exports: {
+              PiAgent: {
+                type: "durable-object",
+                storage: "sqlite",
+                container: "acceptance-agents-piagent",
+              },
+            },
+            env: {
+              PI_MODEL: bindings.text("@cf/deepseek-ai/deepseek-v4.1-flash-1017"),
+              AGENT_TOKEN: bindings.text(agentToken),
+              ARTIFACTS: bindings.artifacts({
+                namespace: "default",
+                dev: { remote: false },
+              }),
+              SWAMP_DEPLOYMENT: bindings.text(
+                "@josh/cloudflare-agents:acceptance",
+              ),
+              VERSION: bindings.versionMetadata(),
+              LOADER: bindings.workerLoader(),
+              PiAgent: bindings.durableObject({
+                worker: "acceptance-agents",
+                exportName: "PiAgent",
+              }),
+            },
+          },
+        },
+      ],
+    }),
+  ],
+});
+`;
+
 /**
- * The app as a deployment would write it, in `wrangler dev`, with storage that
+ * The app as a deployment would write it, in `cf dev`, with storage that
  * survives a restart, plus a test-only Worker that shares its Artifacts
  * namespace and passes the app's own requests through.
  */
@@ -127,38 +208,20 @@ export class DevServer {
   async prepare(): Promise<void> {
     const app = `${this.dir}/app`;
     await Deno.mkdir(app);
-    await writeApp(app, (path) => `${ROOT}${path}`, {
-      workerName: "acceptance-agents",
-      owner: "acceptance",
-      secrets: ["AGENT_TOKEN"],
-      artifactsNamespace: "default",
-      vars: {},
-    });
-    // A secondary Worker in one Wrangler session does not get the env file, so
-    // the test token goes into this temporary configuration as a plain var.
-    // The scripted model replaces Workers AI, so no model is billed.
-    const file = `${app}/wrangler.json`;
-    const config = JSON.parse(await Deno.readTextFile(file));
-    config.vars = { ...config.vars, AGENT_TOKEN: TOKEN };
-    delete config.secrets;
-    delete config.ai;
-    config.main = "src/acceptance_model.ts";
-    await Deno.writeTextFile(file, JSON.stringify(config, null, 2));
+    await writeApp(app, (path) => `${ROOT}${path}`);
     await Deno.copyFile(
       `${ROOT}scripts/acceptance_model.txt`,
       `${app}/src/acceptance_model.ts`,
     );
-    await Deno.symlink(`${ROOT}app/node_modules`, `${app}/node_modules`);
-    const helper = `${this.dir}/helper`;
-    await Deno.mkdir(helper);
-    await Deno.copyFile(
-      `${ROOT}scripts/wrangler.acceptance_helper.json`,
-      `${helper}/wrangler.json`,
-    );
+    await Deno.mkdir(`${app}/helper`);
     await Deno.copyFile(
       `${ROOT}scripts/acceptance_helper.ts`,
-      `${helper}/acceptance_helper.ts`,
+      `${app}/helper/acceptance_helper.ts`,
     );
+    // The scripted model replaces Workers AI, so no model is billed.
+    await Deno.writeTextFile(`${app}/cloudflare.config.ts`, ACCEPTANCE_CONFIG);
+    await Deno.writeTextFile(`${app}/vite.config.ts`, ACCEPTANCE_VITE_CONFIG);
+    await Deno.symlink(`${ROOT}app/node_modules`, `${app}/node_modules`);
   }
 
   async start(): Promise<void> {
@@ -167,26 +230,35 @@ export class DevServer {
       append: true,
       create: true,
     });
-    this.#child = new Deno.Command("node", {
+    const env = Deno.env.toObject();
+    for (
+      const name of [
+        "CLOUDFLARE_API_BASE_URL",
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_API_KEY",
+        "CLOUDFLARE_EMAIL",
+        "CLOUDFLARE_CONTAINER_REGISTRY",
+      ]
+    ) delete env[name];
+    Object.assign(env, {
+      SWAMP_AGENTS_AGENT_TOKEN: TOKEN,
+      CF_SEND_TELEMETRY: "false",
+      DO_NOT_TRACK: "1",
+      NO_COLOR: "1",
+      TMPDIR: this.dir,
+    });
+    this.#child = new Deno.Command("npx", {
       cwd: `${this.dir}/app`,
       args: [
-        "node_modules/wrangler/bin/wrangler.js",
+        "cf",
         "dev",
-        "-c",
-        `${this.dir}/helper/wrangler.json`,
-        "-c",
-        "wrangler.json",
-        "--ip=127.0.0.1",
-        `--port=${APP_PORT}`,
-        `--persist-to=${this.dir}/state`,
-        "--show-interactive-dev-session=false",
+        "--port",
+        `${APP_PORT}`,
+        "--host",
+        "127.0.0.1",
       ],
-      // Killed, it leaves its temporary files: keep them where they go away.
-      env: {
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_LOG_PATH: `${this.dir}/wrangler-logs`,
-        TMPDIR: this.dir,
-      },
+      env,
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -199,7 +271,7 @@ export class DevServer {
       keep(this.#child.stderr),
     ]).then(() => log.close());
     await until(
-      "wrangler dev",
+      "cf dev",
       async () =>
         (await app("/v3/info").catch(() => undefined))?.status === 200
           ? true
@@ -221,7 +293,7 @@ export class DevServer {
     const before = this.#dockerBefore;
     if (!before) return;
     try {
-      const now = await dockerContainers("acceptance-agents-PiAgent");
+      const now = await dockerContainers("acceptance-agents");
       for (const id of now) {
         if (before.containers.has(id)) continue;
         try {

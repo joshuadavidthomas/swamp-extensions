@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * Acceptance of the deployment behavior. The extension is installed from its
- * real package, and the real Wrangler builds and uploads the app to an account
- * that is kept in memory. The address it gets is the app in `wrangler dev`.
+ * real package, and the real `cf` builds and uploads the app to an account
+ * that is kept in memory. The address it gets is the app in `cf dev`.
  *
  * @module
  */
@@ -21,17 +21,30 @@ import { FakeRegistry } from "./registry.ts";
 
 const TYPE = "@josh/cloudflare-agents";
 const WORKER = "acceptance-agents";
+const APPLICATION = `${WORKER}-piagent`;
 const UPLOAD = `/accounts/${ACCOUNT_ID}/workers/scripts/${WORKER}`;
 const NAMESPACE = "acceptance-pi";
 
 const secret = (name: string) => `\${{ vault.get("default", "${name}") }}`;
 
-/** A Docker CLI that records no image and pushes nothing. */
+/**
+ * A Docker CLI that records pushed tags and pushes nothing. cf builds,
+ * tags, pushes, and inspects through it.
+ */
 const FAKE_DOCKER = `#!/bin/sh
 DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+REGISTRY="\${CLOUDFLARE_CONTAINER_REGISTRY:-registry.cloudflare.com}"
 case "$1" in
   build|login)
     cat >/dev/null
+    exit 0
+    ;;
+  push)
+    if [ -n "$TMPDIR" ]; then printf '%s\\n' "$2" >> "$TMPDIR/docker-pushes"; fi
+    exit 0
+    ;;
+  context)
+    echo 'unix:///var/run/docker.sock'
     exit 0
     ;;
   image)
@@ -39,7 +52,7 @@ case "$1" in
       case "$5" in
         *RepoDigests*)
           case "$3" in
-            registry.cloudflare.com/*)
+            "$REGISTRY"/*)
               printf '["%s@sha256:%s"]\\n' "\${3%:*}" "$DIGEST"
               ;;
             *)
@@ -79,23 +92,67 @@ async function pack(repo: Repo): Promise<FakeRegistry> {
   });
 }
 
+/** A self-signed certificate for the fake registry, trusted by cf. */
+async function makeCertificate(
+  dir: string,
+): Promise<{ cert: string; key: string }> {
+  const cert = `${dir}/cert.pem`;
+  const key = `${dir}/key.pem`;
+  const { success, stderr } = await new Deno.Command("openssl", {
+    args: [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1,DNS:localhost",
+      "-addext",
+      "basicConstraints=critical,CA:TRUE",
+    ],
+    stdin: "null",
+    stdout: "null",
+    stderr: "piped",
+  }).output();
+  if (!success) {
+    throw new Error(`openssl: ${new TextDecoder().decode(stderr)}`);
+  }
+  return { cert, key };
+}
+
 export const deploySteps = {
   deploy: [
     "An installed copy deploys the app, is killed, goes on, and deletes it",
     async ({ dir, repo: packer, proxy }) => {
-      await using cloudflare = new FakeCloudflare();
-      await using registry = await pack(packer);
       const temp = `${dir}/deploy-tmp`;
       await Deno.mkdir(temp);
+      const certificate = await makeCertificate(temp);
+      await using cloudflare = new FakeCloudflare({
+        cert: await Deno.readTextFile(certificate.cert),
+        key: await Deno.readTextFile(certificate.key),
+      });
+      await using registry = await pack(packer);
       await Deno.mkdir(`${dir}/installed`);
-      const docker = `${dir}/fake-docker`;
+      const fakeBin = `${dir}/fake-bin`;
+      await Deno.mkdir(fakeBin);
+      const docker = `${fakeBin}/docker`;
       await Deno.writeTextFile(docker, FAKE_DOCKER, { mode: 0o755 });
       await Deno.chmod(docker, 0o755);
       const env = {
         CLOUDFLARE_API_BASE_URL: cloudflare.url,
+        CLOUDFLARE_CONTAINER_REGISTRY: cloudflare.registry,
+        NODE_EXTRA_CA_CERTS: certificate.cert,
+        PATH: `${fakeBin}:${Deno.env.get("PATH") ?? ""}`,
         SWAMP_CLUB_URL: registry.url,
         TMPDIR: temp,
-        WRANGLER_DOCKER_BIN: docker,
       };
       const repo = new Repo(`${dir}/installed`, env);
       const failure = (name: string, inputs: Record<string, string> = {}) =>
@@ -172,6 +229,21 @@ export const deploySteps = {
           "the Artifacts namespace went up on the binding",
           metadata.bindings,
         );
+        check(
+          cloudflare.applicationNames.includes(APPLICATION),
+          "deploy made the container application",
+          cloudflare.applicationNames,
+        );
+        // The fake Docker CLI records the image tags cf pushed.
+        const pushed = (await Deno.readTextFile(`${temp}/docker-pushes`)
+          .catch(() => ""))
+          .split("\n").filter(Boolean);
+        for (const tag of pushed) cloudflare.addImage(tag);
+        check(
+          pushed.some((tag) => tag.includes(APPLICATION)),
+          "cf pushed an image for the container application",
+          pushed,
+        );
 
         await repo.swamp([
           ...["behavior", "create", `${TYPE}/runner`, "agent"],
@@ -213,8 +285,20 @@ export const deploySteps = {
           gone,
         );
         check(
+          cloudflare.applicationNames.length === 0,
+          "and its container application",
+          cloudflare.applicationNames,
+        );
+        check(
+          Object.keys(cloudflare.imageTags).every((name) =>
+            !name.endsWith(APPLICATION)
+          ),
+          "and its images",
+          cloudflare.imageTags,
+        );
+        check(
           cloudflare.unknown.length === 0,
-          "Wrangler asked nothing that the fake account does not know",
+          "cf asked nothing that the fake account does not know",
           cloudflare.unknown,
         );
       } finally {

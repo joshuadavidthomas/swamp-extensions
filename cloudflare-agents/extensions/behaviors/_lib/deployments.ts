@@ -7,13 +7,20 @@
  */
 import { kill } from "node:process";
 import { z } from "npm:zod@4";
-import { type AppSettings, MARKER, markerOf, writeApp } from "./app_files.ts";
+import {
+  type ContainerImage,
+  containerName,
+  MARKER,
+  markerOf,
+  resolveContainerImage,
+  writeApp,
+} from "./app_files.ts";
 import { AppClient } from "./client.ts";
+import { Cf, type Cloudflare, type DeployedWorker } from "./cloudflare.ts";
 import { CloudflareAgentsError } from "./errors.ts";
 import type { BaseContext, DataHandle, MethodResult } from "./context.ts";
 import { pause } from "./pause.ts";
 import { DeploymentRecordSchema, isSafeUrl } from "./schemas.ts";
-import { type Cloudflare, type DeployedWorker, Wrangler } from "./wrangler.ts";
 
 /** Name of the one record a behavior has. */
 const RECORD = "deployment";
@@ -29,6 +36,7 @@ export interface DeploymentGlobals {
   url?: string;
   piModel?: string;
   artifactsNamespace: string;
+  containerImage?: string;
 }
 
 /** An app on Cloudflare, as last seen. */
@@ -45,10 +53,16 @@ export interface DeploymentContext extends BaseContext<DeploymentGlobals> {
 export type Connect = (
   dir: string,
   ctx: DeploymentContext,
+  env: Record<string, string>,
 ) => Promise<Cloudflare>;
 
-const connectWrangler: Connect = (dir, { globalArgs, signal }) =>
-  Wrangler.install(dir, globalArgs, signal);
+const connectCf: Connect = (dir, { globalArgs, signal }, env) =>
+  Cf.install(
+    dir,
+    { accountId: globalArgs.accountId, apiToken: globalArgs.apiToken },
+    env,
+    signal,
+  );
 
 const now = (): string => new Date().toISOString();
 
@@ -86,7 +100,7 @@ type Health = Pick<
 export class Deployment {
   constructor(
     private readonly ctx: DeploymentContext,
-    private readonly connect: Connect = connectWrangler,
+    private readonly connect: Connect = connectCf,
   ) {}
 
   /** Upload the app, or a new version of it, and check that it answers. */
@@ -97,7 +111,10 @@ export class Deployment {
     },
   ): Promise<MethodResult> {
     const { workerName, agentToken, url } = this.ctx.globalArgs;
-    return await this.#use(async (cloudflare) => {
+    const image = await resolveContainerImage(
+      this.ctx.globalArgs.containerImage,
+    );
+    return await this.#use(image, async (cloudflare) => {
       const before = await cloudflare.find(workerName);
       if (before && !this.#isOurs(before) && !takeOver) {
         throw new CloudflareAgentsError(
@@ -124,7 +141,7 @@ export class Deployment {
       if (!address) {
         throw await this.#fail(
           record,
-          "Wrangler gave it no address. Give the account a workers.dev subdomain, or set url.",
+          "cf gave it no address. Give the account a workers.dev subdomain, or set url.",
         );
       }
       const health = await this.#untilReady(address, versionId, readyTimeoutMs);
@@ -137,7 +154,7 @@ export class Deployment {
   /** Look at the Worker and ask the app, and change nothing. */
   async status(): Promise<MethodResult> {
     const { workerName } = this.ctx.globalArgs;
-    return await this.#use(async (cloudflare) => {
+    return await this.#use(undefined, async (cloudflare) => {
       const worker = await cloudflare.find(workerName);
       if (!worker) {
         const problem = "Cloudflare has no such Worker. Call deploy.";
@@ -174,7 +191,10 @@ export class Deployment {
     });
   }
 
-  /** Delete the Worker with everything in it, and check that it is gone. */
+  /**
+   * Delete the container application, its images, and then the Worker with
+   * everything in it, and check that it is gone.
+   */
   async delete(
     { deleteConversations }: { deleteConversations: boolean },
   ): Promise<MethodResult> {
@@ -184,7 +204,8 @@ export class Deployment {
         `Deleting ${workerName} also deletes every conversation in it, unfinished runs, and changes that were not pushed. Nothing can bring them back. Set deleteConversations to true to do it.`,
       );
     }
-    return await this.#use(async (cloudflare) => {
+    return await this.#use(undefined, async (cloudflare) => {
+      const { logger } = this.ctx;
       const worker = await cloudflare.find(workerName);
       if (worker && !this.#isOurs(worker)) {
         throw new CloudflareAgentsError(
@@ -192,18 +213,57 @@ export class Deployment {
         );
       }
       if (worker) {
-        this.ctx.logger.warning(
+        logger.warning(
           "Deleting {name} with all its conversations",
           { name: workerName },
         );
+        const application = containerName(workerName);
+        for (const { id, name } of await cloudflare.applications(application)) {
+          await cloudflare.deleteApplication(id);
+          logger.info("Deleted the container application {name}", { name });
+        }
+        const imageName = `${application}-app`;
+        const listImages = async () =>
+          (await cloudflare.images()).filter(({ name }) =>
+            name === imageName || name.endsWith(`/${imageName}`)
+          );
+        const attempted = new Set<string>();
+        for (;;) {
+          // List again after each deletion, since one tag's deletion may take
+          // another tag with the same digest away too.
+          const image = (await listImages()).find(({ name, tags }) =>
+            tags.some((tag) => !attempted.has(`${name}:${tag}`))
+          );
+          if (!image) break;
+          const reference = `${image.name}:${
+            image.tags.find((tag) => !attempted.has(`${image.name}:${tag}`))
+          }`;
+          try {
+            await cloudflare.deleteImage(reference);
+          } catch (error) {
+            // A tag that was listed but is already gone counts as deleted.
+            if (
+              !(error instanceof CloudflareAgentsError) ||
+              !/\b404\b|not found/i.test(error.message)
+            ) {
+              throw error;
+            }
+          }
+          attempted.add(reference);
+          logger.info("Deleted the image {name}:{tag}", {
+            name: image.name,
+            tag: reference.slice(image.name.length + 1),
+          });
+        }
         await cloudflare.remove(workerName);
         if (await cloudflare.find(workerName)) {
           throw new CloudflareAgentsError(
             `Cloudflare still has ${workerName} after deleting it. Call delete again.`,
           );
         }
+        logger.info("Deleted the Worker {name}", { name: workerName });
       } else {
-        this.ctx.logger.info("{name} is already gone", { name: workerName });
+        logger.info("{name} is already gone", { name: workerName });
       }
       const handle = await this.#save({
         workerName,
@@ -216,24 +276,35 @@ export class Deployment {
 
   /** Work in a private folder that is gone afterwards. */
   async #use<T>(
+    image: ContainerImage | undefined,
     work: (cloudflare: Cloudflare) => Promise<T>,
   ): Promise<T> {
-    const { globalArgs, definition } = this.ctx;
-    const extensionFile = (path: string) => this.ctx.extensionFile(path);
-    const settings: AppSettings = {
-      workerName: globalArgs.workerName,
-      owner: definition.id,
-      secrets: ["AGENT_TOKEN"],
-      artifactsNamespace: globalArgs.artifactsNamespace,
-      vars: { PI_MODEL: globalArgs.piModel },
-    };
     const dir = await makeFolder();
     try {
-      await writeApp(dir, extensionFile, settings);
-      return await work(await this.connect(dir, this.ctx));
+      await writeApp(dir, (path) => this.ctx.extensionFile(path));
+      const env = this.#appEnv(image);
+      return await work(await this.connect(dir, this.ctx, env));
     } finally {
       await Deno.remove(dir, { recursive: true });
     }
+  }
+
+  /** The app's configuration, passed to `cf` as environment variables. */
+  #appEnv(image: ContainerImage | undefined): Record<string, string> {
+    const { globalArgs } = this.ctx;
+    const env: Record<string, string> = {};
+    env.SWAMP_AGENTS_WORKER_NAME = globalArgs.workerName;
+    env.SWAMP_AGENTS_ARTIFACTS_NAMESPACE = globalArgs.artifactsNamespace;
+    env.SWAMP_AGENTS_MARKER = markerOf(this.ctx.definition.id);
+    if (globalArgs.piModel !== undefined) {
+      env.SWAMP_AGENTS_PI_MODEL = globalArgs.piModel;
+    }
+    if (image?.kind === "reference") {
+      env.SWAMP_AGENTS_IMAGE_REFERENCE = image.reference;
+    } else if (image?.path !== undefined) {
+      env.SWAMP_AGENTS_DOCKERFILE = image.path;
+    }
+    return env;
   }
 
   #isOurs({ vars }: DeployedWorker): boolean {

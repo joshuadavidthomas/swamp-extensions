@@ -52,9 +52,10 @@ async function filesIn(dir: string): Promise<string[]> {
 
 Deno.test("the manifest ships every file the app is built from, and deploy uses them", async () => {
   const names = [
+    "cloudflare.config.ts",
     "container/Dockerfile",
     "tsconfig.json",
-    "wrangler.json",
+    "vite.config.ts",
     ...await filesIn("src"),
   ];
   assertEquals(
@@ -66,6 +67,19 @@ Deno.test("the manifest ships every file the app is built from, and deploy uses 
   );
   assertEquals(manifest.binaries, ["app/container/Dockerfile"]);
   assertEquals([...APP_FILES].sort(), names.sort());
+});
+
+Deno.test("the app pins cf and the Cloudflare Vite plugin", async () => {
+  const pkg = JSON.parse(await read("app/package.json")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const all = { ...pkg.dependencies, ...pkg.devDependencies };
+  assertEquals(all.cf, "1.2.0");
+  assertEquals(all["@cloudflare/vite-plugin"], "2.2.0");
+  const config = await read("app/cloudflare.config.ts");
+  assert(config.includes("defineContainer"));
+  assert(config.includes("bindings.artifacts"));
 });
 
 Deno.test("the copy of npm's files is current; if not, run `deno task pack`", async () => {

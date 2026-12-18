@@ -11,7 +11,8 @@ extension ships:
   Pi's `exec` tool steps through Computer's backends, using the cheapest one
   that can do the job and starting a container only when one is needed.
 - `@josh/cloudflare-agents/deployment`, a behavior that deploys the app with
-  Wrangler, reports its status, and deletes it.
+  Cloudflare's `cf` CLI and the Cloudflare Vite plugin, reports its status, and
+  deletes it.
 - `@josh/cloudflare-agents/runner`, a behavior that sends prompts, code work,
   and reviews to the app and records the results.
 
@@ -42,12 +43,13 @@ the vault that stores the app's token and the Cloudflare API token.
   AI; code runs use the app's Artifacts binding.
 - Node.js 22.19 or newer (`app/package.json` declares `>=22.19.0`) where
   `deployment` runs and for `deno task test:app`.
-- Docker where Wrangler deploys or where `wrangler dev` and `deno task
-  acceptance` need the container backend. Wrangler builds
-  `app/container/Dockerfile` and pushes it to Cloudflare's managed registry on
-  deploy, and builds and runs it locally for `wrangler dev`.
-- A Cloudflare login that Wrangler uses, or an API token that can edit Workers
-  passed as `apiToken`. Use a vault reference for the token.
+- Docker where `deployment` deploys the container image or where `cf dev` and
+  `deno task acceptance` need the container backend. `cf deploy` builds the
+  Dockerfile and pushes the image to Cloudflare's managed registry on deploy,
+  and `cf dev` builds and runs it locally. The app pins `cf` and
+  `@cloudflare/vite-plugin` exactly as development dependencies.
+- A Cloudflare login that `cf` uses, or an API token that can edit Workers and
+  Containers passed as `apiToken`. Use a vault reference for the token.
 - A Swamp vault for `AGENT_TOKEN` and the Cloudflare API token.
 
 ## Backends and the container image
@@ -87,8 +89,12 @@ what a repo needs.
 A caller's own image must run `computerd` as its `ENTRYPOINT`, copied from
 `ghcr.io/cloudflare/computer-computerd-linux-x64` at the same version as
 `@cloudflare/computer`, and provide libfuse 3.17 or newer (`fuse3` on Debian
-trixie or later). There is no deployment argument to choose a custom image
-yet; the next step moves deploys to Cloudflare's `cf` CLI and adds one.
+trixie or later). Choose it with the `containerImage` global argument: the path
+to a Dockerfile that exists on disk, which `cf` builds (with the Dockerfile's
+directory as its build context), or a prebuilt image reference in Cloudflare's
+managed registry (or an account-scoped repository reference such as
+`<account-id>/<repository>@sha256:<digest>`). Without it, the shipped
+`app/container/Dockerfile` is used.
 
 ## Deploy the app
 
@@ -110,6 +116,13 @@ swamp behavior run app status
 refuses every request unless its `AGENT_TOKEN` is set. Use the same token in the
 runner.
 
+`deploy` copies the app into a temporary directory, installs its pinned
+packages with `npm ci`, and runs the pinned `cf` through `npx`. It writes the
+`AGENT_TOKEN` secret to a private JSON file and passes it with
+`--secrets-file`, so the secret never appears in an argument or environment
+variable. Without `apiToken`, `cf`'s own login is used; without `accountId`,
+the login must have one account or `CLOUDFLARE_ACCOUNT_ID` must be set.
+
 `artifactsNamespace` chooses the Artifacts namespace the app's `ARTIFACTS`
 binding uses; it defaults to `default`. Give the same namespace to the
 Artifacts behavior that creates the repos for code runs.
@@ -126,8 +139,9 @@ A deploy creates:
   deploy is ready only when `/v3/info` answers with the same version id and the
   configured token. A `foreign` Worker, one this behavior did not make, is left
   alone unless `takeOver` is true.
-- A Durable Object-managed Container application for the `PiAgent` class,
-  built from `app/container/Dockerfile` and pushed to Cloudflare's managed
+- A Durable Object-managed Container application named `<workerName>-piagent`
+  for the `PiAgent` class. Its image is built from the chosen Dockerfile or
+  taken from the chosen prebuilt reference and pushed to Cloudflare's managed
   registry. The app is an experimental feature of Cloudflare Containers.
 - Worker secret `AGENT_TOKEN`. Secrets added to the Worker by hand are never
   removed.
@@ -138,9 +152,11 @@ No KV namespace, R2 bucket, AI Gateway, or route is created.
 
 ### Delete
 
-`delete` requires `deleteConversations: true`. It removes the Worker and
-everything in it. It is safe to repeat. `delete` refuses a Worker this behavior
-did not make.
+`delete` requires `deleteConversations: true`. It removes the container
+application (`<workerName>-piagent`) and its images first, then the Worker and
+everything in it: versions, conversations, unfinished runs, and unpushed
+changes. It is safe to repeat. `delete` refuses a Worker this behavior did not
+make.
 
 ### Deployment global arguments
 
@@ -149,10 +165,11 @@ did not make.
 | `workerName` | `swamp-agents` | Worker name and first part of its address. Up to 54 lowercase letters, digits, and dashes. |
 | `agentToken` | Required | Token every caller must send. 16 or more printable characters without spaces; use a vault reference. |
 | `accountId` | None | Cloudflare account id, 32 lowercase hex characters. Needed when the login has several accounts. |
-| `apiToken` | None | Cloudflare API token. Without it, Wrangler's own login is used. |
+| `apiToken` | None | Cloudflare API token that can edit Workers and Containers. Without it, `cf`'s own login is used. |
 | `url` | None | Address of the app if it is not the `workers.dev` address, such as a custom domain. HTTPS without credentials, query, or fragment. |
 | `piModel` | App's value | Workers AI model id for Pi when a prompt names none. |
 | `artifactsNamespace` | `default` | Artifacts namespace the app's binding uses. 2 to 63 letters, digits, dots, underscores, or dashes; starts with a letter or digit. |
+| `containerImage` | Shipped `app/container/Dockerfile` | Path to your own Dockerfile that exists, or a prebuilt image reference in Cloudflare's managed registry. |
 
 ### Deployment methods
 

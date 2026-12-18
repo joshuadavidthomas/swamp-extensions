@@ -18,9 +18,9 @@ description: |
   Git token goes through Swamp.
 
   The extension ships a Worker app, a `deployment` behavior that deploys,
-  checks, and deletes it with Wrangler, and a `runner` behavior that sends
-  prompts, code work, and reviews and records their results. It needs Node.js
-  22.19 or newer and a Cloudflare login or API token.
+  checks, and deletes it with Cloudflare's `cf` CLI, and a `runner` behavior
+  that sends prompts, code work, and reviews and records their results. It
+  needs Node.js 22.19 or newer and a Cloudflare login or API token.
 
   Claude Code and Codex are available on Cloudflare through
   `@josh/cloudflare-swamp-worker`, which runs the real `@swamp/agent-runner`.
@@ -60,6 +60,7 @@ additionalFiles:
   - LICENSE.md
   - README.md
   - app/packages.json
+  - app/cloudflare.config.ts
   - app/src/agent.ts
   - app/src/auth.ts
   - app/src/code.ts
@@ -70,7 +71,7 @@ additionalFiles:
   - app/src/remote.ts
   - app/src/workspace.ts
   - app/tsconfig.json
-  - app/wrangler.json
+  - app/vite.config.ts
 
 platforms: []
 labels:

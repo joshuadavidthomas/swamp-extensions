@@ -39,7 +39,7 @@ export const behavior = {
       "Cloudflare account. Needed only if the login has several.",
     ),
     apiToken: z.string().min(1).meta({ sensitive: true }).optional().describe(
-      "Cloudflare API token that can edit Workers; use a vault reference. Without it, Wrangler's own login on this machine is used.",
+      "Cloudflare API token that can edit Workers and Containers; use a vault reference. Without it, cf's own login on this machine is used.",
     ),
     url: z.string().refine(
       isSafeUrl,
@@ -55,6 +55,9 @@ export const behavior = {
       "Use 2 to 63 letters, digits, dots, underscores, or dashes, starting with a letter or digit.",
     ).default("default").describe(
       "Artifacts namespace where the app's binding finds the repos runs work on.",
+    ),
+    containerImage: z.string().min(1).max(1024).optional().describe(
+      "Path to your own Dockerfile, or a prebuilt image reference. Defaults to the Dockerfile that ships with the extension.",
     ),
   }),
   resources: {

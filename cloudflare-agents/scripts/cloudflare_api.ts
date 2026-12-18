@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
- * The parts of Cloudflare's API that Wrangler calls to deploy, inspect, and
- * delete the app, kept in memory. The real Wrangler runs against them, so a
- * deployment is tested without an account. They run nothing that is uploaded.
+ * The parts of Cloudflare's API and image registry that `cf` calls to deploy,
+ * inspect, and delete the app, kept in memory. The real `cf` runs against
+ * them, so a deployment is tested without an account. They run nothing that is
+ * uploaded.
  *
  * @module
  */
+import { createHash } from "node:crypto";
 import { z } from "npm:zod@4";
 
 /** The fake account, and the only token it takes. */
 export const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
 export const API_TOKEN = `fake-api-${crypto.randomUUID()}`;
+const REGISTRY_USER = "v1";
+const REGISTRY_PASSWORD = `fake-registry-${crypto.randomUUID()}`;
 
 const Binding = z.looseObject({
   type: z.string(),
@@ -18,6 +22,7 @@ const Binding = z.looseObject({
   text: z.string().optional(),
   class_name: z.string().optional(),
   namespace_id: z.string().optional(),
+  namespace: z.string().optional(),
   script_name: z.string().optional(),
 });
 const ApplicationInput = z.looseObject({
@@ -42,6 +47,7 @@ const Metadata = z.looseObject({
     z.string(),
     z.looseObject({ type: z.string(), storage: z.string().optional() }),
   ).optional(),
+  containers: z.unknown().optional(),
 });
 
 /** One uploaded version of a Worker. */
@@ -64,16 +70,19 @@ class Refusal extends Error {
 const noWorker = () =>
   new Refusal(404, 10007, "This Worker does not exist on your account.");
 
-/** What Wrangler gets back after uploading a version. */
+/** What `cf` gets back after uploading a version. */
 interface Uploaded {
   id: string;
+  version_id: string;
   tag: string;
   etag: string;
   deployment_id: string;
   startup_time_ms: number;
+  default_environment: string;
+  has_preview: boolean;
 }
 
-/** A stand-in for `https://api.cloudflare.com/client/v4`. */
+/** A stand-in for Cloudflare's API and its managed image registry. */
 export class FakeCloudflare {
   readonly workers = new Map<string, FakeWorker>();
   /** Every request, as `METHOD /path`. */
@@ -85,19 +94,90 @@ export class FakeCloudflare {
   /** Runs when a request is done, before its answer; it may never return. */
   hook: (method: string, path: string) => Promise<void> | void = () => {};
   readonly #namespaces = new Map<string, string>();
+  readonly #namespaceList = new Map<
+    string,
+    { script: string; class: string }
+  >();
   readonly #applications = new Map<string, Application>();
-  readonly #server = Deno.serve(
-    { hostname: "127.0.0.1", port: 0, onListen: () => {} },
-    (request) => this.#serve(request),
-  );
+  readonly #manifests = new Map<
+    string,
+    { type: string; body: Uint8Array }
+  >();
+  readonly #tags = new Map<string, string>();
+  readonly #server: Deno.HttpServer<Deno.NetAddr>;
+  readonly #registry: Deno.HttpServer<Deno.NetAddr>;
+
+  constructor(certificate: { cert: string; key: string }) {
+    this.#server = Deno.serve(
+      { hostname: "127.0.0.1", port: 0, onListen: () => {} },
+      (request) => this.#serve(request),
+    );
+    this.#registry = Deno.serve(
+      {
+        hostname: "127.0.0.1",
+        port: 0,
+        cert: certificate.cert,
+        key: certificate.key,
+        onListen: () => {},
+      },
+      (request) => this.#registryRequest(request),
+    );
+  }
 
   get url(): string {
     return `http://127.0.0.1:${this.#server.addr.port}/client/v4`;
   }
 
+  /** The managed registry's host and port. */
+  get registry(): string {
+    return `127.0.0.1:${this.#registry.addr.port}`;
+  }
+
+  /** Names of the container applications deployed. */
+  get applicationNames(): string[] {
+    return [...this.#applications.values()].map(({ name }) => name);
+  }
+
+  /** Image repositories and tags in the fake registry. */
+  get imageTags(): Record<string, string[]> {
+    const repositories: Record<string, string[]> = {};
+    for (const reference of this.#tags.keys()) {
+      const separator = reference.lastIndexOf(":");
+      const repository = reference.slice(0, separator);
+      (repositories[repository] ??= []).push(
+        reference.slice(separator + 1),
+      );
+    }
+    return repositories;
+  }
+
+  /** Add an image tag, as a successful `docker push` would. */
+  addImage(reference: string): void {
+    const prefix = `${this.registry}/`;
+    const path = reference.startsWith(prefix)
+      ? reference.slice(prefix.length)
+      : reference;
+    const separator = path.lastIndexOf(":");
+    const repository = path.slice(0, separator);
+    const tag = path.slice(separator + 1);
+    const body = new TextEncoder().encode(JSON.stringify({
+      schemaVersion: 2,
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      config: { mediaType: "application/vnd.oci.image.config.v1+json" },
+      layers: [],
+    }));
+    const digest = `sha256:${createHash("sha256").update(body).digest("hex")}`;
+    this.#manifests.set(digest, {
+      type: "application/vnd.oci.image.manifest.v1+json",
+      body,
+    });
+    this.#tags.set(`${repository}:${tag}`, digest);
+  }
+
   [Symbol.asyncDispose](): Promise<void> {
     // A held request never finishes, so do not wait for it.
     void this.#server.shutdown();
+    void this.#registry.shutdown();
     return Promise.resolve();
   }
 
@@ -133,13 +213,56 @@ export class FakeCloudflare {
     }
   }
 
-  #namespaceId(script: string): string {
-    let id = this.#namespaces.get(script);
+  #namespaceId(script: string, className: string): string {
+    const key = `${script}:${className}`;
+    let id = this.#namespaces.get(key);
     if (id === undefined) {
       id = crypto.randomUUID().replaceAll("-", "");
-      this.#namespaces.set(script, id);
+      this.#namespaces.set(key, id);
+      this.#namespaceList.set(id, { script, class: className });
     }
     return id;
+  }
+
+  #versionResponse(name: string, version: FakeVersion) {
+    const bindings = version.metadata.bindings
+      // Cloudflare never returns a secret's value.
+      .map((each) => {
+        const binding = each.type === "secret_text"
+          ? { ...each, text: undefined }
+          : { ...each };
+        if (
+          binding.type === "durable_object_namespace" &&
+          binding.class_name !== undefined
+        ) {
+          return {
+            ...binding,
+            namespace_id: binding.namespace_id ??
+              this.#namespaceId(name, binding.class_name),
+            script_name: binding.script_name ?? name,
+          };
+        }
+        return binding;
+      });
+    const env = Object.fromEntries(
+      bindings.map(({ name: bindingName, ...binding }) => [
+        bindingName ?? "",
+        binding,
+      ]),
+    );
+    return {
+      id: version.id,
+      number: 1,
+      metadata: { created_on: version.createdAt },
+      annotations: {},
+      bindings,
+      env,
+      resources: {
+        bindings,
+        script: { etag: version.id, handlers: ["fetch"] },
+        script_runtime: { containers: version.metadata.containers },
+      },
+    };
   }
 
   async #answer(request: Request, path: string): Promise<unknown> {
@@ -159,10 +282,17 @@ export class FakeCloudflare {
       path.startsWith(`${containers}/registries/`) &&
       path.endsWith("/credentials")
     ) {
-      return { username: "fake", password: "fake-password" };
+      return { username: REGISTRY_USER, password: REGISTRY_PASSWORD };
+    }
+    if (path === `${containers}/registries` && request.method === "POST") {
+      return {
+        registry_host: this.registry,
+        username: REGISTRY_USER,
+        password: REGISTRY_PASSWORD,
+      };
     }
     if (path === `${containers}/image-preparations`) {
-      return { status: "ready" };
+      return { status: "ready", image: "" };
     }
     const applications = `${containers}/applications`;
     if (path === applications) {
@@ -190,16 +320,8 @@ export class FakeCloudflare {
           throw new Refusal(404, 1000, "Application not found.");
         }
         const patch = ApplicationPatch.parse(await request.json());
-        const changed: Application = { ...found };
-        if (patch.name !== undefined) changed.name = patch.name;
-        if (patch.scheduling_policy !== undefined) {
-          changed.scheduling_policy = patch.scheduling_policy;
-        }
-        if (patch.durable_objects !== undefined) {
-          changed.durable_objects = patch.durable_objects;
-        }
-        this.#applications.set(id, changed);
-        return changed;
+        this.#applications.set(id, { ...found, ...patch } as Application);
+        return this.#applications.get(id);
       }
       if (request.method === "DELETE") {
         if (!this.#applications.delete(id)) {
@@ -211,21 +333,49 @@ export class FakeCloudflare {
     }
     if (path === `${account}/workers/subdomain`) return { subdomain: "fake" };
     if (path === `${account}/workers/durable_objects/namespaces`) {
-      return [...this.workers].flatMap(([script]) => [{
-        id: this.#namespaceId(script),
-        script,
-        class: "PiAgent",
-        name: `${script}_PiAgent`,
+      return [...this.#namespaceList].map(([id, item]) => ({
+        id,
+        script: item.script,
+        class: item.class,
+        name: `${item.script}_${item.class}`,
         use_sqlite: true,
-      }]);
+      }));
+    }
+    if (path === `${account}/workers/workers` && request.method === "GET") {
+      return [...this.workers.keys()].map((workerName) => ({
+        id: workerName,
+        name: workerName,
+        script: workerName,
+        preview: undefined,
+        dispatch_namespace: undefined,
+      }));
+    }
+    if (path === `${account}/workers/workers` && request.method === "POST") {
+      const body = await request.json() as { name: string };
+      this.workers.set(
+        body.name,
+        this.workers.get(body.name) ?? {
+          versions: [],
+        },
+      );
+      return {
+        id: body.name,
+        name: body.name,
+        subdomain: { enabled: true, previews_enabled: false },
+      };
     }
     if (path === `${account}/storage/kv/namespaces`) return [];
     if (path.startsWith(`${account}/workers/tails/by-consumer/`)) return [];
     const [, kind, name, rest = ""] =
       /^\/accounts\/\w+\/workers\/(scripts|services|workers)\/([^/]+)(?:\/(.+))?$/
         .exec(path) ?? [];
-    if (kind === "scripts" && rest === "" && request.method === "PUT") {
-      return this.#upload(name, await request.formData());
+    if (kind === "scripts" && (rest === "" || rest === "versions")) {
+      if (
+        (request.method === "PUT" && rest === "") ||
+        (request.method === "POST" && rest === "versions")
+      ) {
+        return this.#upload(name, await request.formData());
+      }
     }
     const worker = name ? this.workers.get(name) : undefined;
     if (kind && !worker) throw noWorker();
@@ -233,66 +383,75 @@ export class FakeCloudflare {
     const live = worker.versions.at(-1)!;
     if (kind === "services") {
       if (request.method === "DELETE") {
-        this.workers.delete(name);
+        this.#deleteWorker(name);
         return null;
       }
       return {
         default_environment: {
           environment: "production",
-          script: { tag: "tag", tags: [], last_deployed_from: "wrangler" },
+          script: { tag: "tag", tags: [], last_deployed_from: "cf" },
         },
       };
     }
     if (kind === "workers" && rest === "") {
-      return { id: name, name, subdomain: { enabled: true } };
+      if (request.method === "DELETE") {
+        this.#deleteWorker(name);
+        return null;
+      }
+      return {
+        id: name,
+        name,
+        subdomain: { enabled: true, previews_enabled: false },
+      };
+    }
+    if (kind === "workers" && rest.startsWith("versions")) {
+      const given = rest.slice("versions".length).replace(/^\//, "");
+      if (given === "") {
+        return {
+          items: worker.versions.map((version) =>
+            this.#versionResponse(name, version)
+          ),
+        };
+      }
+      const wanted = given === "latest" ? live.id : given;
+      const version = worker.versions.find(({ id }) => id === wanted);
+      if (!version) throw new Refusal(404, 10021, "No such version.");
+      return this.#versionResponse(name, version);
+    }
+    if (kind === "workers" && rest === "deployments") {
+      return { deployments: [] };
+    }
+    if (kind === "workers" && rest === "subdomain") {
+      return { enabled: true, previews_enabled: false };
     }
     if (rest === "deployments") {
       const deployment = {
-        ...{ id: live.id, source: "wrangler", strategy: "percentage" },
-        ...{ created_on: live.createdAt, author_email: "a@example.invalid" },
+        id: live.id,
+        source: "cf",
+        strategy: "percentage",
+        created_on: live.createdAt,
+        author_email: "a@example.invalid",
         versions: [{ version_id: live.id, percentage: 100 }],
       };
       return { deployments: [deployment] };
     }
     if (rest.startsWith("versions/")) {
-      const version = worker.versions
-        .find(({ id }) => id === rest.slice("versions/".length));
+      const wanted = rest.slice("versions/".length);
+      const version = worker.versions.find(({ id }) =>
+        wanted === "latest" ? id === live.id : id === wanted
+      );
       if (!version) throw new Refusal(404, 10021, "No such version.");
-      const bindings = version.metadata.bindings
-        // Cloudflare never returns a secret's value.
-        .map((each) => {
-          const binding = each.type === "secret_text"
-            ? { ...each, text: undefined }
-            : { ...each };
-          if (
-            binding.type === "durable_object_namespace" &&
-            binding.class_name === "PiAgent" &&
-            binding.namespace_id === undefined
-          ) {
-            return {
-              ...binding,
-              namespace_id: this.#namespaceId(name),
-              script_name: name,
-            };
-          }
-          return binding;
-        });
-      return {
-        ...{ id: version.id, number: 1, annotations: {} },
-        metadata: { created_on: version.createdAt },
-        resources: {
-          bindings,
-          script: { handlers: ["fetch"] },
-          script_runtime: {},
-        },
-      };
+      return this.#versionResponse(name, version);
     }
     if (rest === "subdomain") return { enabled: true, previews_enabled: false };
     if (rest === "references") return { services: { incoming: [] } };
     if (rest === "secrets") {
       return live.metadata.bindings
         .filter(({ type }) => type === "secret_text")
-        .map(({ name, type }) => ({ name, type }));
+        .map(({ name: bindingName, type }) => ({
+          name: bindingName,
+          type,
+        }));
     }
     // A new version without the secret, deployed at once.
     const [, secret] = /^secrets\/([^/]+)$/.exec(rest) ?? [];
@@ -308,9 +467,28 @@ export class FakeCloudflare {
       });
       return null;
     }
-    if (rest === "script-settings" || rest === "settings") return {};
+    if (rest === "settings" || rest === "script-settings") {
+      if (rest === "settings") {
+        return {
+          bindings: live.metadata.bindings,
+          compatibility_date: "2026-12-10",
+          compatibility_flags: ["nodejs_compat", "experimental"],
+        };
+      }
+      return {};
+    }
     if (rest === "routes" || rest === "schedules") return [];
     return this.#unknown(request.method, path);
+  }
+
+  #deleteWorker(name: string): void {
+    this.workers.delete(name);
+    for (const [key, id] of this.#namespaces) {
+      if (key.startsWith(`${name}:`)) {
+        this.#namespaces.delete(key);
+        this.#namespaceList.delete(id);
+      }
+    }
   }
 
   #unknown(method: string, path: string): never {
@@ -324,19 +502,31 @@ export class FakeCloudflare {
       name,
       Metadata.parse(JSON.parse(String(metadata))),
     );
+    for (const className of Object.keys(version.metadata.exports ?? {})) {
+      this.#namespaceId(name, className);
+    }
     return {
-      ...{ id: name, tag: "tag", etag: version.id },
-      ...{ deployment_id: version.id, startup_time_ms: 1 },
+      version_id: version.id,
+      tag: version.id,
+      etag: version.id,
+      deployment_id: version.id,
+      startup_time_ms: 1,
+      default_environment: "production",
+      has_preview: true,
+      ...this.#versionResponse(name, version),
     };
   }
 
   #store(name: string, metadata: FakeVersion["metadata"]): FakeVersion {
     const worker: FakeWorker = this.workers.get(name) ?? { versions: [] };
-    // What Wrangler asks to keep comes from the live version.
     const { keep_bindings: keep = [], ...rest } = metadata;
-    const given = new Set(rest.bindings.map(({ name }) => name));
+    const given = new Set(
+      rest.bindings.map(({ name: bindingName }) => bindingName),
+    );
     const kept = (worker.versions.at(-1)?.metadata.bindings ?? [])
-      .filter(({ name, type }) => keep.includes(type) && !given.has(name));
+      .filter(({ name: bindingName, type }) =>
+        keep.includes(type) && !given.has(bindingName)
+      );
     metadata = { ...rest, bindings: [...rest.bindings, ...kept] };
     const version = {
       id: this.nextVersionId ?? crypto.randomUUID(),
@@ -346,5 +536,72 @@ export class FakeCloudflare {
     worker.versions.push(version);
     this.workers.set(name, worker);
     return version;
+  }
+
+  async #registryRequest(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const { method } = request;
+    const login = `Basic ${btoa(`${REGISTRY_USER}:${REGISTRY_PASSWORD}`)}`;
+    if (request.headers.get("Authorization") !== login) {
+      return new Response("", {
+        status: 401,
+        headers: { "WWW-Authenticate": 'Basic realm="registry"' },
+      });
+    }
+    if (url.pathname === "/v2/") return Response.json({});
+    if (url.pathname === "/v2/gc/layers") return Response.json({});
+    if (url.pathname === "/v2/_catalog") {
+      return Response.json({ repositories: this.imageTags });
+    }
+    const [, repository, kind, reference] =
+      /^\/v2\/(.+)\/(blobs|manifests)\/(.+)$/.exec(url.pathname) ?? [];
+    if (kind === "manifests" && repository && reference) {
+      const tagged = `${repository}:${reference}`;
+      if (method === "PUT") {
+        const body = new Uint8Array(await request.arrayBuffer());
+        const digest = `sha256:${
+          createHash("sha256").update(body).digest("hex")
+        }`;
+        this.#manifests.set(digest, {
+          type: request.headers.get("Content-Type") ?? "",
+          body,
+        });
+        if (!reference.startsWith("sha256:")) {
+          this.#tags.set(tagged, digest);
+        }
+        return new Response("", {
+          status: 201,
+          headers: { "Docker-Content-Digest": digest },
+        });
+      }
+      const digest = this.#tags.get(tagged) ??
+        (reference.startsWith("sha256:") ? reference : undefined);
+      const manifest = digest === undefined
+        ? undefined
+        : this.#manifests.get(digest);
+      if (manifest === undefined || digest === undefined) {
+        return Response.json({ errors: [] }, { status: 404 });
+      }
+      if (method === "DELETE") {
+        if (this.#tags.get(tagged) !== undefined) this.#tags.delete(tagged);
+        else {
+          for (const [key, value] of this.#tags) {
+            if (value === digest) this.#tags.delete(key);
+          }
+        }
+        return new Response("", { status: 202 });
+      }
+      return new Response(
+        method === "HEAD" ? null : new Uint8Array(manifest.body),
+        {
+          headers: {
+            "Content-Type": manifest.type,
+            "Content-Length": String(manifest.body.length),
+            "Docker-Content-Digest": digest,
+          },
+        },
+      );
+    }
+    return this.#unknown(method, url.pathname);
   }
 }

@@ -8,7 +8,7 @@
  *
  * It needs `npm ci` in `app/`, a signed-in `swamp`, Git, and Docker for the
  * container backend; the Pi steps use their scripted Workers AI stand-in, so
- * they spend no model tokens. The app runs in `wrangler dev` beside a test-only
+ * they spend no model tokens. The app runs in `cf dev` beside a test-only
  * Worker, both on Cloudflare's local Artifacts simulator: nothing is deployed
  * to Cloudflare.
  *
@@ -17,7 +17,7 @@
  *   auth run kill unsent restart alarm     # Pi on a scripted model
  *   code codekill followup                 # Pi on code
  *   ladder container readonly              # Pi's backends and read-only mode
- *   deploy                                 # Wrangler, against a fake account
+ *   deploy                                 # cf, against a fake account
  *
  * `kill`, `restart`, and `codekill` kill the app while the model answers, so
  * the turn is replayed or asked again. `deploy` holds its one prompt before it
@@ -67,6 +67,16 @@ async function main(names: string[]): Promise<void> {
     await Promise.all([dev.start(), repo.create()]);
     const { body } = await app("/v3/info");
     check(body.protocol === PROTOCOL_VERSION, "the app is up", body);
+    const created = await artifacts.create("namespace-probe");
+    const probe = await app(
+      `/v3/probe-repo?name=${encodeURIComponent(created.name)}`,
+    );
+    check(
+      probe.status === 200 && probe.body.name === created.name &&
+        probe.body.remote === created.remote,
+      "the app's Artifacts binding sees the repo the helper created",
+      probe.body,
+    );
     for (const [name, [title, step]] of Object.entries(steps)) {
       if (names.length && !names.includes(name)) continue;
       console.log(`\n${name}: ${title}`);
@@ -77,8 +87,8 @@ async function main(names: string[]): Promise<void> {
     console.log("\nclean: The tokens stay out of data and logs");
     const own = await leaks(dir, TOKEN);
     check(
-      own === `${dir}/app/wrangler.json`,
-      "only the app's temporary configuration has its token",
+      own === "",
+      "no file has the app's token",
       own,
     );
     // Swamp's data, the checkouts, the log, and the app's storage.

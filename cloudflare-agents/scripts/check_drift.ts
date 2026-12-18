@@ -34,7 +34,8 @@ export const APP_PACKAGES = [
   "@earendil-works/pi-durable",
   "@earendil-works/pi-schema",
   "@earendil-works/pi-telemetry",
-  "wrangler",
+  "cf",
+  "@cloudflare/vite-plugin",
   "@cloudflare/workers-types",
 ] as const;
 

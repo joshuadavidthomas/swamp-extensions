@@ -46,7 +46,8 @@ function pinned(): Pinned {
     app: new Map([
       ["agents", "0.37.1"],
       ["@cloudflare/computer", "0.11.6"],
-      ["wrangler", "4.175.0"],
+      ["cf", "1.2.0"],
+      ["@cloudflare/vite-plugin", "2.2.0"],
       ["@cloudflare/workers-types", "5.20261216.1"],
     ]),
     computerd: "0.11.6",
@@ -57,7 +58,8 @@ function latest(): Map<string, Latest> {
   const versions: Array<[string, string]> = [
     ["agents", "0.37.1"],
     ["@cloudflare/computer", "0.11.6"],
-    ["wrangler", "4.175.0"],
+    ["cf", "1.2.0"],
+    ["@cloudflare/vite-plugin", "2.2.0"],
     ["@cloudflare/workers-types", "5.20261216.1"],
   ];
   return new Map(
@@ -132,15 +134,15 @@ Deno.test("every package behind is reported with pinned and latest versions", ()
     version: "0.38.0",
     manifest: manifest("agents", "0.38.0"),
   });
-  current.set("wrangler", {
-    version: "4.176.0",
-    manifest: manifest("wrangler", "4.176.0"),
+  current.set("cf", {
+    version: "1.3.0",
+    manifest: manifest("cf", "1.3.0"),
   });
   const body = report(pinned(), current) ?? "";
   for (
     const line of [
       "- `agents`: pinned `0.37.1`, latest `0.38.0`",
-      "- `wrangler`: pinned `4.175.0`, latest `4.176.0`",
+      "- `cf`: pinned `1.2.0`, latest `1.3.0`",
       "deno task pack",
     ]
   ) assertStringIncludes(body, line);
@@ -220,7 +222,8 @@ Deno.test("fetchLatest reads each latest manifest from the registry", async () =
       "@earendil-works/pi-durable",
       "@earendil-works/pi-schema",
       "@earendil-works/pi-telemetry",
-      "wrangler",
+      "cf",
+      "@cloudflare/vite-plugin",
       "@cloudflare/workers-types",
     ].map(latestUrl).sort(),
   );
@@ -267,9 +270,9 @@ Deno.test("the exit status tells drift from no drift", async () => {
     0,
   );
   const behind = latest();
-  behind.set("wrangler", {
-    version: "4.176.0",
-    manifest: manifest("wrangler", "4.176.0"),
+  behind.set("cf", {
+    version: "1.3.0",
+    manifest: manifest("cf", "1.3.0"),
   });
   assertEquals(
     await run(

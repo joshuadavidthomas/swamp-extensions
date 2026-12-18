@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/** Tests of the deployment behavior, with Cloudflare and Wrangler faked. */
+/** Tests of the deployment behavior, with Cloudflare and cf faked. */
 import {
   assert,
   assertEquals,
@@ -7,32 +7,40 @@ import {
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.14";
 import type { z } from "npm:zod@4";
-import { MARKER } from "./_lib/app_files.ts";
+import { MARKER, resolveContainerImage } from "./_lib/app_files.ts";
 import {
   Deployment,
   type DeploymentContext,
   type DeploymentGlobals,
 } from "./_lib/deployments.ts";
+import {
+  Cf,
+  type Cloudflare,
+  type ContainerApplication,
+  type DeployedWorker,
+} from "./_lib/cloudflare.ts";
 import { CloudflareAgentsError } from "./_lib/errors.ts";
-import { runCommand } from "./_lib/process.ts";
+import { type Command, runCommand } from "./_lib/process.ts";
 import { type JsonRecord, PROTOCOL_VERSION } from "./_lib/schemas.ts";
 import { appReply, FakeApp, TOKEN } from "./_lib/test_support.ts";
-import type { Command } from "./_lib/process.ts";
-import {
-  type Cloudflare,
-  type DeployedWorker,
-  Wrangler,
-} from "./_lib/wrangler.ts";
 import { behavior } from "./deployment.ts";
 
 const root = new URL("../..", import.meta.url).pathname;
 
-/** An account with Workers, as Wrangler leaves them, and the folders it deployed from. */
+interface FakeImage {
+  name: string;
+  tags: string[];
+}
+
+/** An account with Workers, as cf leaves them, and the folders it deployed from. */
 class FakeAccount implements Cloudflare {
   readonly workers = new Map<string, DeployedWorker>();
-  readonly secrets: Record<string, string>[] = [];
-  readonly configs: JsonRecord[] = [];
+  readonly secrets: Record<string, string>[];
   readonly dirs: string[] = [];
+  readonly appFiles: string[][] = [];
+  readonly envs: Record<string, string>[] = [];
+  readonly containerApplications: ContainerApplication[] = [];
+  readonly imageRegistry: FakeImage[] = [];
   /** Every call that changes something, in order. */
   readonly changes: string[] = [];
   urls: string[] = [];
@@ -42,8 +50,18 @@ class FakeAccount implements Cloudflare {
   follow?: FakeApp;
   #versions = 0;
 
-  connect = (dir: string): Promise<Cloudflare> => {
+  constructor() {
+    this.secrets = [];
+  }
+
+  connect = (
+    dir: string,
+    _ctx: DeploymentContext,
+    env: Record<string, string>,
+  ): Promise<Cloudflare> => {
     this.dirs.push(dir);
+    this.envs.push(env);
+    this.appFiles.push([...Deno.readDirSync(dir)].map((entry) => entry.name));
     return Promise.resolve(this);
   };
 
@@ -51,20 +69,22 @@ class FakeAccount implements Cloudflare {
     return Promise.resolve(this.workers.get(name));
   }
 
-  async deploy(secrets: Record<string, string>) {
-    const text = await Deno.readTextFile(`${this.dirs.at(-1)}/wrangler.json`);
-    const config = JSON.parse(text);
+  deploy(secrets: Record<string, string>) {
+    const env = this.envs.at(-1) ?? {};
+    const name = env.SWAMP_AGENTS_WORKER_NAME ?? "swamp-agents";
     const versionId = `version-${++this.#versions}`;
-    this.configs.push(config);
     this.secrets.push(secrets);
-    this.changes.push(`deploy ${config.name}`);
-    this.workers.set(config.name, {
+    this.changes.push(`deploy ${name}`);
+    this.workers.set(name, {
       versionId,
       deployedAt: new Date().toISOString(),
-      vars: config.vars,
+      vars: {
+        [MARKER]: env.SWAMP_AGENTS_MARKER ?? "",
+        PI_MODEL: env.SWAMP_AGENTS_PI_MODEL ?? "",
+      },
     });
     this.#live(versionId);
-    return { versionId, urls: this.urls };
+    return Promise.resolve({ versionId, urls: this.urls });
   }
 
   /** A new version is live, and the app answers with it. */
@@ -72,6 +92,44 @@ class FakeAccount implements Cloudflare {
     if (this.follow) {
       this.follow.info = { ...this.follow.info, version: versionId };
     }
+  }
+
+  applications(name: string): Promise<ContainerApplication[]> {
+    return Promise.resolve(
+      this.containerApplications.filter((application) =>
+        application.name === name
+      ),
+    );
+  }
+
+  deleteApplication(id: string): Promise<void> {
+    this.changes.push(`delete application ${id}`);
+    const index = this.containerApplications.findIndex((each) =>
+      each.id === id
+    );
+    if (index >= 0) this.containerApplications.splice(index, 1);
+    return Promise.resolve();
+  }
+
+  images(): Promise<FakeImage[]> {
+    return Promise.resolve(this.imageRegistry.map(({ name, tags }) => ({
+      name,
+      tags: [...tags],
+    })));
+  }
+
+  deleteImage(reference: string): Promise<void> {
+    this.changes.push(`delete image ${reference}`);
+    const index = reference.lastIndexOf(":");
+    const name = reference.slice(0, index);
+    const tag = reference.slice(index + 1);
+    const image = this.imageRegistry.find((each) =>
+      each.name === name && each.tags.includes(tag)
+    );
+    if (image) {
+      image.tags = image.tags.filter((each) => each !== tag);
+    }
+    return Promise.resolve();
   }
 
   remove(name: string): Promise<void> {
@@ -138,17 +196,21 @@ Deno.test("deploy uploads the app with its token and records its address", async
   assertEquals(record.ready, true);
   assertEquals(record.problem, undefined);
 
-  const [config] = account.configs;
-  const vars = config.vars as JsonRecord;
-  assertEquals(config.name, "swamp-agents");
-  assertEquals(vars.PI_MODEL, "@cf/other/model");
-  assertEquals(vars[MARKER], "@josh/cloudflare-agents:definition-1");
-  assertEquals(config.artifacts, [{
-    binding: "ARTIFACTS",
-    namespace: "my-pi",
-  }]);
+  const env = account.envs[0]!;
+  assertEquals(env.SWAMP_AGENTS_WORKER_NAME, "swamp-agents");
+  assertEquals(env.SWAMP_AGENTS_PI_MODEL, "@cf/other/model");
+  assertEquals(env.SWAMP_AGENTS_ARTIFACTS_NAMESPACE, "my-pi");
+  assertEquals(
+    env.SWAMP_AGENTS_MARKER,
+    "@josh/cloudflare-agents:definition-1",
+  );
+  assertEquals(env.SWAMP_AGENTS_DOCKERFILE, undefined);
+  assertEquals(env.SWAMP_AGENTS_IMAGE_REFERENCE, undefined);
   assertEquals(account.secrets, [{ AGENT_TOKEN: TOKEN }]);
-  assert(!JSON.stringify(account.configs).includes(TOKEN));
+  assert(!JSON.stringify(env).includes(TOKEN));
+  const files = account.appFiles[0]!;
+  assert(files.includes("cloudflare.config.ts"));
+  assert(files.includes("vite.config.ts"));
   assert(!JSON.stringify(ctx.stored).includes(TOKEN));
   assertEquals(await exists(account.dirs[0]), false, "the folder is gone");
 });
@@ -159,10 +221,7 @@ Deno.test("deploy defaults the Artifacts namespace to default", async () => {
   account.urls = [app.url];
   const ctx = contextOf();
   await new Deployment(ctx, account.connect).deploy(args());
-  assertEquals(account.configs[0].artifacts, [{
-    binding: "ARTIFACTS",
-    namespace: "default",
-  }]);
+  assertEquals(account.envs[0]!.SWAMP_AGENTS_ARTIFACTS_NAMESPACE, "default");
 });
 
 Deno.test("the Artifacts namespace must be a valid name", () => {
@@ -184,6 +243,112 @@ Deno.test("the Artifacts namespace must be a valid name", () => {
   );
 });
 
+Deno.test("deploy uses the shipped Dockerfile by default", async () => {
+  await using app = new FakeApp();
+  const account = new FakeAccount();
+  account.urls = [app.url];
+  await new Deployment(contextOf(), account.connect).deploy(args());
+  assertEquals(account.envs[0]!.SWAMP_AGENTS_DOCKERFILE, undefined);
+  assertEquals(await exists(`${root}app/container/Dockerfile`), true);
+});
+
+Deno.test("deploy passes a caller's Dockerfile or prebuilt image", async () => {
+  await using app = new FakeApp();
+  const directDir = await Deno.makeTempDir();
+  const direct = `${directDir}/Dockerfile`;
+  try {
+    await Deno.writeTextFile(
+      direct,
+      'FROM scratch\nENTRYPOINT ["/usr/local/bin/computerd"]\n',
+    );
+    const account = new FakeAccount();
+    account.urls = [app.url];
+    await new Deployment(
+      contextOf({ containerImage: direct }),
+      account.connect,
+    ).deploy(args());
+    assertEquals(
+      account.envs[0]!.SWAMP_AGENTS_DOCKERFILE,
+      await Deno.realPath(direct),
+    );
+    assertEquals(account.envs[0]!.SWAMP_AGENTS_IMAGE_REFERENCE, undefined);
+
+    const reference =
+      "registry.cloudflare.com/0123456789abcdef0123456789abcdef/my-agent:1.2.3";
+    const other = new FakeAccount();
+    other.urls = [app.url];
+    await new Deployment(
+      contextOf({ containerImage: reference }),
+      other.connect,
+    ).deploy(args());
+    assertEquals(
+      other.envs[0]!.SWAMP_AGENTS_IMAGE_REFERENCE,
+      reference,
+    );
+    assertEquals(other.envs[0]!.SWAMP_AGENTS_DOCKERFILE, undefined);
+  } finally {
+    await Deno.remove(directDir, { recursive: true });
+  }
+});
+
+Deno.test("containerImage accepts an existing Dockerfile or an image reference", async () => {
+  assertEquals(await resolveContainerImage(undefined), {
+    kind: "dockerfile",
+  });
+  const fileDir = await Deno.makeTempDir();
+  const file = `${fileDir}/Dockerfile`;
+  try {
+    await Deno.writeTextFile(file, "FROM scratch\n");
+    assertEquals(
+      await resolveContainerImage(file),
+      { kind: "dockerfile", path: await Deno.realPath(file) },
+    );
+  } finally {
+    await Deno.remove(fileDir, { recursive: true });
+  }
+  for (
+    const reference of [
+      "nginx:latest",
+      "ghcr.io/example/agent:1.2.3",
+      `registry.cloudflare.com/0123456789abcdef0123456789abcdef/app@sha256:${
+        "a".repeat(64)
+      }`,
+      `0123456789abcdef0123456789abcdef/app@sha256:${"a".repeat(64)}`,
+    ]
+  ) {
+    assertEquals(await resolveContainerImage(reference), {
+      kind: "reference",
+      reference,
+    });
+  }
+  for (const bad of ["", "Dockerfile", "./no-such/Dockerfile", "not a ref"]) {
+    await assertRejects(
+      () => resolveContainerImage(bad),
+      CloudflareAgentsError,
+    );
+  }
+  const dir = await Deno.makeTempDir();
+  try {
+    await assertRejects(
+      () => resolveContainerImage(dir),
+      CloudflareAgentsError,
+      "directory",
+    );
+  } finally {
+    await Deno.remove(dir);
+  }
+});
+
+Deno.test("deploy refuses a bad containerImage before making a folder", async () => {
+  const account = new FakeAccount();
+  const ctx = contextOf({ containerImage: "./no-such/Dockerfile" });
+  await assertRejects(
+    () => new Deployment(ctx, account.connect).deploy(args()),
+    CloudflareAgentsError,
+  );
+  assertEquals(account.dirs, []);
+});
+
 Deno.test("deploy can be repeated", async () => {
   await using app = new FakeApp();
   const account = new FakeAccount();
@@ -203,7 +368,7 @@ Deno.test("deploy leaves a Worker alone that this behavior did not make", async 
   account.urls = [app.url];
   const other = {
     versionId: "theirs",
-    deployedAt: "",
+    deployedAt: new Date().toISOString(),
     vars: {},
   };
   account.workers.set("swamp-agents", other);
@@ -284,6 +449,8 @@ Deno.test("status reports what Cloudflare has and whether the app answers", asyn
   await deployment.status();
   assertEquals(ctx.stored.at(-1)!.ready, true);
   assertEquals(ctx.stored.at(-1)!.url, app.url);
+  assertEquals(ctx.stored.at(-1)!.versionId, "version-1");
+  assert(ctx.stored.at(-1)!.deployedAt !== undefined);
 
   const wrongToken = contextOf(
     { agentToken: "another-token-123456" },
@@ -301,19 +468,37 @@ Deno.test("status reports what Cloudflare has and whether the app answers", asyn
   assertEquals(app.calls.length, calls, "its token goes to no one else's app");
 });
 
-Deno.test("delete asks first, deletes only its own Worker, and checks that it is gone", async () => {
+Deno.test("delete asks first, deletes applications, images, then its Worker, and checks that it is gone", async () => {
   await using app = new FakeApp();
   const account = new FakeAccount();
   account.urls = [app.url];
   const ctx = contextOf();
   const deployment = new Deployment(ctx, account.connect);
   await deployment.deploy(args());
+  account.containerApplications.push({
+    id: "app-1",
+    name: "swamp-agents-piagent",
+  });
+  account.imageRegistry.push(
+    {
+      name: "swamp-agents-piagent-app",
+      tags: ["tag1", "tag2"],
+    },
+    {
+      name: "cloudflare-build/abc/swamp-agents-piagent-app",
+      tags: ["build"],
+    },
+    { name: "someone-else", tags: ["keep"] },
+  );
+  account.changes.length = 0;
 
   await assertRejects(
     () => deployment.delete({ deleteConversations: false }),
     CloudflareAgentsError,
     "deletes every conversation",
   );
+  assertEquals(account.containerApplications.length, 1);
+  assertEquals(account.workers.size, 1);
   await assertRejects(
     () =>
       new Deployment(contextOf({}, "definition-2"), account.connect)
@@ -328,77 +513,116 @@ Deno.test("delete asks first, deletes only its own Worker, and checks that it is
     "still has swamp-agents",
   );
   assertEquals(ctx.stored.at(-1)!.status, "deployed");
+  assertEquals(account.containerApplications.length, 0);
+  assertEquals(
+    account.imageRegistry.find(({ name }) => name === "someone-else")?.tags,
+    ["keep"],
+  );
   account.deletes = true;
+  account.containerApplications.push({
+    id: "app-2",
+    name: "swamp-agents-piagent",
+  });
+  account.imageRegistry.push({
+    name: "swamp-agents-piagent-app",
+    tags: ["tag3"],
+  });
+  account.changes.length = 0;
   await deployment.delete({ deleteConversations: true });
   assertEquals(account.workers.size, 0);
   assertEquals(ctx.stored.at(-1)!.status, "deleted");
   assertEquals(ctx.stored.at(-1)!.url, undefined);
+  const order = account.changes;
+  assert(order[0]!.startsWith("delete application"), order.join(", "));
+  assert(order.includes("delete image swamp-agents-piagent-app:tag3"));
+  assertEquals(order.at(-1), "delete swamp-agents");
+  assertEquals(
+    account.imageRegistry.filter(({ tags }) => tags.length > 0).map(
+      ({ name }) => name,
+    ),
+    ["someone-else"],
+  );
   // Nothing is left to delete, which is what was asked for.
   await deployment.delete({ deleteConversations: true });
   assertEquals(ctx.stored.at(-1)!.status, "deleted");
 });
 
-/** Wrangler's runs, each answered by `answer` with what it reports. */
-function fakeWrangler(
+/** cf's runs, each answered by `answer`. */
+function fakeCf(
   answer: (
-    args: string[],
-  ) => { code?: number; report?: JsonRecord; stdout?: string },
+    command: Command,
+    cfArgs: string[],
+  ) => { code?: number; stdout?: string; stderr?: string },
 ) {
-  const runs: { command: Command; secretsFile?: string }[] = [];
-  const run = async (command: Command) => {
-    const file = command.args.find((arg) => arg.startsWith("--secrets-file="))
-      ?.slice("--secrets-file=".length);
-    runs.push({
-      command,
-      secretsFile: file && await Deno.readTextFile(file),
+  const runs: Command[] = [];
+  const run = (command: Command) => {
+    const cfArgs = command.file === "npx" && command.args[0] === "cf"
+      ? command.args.slice(1)
+      : [];
+    runs.push(command);
+    return Promise.resolve({
+      code: 0,
+      stdout: "",
+      stderr: "",
+      ...answer(command, cfArgs),
     });
-    const { code = 0, report, stdout = "" } = answer(command.args);
-    const output = command.env.WRANGLER_OUTPUT_FILE_PATH;
-    if (report && output) {
-      await Deno.writeTextFile(output, JSON.stringify(report) + "\n");
-    }
-    return { code, stdout, stderr: "" };
   };
   return { runs, run };
 }
 
-Deno.test("Wrangler gets the secrets in a private file only, never in its arguments or environment", async () => {
+Deno.test("cf gets app secrets in a private file only, never in its arguments or environment", async () => {
   const dir = await Deno.makeTempDir();
   const apiToken = `api-${crypto.randomUUID()}`;
-  const { runs, run } = fakeWrangler(([, ...command]) =>
-    command[0] === "deploy"
-      ? {
-        report: {
-          type: "deploy",
-          version_id: "v1",
-          targets: ["https://a.example"],
-        },
-      }
-      : {}
-  );
-  const wrangler = await Wrangler.install(
+  let secretsFile: string | undefined;
+  let secretsText: string | undefined;
+  const { runs, run } = fakeCf((command, cfArgs) => {
+    if (command.file === "npm") return {};
+    if (cfArgs[0] === "deploy") {
+      const path = cfArgs[cfArgs.indexOf("--secrets-file") + 1];
+      secretsFile = path;
+      secretsText = Deno.readTextFileSync(path);
+      return {
+        stderr:
+          "Current Version ID: v1\n  https://swamp-agents.fake.workers.dev\n",
+      };
+    }
+    return {};
+  });
+  const cf = await Cf.install(
     dir,
-    { apiToken },
+    { apiToken, accountId: "0123456789abcdef0123456789abcdef" },
+    { SWAMP_AGENTS_WORKER_NAME: "swamp-agents" },
     new AbortController().signal,
     run,
   );
   const secrets = { AGENT_TOKEN: TOKEN };
-  assertEquals(await wrangler.deploy(secrets), {
+  assertEquals(await cf.deploy(secrets), {
     versionId: "v1",
-    urls: ["https://a.example"],
+    urls: ["https://swamp-agents.fake.workers.dev"],
   });
-  const deploy = runs.find(({ command }) => command.args[1] === "deploy")!;
-  assertEquals(JSON.parse(deploy.secretsFile!), secrets);
-  const seen = JSON.stringify(
-    runs.map(({ command: { args, env } }) => ({ args, env })),
+  assert(secretsFile, "deploy got a secrets file");
+  assertEquals(JSON.parse(secretsText!), secrets);
+  const deploy = runs.find((command) =>
+    command.args[0] === "cf" && command.args[1] === "deploy"
+  )!;
+  assertEquals(
+    deploy.args.slice(0, 2),
+    ["cf", "deploy"],
   );
-  for (const secret of Object.values(secrets)) {
-    assert(!seen.includes(secret), "a secret is in an argument or variable");
-  }
-  // Only Wrangler gets the API token, and only in its environment.
-  assertEquals(runs[0].command.file, "npm");
-  assert(!JSON.stringify(runs[0].command).includes(apiToken));
-  assertEquals(deploy.command.env.CLOUDFLARE_API_TOKEN, apiToken);
+  assert(deploy.args.includes("--containers-rollout"));
+  assertEquals(
+    deploy.args[deploy.args.indexOf("--containers-rollout") + 1],
+    "immediate",
+  );
+  const seen = JSON.stringify(
+    runs.map(({ args, env }) => ({ args, env })),
+  );
+  assert(!seen.includes(TOKEN), "AGENT_TOKEN is in an argument or variable");
+  // Only cf gets the API token, and only in its environment.
+  assertEquals(runs[0].file, "npm");
+  assert(!JSON.stringify(runs[0]).includes(apiToken));
+  assertEquals(deploy.env.CLOUDFLARE_API_TOKEN, apiToken);
+  assertEquals(deploy.env.SWAMP_AGENTS_WORKER_NAME, "swamp-agents");
   assertEquals(
     [...Deno.readDirSync(dir)].filter(({ name }) => name.startsWith("secrets")),
     [],
@@ -407,43 +631,93 @@ Deno.test("Wrangler gets the secrets in a private file only, never in its argume
   await Deno.remove(dir, { recursive: true });
 });
 
-Deno.test("Wrangler reads the live version's plain variables", async () => {
+Deno.test("cf reads the live version's plain variables", async () => {
   const dir = await Deno.makeTempDir();
-  const { run } = fakeWrangler(([, ...command]) => {
-    if (command[0] === "deployments" && command[1] === "status") {
+  const { run } = fakeCf((command, cfArgs) => {
+    if (command.file === "npm") return {};
+    if (
+      cfArgs[0] === "workers" && cfArgs[1] === "versions" &&
+      cfArgs[2] === "get" && cfArgs.at(-1) === "swamp-agents"
+    ) {
       return {
         stdout: JSON.stringify({
-          created_on: "2026-12-17T00:00:00Z",
-          versions: [{ version_id: "v1", percentage: 100 }],
+          id: "v1",
+          metadata: { created_on: "2026-12-17T00:00:00Z" },
+          bindings: [
+            { type: "plain_text", name: "PI_MODEL", text: "@cf/model" },
+            { type: "secret_text", name: "AGENT_TOKEN" },
+            { type: "artifacts", name: "ARTIFACTS", namespace: "default" },
+          ],
         }),
       };
     }
-    if (command[0] === "versions" && command[1] === "view") {
-      return {
-        stdout: JSON.stringify({
-          resources: {
-            bindings: [
-              { type: "plain_text", name: "PI_MODEL", text: "@cf/model" },
-              { type: "secret_text", name: "AGENT_TOKEN" },
-              { type: "artifacts", name: "ARTIFACTS", namespace: "default" },
-            ],
-          },
-        }),
-      };
-    }
-    return {};
+    return { code: 1, stderr: "404 Not Found 10007" };
   });
-  const wrangler = await Wrangler.install(
+  const cf = await Cf.install(
     dir,
+    {},
     {},
     new AbortController().signal,
     run,
   );
-  assertEquals(await wrangler.find("swamp-agents"), {
+  assertEquals(await cf.find("swamp-agents"), {
     versionId: "v1",
     deployedAt: "2026-12-17T00:00:00.000Z",
     vars: { PI_MODEL: "@cf/model" },
   });
+  assertEquals(await cf.find("missing"), undefined);
+  await Deno.remove(dir, { recursive: true });
+});
+
+Deno.test("cf lists and deletes container applications and images", async () => {
+  const dir = await Deno.makeTempDir();
+  const { runs, run } = fakeCf((command, cfArgs) => {
+    if (command.file === "npm") return {};
+    if (cfArgs[0] === "containers" && cfArgs[1] === "applications") {
+      return {
+        stdout: JSON.stringify([
+          { id: "app-1", name: "swamp-agents-piagent" },
+          { id: "app-2", name: "other" },
+        ]),
+      };
+    }
+    if (cfArgs[0] === "containers" && cfArgs[1] === "images") {
+      return {
+        stdout: JSON.stringify([
+          {
+            name: "cloudflare-build/abc/swamp-agents-piagent-app",
+            tags: ["t"],
+          },
+        ]),
+      };
+    }
+    return {};
+  });
+  const cf = await Cf.install(dir, {}, {}, new AbortController().signal, run);
+  assertEquals(await cf.applications("swamp-agents-piagent"), [
+    { id: "app-1", name: "swamp-agents-piagent" },
+  ]);
+  assertEquals(await cf.images(), [
+    { name: "cloudflare-build/abc/swamp-agents-piagent-app", tags: ["t"] },
+  ]);
+  await cf.deleteApplication("app-1");
+  await cf.deleteImage("cloudflare-build/abc/swamp-agents-piagent-app:t");
+  await cf.remove("swamp-agents");
+  const calls = runs.filter((command) => command.file === "npx")
+    .map((command) => command.args.slice(1));
+  assertEquals(calls, [
+    ["containers", "applications", "list", "--name", "swamp-agents-piagent"],
+    ["containers", "images", "list"],
+    ["containers", "applications", "delete", "app-1", "--force"],
+    [
+      "containers",
+      "images",
+      "delete",
+      "cloudflare-build/abc/swamp-agents-piagent-app:t",
+      "--force",
+    ],
+    ["workers", "delete", "swamp-agents", "--force"],
+  ]);
   await Deno.remove(dir, { recursive: true });
 });
 
