@@ -28,8 +28,8 @@
   "vars": {
     "APP": "@josh/cloudflare-swamp-worker",
     "SWAMP_VERSION": "20261214.183429.0-sha.7af46dc9",
-    "CODEX_VERSION": "0.178.0",
-    "CLAUDE_VERSION": "2.1.345",
+    "CODEX_VERSION": "0.179.0",
+    "CLAUDE_VERSION": "2.1.352",
     "MAX_WORKERS": "5"
   },
   "secrets": { "required": ["POOL_TOKEN"] }

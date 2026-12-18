@@ -6,25 +6,25 @@
 ARG SWAMP_IMAGE=swampclub/swamp:20261214.183429.0-sha.7af46dc9@sha256:461ae338e944c91c98dfd1cd27b0a42d2e0d5caeeda9fc7552a9a7de013d08c0
 
 FROM scratch AS codex-arm64
-ADD --checksum=sha256:634b235ced4f217344ba3a3a3d6ed21decdf41c87e9a0f59477ae87c9335950d https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-arm64.tgz /codex.tgz
+ADD --checksum=sha256:8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233 https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-arm64.tgz /codex.tgz
 
 FROM scratch AS codex-amd64
-ADD --checksum=sha256:8e5bdc15a331b143e1c35863af855f29c1d420d97d5548906aa412a0ba3058ef https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-x64.tgz /codex.tgz
+ADD --checksum=sha256:d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810 https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz /codex.tgz
 
 FROM codex-${TARGETARCH} AS codex
 
 FROM scratch AS claude-arm64
-ADD --checksum=sha256:15c947b38f057fae24a172a02f236e5d08dab8377f2c7b152c41905f59975ac1 https://downloads.claude.ai/claude-code-releases/2.1.345/linux-arm64/claude /claude
+ADD --checksum=sha256:c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588 https://downloads.claude.ai/claude-code-releases/2.1.352/linux-arm64/claude /claude
 
 FROM scratch AS claude-amd64
-ADD --checksum=sha256:ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6 https://downloads.claude.ai/claude-code-releases/2.1.345/linux-x64/claude /claude
+ADD --checksum=sha256:8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude /claude
 
 FROM claude-${TARGETARCH} AS claude
 
 FROM ${SWAMP_IMAGE}
 
 # The versions agent-runner must be asked for, read from here by the proof.
-ENV CODEX_VERSION=0.178.0 CLAUDE_VERSION=2.1.345
+ENV CODEX_VERSION=0.179.0 CLAUDE_VERSION=2.1.352
 
 USER root
 

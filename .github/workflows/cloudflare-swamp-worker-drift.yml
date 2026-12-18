@@ -1,0 +1,72 @@
+name: cloudflare-swamp-worker-drift
+
+on:
+  schedule:
+    - cron: "41 16 * * 3" # Wednesdays, 16:41 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-swamp-worker-drift
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: Compare the pinned npm packages with the latest releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # This job reads the npm registry, so it gets no token that can write.
+    permissions:
+      contents: read
+    outputs:
+      drift: ${{ steps.check.outputs.drift }}
+    env:
+      REPORT: cloudflare-swamp-worker-drift.md
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Compare the image and app pins with the latest releases on npm
+        id: check
+        run: ./scripts/spec-drift.sh check cloudflare-swamp-worker "$REPORT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.check.outputs.drift == 'true'
+        with:
+          name: drift-report
+          path: ${{ env.REPORT }}
+          if-no-files-found: error
+          retention-days: 14
+
+  report:
+    name: Open or update the drift issue
+    needs: check
+    if: needs.check.outputs.drift == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # required to open or update the drift issue
+    env:
+      REPORT: cloudflare-swamp-worker-drift.md
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only text crosses over: nothing from the registry reaches this job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift-report
+          path: ${{ runner.temp }}/report
+
+      - name: Open or update the drift issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/spec-drift.sh issue cloudflare-swamp-worker "$RUNNER_TEMP/report/$REPORT"

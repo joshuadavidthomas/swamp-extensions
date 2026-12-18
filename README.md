@@ -46,6 +46,12 @@ Merging a new `version` in `t3code/manifest.yaml` publishes the extension. Do no
 
 Arguments that several methods share are written once, in `_lib/fields.ts` or a constant. Swamp's registry only finds arguments written inside the behavior's own file, so CI first runs `deno task publish:prepare`, which writes them out in full. The task edits the behaviors in place, so run it only in a copy of the repository.
 
+### Cloudflare Swamp Worker dependency changes
+
+The `cloudflare-swamp-worker` image pins `@openai/codex` and `@anthropic-ai/claude-code`, and its app locks `wrangler` and `@cloudflare/workers-types`. Each Wednesday the `cloudflare-swamp-worker-drift` workflow compares the versions pinned in `image/Dockerfile`, `app/wrangler.json`, and `app/package-lock.json` with the latest stable releases on npm. It also fails when the Dockerfile and Wrangler config disagree, and opens or updates one issue when any package is behind. A failed run means that the comparison could not be made.
+
+From `cloudflare-swamp-worker/`, run `deno task drift:report` to print the differences (exit status 10 when there are any). It only reads the pinned files and the npm registry. Update the versions and checksums, refresh the lock file, then run `deno task pack` to refresh `app/packages.json`.
+
 ### Sprites API spec changes
 
 `sprites/spec/` holds normalized snapshots of the Sprites v1 OpenAPI and AsyncAPI specs and the list of known API versions. Each Monday the `sprites-drift` workflow compares them with what Fly publishes and opens or updates one issue when they differ. A failed run means that the comparison could not be made.

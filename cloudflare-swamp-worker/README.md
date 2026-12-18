@@ -295,8 +295,16 @@ Run these from `cloudflare-swamp-worker/`:
 | `deno task verify:contracts` | Checks that Swamp can read the behavior's argument schemas. |
 | `deno task test` | Runs the contract check and the behavior and script tests. |
 | `deno task test:app` | Installs the app's npm dependencies, type-checks it, and runs its tests. |
+| `deno task drift:report` | Compares the Codex, Claude Code, Wrangler, and Workers types versions pinned in the image and app with the latest stable releases on npm. Exits 10 when any is behind. |
 | `deno task prove` | Runs the `patch` and `pool` proofs. |
 | `deno task prove:all` | Runs every proof. |
+
+The weekly `cloudflare-swamp-worker-drift` workflow runs
+`deno task drift:report` and opens or updates an issue when the pins are behind.
+To bump them, update the Codex and Claude Code versions, URLs, checksums, and
+`ENV` in `image/Dockerfile` and the matching vars in `app/wrangler.json`, update
+the app's npm dependencies with their lock file, and run `deno task pack` to
+refresh `app/packages.json`.
 
 The proofs need macOS with Docker (OrbStack or Docker Desktop), Deno, Node,
 git, OpenSSL, and Swamp signed in with `swamp auth login`. On Linux the local
