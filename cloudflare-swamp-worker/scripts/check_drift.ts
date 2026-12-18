@@ -10,6 +10,7 @@
  * status means the check itself failed and says nothing about the packages.
  * @module
  */
+import { z } from "npm:zod@4";
 import {
   DRIFT_EXIT_CODE,
   type Fetcher,
@@ -130,18 +131,22 @@ export function parseDockerfile(dockerfile: string): DockerPins {
   return { codex: codexEnv, claude: claudeEnv };
 }
 
+const VersionString = z.string();
+const LatestManifestSchema = z.object({ version: z.string() });
+
 /** Read the Codex and Claude Code versions from the app's Wrangler config. */
 export function parseWrangler(text: string): DockerPins {
   const wrangler = parseObject(text, "app/wrangler.json");
   const vars = isObject(wrangler.vars) ? wrangler.vars : {};
-  const { CODEX_VERSION: codex, CLAUDE_VERSION: claude } = vars;
-  if (typeof codex !== "string") {
+  const codex = VersionString.safeParse(vars.CODEX_VERSION);
+  if (!codex.success) {
     throw new Error("app/wrangler.json has no vars.CODEX_VERSION.");
   }
-  if (typeof claude !== "string") {
+  const claude = VersionString.safeParse(vars.CLAUDE_VERSION);
+  if (!claude.success) {
     throw new Error("app/wrangler.json has no vars.CLAUDE_VERSION.");
   }
-  return { codex, claude };
+  return { codex: codex.data, claude: claude.data };
 }
 
 /** Read the pinned versions from the Dockerfile, Wrangler config and lock file. */
@@ -224,10 +229,11 @@ export async function fetchLatest(
           `${url} describes ${String(manifest.name)}, not ${name}.`,
         );
       }
-      const { version } = manifest;
-      if (typeof version !== "string") {
+      const parsed = LatestManifestSchema.safeParse(manifest);
+      if (!parsed.success) {
         throw new Error(`${url} names no version.`);
       }
+      const { version } = parsed.data;
       parseVersion(version);
       return [name, { version, manifest }];
     }),

@@ -11,6 +11,7 @@ import {
   run,
 } from "../extensions/behaviors/_lib/commands.ts";
 import type { BehaviorContext } from "../extensions/behaviors/_lib/context.ts";
+import type { JsonRecord } from "../extensions/behaviors/_lib/schemas.ts";
 import { startCloudflareServer } from "./cloudflare_server.ts";
 import {
   check,
@@ -90,21 +91,41 @@ export async function proveDeploy() {
     CLOUDFLARE_CONTAINER_REGISTRY: cloudflare.registry,
     NODE_EXTRA_CA_CERTS: `${work}/cert.pem`,
   };
-  const log = (message: string, values?: object) => {
+  const log = (message: string, values?: JsonRecord) => {
     lines.push(`${message} ${JSON.stringify(values ?? {})}`);
   };
-  const context = (signal: AbortSignal, login: boolean) => ({
-    globalArgs: {
+  const context = (signal: AbortSignal, login: boolean): BehaviorContext => {
+    const globalArgs: BehaviorContext["globalArgs"] = {
       appName: APP_NAME,
       token: POOL_TOKEN,
       url: `http://127.0.0.1:${app.addr.port}`,
-      ...(login ? {} : { accountId: ACCOUNT, apiToken: API_TOKEN }),
+      serveUrl: "wss://unused.example.com",
+      tokenVault: "unused",
       timeoutMs: 30_000,
-    },
-    signal,
-    logger: { info: log, warning: log },
-    extensionFile: (path: string) => ROOT + path,
-  } as Partial<BehaviorContext> as BehaviorContext);
+    };
+    if (!login) {
+      globalArgs.accountId = ACCOUNT;
+      globalArgs.apiToken = API_TOKEN;
+    }
+    const unused = (): Promise<never> =>
+      Promise.reject(new Error("The deploy proof does not use this."));
+    return {
+      globalArgs,
+      definition: { id: "deploy-proof", name: "pool" },
+      repoDir: ROOT,
+      signal,
+      logger: { info: log, warning: log },
+      vaultService: {
+        get: unused,
+        delete: () => Promise.resolve(),
+      },
+      runModel: unused,
+      queryData: unused,
+      readModelData: unused,
+      writeResource: unused,
+      extensionFile: (path: string) => ROOT + path,
+    };
+  };
   const deployment = (signal = new AbortController().signal) =>
     new AppDeployment(context(signal, false), {
       run: recorded,

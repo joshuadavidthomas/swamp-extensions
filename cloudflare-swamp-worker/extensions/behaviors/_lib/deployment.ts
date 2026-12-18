@@ -14,7 +14,13 @@ import { type Command, type Run, run } from "./commands.ts";
 import { type BehaviorContext, type Host, thisProcess } from "./context.ts";
 import { CommandError, PoolError, UnavailableError } from "./errors.ts";
 import { pause } from "./pause.ts";
-import { APP, type Deployment, type Info, type JsonRecord } from "./schemas.ts";
+import {
+  APP,
+  type Deployment,
+  type Info,
+  type JsonRecord,
+  type JsonValue,
+} from "./schemas.ts";
 
 /** npm's files, which ship together in `app/packages.json`. */
 export const NPM_FILES = [
@@ -76,6 +82,8 @@ const ConfigSchema = z.looseObject({
   }),
 });
 
+const PackedSchema = z.record(z.string(), z.json());
+
 /** The lines of Wrangler's output file that matter here. */
 const OutputSchema = z.object({
   type: z.literal("deploy"),
@@ -130,7 +138,7 @@ interface Connection {
 const authSecrets = (auth: Auth): string[] =>
   auth.type === "token" ? [auth.token] : [auth.key];
 
-function parseWranglerJson(stdout: string): unknown {
+function parseWranglerJson(stdout: string): JsonValue | undefined {
   const start = stdout.search(/^[[{]/m);
   if (start < 0) return undefined;
   try {
@@ -486,9 +494,11 @@ class Workshop implements AsyncDisposable {
       });
       await Deno.copyFile(this.ctx.extensionFile(file), target);
     }
-    const packed = JSON.parse(
-      await Deno.readTextFile(this.ctx.extensionFile("app/packages.json")),
-    ) as Record<string, unknown>;
+    const packed = PackedSchema.parse(
+      JSON.parse(
+        await Deno.readTextFile(this.ctx.extensionFile("app/packages.json")),
+      ),
+    );
     for (const path of NPM_FILES) {
       const file = packed[path];
       if (file === undefined) {
@@ -604,7 +614,7 @@ class Workshop implements AsyncDisposable {
     }, account ? authSecrets(account.auth) : []);
   }
 
-  #wranglerEnv(account: Account | undefined): Record<string, string> {
+  #wranglerEnv(account: Account | undefined) {
     const login: Record<string, string> = {};
     for (const name of LOGIN_ENV) {
       const value = this.outside.host.env(name);
@@ -618,18 +628,19 @@ class Workshop implements AsyncDisposable {
           CLOUDFLARE_EMAIL: account.auth.email,
         }
       : {};
-    return {
+    const env = {
       ...this.#env,
       ...login,
-      ...(account
-        ? { CLOUDFLARE_ACCOUNT_ID: account.accountId, ...token }
-        : {}),
-      WRANGLER_LOG_PATH: `${this.root}/logs`,
-      WRANGLER_OUTPUT_FILE_PATH: this.#output,
-      WRANGLER_SEND_METRICS: "false",
-      WRANGLER_SEND_ERROR_REPORTS: "false",
-      ...this.outside.env,
     };
+    if (account) {
+      env.CLOUDFLARE_ACCOUNT_ID = account.accountId;
+      Object.assign(env, token);
+    }
+    env.WRANGLER_LOG_PATH = `${this.root}/logs`;
+    env.WRANGLER_OUTPUT_FILE_PATH = this.#output;
+    env.WRANGLER_SEND_METRICS = "false";
+    env.WRANGLER_SEND_ERROR_REPORTS = "false";
+    return { ...env, ...this.outside.env };
   }
 
   /** What Wrangler says it deployed, for programs. */

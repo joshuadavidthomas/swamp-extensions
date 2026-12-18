@@ -16,7 +16,7 @@ import {
   ServeConfigError,
   WorkerFailedError,
 } from "./_lib/errors.ts";
-import { APP } from "./_lib/schemas.ts";
+import { APP, type JsonRecord } from "./_lib/schemas.ts";
 import {
   ACCOUNT,
   API_TOKEN,
@@ -38,6 +38,14 @@ import { behavior } from "./pool.ts";
 const WRANGLER = JSON.parse(
   await Deno.readTextFile(new URL("../../app/wrangler.json", import.meta.url)),
 ) as { vars: Record<string, string> };
+
+type ArgumentValue =
+  | string
+  | number
+  | boolean
+  | undefined
+  | { [key: string]: ArgumentValue };
+type BadArguments = { [key: string]: ArgumentValue };
 
 const GLOBALS: Partial<Globals> = {
   appName: "test-workers",
@@ -137,8 +145,8 @@ Deno.test("every method takes its own arguments and refuses unknown ones", async
         token: "other-token-value-0123456789-abcdef",
       });
       const execute = method.execute as (
-        args: unknown,
-        ctx: unknown,
+        args: JsonRecord,
+        ctx: { globalArgs: Globals },
       ) => Promise<unknown>;
       const refused = await assertRejects(
         () => execute(replaced, { globalArgs: GLOBAL_VALUES }),
@@ -157,7 +165,7 @@ Deno.test("every method takes its own arguments and refuses unknown ones", async
 Deno.test("argument schemas refuse values the app cannot use", async (t) => {
   const methods = behavior.methods;
   const globals = behavior.globalArguments;
-  const bad: [string, z.ZodObject, Record<string, unknown>][] = [
+  const bad: [string, z.ZodObject, BadArguments][] = [
     ["deploy maxWorkers 0", methods.deploy.arguments, { maxWorkers: 0 }],
     ["deploy maxWorkers 51", methods.deploy.arguments, { maxWorkers: 51 }],
     ["deploy bad swampVersion", methods.deploy.arguments, {

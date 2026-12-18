@@ -16,6 +16,7 @@ import {
   APP,
   type Info,
   type JsonRecord,
+  type JsonValue,
   type LaunchState,
   PROTOCOL_VERSION,
   type WorkerState,
@@ -232,11 +233,11 @@ interface WorkerBindings {
   bindings: { type: string; name?: string; text?: string }[];
 }
 
-interface ContainerApplication {
+type ContainerApplication = {
   id: string;
   name: string;
   durable_objects: { namespace_id: string };
-}
+};
 
 /** A small fake of the Cloudflare API calls `_lib/cloudflare.ts` makes. */
 export class FakeCloudflare implements AsyncDisposable {
@@ -321,7 +322,7 @@ export class FakeCloudflare implements AsyncDisposable {
       body: undefined,
     });
     if (fault) return fault;
-    const ok = (result: unknown) =>
+    const ok = (result: JsonValue) =>
       Response.json({ success: true, errors: [], result });
     const fail = (status: number, code: number, message: string) =>
       Response.json(

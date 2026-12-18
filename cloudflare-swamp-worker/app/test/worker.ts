@@ -64,6 +64,7 @@ export function container(workerId: string): FakeContainer {
 
 export class WorkerContainer extends RealWorkerContainer {
   protected override get container(): Container {
-    return container(this.ctx.id.name!) as Partial<Container> as Container;
+    const fake: Partial<Container> = container(this.ctx.id.name!);
+    return fake as Container;
   }
 }

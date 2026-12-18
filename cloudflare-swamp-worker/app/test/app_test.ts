@@ -6,6 +6,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, expect, test, vi } from "vitest";
+import { z } from "zod";
 import app from "../src/index.ts";
 import type { LaunchState } from "../src/protocol.ts";
 import { container } from "./worker.ts";
@@ -30,8 +31,38 @@ interface Call {
   env?: Partial<Env>;
 }
 
+type BodyValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | BodyValue[]
+  | { [key: string]: BodyValue };
+
+const BodyValueSchema: z.ZodType<BodyValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.undefined(),
+    z.array(BodyValueSchema),
+    z.record(z.string(), BodyValueSchema),
+  ])
+);
+
+const EncodedBodySchema = z.union([
+  z.string(),
+  z.record(z.string(), BodyValueSchema).transform((body) =>
+    JSON.stringify(body)
+  ),
+]);
+
 const encode = (body: Call["body"]): string | undefined =>
-  typeof body === "object" ? JSON.stringify(body) : body;
+  body === undefined ? undefined : EncodedBodySchema.parse(body);
+
+type LaunchChange = { [key: string]: BodyValue };
 
 async function call(method: string, path: string, options: Call = {}) {
   const { token = TOKEN, body } = options;
@@ -70,7 +101,7 @@ function launch(size = 1, spec: Partial<typeof SPEC> = {}) {
     id,
     ids,
     body,
-    start: (change: object = {}) =>
+    start: (change: LaunchChange = {}) =>
       call("PUT", path, { body: { ...body, ...change } }),
     read: async (): Promise<LaunchState> =>
       (await call("GET", path)).body.launch,

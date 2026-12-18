@@ -563,20 +563,24 @@ export function remote(): string[] {
 /** The example workflow's name. */
 export const EXAMPLE = "@josh/cloudflare-swamp-worker/agent-patch";
 
+interface WorkflowInputs {
+  [name: string]: string;
+}
+
 export async function runWorkflow(
   command: string,
   inputs: Record<string, string> = {},
   workflow = "agent-direct",
 ): Promise<Run> {
   state.model.command = command;
-  const all = {
+  const all: WorkflowInputs = {
     repoUrl: `https://${HOST}:${state.git.port}/sample.git`,
     prompt: "Add a line to the README and a new file under docs.",
     model: "scripted",
     modelBaseUrl: `http://${HOST}:${state.model.port}/v1`,
-    ...(workflow === "agent-direct" ? { version: state.codexVersion } : {}),
-    ...inputs,
   };
+  if (workflow === "agent-direct") all.version = state.codexVersion;
+  Object.assign(all, inputs);
   const args = ["workflow", "run", workflow, ...remote(), "--json"];
   for (const [name, value] of Object.entries(all)) {
     args.push("--input", `${name}=${value}`);

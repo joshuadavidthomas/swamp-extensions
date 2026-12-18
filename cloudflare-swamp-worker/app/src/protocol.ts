@@ -17,7 +17,22 @@ export class ApiError extends Error {
   }
 }
 
-export const reply = (body: object, status = 200): Response =>
+/** Fields that a route adds to the response envelope. */
+export type ReplyBody =
+  | { error: { code: string; message: string } }
+  | {
+    app: string;
+    swampVersion: string;
+    codexVersion: string;
+    claudeVersion: string;
+    maxWorkers: number;
+    activeWorkers: number;
+  }
+  | { launches: LaunchState[] }
+  | { launch: LaunchState }
+  | { accepted: boolean; launch: LaunchState };
+
+export const reply = (body: ReplyBody, status = 200): Response =>
   Response.json({ protocol: PROTOCOL_VERSION, ...body }, {
     status,
     headers: { "Cache-Control": "no-store" },

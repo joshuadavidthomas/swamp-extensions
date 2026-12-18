@@ -123,9 +123,14 @@ Deno.test("the npm and image pins agree everywhere they are written", async () =
     );
   }
 
+  interface DenoLockPackage {
+    integrity?: string;
+    dependencies?: Record<string, string>;
+    bin?: boolean | Record<string, string>;
+  }
   interface DenoLock {
     specifiers?: Record<string, string>;
-    npm?: Record<string, unknown>;
+    npm?: Record<string, DenoLockPackage>;
   }
   const denoLock = await json<DenoLock>("deno.lock");
   for (

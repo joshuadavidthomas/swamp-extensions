@@ -5,27 +5,28 @@
  */
 
 import { createHash } from "node:crypto";
+import type { JsonValue } from "../extensions/behaviors/_lib/schemas.ts";
 
-interface Binding {
+type Binding = {
   type: string;
   name: string;
   text?: string;
   class_name?: string;
-}
+};
 
-interface Application {
+type Application = {
   id: string;
   name: string;
   scheduling_policy: string;
   durable_objects: { namespace_id: string };
-}
+};
 
-interface Worker {
+type Worker = {
   bindings: Binding[];
   /** The images and instance settings of its container classes. */
-  containers?: object;
+  containers?: JsonValue;
   classes: string[];
-}
+};
 
 /** One request that changed something. */
 export interface Change {
@@ -55,7 +56,7 @@ export function startCloudflareServer(options: {
   const unknown: string[] = [];
   const registryPassword = id();
 
-  const ok = (result: unknown, info?: object) =>
+  const ok = (result: JsonValue, info?: JsonValue) =>
     Response.json({
       success: true,
       errors: [],
