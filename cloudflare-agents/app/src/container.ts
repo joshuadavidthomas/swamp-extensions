@@ -60,10 +60,10 @@ const INSTRUCTIONS = {
 const OFFLINE = "Your commands cannot reach the Internet.";
 
 /** The SDK's own setup for each program: its placeholder key and its route. */
-const PRESETS: Record<
+const PRESETS = { claude: claudeCode, codex } satisfies Record<
   ContainerProvider,
   (connection: ModelConnection) => ContainerAgent
-> = { claude: claudeCode, codex };
+>;
 
 /** Fields that only say something when the harness's own word does not. */
 function answerOf(text: string | undefined): Answer | undefined {

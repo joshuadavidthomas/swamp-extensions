@@ -107,8 +107,10 @@ const isSameCode = (
   (recorded?.branch === undefined) === (!given || given.readOnly === true) &&
   (!given?.branch || given.branch === recorded?.branch);
 
-const isSameJson = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(a) === JSON.stringify(b);
+const isSameJson = (
+  a: JsonRecord | undefined,
+  b: JsonRecord | undefined,
+): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 async function hash(...parts: (string | undefined)[]): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(parts));

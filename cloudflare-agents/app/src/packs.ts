@@ -75,8 +75,8 @@ class Lines {
     return bytes.length ? bytes : null;
   }
 
-  cancel(reason?: unknown): Promise<void> {
-    return this.#reader.cancel(reason);
+  cancel(cause?: unknown): Promise<void> {
+    return this.#reader.cancel(cause);
   }
 }
 

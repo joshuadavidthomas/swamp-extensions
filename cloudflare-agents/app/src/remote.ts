@@ -231,8 +231,8 @@ export class Remote {
     }
   }
 
-  #unreachable(error: unknown): CodeError {
-    const detail = error instanceof Error ? error.message : String(error);
+  #unreachable(cause: unknown): CodeError {
+    const detail = cause instanceof Error ? cause.message : String(cause);
     return new CodeError(
       "failed",
       `The remote could not be reached: ${this.scrub(detail)}`,

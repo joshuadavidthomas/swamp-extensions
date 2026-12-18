@@ -23,6 +23,7 @@ WORKDIR /opt/harness
 COPY --from=packages /packages/node_modules/agents node_modules/agents
 COPY --from=packages /packages/node_modules/@anthropic-ai node_modules/@anthropic-ai
 COPY --from=packages /packages/node_modules/@openai node_modules/@openai
+COPY --from=packages /packages/node_modules/zod node_modules/zod
 COPY package.json *.ts ./
 RUN ln -s /opt/harness/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
   && ln -s /opt/harness/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \

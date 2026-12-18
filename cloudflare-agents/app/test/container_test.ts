@@ -36,9 +36,9 @@ const read = async (stream: ReadableStream<Uint8Array>) =>
 
 /** What went wrong, as the code that runs the steps sees it. */
 const problem = (work: Promise<unknown>) =>
-  work.then(() => "nothing", (error: unknown) => {
-    expect(error).toBeInstanceOf(CodeError);
-    const { reason, message } = error as CodeError;
+  work.then(() => "nothing", (cause: unknown) => {
+    expect(cause).toBeInstanceOf(CodeError);
+    const { reason, message } = cause as CodeError;
     return `${reason}: ${message}`;
   });
 
@@ -229,11 +229,28 @@ type Answers = Partial<
 /** A container whose programs answer with these texts. */
 function fakeContainer(answers: Answers) {
   const runs: { args: string[]; stdin: string }[] = [];
+  let running = true;
   const container = {
-    running: true,
+    get running(): boolean {
+      return running;
+    },
+    images: {},
+    start: vi.fn(),
+    monitor: vi.fn(() => Promise.resolve()),
     destroy: vi.fn(() => {
-      container.running = false;
+      running = false;
       return Promise.resolve();
+    }),
+    signal: vi.fn(),
+    getTcpPort: vi.fn(() => {
+      throw new Error("A fake container has no port.");
+    }),
+    setInactivityTimeout: vi.fn(() => Promise.resolve()),
+    interceptOutboundHttp: vi.fn(() => Promise.resolve()),
+    interceptAllOutboundHttp: vi.fn(() => Promise.resolve()),
+    interceptOutboundHttps: vi.fn(() => Promise.resolve()),
+    snapshotContainer: vi.fn(() => {
+      throw new Error("A fake container has no snapshot.");
     }),
     exec: async (
       args: string[],
@@ -246,17 +263,24 @@ function fakeContainer(answers: Answers) {
       });
       const { out = "{}", code = 0, err = "" } = answers[name] ?? {};
       return {
+        stdin: null,
         stdout: new Blob([out]).stream(),
+        stderr: null,
+        pid: 0,
+        isPty: false,
         exitCode: Promise.resolve(code),
         output: () =>
           Promise.resolve({
-            stdout: new TextEncoder().encode(out),
-            stderr: new TextEncoder().encode(err),
+            stdout: new TextEncoder().encode(out).buffer,
+            stderr: new TextEncoder().encode(err).buffer,
             exitCode: code,
           }),
+        kill: () => {},
+        resize: () => {},
       };
     },
-  };
+    inspect: vi.fn(() => Promise.resolve(null)),
+  } satisfies Container;
   return { container, runs };
 }
 
@@ -291,8 +315,11 @@ describe("code in a container", () => {
     await runInDurableObject(stub, async (_agent, { storage: { kv } }) => {
       const fake = fakeContainer(answers);
       const start = vi.fn(() => Promise.resolve());
-      const container = fake.container as unknown as Container;
-      const workspace = new ContainerWorkspace({ container, kv, start });
+      const workspace = new ContainerWorkspace({
+        container: fake.container,
+        kv,
+        start,
+      });
       await test(workspace, { ...fake, kv, start });
     });
   }

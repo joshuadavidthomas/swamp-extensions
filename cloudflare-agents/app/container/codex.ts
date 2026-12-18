@@ -7,6 +7,7 @@ import {
   type AgentProgram,
   answered,
   count,
+  type JsonRecord,
   record,
   sinceLast,
   type TurnUsage,
@@ -18,7 +19,7 @@ const toml = (text: string): string =>
   JSON.stringify(text).replaceAll("\x7f", "\\u007F");
 
 /** What the session has used so far, with cached input apart from the rest. */
-function totalsOf(usage: Record<string, unknown>): TurnUsage {
+function totalsOf(usage: JsonRecord): TurnUsage {
   const input = count(usage.input_tokens);
   const cached = count(usage.cached_input_tokens);
   return {

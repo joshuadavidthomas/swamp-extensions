@@ -12,8 +12,13 @@ import {
   type ContainerEgressProps,
 } from "agents/harness/container";
 
+/** Requests that each placeholder host of the SDK's presets may get. */
+interface AllowedHosts {
+  readonly [host: string]: readonly string[] | undefined;
+}
+
 /** Placeholder hosts of the SDK's presets, with the requests each may get. */
-const ALLOWED: Record<string, readonly string[]> = {
+const ALLOWED: AllowedHosts = {
   "anthropic.harness.internal": [
     "POST /v1/messages",
     "POST /v1/messages/count_tokens",

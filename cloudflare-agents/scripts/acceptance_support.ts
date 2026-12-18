@@ -376,6 +376,14 @@ export class Repo {
   }
 }
 
+/** The inputs of a run on a checkout's snapshot. */
+export type CheckoutInputs = {
+  codeRemote: string;
+  codeToken: string;
+  codeCommit: string;
+  codeBranch: string;
+};
+
 /** A checkout with work that was never committed, and its snapshot. */
 export class Checkout {
   private constructor(
@@ -410,7 +418,7 @@ export class Checkout {
   }
 
   /** The inputs of a run on this snapshot. */
-  inputs(branch: string): Record<string, string> {
+  inputs(branch: string): CheckoutInputs {
     return {
       codeRemote: this.remote,
       codeToken: GIT_TOKEN,

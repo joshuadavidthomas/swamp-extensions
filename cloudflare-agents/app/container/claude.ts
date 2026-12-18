@@ -6,6 +6,7 @@ import {
   type Answer,
   answered,
   count,
+  type JsonRecord,
   record,
   sinceLast,
   type TurnUsage,
@@ -16,7 +17,7 @@ const WRITES = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 const BROWSES = ["WebFetch", "WebSearch"];
 
 /** What the session has used so far, with its subagents. */
-function totalsOf(result: Record<string, unknown>): TurnUsage {
+function totalsOf(result: JsonRecord): TurnUsage {
   const models = Object.values(record(result.modelUsage)).map(record);
   const total = (name: string) =>
     models.reduce((sum, each) => sum + (count(each[name]) ?? 0), 0);
@@ -31,7 +32,7 @@ function totalsOf(result: Record<string, unknown>): TurnUsage {
 }
 
 /** The model that wrote the most, which is the one that was asked for. */
-function modelOf(result: Record<string, unknown>): string | undefined {
+function modelOf(result: JsonRecord): string | undefined {
   const written = Object.entries(record(result.modelUsage)).map((
     [model, usage],
   ): [string, number] => [model, count(record(usage).outputTokens) ?? 0]);

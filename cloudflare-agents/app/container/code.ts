@@ -138,8 +138,30 @@ function dropInnerRepositories(dir: string): void {
   }
 }
 
+/** One file the agent changed, as Git names it. */
+interface StagedFile {
+  status: string | undefined;
+  path: string | undefined;
+}
+
+/** The agent's files as a tree, and how they differ from the start commit. */
+interface Staged {
+  tree: string;
+  files: StagedFile[];
+  count: number;
+}
+
+/** The size of the pack in storage. */
+interface Packed {
+  size: number;
+}
+
+type CommandResult = Staged | Packed | void;
+type Command = (...args: never[]) => CommandResult;
+type Commands = Record<string, Command>;
+
 /** Store the files as a tree, and say how it differs from the start commit. */
-function stage(operation: string, start: string, limit: string): object {
+function stage(operation: string, start: string, limit: string): Staged {
   verify(operation);
   stopAgent();
   dropInnerRepositories(ROOT);
@@ -163,7 +185,7 @@ function stage(operation: string, start: string, limit: string): object {
 }
 
 /** Store the commit that the Durable Object wrote, and pack what it adds. */
-function pack(operation: string, start: string, commit: string): object {
+function pack(operation: string, start: string, commit: string): Packed {
   verify(operation);
   const text = readFileSync(0, "utf8");
   const id = git(["hash-object", "-t", "commit", "-w", "--stdin"], text).trim();
@@ -178,7 +200,7 @@ function pack(operation: string, start: string, commit: string): object {
 }
 
 const [command, ...args] = process.argv.slice(2) as [string, ...string[]];
-const commands: Record<string, (...args: never[]) => object | void> = {
+const commands: Commands = {
   checkout,
   clear,
   pack,

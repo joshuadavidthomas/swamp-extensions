@@ -12,8 +12,20 @@ export interface ModelRequest {
 /** Replies to one model request. */
 export type Answer = (request: ModelRequest) => Response | Promise<Response>;
 
+/** A value in a tool call's arguments. */
+export type ToolValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ToolValue[]
+  | { [key: string]: ToolValue };
+
+/** A tool call's arguments. */
+export type ToolArgs = { [key: string]: ToolValue };
+
 /** One tool call the scripted model makes. */
-export type ToolCall = [name: string, args: object];
+export type ToolCall = [name: string, args: ToolArgs];
 
 /** The parts of a streamed chunk that differ. */
 interface Chunk {

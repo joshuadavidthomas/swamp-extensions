@@ -5,6 +5,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.14";
+import { z } from "npm:zod@4";
 import {
   AuthError,
   CloudflareAgentsError,
@@ -609,7 +610,7 @@ Deno.test("code needs a remote, a token, and a commit", async () => {
     );
   }
   const { run } = behavior.methods;
-  const accepts = (change: object) =>
+  const accepts = (change: Partial<typeof codeJob>) =>
     run.arguments.safeParse({ ...codeJob, ...change }).success;
   assert(accepts({}));
   assert(!accepts({ codeCommit: "abc1234" }));
@@ -942,20 +943,38 @@ Deno.test("only claude and codex are held to the review's JSON Schema", async ()
   }
 });
 
+interface SchemaNode {
+  additionalProperties?: boolean;
+  required?: string[];
+  properties?: Record<string, SchemaNode>;
+  items?: SchemaNode;
+  enum?: string[];
+}
+
+const SchemaNodeSchema: z.ZodType<SchemaNode> = z.lazy(() =>
+  z.looseObject({
+    additionalProperties: z.boolean().optional(),
+    required: z.array(z.string()).optional(),
+    properties: z.record(z.string(), SchemaNodeSchema).optional(),
+    items: SchemaNodeSchema.optional(),
+    enum: z.array(z.string()).optional(),
+  })
+);
+
 Deno.test("the review's JSON Schema is strict at every level", () => {
-  const strict = (schema: Record<string, unknown>, path: string) => {
-    const properties = schema.properties as Record<string, unknown>;
+  const strict = (schema: SchemaNode, path: string) => {
+    const properties = schema.properties ?? {};
     assertEquals(schema.additionalProperties, false, path);
     assertEquals(schema.required, Object.keys(properties), path);
   };
-  strict(REVIEW_JSON_SCHEMA, "review");
-  const properties = REVIEW_JSON_SCHEMA.properties as Record<
-    string,
-    Record<string, unknown>
-  >;
-  strict(properties.findings.items as Record<string, unknown>, "finding");
-  assertEquals(properties.verdict.enum, ["pass", "fail"]);
-  assertEquals(properties.highestSeverity.enum, [
+  const review = SchemaNodeSchema.parse(REVIEW_JSON_SCHEMA);
+  strict(review, "review");
+  const properties = review.properties ?? {};
+  const findings = properties.findings?.items;
+  assert(findings);
+  strict(findings, "finding");
+  assertEquals(properties.verdict?.enum, ["pass", "fail"]);
+  assertEquals(properties.highestSeverity?.enum, [
     "critical",
     "high",
     "medium",

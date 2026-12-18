@@ -2,7 +2,7 @@
 /** Requests to the app, and sessions for one test each. @module */
 import { env } from "cloudflare:test";
 import { inject } from "vitest";
-import type { Branch, Fault, Files, Seen } from "../../scripts/git_server.ts";
+import type { Branch, Fault, Files, Seen } from "../../scripts/git_types.ts";
 import app from "../src/index.ts";
 import type { CodeSource, SubmitRequest } from "../src/protocol.ts";
 import { ai, says } from "./worker.ts";
@@ -81,8 +81,20 @@ export const codeOf = ({ status, body }: Awaited<ReturnType<typeof call>>) => [
 export const GIT = inject("gitServer");
 export const GIT_TOKEN = inject("gitToken");
 
+/** A value the Git server's control route can take. */
+type ControlValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly ControlValue[]
+  | { readonly [key: string]: ControlValue };
+
+/** The body of a control request. */
+type ControlBody = { readonly [key: string]: ControlValue };
+
 // deno-lint-ignore no-explicit-any
-async function control(action: string, input: object = {}): Promise<any> {
+async function control(action: string, input: ControlBody = {}): Promise<any> {
   const response = await fetch(`${GIT}/_/${action}`, {
     method: "POST",
     body: JSON.stringify(input),

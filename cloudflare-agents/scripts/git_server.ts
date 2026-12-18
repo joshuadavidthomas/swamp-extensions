@@ -24,40 +24,42 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
 import process from "node:process";
+import { z } from "npm:zod@4";
+import type { Branch, Fault, Files, Seen } from "./git_types.ts";
 
-/** One change to a tree: text, text with a mode, or a symbolic link. */
-export type Entry = string | { text: string; mode: number } | { link: string };
-export type Files = Record<string, Entry>;
+export type { Branch, Entry, Fault, Files, Seen } from "./git_types.ts";
 
-/** What the next matching request gets in place of a normal answer. */
-export type Fault =
-  /** The connection closes before Git sees the request. */
-  | "drop-request"
-  /** Git handles the request, and the reply is lost. */
-  | "drop-reply"
-  /** No answer ever comes; Git never sees the request. */
-  | "hang-request"
-  /** Git handles the request, and no answer ever comes. */
-  | "hang-reply"
-  | "unavailable"
-  | "redirect"
-  /** An error that repeats the request's credentials. */
-  | "echo";
-
-/** One branch, as the server has it. */
-export interface Branch {
-  commit: string;
-  parents: string[];
-  /** Paths with their mode and content. */
-  files: Record<string, { mode: string; text: string }>;
-}
-
-/** One request to a repository. */
-export interface Seen {
-  method: string;
-  path: string;
-  authorization?: string;
-}
+const StringEntrySchema = z.string();
+const TextEntrySchema = z.object({ text: z.string(), mode: z.number() });
+const LinkEntrySchema = z.object({ link: z.string() });
+const FilesSchema = z.record(
+  z.string(),
+  z.union([StringEntrySchema, TextEntrySchema, LinkEntrySchema]),
+);
+const FaultSchema = z.enum([
+  "drop-request",
+  "drop-reply",
+  "hang-request",
+  "hang-reply",
+  "unavailable",
+  "redirect",
+  "echo",
+]);
+const ControlBodySchema = z.record(z.string(), z.json());
+type ControlBody = z.output<typeof ControlBodySchema>;
+const CreateControl = z.object({ history: z.array(FilesSchema) });
+const EmptyControl = z.object({});
+const GitControl = z.object({ remote: z.string(), args: z.array(z.string()) });
+const RemoteControl = z.object({ remote: z.string() });
+const HookControl = z.object({ remote: z.string(), script: z.string() });
+const FaultControl = z.object({
+  match: z.string(),
+  path: z.string().optional(),
+  fault: FaultSchema,
+  times: z.number(),
+});
+const SeenControl = z.object({ match: z.string() });
+const AddressSchema = z.looseObject({ port: z.number() });
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Test",
@@ -95,9 +97,17 @@ function writeFiles(dir: string, files: Files): void {
   for (const [path, entry] of Object.entries(files)) {
     const full = join(dir, path);
     mkdirSync(dirname(full), { recursive: true });
-    if (typeof entry === "string") writeFileSync(full, entry);
-    else if ("link" in entry) symlinkSync(entry.link, full);
-    else writeFileSync(full, entry.text, { mode: entry.mode });
+    const link = LinkEntrySchema.safeParse(entry);
+    if (link.success) {
+      symlinkSync(link.data.link, full);
+      continue;
+    }
+    const text = TextEntrySchema.safeParse(entry);
+    if (text.success) {
+      writeFileSync(full, text.data.text, { mode: text.data.mode });
+      continue;
+    }
+    writeFileSync(full, StringEntrySchema.parse(entry));
   }
 }
 
@@ -138,9 +148,9 @@ export class GitServer {
   }
 
   get url(): string {
-    const address = this.#server.address();
-    if (address === null || typeof address === "string") throw new Error("?");
-    return `http://127.0.0.1:${address.port}`;
+    const address = AddressSchema.safeParse(this.#server.address());
+    if (!address.success) throw new Error("?");
+    return `http://127.0.0.1:${address.data.port}`;
   }
 
   /** An empty repository that takes pushes; returns its address. */
@@ -152,7 +162,7 @@ export class GitServer {
   }
 
   /** A repository with one commit per entry of `history` on `main`. */
-  create(history: Files[]): { remote: string; commits: string[] } {
+  create(history: Files[]) {
     const remote = this.empty();
     const work = mkdtempSync(join(this.root, "work-"));
     git(work, "init", "--quiet", "-b", "main");
@@ -224,9 +234,10 @@ export class GitServer {
     );
     const body = await read(request);
     if (pathname.startsWith("/_/")) {
+      const parsed = body.length ? JSON.parse(body.toString()) : {};
       const result = this.#control(
         pathname.slice(3),
-        body.length ? JSON.parse(body.toString()) : {},
+        ControlBodySchema.parse(parsed),
       );
       response.writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result ?? null));
@@ -332,25 +343,33 @@ export class GitServer {
     response.writeHead(parseInt(status)).end(output.subarray(end + 4));
   }
 
-  // deno-lint-ignore no-explicit-any
-  #control(action: string, input: any): unknown {
+  #control(action: string, input: ControlBody) {
     switch (action) {
       case "create":
-        return this.create(input.history);
+        return this.create(CreateControl.parse(input).history);
       case "empty":
+        EmptyControl.parse(input);
         return this.empty();
-      case "git":
-        return this.git(input.remote, ...input.args);
+      case "git": {
+        const { remote, args } = GitControl.parse(input);
+        return this.git(remote, ...args);
+      }
       case "branches":
-        return this.branches(input.remote);
-      case "hook":
-        return this.hook(input.remote, input.script);
+        return this.branches(RemoteControl.parse(input).remote);
+      case "hook": {
+        const { remote, script } = HookControl.parse(input);
+        return this.hook(remote, script);
+      }
       case "bearer":
-        return void this.bearerOnly.add(input.remote);
+        this.bearerOnly.add(RemoteControl.parse(input).remote);
+        return;
       case "fault":
-        return void this.faults.push(input);
+        this.faults.push(FaultControl.parse(input));
+        return;
       case "seen":
-        return this.seen.filter(({ path }) => path.includes(input.match));
+        return this.seen.filter(({ path }) =>
+          path.includes(SeenControl.parse(input).match)
+        );
       default:
         throw new Error(`Unknown action ${action}`);
     }

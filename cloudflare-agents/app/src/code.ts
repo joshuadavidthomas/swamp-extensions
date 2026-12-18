@@ -412,7 +412,7 @@ export class CodeRuns {
 }
 
 /** The first cause: the Git client can take it for something it is not. */
-function messageOf(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  return error.cause ? messageOf(error.cause) : error.message;
+function messageOf(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause);
+  return cause.cause ? messageOf(cause.cause) : cause.message;
 }

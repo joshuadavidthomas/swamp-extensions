@@ -14,12 +14,15 @@
  */
 import { z } from "npm:zod@4";
 
+const ContentSchema = z.json();
+type Content = z.output<typeof ContentSchema>;
+
 const Blocks = z.union([
   z.string().transform((text) => [{ type: "text", text }]),
   z.array(z.looseObject({
     type: z.string(),
     text: z.string().optional(),
-    content: z.unknown().optional(),
+    content: ContentSchema.optional(),
   })),
 ]);
 const ToolDef = z.looseObject({
@@ -43,7 +46,7 @@ const ResponsesSchema = z.object({
     type: z.string(),
     role: z.string().optional(),
     content: Blocks.optional(),
-    output: z.unknown().optional(),
+    output: ContentSchema.optional(),
     tools: z.array(ToolDef).optional(),
   })),
   tools: Tools,
@@ -68,13 +71,17 @@ export interface SeenRequest {
   prompt: string;
 }
 
+const TextContent = z.union([
+  z.string(),
+  z.array(z.looseObject({ text: z.string() })).transform((parts) =>
+    parts.map(({ text }) => text).join("\n")
+  ),
+]);
+
 /** Text in a tool's result, whatever its form. */
-function textOf(value: unknown): string {
-  if (typeof value === "string") return value;
-  const parts = z.array(z.looseObject({ text: z.string() })).safeParse(value);
-  return parts.success
-    ? parts.data.map(({ text }) => text).join("\n")
-    : JSON.stringify(value);
+function textOf(value: Content | undefined): string {
+  const text = TextContent.safeParse(value);
+  return text.success ? text.data : JSON.stringify(value);
 }
 
 /** Read the script, given what its commands have printed so far. */
@@ -97,9 +104,30 @@ const refusal = (status: number) =>
     error: { type: "scripted", message: `Scripted refusal ${status}` },
   }, { status });
 
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue | undefined };
+
 interface StreamEvent {
   type: string;
-  [field: string]: unknown;
+  [field: string]: JsonValue | undefined;
+}
+
+type ContentBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: JsonValue };
+
+type ContentDelta =
+  | { type: "text_delta"; text: string }
+  | { type: "input_json_delta"; partial_json: string };
+
+interface ShellCall {
+  name: string;
+  arguments: string;
 }
 
 function stream(events: StreamEvent[]): Response {
@@ -180,7 +208,11 @@ export class ModelServer {
       cache_read_input_tokens: 7,
       cache_creation_input_tokens: 5,
     };
-    const answer = (block: object, delta: object, stop: string) =>
+    const answer = (
+      block: ContentBlock,
+      delta: ContentDelta,
+      stop: string,
+    ) =>
       stream([
         {
           type: "message_start",
@@ -211,7 +243,7 @@ export class ModelServer {
         { type: "text_delta", text },
         "end_turn",
       );
-    const use = (name: string, input: unknown) =>
+    const use = (name: string, input: JsonValue) =>
       answer(
         {
           type: "tool_use",
@@ -313,10 +345,7 @@ export class ModelServer {
 }
 
 /** Codex names its shell tool differently by model and version. */
-function shellCall(
-  tools: string[],
-  command: string,
-): { name: string; arguments: string } {
+function shellCall(tools: string[], command: string): ShellCall {
   if (tools.includes("exec_command")) {
     const input = { cmd: command, yield_time_ms: 30_000 };
     return { name: "exec_command", arguments: JSON.stringify(input) };

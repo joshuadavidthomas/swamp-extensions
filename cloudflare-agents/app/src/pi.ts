@@ -188,7 +188,7 @@ export class PiAgent extends SessionAgent {
     }
   }
 
-  #modelOf(id: string): { provider: string; modelId: string } {
+  #modelOf(id: string) {
     const model = this.ai.provider.getModels().find((item) => item.id === id);
     if (!model) {
       throw new ApiError(400, "unknown_model", `Unknown model ${id}.`);

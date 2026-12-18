@@ -6,8 +6,10 @@ export default defineConfig({
   plugins: [
     cloudflareTest({ wrangler: { configPath: "./wrangler.test.json" } }),
   ],
-  // One copy of Pi's module state for the harness and the app.
   resolve: {
+    // The Git server uses Deno's npm specifier; Vite resolves it from here.
+    alias: { "npm:zod@4": "zod" },
+    // One copy of Pi's module state for the harness and the app.
     dedupe: [
       "@earendil-works/chord",
       "@earendil-works/pi-ai",

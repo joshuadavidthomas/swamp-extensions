@@ -10,6 +10,7 @@
  * status means the check itself failed and says nothing about the packages.
  * @module
  */
+import { z } from "npm:zod@4";
 import {
   DRIFT_EXIT_CODE,
   type Fetcher,
@@ -130,12 +131,12 @@ export async function fetchLatest(
           `${url} describes ${String(manifest.name)}, not ${name}.`,
         );
       }
-      const version = manifest.version;
-      if (typeof version !== "string") {
+      const version = z.string().safeParse(manifest.version);
+      if (!version.success) {
         throw new Error(`${url} names no version.`);
       }
-      parseVersion(version);
-      return [name, { version, manifest }];
+      parseVersion(version.data);
+      return [name, { version: version.data, manifest }];
     }),
   );
   return new Map(entries);

@@ -61,9 +61,28 @@ class Refusal extends Error {
 const noWorker = () =>
   new Refusal(404, 10007, "This Worker does not exist on your account.");
 
+/** Where the next page of a list starts. */
+interface PageInfo {
+  per_page: number;
+  page_token?: string;
+  next_page_token?: string;
+}
+
 /** A list's result with its own `result_info`, as a paged list has. */
 class Page {
-  constructor(readonly result: unknown[], readonly info: unknown) {}
+  constructor(
+    readonly result: FakeApplication[],
+    readonly info: PageInfo,
+  ) {}
+}
+
+/** What Wrangler gets back after uploading a version. */
+interface Uploaded {
+  id: string;
+  tag: string;
+  etag: string;
+  deployment_id: string;
+  startup_time_ms: number;
 }
 
 /** Applications in one page when `page_token` is given without `per_page`. */
@@ -307,7 +326,7 @@ export class FakeCloudflare {
    * All applications, unless `per_page` or `page_token` asks for a page, as
    * Cloudflare does. A page's token is where the next page starts.
    */
-  #applicationPage(query: URLSearchParams): unknown[] | Page {
+  #applicationPage(query: URLSearchParams): FakeApplication[] | Page {
     const all = [...this.applications.values()];
     const [perPage, token] = [query.get("per_page"), query.get("page_token")];
     if (perPage === null && token === null) return all;
@@ -329,7 +348,7 @@ export class FakeCloudflare {
     throw new Refusal(404, 7003, `The fake API has no ${method} ${path}`);
   }
 
-  #upload(name: string, form: FormData): unknown {
+  #upload(name: string, form: FormData): Uploaded {
     const metadata = form.get("metadata");
     const version = this.#store(
       name,

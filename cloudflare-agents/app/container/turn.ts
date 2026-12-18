@@ -11,6 +11,7 @@ import type {
   CliParser,
   CliTurn,
 } from "agents/harness/container/runtime";
+import { z } from "zod";
 
 /**
  * Start of the id of an operation that only starts the container. No caller's
@@ -73,14 +74,48 @@ export interface AgentProgram {
   parser(turn: Turn, given: CliTurn): CliParser;
 }
 
+/** A value from JSON. */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+/** One JSON object, by key. */
+export type JsonRecord = { readonly [key: string]: JsonValue };
+
+const JsonValueSchema = z.json();
+const JsonRecordSchema = z.record(z.string(), JsonValueSchema);
+const CountSchema = z.number().finite().nonnegative();
+
 /** An object from JSON, or an empty one. */
-export const record = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null
-    ? value as Record<string, unknown>
-    : {};
+export const record = (value: JsonValue | undefined): JsonRecord => {
+  const parsed = JsonRecordSchema.safeParse(value);
+  return parsed.success ? parsed.data : {};
+};
 
 /** Where a session keeps what it had used before this prompt. */
 const TOTALS = "usage";
+
+/** One prompt's share of the session's usage. */
+export interface UsageDelta {
+  usage: TurnUsage;
+  state: Record<string, string>;
+}
+
+/** The outcome of a prompt without an answer. */
+export interface Unanswered {
+  status: "unanswered";
+  reason: string;
+}
+
+/** The outcome of a prompt with an answer. */
+export interface Answered {
+  status: "done";
+  text: string;
+}
 
 /**
  * The usage of one prompt. Both programs count for the whole session, so this
@@ -89,7 +124,7 @@ const TOTALS = "usage";
 export function sinceLast(
   state: CliTurn["state"],
   totals: TurnUsage,
-): { usage: TurnUsage; state: Record<string, string> } {
+): UsageDelta {
   const before = record(JSON.parse(state[TOTALS] ?? "{}")) as TurnUsage;
   const usage = Object.fromEntries(
     Object.entries(totals).map(([name, total]) => [
@@ -107,10 +142,8 @@ export function sinceLast(
 }
 
 /** A count from JSON, or nothing. */
-export const count = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : undefined;
+export const count = (value: JsonValue | undefined): number | undefined =>
+  CountSchema.safeParse(value).data;
 
 /** Wording that the programs use for a limit that passes by itself. */
 const CAPACITY =
@@ -120,7 +153,7 @@ const CAPACITY =
 export function unanswered(
   error: string,
   details: Answer = {},
-): { status: "unanswered"; reason: string } {
+): Unanswered {
   const capacityStop = details.capacityStop || CAPACITY.test(error) ||
     undefined;
   const answer: Answer = { ...details, error, capacityStop };
@@ -128,9 +161,7 @@ export function unanswered(
 }
 
 /** The outcome of a prompt with an answer. */
-export const answered = (
-  answer: Answer,
-): { status: "done"; text: string } => ({
+export const answered = (answer: Answer): Answered => ({
   status: "done",
   text: JSON.stringify(answer),
 });
