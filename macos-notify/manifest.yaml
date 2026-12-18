@@ -1,0 +1,58 @@
+manifestVersion: 1
+name: "@josh/macos-notify"
+version: "2026.12.18.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behavior that shows a macOS notification with `osascript`. The title,
+  message, subtitle, and sound go to the AppleScript as arguments (`argv`),
+  never into the script's source, so quotes, backslashes, newlines, and
+  non-ASCII text cannot break out of the script or change what it runs. One
+  `send` per notification; the `notification` record holds what was sent and
+  when.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/macos-notify
+  ```
+
+  ## Usage
+
+  Create a behavior and send a notification:
+
+  ```sh
+  swamp behavior create @josh/macos-notify/notifier notifier
+  swamp behavior run notifier send --input title="Build finished" --input message="All checks passed"
+  swamp behavior run notifier send --input title="Build finished" --input message="All checks passed" --input subtitle=meeting-123 --input sound=Glass
+  ```
+
+  `send` takes `title` and `message` (required), plus optional `subtitle` and
+  `sound` (a macOS notification sound name such as `Glass` or `Ping`). It
+  writes one `notification` record holding the title, message, subtitle and
+  sound sent (null when omitted) and `sentAt`.
+
+  ## Behaviors
+
+  | Type | Methods |
+  | --- | --- |
+  | `@josh/macos-notify/notifier` | `send` |
+
+  Requires macOS (`/usr/bin/osascript` by default; set `binary` when it lives
+  elsewhere).
+
+behaviors:
+  - extensions/behaviors/macos_notify.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms: []
+labels:
+  - macos
+  - notifications
