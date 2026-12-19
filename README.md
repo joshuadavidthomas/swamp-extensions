@@ -6,6 +6,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
+| [`@josh/screen-capture`](screen-capture/) | Screen capture: bursts of one app's window, keeping a frame only when the window changed and then settled, with a pre-flight check for macOS Screen Recording permission. |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 

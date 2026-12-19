@@ -1,0 +1,65 @@
+manifestVersion: 1
+name: "@josh/screen-capture"
+version: "2026.12.18.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Swamp behavior that captures one app's window in short bursts and keeps a
+  frame only when the window changed and then settled, so a shared slide or
+  document is saved once and camera tiles or scrolling are not. The app is a
+  global argument (`Microsoft Teams` by default); the window is the one whose
+  title matches the meeting. Samples come from `screencapture -l <window id>`,
+  are shrunk to a small grayscale grid with `sips` and compared cell by cell, and
+  kept frames are saved as JPEG (or PNG) files under
+  `<dir>/<meetingId>/<time>.jpg`. No image is sent anywhere or read by a model.
+
+  ## Installation
+
+  ```sh
+  swamp extension pull @josh/screen-capture
+  ```
+
+  ## Usage
+
+  Create a definition and run one burst for a meeting in progress:
+
+  ```sh
+  swamp behavior create @josh/screen-capture/screen screen
+  swamp behavior run screen capture --input meetingId=1766-4421 --input title="Weekly sync" --input forSeconds=50
+  swamp behavior run screen collect --input meetingId=1766-4421 --input startedAtMs=1766100000000 --input durationMs=3600000
+  swamp behavior run screen prune --input maxAgeDays=30
+  ```
+
+  ## Behaviors
+
+  | Type | Methods |
+  | --- | --- |
+  | `@josh/screen-capture/screen` | `capture`, `collect`, `prune`, `replay` |
+
+  `capture` writes `tick-<meetingId>-<time>`; `collect` writes
+  `frames-<meetingId>`; `prune` writes `pruned`; `replay` writes
+  `replay-<meetingId>`. Before `capture` runs, the pre-flight check
+  `screen-recording-allowed` passes or refuses it: macOS must have granted
+  Screen Recording to the program that runs the capture. The check reads the
+  grant without showing the system prompt.
+
+  Requires macOS (`/usr/bin/osascript`, `/usr/sbin/screencapture`,
+  `/usr/bin/sips`).
+
+behaviors:
+  - extensions/behaviors/screen_capture.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms:
+  - darwin-aarch64
+labels:
+  - macos
+  - screen-capture
+  - local
