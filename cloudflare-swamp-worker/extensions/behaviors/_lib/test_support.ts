@@ -557,10 +557,13 @@ export class FakeCommands {
       method: "PUT",
       path: `/workers/workers/${appName}`,
     });
-    return `Uploaded ${appName}\n` +
-      `Current Version ID: ${this.versionId}\n` +
-      `Deployed ${appName} triggers\n` +
-      `  ${this.workerUrl}\n`;
+    // Shaped like real cf 1.2.0 output, with Docker's warning before it.
+    return `WARNING! Your credentials are stored unencrypted.\n` +
+      `https://docs.docker.com/go/credential-store/\n` +
+      `│  Uploaded ${appName} (1.00 sec)\n` +
+      `│  Deployed ${appName} triggers (0.40 sec)\n` +
+      `│    ${this.workerUrl}\n` +
+      `│  Current Version ID: ${this.versionId}\n`;
   }
 
   /** Delete a tag and every tag that has its digest. */

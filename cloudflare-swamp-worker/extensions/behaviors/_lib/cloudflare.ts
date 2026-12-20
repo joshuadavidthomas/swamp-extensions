@@ -75,7 +75,11 @@ export interface DeployedOutput {
 export function parseDeployOutput(stdout: string): DeployedOutput {
   const text = plainText(stdout);
   const versionId = /(?:Current|Worker) Version ID:\s*(\S+)/.exec(text)?.[1];
-  const urls = [...text.matchAll(/^\s*(https?:\/\/\S+)\s*$/gm)]
+  // cf lists the Worker's addresses after this line. Docker's output before
+  // it has addresses of its own, such as a link to its documentation.
+  const triggers = /Deployed \S+ triggers/.exec(text);
+  const after = triggers ? text.slice(triggers.index) : "";
+  const urls = [...after.matchAll(/^\s*(?:[│|]\s*)*(https?:\/\/\S+)\s*$/gm)]
     .map((match) => match[1]?.replace(/\/+$/, ""))
     .filter((url): url is string => url !== undefined);
   const url = urls.find((candidate) => candidate.includes(".workers.dev")) ??
