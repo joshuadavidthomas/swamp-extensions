@@ -280,12 +280,11 @@ no access to the startup environment or `/etc/shadow`.
 
 ## Status
 
-On real Cloudflare, `deploy`, `status`, and `delete` have run with a `cf`
-login. Before the move to `cf`, a Wrangler deployment of the app ran a worker
-for a workflow; no worker has run on a `cf` deployment yet. The proofs,
-including the example workflow with Codex and Claude Code and a scripted model,
-use Docker and a fake Cloudflare API on this machine. No agent has yet run on a
-real deployment with a real model.
+On real Cloudflare, with a `cf` login, the pool app has been deployed through
+serve, has launched a worker that ran a workflow step, and has been stopped and
+deleted. The proofs, including the example workflow with Codex and Claude Code
+and a scripted model, use Docker and a fake Cloudflare API on this machine. No
+agent has yet run on a real deployment with a real model.
 
 ## Development
 
