@@ -8,12 +8,13 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 | --- | --- |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
+| [`@josh/cloudflare-swamp-worker`](cloudflare-swamp-worker/) | Cloudflare Containers: run Swamp remote workers with Codex and Claude Code, and deploy and manage the pool app. |
 
 See each extension's README for installation, usage, and requirements.
 
 ## Development
 
-Each extension has its own Deno tasks and Swamp manifest. Work from the extension directory; for Sprites:
+Each extension has its own Deno tasks and Swamp manifest. Work from the extension directory; for example:
 
 ```sh
 cd sprites
@@ -37,13 +38,19 @@ swamp extension fmt manifest.yaml --check --json
 swamp extension quality manifest.yaml --json
 ```
 
-Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. No test task calls the Sprites API or a T3 Code server.
+Run `deno task fmt` to format the source. Transport tests require `openssl` and start local TLS/WebSocket servers. `cloudflare-swamp-worker` also has `deno task test:app`, which needs Node.js 22.19 or newer and runs the app's Vitest suite. No test task calls the Sprites API, a T3 Code server, or Cloudflare; the Cloudflare proofs are separate (`deno task prove` and `deno task prove:all`), use Docker and a fake Cloudflare API, and are not run in CI.
 
 ### Publishing t3code
 
 Merging a new `version` in `t3code/manifest.yaml` publishes the extension. Do not push it by hand.
 
 Arguments that several methods share are written once, in `_lib/fields.ts` or a constant. Swamp's registry only finds arguments written inside the behavior's own file, so CI first runs `deno task publish:prepare`, which writes them out in full. The task edits the behaviors in place, so run it only in a copy of the repository.
+
+### Cloudflare Swamp Worker dependency changes
+
+The `cloudflare-swamp-worker` image pins `@openai/codex` and `@anthropic-ai/claude-code`, and its app locks `cf`, `@cloudflare/vite-plugin`, and `@cloudflare/workers-types`. Each Wednesday the `cloudflare-swamp-worker-drift` workflow compares the versions pinned in `image/Dockerfile`, `app/config-values.json`, and `app/package-lock.json` with the latest stable releases on npm. It also fails when the Dockerfile and app config values disagree, and opens or updates one issue when any package is behind. A failed run means that the comparison could not be made.
+
+From `cloudflare-swamp-worker/`, run `deno task drift:report` to print the differences (exit status 10 when there are any). It only reads the pinned files and the npm registry. Update the versions and checksums, refresh the lock file, then run `deno task pack` to refresh `app/packages.json`.
 
 ### Sprites API spec changes
 

@@ -132,7 +132,8 @@ if [ "${#candidates[@]}" -gt 0 ]; then
           has_lint: ((.tasks // {}) | has("lint")),
           has_fmt_check: ((.tasks // {}) | has("fmt:check")),
           has_test: ((.tasks // {}) | has("test")),
-          has_test_transport: ((.tasks // {}) | has("test:transport"))
+          has_test_transport: ((.tasks // {}) | has("test:transport")),
+          has_test_app: ((.tasks // {}) | has("test:app"))
         }
       ' "$ext/deno.json")
       deno_extensions_json=$(jq -c --argjson entry "$entry" '. + [$entry]' <<< "$deno_extensions_json")

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Stands in for an agent's CLI in agent-runner's cache and runs the real one as
+# the `agent` user. The name it is called by says which: codex or claude.
+set -eu
+
+directories=("$PWD")
+sandbox=
+arguments=("$@")
+# Looks only at options, never at the prompt: Codex takes it last, Claude after
+# `-p` at the start.
+first=0 last=$(($# - 2))
+if [ "${1:-}" = -p ]; then first=2 last=$#; fi
+for ((i = first; i < last; i++)); do
+  value=${arguments[i + 1]:-}
+  case ${arguments[i]} in
+    --sandbox) sandbox=$value ;;
+    --add-dir) directories+=("$value") ;;
+    # agent-runner's private temporary directory.
+    -o) chgrp agent "${value%/*}" && chmod 2770 "${value%/*}" ;;
+  esac
+done
+if [ "$sandbox" = read-only ]; then directories=(); fi
+
+# Not `exec`: run-as-agent stops the agent when this process is killed, since
+# the worker's user cannot signal the agent's.
+sudo --preserve-env /usr/local/libexec/run-as-agent "$$" "${0##*/}" \
+  "$sandbox" "${#directories[@]}" "${directories[@]}" "$@"

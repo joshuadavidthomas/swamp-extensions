@@ -92,3 +92,13 @@ jobs:
       - name: Transport tests
         if: ${{ matrix.extension.has_test_transport }}
         run: deno task test:transport
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ matrix.extension.has_test_app }}
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: App tests
+        if: ${{ matrix.extension.has_test_app }}
+        run: deno task test:app

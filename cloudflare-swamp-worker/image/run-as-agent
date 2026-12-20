@@ -1,0 +1,92 @@
+#!/bin/bash
+# Runs an agent as the `agent` user, as root, for agent-launcher.
+# Usage: run-as-agent <launcher pid> codex|claude <Codex's sandbox mode>
+#          <directory count> <directories the agent may edit>... <arguments>...
+#        run-as-agent --check
+set -u
+
+export HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash
+umask 002
+
+# Takes away every capability as well. Cloudflare gives root's to all users of
+# a container, and with them file permissions and users would mean nothing.
+as_agent() {
+  local group=$1
+  shift
+  setpriv --reuid agent --rgid agent --egid "$group" --groups agent \
+    --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
+    "$@"
+}
+
+if [ "$1" = --check ]; then
+  as_agent agent /usr/local/libexec/check-isolation agent
+  exit
+fi
+
+launcher=$1
+case $2 in
+  codex) cli=/opt/codex/bin/codex ;;
+  claude) cli=/opt/claude/claude ;;
+  *) exit 64 ;;
+esac
+sandbox=$3
+directories=("${@:5:$4}")
+shift $((4 + $4))
+
+# Lets the agent edit a directory, except the git metadata in it: git runs
+# commands named there, and the worker runs git here later. Git trusts metadata
+# by its owner, so the agent must not be able to put a directory of the
+# worker's in its place either. The worker therefore keeps only the top
+# directory, where the sticky bit stops the agent from moving `.git`, and the
+# agent owns the rest. Files with other hard links may belong elsewhere.
+share() {
+  chgrp agent "$1" && chmod g+rwxs,+t "$1" &&
+    find -H "$1" -mindepth 1 -xdev -name .git -prune -o -user swamp \( \
+      -type d -exec chown agent:agent {} + -exec chmod g+rwxs {} + -o \
+      -type f -links 1 -exec chown agent:agent {} + -exec chmod g+rw {} + -o \
+      -type l -exec chown -h agent:agent {} + \)
+}
+
+for directory in "${directories[@]}"; do share "$directory" || exit 1; done
+
+stop_agent() {
+  as_agent agent /bin/bash -c 'kill -KILL -1' 2> /dev/null
+}
+
+# Claude Code passes its environment on to the commands it runs, so the model
+# key must not be there. It reads the key from this pipe once, when it starts,
+# and then the pipe is gone. claude.json names it, and keeps the repository's
+# own hooks and servers, which start just as early, from running.
+if [ "$cli" = /opt/claude/claude ] && [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+  pipe=/run/claude-key
+  rm -f "$pipe"
+  mkfifo --mode 600 "$pipe" && chown agent "$pipe" || exit 1
+  (printf '%s' "$ANTHROPIC_API_KEY" > "$pipe"; rm -f "$pipe") &
+  unset ANTHROPIC_API_KEY
+fi
+
+# The agent's process holds the model key. A different effective group hides it
+# from the commands it runs, since /proc then refuses to show the process to
+# others of its user. Codex's own sandbox does the same and cannot start that
+# way.
+group=no-dump
+if [ "$cli" = /opt/codex/bin/codex ] && [ "$sandbox" != danger-full-access ]; then
+  group=agent
+fi
+as_agent "$group" "$cli" "$@" <&0 &
+agent=$!
+
+(
+  tail --pid "$launcher" -f /dev/null
+  stop_agent
+) < /dev/null > /dev/null 2>&1 &
+watcher=$!
+
+wait "$agent"
+status=$?
+
+kill "$watcher" 2> /dev/null
+rm -f /run/claude-key
+# Nothing the agent left running may touch the checkout after this.
+stop_agent
+exit "$status"
