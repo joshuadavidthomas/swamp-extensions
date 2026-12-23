@@ -1,0 +1,245 @@
+import { z } from "npm:zod@4";
+import type { Context, StoredRecord } from "./runtime.ts";
+import { one } from "./runtime.ts";
+import {
+  type Claim,
+  Confidence,
+  Decision,
+  problemsWith,
+  readClaim,
+  type RuledOut,
+  type Statement,
+  type Status,
+  statusOf,
+} from "./claim_rules.ts";
+import { type Standing, standingOf } from "./record_rules.ts";
+
+export type ByOwner = Map<string, StoredRecord[]>;
+export type JudgedClaim = Claim & {
+  status: Status;
+  why: string[];
+  decision: Decision | null;
+};
+/** Everything on file, with every claim's status worked out. */
+export type File = {
+  people: ByOwner;
+  recordData: ByOwner;
+  records: Map<string, Standing | null>;
+  claims: JudgedClaim[];
+  ruledOut: RuledOut;
+};
+
+export function buildFile(
+  people: ByOwner,
+  recordData: ByOwner,
+  claimData: ByOwner,
+  decisions: Decision[],
+): File {
+  const records = new Map(
+    [...recordData].map(([name, data]) => [name, standingOf(data)]),
+  );
+  const byClaim = new Map(decisions.map((d) => [d.claim, d]));
+  const claims = [...claimData].flatMap(([name, data]) => {
+    const claim = readClaim(name, data);
+    return claim ? { ...claim, decision: byClaim.get(name) ?? null } : [];
+  });
+  return { people, recordData, records, ...judgeAll(claims, records) };
+}
+
+type Decided = Claim & { decision: Decision | null };
+
+function judgeAll(claims: Decided[], records: File["records"]) {
+  const judge = (claim: Decided, ruledOut?: RuledOut): JudgedClaim => ({
+    ...claim,
+    ...statusOf(claim, records, claim.decision, ruledOut),
+  });
+  const signed = (kind: Statement["kind"], ruledOut?: RuledOut) =>
+    claims.filter((c) => c.statement.kind === kind)
+      .map((c) => judge(c, ruledOut)).filter((c) => c.status === "signed_off");
+  // Rulings first: they decide whether other claims may lean on a name.
+  const rulings = signed("is_not").map((c) => c.statement);
+  const pair = (name: string, person: string) => `${name}|${person}`;
+  const asWritten = new Set(rulings.map((s) => pair(s.subject, s.object!)));
+  // A ruling about someone covers every ID they are known by.
+  const root = identities(signed("same_person", asWritten));
+  const ids = new Set(
+    claims.flatMap(({ statement: s }) => [s.subject, s.object ?? s.subject]),
+  );
+  const ruledOut: RuledOut = new Set(
+    rulings.flatMap((s) =>
+      [...ids].filter((id) => root(id) === root(s.object!))
+        .map((id) => pair(s.subject, id))
+    ),
+  );
+  return { claims: claims.map((c) => judge(c, ruledOut)), ruledOut };
+}
+
+/** The same file as it would stand if these decisions were made too. */
+export function withDecisions(file: File, decisions: Decision[]): File {
+  const made = new Map(decisions.map((d) => [d.claim, d]));
+  const claims = file.claims.map((c) => ({
+    ...c,
+    decision: made.get(c.name) ?? c.decision,
+  }));
+  return { ...file, ...judgeAll(claims, file.records) };
+}
+
+export async function loadFile<G>(context: Context<G>): Promise<File> {
+  const load = async (type: string) => {
+    const owners: ByOwner = new Map();
+    const data = await context.queryData(
+      `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
+    );
+    for (const item of data) {
+      const list = owners.get(item.modelName);
+      if (list) list.push(item);
+      else owners.set(item.modelName, [item]);
+    }
+    return owners;
+  };
+  const [people, records, claims, signOff] = await Promise.all(
+    ["person", "record", "claim", "sign-off"].map(load),
+  );
+  return buildFile(
+    people,
+    records,
+    claims,
+    [...signOff.values()].flat().filter((d) => d.specName === "decision")
+      .map((d) => Decision.parse(d.attributes)),
+  );
+}
+
+export const nameOf = ({ people }: File, person: string) =>
+  String(one(people.get(person), "profile")?.name ?? person);
+
+export function describe(file: File, s: Statement): string {
+  const [subject, object] = [s.subject, s.object ?? ""].map((id) => {
+    const [record, mention] = id.split("#");
+    if (!mention) return nameOf(file, id);
+    const name = file.recordData.get(record)?.find((d) =>
+      d.specName === "name" && d.attributes.id === id
+    )?.attributes.name;
+    return `${name ?? id} (${id})`;
+  });
+  switch (s.kind) {
+    case "father":
+    case "mother":
+      return `${object} is the ${s.kind} of ${subject}`;
+    case "spouse":
+      return `${object} married ${subject}`;
+    case "is":
+      return `${subject} is ${object}`;
+    case "is_not":
+      return `${subject} is not ${object}`;
+    case "same_person":
+      return `${subject} and ${object} are the same person`;
+    case "fact":
+      return `${subject}: ${s.fact}`;
+  }
+}
+
+/** Follow signed same_person claims, so one person has one ID. */
+export function identities(claims: JudgedClaim[]): (id: string) => string {
+  const next = new Map<string, string>();
+  const root = (id: string): string => {
+    const to = next.get(id);
+    return to === undefined ? id : root(to);
+  };
+  for (const { statement: s, status } of claims) {
+    if (s.kind !== "same_person" || status !== "signed_off") continue;
+    const [from, to] = [root(s.subject), root(s.object!)];
+    if (from !== to) next.set(from, to);
+  }
+  return root;
+}
+
+export const Review = z.object({
+  toReview: z.array(z.object({
+    claim: z.string(),
+    says: z.string(),
+    confidence: Confidence,
+    why: z.array(z.string()).describe("Why it came back, if it did"),
+  })),
+  needsWork: z.array(z.object({
+    claim: z.string(),
+    says: z.string(),
+    status: z.string(),
+    why: z.array(z.string()),
+  })),
+});
+
+/** What waits for a sign-off, and what isn't ready for one. */
+export function reviewLists(file: File): z.infer<typeof Review> {
+  const lists: z.infer<typeof Review> = { toReview: [], needsWork: [] };
+  for (const claim of file.claims) {
+    const { name, status, why } = claim;
+    if (status === "signed_off" || status === "set_aside") continue;
+    const says = describe(file, claim.statement);
+    const waiting = status === "ready" ||
+      status === "changed" &&
+        problemsWith(claim, file.records, file.ruledOut).length === 0;
+    if (waiting) {
+      const { confidence } = claim.case!;
+      lists.toReview.push({ claim: name, says, confidence, why });
+    } else lists.needsWork.push({ claim: name, says, status, why });
+  }
+  return lists;
+}
+
+/** Signed claims that can't all be true. */
+export function contradictions(file: File): string[] {
+  const root = identities(file.claims);
+  const signed = file.claims.filter((c) => c.status === "signed_off").map((
+    claim,
+  ) => ({
+    claim,
+    kind: claim.statement.kind,
+    subject: root(claim.statement.subject),
+    object: root(claim.statement.object ?? ""),
+  }));
+  type Signed = typeof signed[number];
+  const found: string[] = [];
+  const bySubject = new Map<string, Signed[]>();
+  for (const b of signed) {
+    const others = bySubject.get(b.subject) ?? [];
+    for (const a of others) {
+      const same = a.object === b.object;
+      const oneOnly = ["father", "mother", "is"].includes(a.kind);
+      const kinds = [a.kind, b.kind].sort().join();
+      if (
+        oneOnly && a.kind === b.kind && !same || kinds === "is,is_not" && same
+      ) {
+        found.push(
+          `${a.claim.name} (${
+            describe(file, a.claim.statement)
+          }) and ${b.claim.name} (${
+            describe(file, b.claim.statement)
+          }) can't both stand.`,
+        );
+      }
+    }
+    bySubject.set(b.subject, [...others, b]);
+  }
+
+  const parents = (person: string) =>
+    (bySubject.get(person) ?? []).filter((c) =>
+      c.kind === "father" || c.kind === "mother"
+    );
+  const clear = new Set<string>();
+  const climb = (person: string, line: string[]) => {
+    if (line.includes(person)) {
+      const loop = [...line.slice(line.indexOf(person)), person];
+      found.push(
+        `${nameOf(file, person)} would be their own ancestor: ${
+          loop.join(", ")
+        }.`,
+      );
+      return;
+    }
+    if (clear.has(person)) return;
+    for (const p of parents(person)) climb(p.object, [...line, person]);
+    clear.add(person);
+  };
+  for (const person of bySubject.keys()) climb(person, []);
+  return found;
+}

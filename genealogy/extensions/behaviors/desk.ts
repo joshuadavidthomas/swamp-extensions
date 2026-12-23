@@ -1,0 +1,302 @@
+import { z } from "npm:zod@4";
+import {
+  all,
+  type Context,
+  KEEP_EVERYTHING,
+  now,
+  one,
+  type StoredRecord,
+} from "./_lib/runtime.ts";
+import { loadFile, Review, reviewLists } from "./_lib/file.ts";
+import { Investigation } from "./_lib/investigation.ts";
+import { backoffMinutes, current, finished, type Job } from "./_lib/jobs.ts";
+import {
+  currentFiling,
+  Filing,
+  isFiled,
+  loadFilings,
+  loadHolds,
+  loadJobs,
+  loadStates,
+} from "./_lib/queue_data.ts";
+import { readingsLeft, UNCOMPARED } from "./_lib/record_rules.ts";
+import { SITES } from "./_lib/sites.ts";
+
+const Desk = z.object({
+  mainThread: z.string().describe("T3 Code thread the owner is talking in"),
+  at: z.string(),
+});
+/** Tries before a download that can't be filed is left for a person. */
+const MOST_FILINGS = 4;
+const Summary = Review.extend({
+  questions: z.array(z.object({
+    question: z.string(),
+    asks: z.string(),
+    status: z.string(),
+    note: z.string(),
+    investigator: z.string().nullable().describe("Their T3 Code thread"),
+    round: z.string(),
+    waitingFor: z.number().describe("Jobs not finished yet"),
+  })),
+  toOrder: z.array(z.string()).describe("Records only a person can get"),
+  toSettle: z.array(z.string()).describe("Records with readings to compare"),
+  problems: z.array(z.string()),
+  pauses: z.array(z.string()),
+  jobs: z.object({ waiting: z.number(), done: z.number(), gaveUp: z.number() }),
+  since: z.string().nullable().describe("When this was last looked at"),
+  news: z.array(z.string()).describe("What changed since then"),
+  at: z.string(),
+});
+type Summary = z.infer<typeof Summary>;
+
+const Look = z.object({
+  mainThread: z.string().optional().describe(
+    "The thread the owner is talking in. Messages with nowhere else to go are sent here",
+  ),
+});
+
+const query = (context: Context, type: string) =>
+  context.queryData(
+    `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
+  );
+
+/** What to tell someone who has been away. */
+export function newsSince(
+  last: Summary | null,
+  next: Pick<Summary, "toReview" | "questions" | "jobs" | "problems">,
+): string[] {
+  if (!last) return [];
+  const waiting = new Set(last.toReview.map((c) => c.claim));
+  const before = new Map(last.questions.map((q) => [q.question, q.status]));
+  const known = new Set(last.problems);
+  const jobs = next.jobs.done - last.jobs.done;
+  return [
+    ...next.toReview.filter((c) => !waiting.has(c.claim))
+      .map((c) => `Ready for sign-off: ${c.says}`),
+    ...next.questions.filter((q) => before.get(q.question) !== q.status)
+      .map((q) => `${q.question} is now ${q.status.replace("_", " ")}`),
+    ...(jobs > 0
+      ? [`${jobs} more ${jobs === 1 ? "job" : "jobs"} finished`]
+      : []),
+    ...next.problems.filter((p) => !known.has(p)),
+  ];
+}
+
+/** Turn a finished download into a record. Returns what went wrong, or null. */
+async function file(
+  context: Context,
+  job: Job,
+  record: StoredRecord[],
+): Promise<string | null> {
+  const { record: name, ...citation } = job.fileAs!;
+  const id = String(job.arguments.id);
+  const run = async (method: string, args: Record<string, unknown>) => {
+    const result = await context.runModel({
+      modelType: "@josh/genealogy/record",
+      name,
+      method,
+      arguments: args,
+    });
+    return result.ok ? null : result.error.message;
+  };
+  if (!one(record, "citation")) {
+    const url = citation.url ?? (await context.readModelData(job.site))
+      .find((d) => d.specName === "download" && d.attributes.id === id)
+      ?.attributes.url;
+    const error = await run("cite", { ...citation, url, form: "image" });
+    if (error) return error;
+  }
+  return await run("attach", { download: { site: job.site, id } });
+}
+
+export const behavior = {
+  type: "@josh/genealogy/desk",
+  version: "2026.12.23.3",
+  description:
+    'Where everything stands, and the errands between steps. Make one, called "desk".',
+  globalArguments: z.object({}),
+  resources: {
+    desk: {
+      description: "The main thread",
+      schema: Desk,
+      ...KEEP_EVERYTHING,
+    },
+    summary: {
+      description: "Where everything stands, and what changed",
+      schema: Summary,
+      ...KEEP_EVERYTHING,
+    },
+    filing: {
+      description: "A download that was filed as a record, or why it wasn't",
+      schema: Filing,
+      ...KEEP_EVERYTHING,
+    },
+  },
+  methods: {
+    where_are_we: {
+      kind: "update",
+      description:
+        "What needs the owner, what is in progress, what is stuck, and what changed since last time",
+      arguments: Look,
+      execute: async (args: z.infer<typeof Look>, context: Context) => {
+        const [tree, asked, jobs, states, filings, attempts] = await Promise
+          .all([
+            loadFile(context),
+            query(context, "question"),
+            loadJobs(context),
+            loadStates(context),
+            loadFilings(context),
+            query(context, "reader"),
+          ]);
+        const at = now();
+        const stateOf = (j: Job) => current(j, states.get(j.id));
+        const open = new Set(
+          jobs.filter((j) => !finished(stateOf(j))).map((j) => j.id),
+        );
+        const names = [...new Set(asked.map((d) => d.modelName))];
+        const questions = names.flatMap((name) => {
+          const data = asked.filter((d) => d.modelName === name);
+          const q = one(data, "question");
+          const stored = one(data, "investigation");
+          const i = stored ? Investigation.parse(stored) : null;
+          return q
+            ? [{
+              question: name,
+              asks: String(q.asks),
+              status: String(q.status),
+              note: i?.stopped || String(q.note),
+              investigator: i && !i.stopped ? i.childThread : null,
+              round: i ? `${i.round} of ${i.maxRounds}` : "",
+              waitingFor: (i?.waitingFor ?? []).filter((id) =>
+                open.has(id)
+              ).length,
+            }]
+            : [];
+        });
+        const holds = await Promise.all(
+          Object.keys(SITES).map(async (site) =>
+            Object.entries(await loadHolds(context, site))
+              .filter(([, until]) => until > at)
+              .map(([what, until]) => `${site}: no ${what} until ${until}`)
+          ),
+        );
+        const count = (status: string) =>
+          jobs.filter((j) => stateOf(j)?.status === status).length;
+        const unfiled = jobs.flatMap((j) => {
+          const f = currentFiling(filings.get(j.id), stateOf(j));
+          return f?.gaveUp && !isFiled(j, tree.recordData.get(f.record) ?? [])
+            ? [`${f.record} couldn't be filed: ${f.error}`]
+            : [];
+        });
+        // Old failures stop mattering once the record is read or disputed.
+        const unread = all(attempts, "attempt").filter((a) => {
+          const data = tree.recordData.get(String(a.record));
+          const disputedAt = String(one(data, "dispute")?.at ?? "");
+          return a.gaveUp && String(a.at) > disputedAt &&
+            !(data && one(data, "citation") && readingsLeft(data) === 0);
+        }).map((a) => `${a.record} couldn't be read: ${a.error}`);
+        const board = {
+          ...reviewLists(tree),
+          questions,
+          jobs: {
+            waiting: open.size,
+            done: count("done"),
+            gaveUp: count("gave_up"),
+          },
+          problems: [
+            ...jobs.filter((j) => stateOf(j)?.status === "gave_up").map((j) =>
+              `${j.site} ${j.method} gave up: ${stateOf(j)!.note}`
+            ),
+            ...unfiled,
+            ...unread,
+          ],
+        };
+        const stored = await context.readResource("summary");
+        const last = stored ? Summary.parse(stored) : null;
+        const handles = [
+          await context.writeResource("summary", "summary", {
+            ...board,
+            toOrder: all(asked, "toGet").filter((t) =>
+              !t.outcome && ["order", "in_person"].includes(String(t.access))
+            ).map((t) => `${t.what} (${t.where})`),
+            toSettle: [...tree.records].filter(([, r]) =>
+              r?.problem === UNCOMPARED
+            ).map(([name]) => name),
+            pauses: holds.flat(),
+            since: last?.at ?? null,
+            news: newsSince(last, board),
+            at,
+          }),
+        ];
+        if (args.mainThread) {
+          handles.push(
+            await context.writeResource("desk", "desk", {
+              mainThread: args.mainThread,
+              at,
+            }),
+          );
+        }
+        return { dataHandles: handles };
+      },
+    },
+    run_errands: {
+      kind: "update",
+      description:
+        "File finished downloads, then wake investigators whose jobs are finished. Swamp runs this every minute",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => {
+        const [jobs, states, filings] = await Promise.all([
+          loadJobs(context),
+          loadStates(context),
+          loadFilings(context),
+        ]);
+        const handles = [];
+        // Swamp allows 100 nested runs, and filing takes two.
+        let filed = 0;
+        for (const job of jobs) {
+          const name = job.fileAs?.record;
+          if (!name || filed >= 20) continue;
+          const state = current(job, states.get(job.id));
+          if (state?.status !== "done") continue;
+          const before = currentFiling(filings.get(job.id), state);
+          if (before?.gaveUp || (before?.notBefore ?? "") > now()) continue;
+          const record = await context.readModelData(name);
+          if (isFiled(job, record)) continue;
+          filed++;
+          const error = await file(context, job, record);
+          const tries = (before?.tries ?? 0) + 1;
+          handles.push(
+            await context.writeResource("filing", `filing-${job.id}`, {
+              record: name,
+              job: job.id,
+              error,
+              tries,
+              notBefore: error
+                ? new Date(Date.now() + backoffMinutes(tries) * 60_000)
+                  .toISOString()
+                : null,
+              gaveUp: error !== null && tries >= MOST_FILINGS,
+              at: now(),
+            }),
+          );
+        }
+        const waiting = (await query(context, "question")).filter((d) =>
+          d.specName === "investigation" && !d.attributes.stopped &&
+          (d.attributes.waitingFor as string[]).length > 0
+        );
+        const failed: string[] = [];
+        for (const { modelName } of waiting) {
+          const woken = await context.runModel({
+            modelType: "@josh/genealogy/question",
+            name: modelName,
+            method: "wake",
+            arguments: {},
+          });
+          if (!woken.ok) failed.push(`${modelName}: ${woken.error.message}`);
+        }
+        if (failed.length > 0) throw new Error(failed.join("\n"));
+        return { dataHandles: handles };
+      },
+    },
+  },
+};

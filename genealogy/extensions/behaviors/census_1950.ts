@@ -1,0 +1,178 @@
+import { z } from "npm:zod@4";
+import { type Context, getJson } from "./_lib/runtime.ts";
+import {
+  asking,
+  downloadFiles,
+  downloadResources,
+  fetchScan,
+  search,
+  searchResources,
+  siteMethods,
+  upTo,
+} from "./_lib/site.ts";
+import { distance } from "./_lib/names.ts";
+import { STATES } from "./_lib/states.ts";
+
+const HOST = "https://1950census.archives.gov";
+const PER_PAGE = 100;
+
+const Search = z.object({
+  name: z.string().min(2).describe(
+    "Someone known to have died. A page counts when one line has every word, give or take a letter",
+  ),
+  state: z.string().toUpperCase().refine((s) => s in STATES, {
+    message: "Give the two-letter code, such as MO.",
+  }),
+  county: z.string().optional().describe(
+    "Such as Greene. A big city is separate from the rest of its county: Chicago, Cook",
+  ),
+  district: z.string().regex(/^\d+[A-Z]?-\d+[A-Z]?$/).optional().describe(
+    "Enumeration district, such as 28-4, if you know the address",
+  ),
+  ...asking,
+  limit: upTo(1000, 500).describe(
+    "How many of the site's matches to look through",
+  ),
+});
+const GetPage = z.object({
+  id: z.string().regex(/^\d+-[A-Za-z_]+-\d+-\d+$/).describe(
+    "A result's ID, as search gives it",
+  ),
+  by: z.string(),
+});
+
+const Line = z.object({ row: z.number().nullish(), name: z.string() });
+const Answer = z.object({
+  total: z.number(),
+  results: z.array(z.object({
+    state: z.string(),
+    county: z.string(),
+    ed: z.string(),
+    image: z.string(),
+    // Read by software, then corrected by volunteers. Either may be right.
+    names: z.array(Line).nullish(),
+    transcribe: z.array(Line).nullish(),
+  })),
+});
+export type CensusPage = z.infer<typeof Answer>["results"][number];
+
+const words = (text: string) => text.toLowerCase().match(/[a-z]+/g) ?? [];
+
+const alike = (a: string, b: string) =>
+  distance(a, b) <= (a.length < 4 ? 0 : a.length < 7 ? 1 : 2);
+
+/**
+ * Lines naming the person. The site returns a page when any one word matches
+ * anywhere on it, so "John Smith" brings back every John and every Smith.
+ */
+export function linesFor(name: string, page: CensusPage): string[] {
+  const wanted = words(name);
+  const lines = [...page.transcribe ?? [], ...page.names ?? []].filter((l) => {
+    const there = words(l.name);
+    return wanted.every((w) => there.some((t) => alike(w, t)));
+  });
+  return [
+    ...new Set(lines.map((l) => `${l.name.trim()}, line ${l.row ?? "?"}`)),
+  ];
+}
+
+const imageUrl = (id: string) => {
+  const [roll, state, reel] = id.split("-");
+  const folder = `1950census/${roll}-${state}/${roll}-${state}-${reel}`;
+  return `${HOST}/iiif/2/${
+    encodeURIComponent(`${folder}/${id}.jpg`)
+  }/full/full/0/default.jpg`;
+};
+
+export const behavior = {
+  type: "@josh/genealogy/census-1950",
+  version: "2026.12.23.3",
+  description:
+    "Search the 1950 United States census at the National Archives and save its pages.",
+  globalArguments: z.object({}),
+  resources: { ...searchResources, ...downloadResources },
+  files: downloadFiles,
+  methods: {
+    ...siteMethods,
+    search: {
+      kind: "update",
+      description:
+        "Search names on census pages. They were read by software, so no match doesn't mean not there",
+      arguments: Search,
+      execute: (args: z.infer<typeof Search>, context: Context) => {
+        const { name, state, county, district } = args;
+        const url = (over: Record<string, string>) => {
+          const url = new URL(`${HOST}/api/search`);
+          const query = { state, county, ed: district, name, ...over };
+          for (const [key, value] of Object.entries(query)) {
+            if (value) url.searchParams.set(key, value);
+          }
+          return url;
+        };
+        const ask = async (over: Record<string, string>) =>
+          Answer.parse(await getJson(url(over), context.signal));
+        return search(
+          context,
+          args,
+          {
+            text: name,
+            place: [county, STATES[state]].filter(Boolean).join(", "),
+            from: 1950,
+            to: 1950,
+            district,
+          },
+          url({}),
+          async () => {
+            const pages: CensusPage[] = [];
+            let total = 0;
+            for (let page = 1; pages.length < args.limit; page++) {
+              const next = await ask({
+                page: String(page),
+                size: String(PER_PAGE),
+              });
+              total = next.total;
+              pages.push(...next.results);
+              if (next.results.length === 0 || pages.length >= total) break;
+              // Its robots.txt asks for a second between requests.
+              await new Promise((done) => setTimeout(done, 1000));
+            }
+            if (total === 0 && county) {
+              // A county it doesn't know also gives nothing. Any name will do.
+              const known = await ask({ name: "Smith", ed: "" });
+              if (known.total === 0) {
+                throw new Error(
+                  `The site has nobody at all in ${county}, ${state}, so that is probably not its name for the county. A big city is listed as "Chicago, Cook".`,
+                );
+              }
+            }
+            const hits = pages.flatMap((p) => {
+              const lines = linesFor(name, p);
+              const id = p.image.split("/").at(-1)!.replace(/\.jpg$/, "");
+              return lines.length === 0 ? [] : [{
+                id,
+                title: `${lines[0]}: ${p.county}, ${p.state}`,
+                url: imageUrl(id),
+                preview: [`District ${p.ed}`, ...lines].join(" | "),
+              }];
+            });
+            // Pages it matched on one word only aren't results.
+            const seen = pages.length >= total;
+            return { total: seen ? hits.length : total, hits };
+          },
+        );
+      },
+    },
+    download: {
+      kind: "update",
+      description: "Save one census page, full size",
+      arguments: GetPage,
+      execute: (args: z.infer<typeof GetPage>, context: Context) =>
+        fetchScan(
+          context,
+          args,
+          imageUrl(args.id),
+          `1950 census, ${args.id}`,
+        ),
+    },
+  },
+};

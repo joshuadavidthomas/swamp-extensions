@@ -1,0 +1,78 @@
+import { type Context, slug, type StoredRecord } from "./runtime.ts";
+import { z } from "npm:zod@4";
+import { current, type Holds, Job, State } from "./jobs.ts";
+
+/** An attempt to turn a download into a record. */
+export const Filing = z.object({
+  record: z.string(),
+  job: z.string(),
+  error: z.string().nullable(),
+  tries: z.number().default(1),
+  notBefore: z.string().nullable().default(null),
+  gaveUp: z.boolean().default(false),
+  at: z.string(),
+});
+export type Filing = z.infer<typeof Filing>;
+
+const load = <G>(context: Context<G>, type: string, spec: string) =>
+  context.queryData(
+    `modelType == "@josh/genealogy/${type}" && specName == "${spec}" && dataType == "resource"`,
+  );
+
+export const loadJobs = async <G>(context: Context<G>): Promise<Job[]> =>
+  (await load(context, "queue", "job")).map((j) => Job.parse(j.attributes));
+
+export async function loadStates<G>(context: Context<G>) {
+  const states = (await load(context, "runner", "state"))
+    .map((s) => State.parse(s.attributes));
+  return new Map(states.map((s) => [s.job, s]));
+}
+
+export async function loadFilings<G>(context: Context<G>) {
+  const filings = (await load(context, "desk", "filing"))
+    .map((f) => Filing.parse(f.attributes));
+  return new Map(filings.map((f) => [f.job, f]));
+}
+/** Downloading the job again gives its filing a fresh start. */
+export const currentFiling = (
+  filing: Filing | undefined,
+  state: State | null,
+) => filing && state && filing.at >= state.at ? filing : null;
+
+/** Whether a download is one of the record's scans. */
+export const isFiled = (job: Job, record: StoredRecord[]) =>
+  record.some((d) =>
+    d.specName === "scanInfo" &&
+    String(d.attributes.file).startsWith(
+      `${job.site}-${slug(String(job.arguments.id))}.`,
+    )
+  );
+
+/**
+ * A record is read once, so every page of it has to be there first. A page we
+ * have given up on doesn't hold back the rest.
+ */
+export const allPagesIn = (
+  name: string,
+  jobs: Job[],
+  states: Map<string, State>,
+  filings: Map<string, Filing>,
+  record: StoredRecord[],
+) =>
+  jobs.filter((j) => j.fileAs?.record === name).every((j) => {
+    const state = current(j, states.get(j.id));
+    return state?.status === "gave_up" ||
+      state?.status === "done" &&
+        (isFiled(j, record) ||
+          !!currentFiling(filings.get(j.id), state)?.gaveUp);
+  });
+
+export async function loadHolds<G>(
+  context: Context<G>,
+  site: string,
+): Promise<Holds> {
+  const held: StoredRecord[] = await load(context, site, "hold");
+  return Object.fromEntries(
+    held.map((h) => [h.name.replace("hold-", ""), String(h.attributes.until)]),
+  );
+}

@@ -1,0 +1,144 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import { type Asked, compare, type Past, soundex } from "./history.ts";
+import { arrivals, holdMinutes, silentRefusal } from "./site.ts";
+import { scanType } from "./scan.ts";
+
+const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
+  fields,
+  status: "complete",
+  total: 0,
+  hits: [],
+  at: "2026-12-01T00:00:00Z",
+  by: "test",
+  url: "",
+  ...over,
+});
+const ask = (name: string, over: Partial<Asked> = {}): Asked => ({
+  name,
+  spellings: [],
+  ...over,
+});
+
+Deno.test("soundex matches the published examples", () => {
+  const codes = ["Robert", "Rupert", "Ashcraft", "Tymczak", "Pfister", "Lee"];
+  assertEquals(codes.map(soundex), [
+    "R163",
+    "R163",
+    "A261",
+    "T522",
+    "P236",
+    "L000",
+  ]);
+});
+
+Deno.test("a surname search covers the full name, and not the reverse", () => {
+  assertEquals(compare(ask("Ann Smith"), past({ text: "Smith" })), {
+    spelling: "same",
+    gaps: [],
+  });
+  assertEquals(compare(ask("Smith"), past({ text: '"Ann Smith"' })), {
+    spelling: "same",
+    gaps: ['only with "ann"', "only that exact phrase"],
+  });
+  assertEquals(
+    compare(ask("Ann Smith"), past({ text: "Smith Ann" }))?.gaps,
+    [],
+  );
+});
+
+Deno.test("finds spellings that sound alike, and says so", () => {
+  assertEquals(compare(ask("Smith"), past({ text: "Smyth" })), {
+    spelling: "similar",
+    gaps: [],
+  });
+  assertEquals(
+    compare(ask("Smith", { spellings: ["Smyth"] }), past({ text: "Smyth" }))
+      ?.spelling,
+    "same",
+  );
+  assertEquals(compare(ask("Smith"), past({ text: "Jones" })), null);
+});
+
+Deno.test("a narrower place or time is a gap, a different one is no match", () => {
+  const asked = ask("Smith", {
+    place: "Barren, Kentucky",
+    from: 1800,
+    to: 1850,
+  });
+  const gaps = (fields: Past["fields"]) =>
+    compare(asked, past({ text: "Smith", ...fields }))?.gaps;
+  assertEquals(gaps({}), []);
+  assertEquals(gaps({ place: "kentucky", from: 1790, to: 1860 }), []);
+  assertEquals(gaps({ from: 1820 }), ["only 1820 to the end"]);
+  assertEquals(gaps({ place: "Missouri" }), undefined);
+  assertEquals(gaps({ from: 1851 }), undefined);
+});
+
+Deno.test("an unfinished search never counts as an answer", () => {
+  const gaps = (over: Partial<Past>) =>
+    compare(ask("Smith"), past({ text: "Smith" }, over))?.gaps;
+  assertEquals(gaps({ status: "partial", total: 900 }), ["saved 0 of 900"]);
+  assertEquals(gaps({ status: "not_saved" }), ["results were not saved"]);
+  assertEquals(gaps({ status: "blocked", reason: "r" }), ["blocked: r"]);
+});
+
+Deno.test("only a new picture or PDF counts as a download", async () => {
+  const dir = await Deno.makeTempDir();
+  const start = Date.now() - 1000;
+  await Deno.writeTextFile(`${dir}/note.txt`, "x");
+  await Deno.writeTextFile(`${dir}/half.jpg.crdownload`, "x");
+  await Deno.writeTextFile(`${dir}/page.jpg`, "<html>");
+  assertEquals(await arrivals(dir, start, /page/), [`${dir}/page.jpg`]);
+  assertEquals(await arrivals(dir, Date.now() + 60_000, /page/), []);
+  assertEquals(await arrivals(dir, start, /other site/), []);
+});
+
+Deno.test("a file is judged by its contents, not its name", () => {
+  const type = (bytes: number[] | string) =>
+    scanType(
+      typeof bytes === "string"
+        ? new TextEncoder().encode(bytes)
+        : new Uint8Array(bytes),
+    )?.extension;
+  for (const not of ["", "<html>", "<!DOCTYPE HTML>", '{"error":1}', "<?xml"]) {
+    assertEquals(type(not), undefined, not);
+  }
+  assertEquals(type([0xff, 0xd8, 0xff, 0xe0]), "jpg");
+  assertEquals(type([0x89, 0x50, 0x4e, 0x47]), "png");
+  assertEquals(type("%PDF-1.4"), "pdf");
+  assertEquals(type([0x49, 0x49, 0x2a, 0]), "tif");
+  assertEquals(type([0, 0, 0, 0x0c, 0x6a, 0x50, 0x20, 0x20]), "jp2");
+});
+
+Deno.test("two different pages that never arrive look like a refusal, one doesn't", () => {
+  const got = (id: string, day: number, reason?: string) => ({
+    id,
+    url: "",
+    title: "",
+    by: "",
+    at: `2026-01-0${day}`,
+    status: reason ? "refused" as const : "saved" as const,
+    reason,
+  });
+  const none = "No file arrived";
+  assertEquals(silentRefusal("a", []), false);
+  assertEquals(silentRefusal("a", [got("a", 1, none)]), false);
+  assertEquals(silentRefusal("b", [got("a", 1, none)]), true);
+  assertEquals(silentRefusal("c", [got("a", 1, none), got("b", 2)]), false);
+});
+
+Deno.test("a pause starts at 15 minutes and doubles while the site says no", () => {
+  const hold = (minutes: number) => ({
+    until: "2026-12-01T12:00:00Z",
+    minutes,
+    reason: "r",
+    told: true,
+    at: "2026-12-01T11:45:00Z",
+  });
+  const soon = new Date("2026-12-01T12:01:00Z");
+  assertEquals(holdMinutes(null, soon), 15);
+  assertEquals(holdMinutes(hold(15), soon), 30);
+  assertEquals(holdMinutes(hold(240), soon), 240);
+  assertEquals(holdMinutes(hold(0), soon), 15);
+  assertEquals(holdMinutes(hold(240), new Date("2026-12-02T12:00:00Z")), 15);
+});

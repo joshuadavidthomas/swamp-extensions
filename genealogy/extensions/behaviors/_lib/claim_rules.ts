@@ -1,0 +1,252 @@
+import { z } from "npm:zod@4";
+import { one, type StoredRecord } from "./runtime.ts";
+import type { Standing } from "./record_rules.ts";
+
+export const Kind = z.enum([
+  "father", // object is subject's father
+  "mother", // object is subject's mother
+  "spouse", // object married subject
+  "is", // the name in a record (subject) is this person (object)
+  "is_not", // the name in a record (subject) is not this person (object)
+  "same_person", // two people on file are one
+  "fact", // something about subject that records disagree on
+]);
+
+export const Statement = z.object({
+  kind: Kind,
+  subject: z.string().describe(
+    'A person, such as "ann-example". For is and is_not, a name in a record, such as "barren-1820#m1"',
+  ),
+  object: z.string().optional().describe("The other person"),
+  fact: z.string().optional().describe('e.g. "died November 1849"'),
+}).superRefine((s, ctx) => {
+  const need = (ok: boolean, message: string) => {
+    if (!ok) ctx.addIssue({ code: "custom", message });
+  };
+  if (s.kind === "fact") need(!!s.fact, "A fact claim needs the fact.");
+  else need(!!s.object, "This claim needs the other person.");
+  need(
+    /#m\d+$/.test(s.subject) === (s.kind === "is" || s.kind === "is_not"),
+    "Only is and is_not start from a name in a record, like barren-1820#m1.",
+  );
+});
+export type Statement = z.infer<typeof Statement>;
+
+export const Evidence = z.object({
+  record: z.string().describe("Name of the record behavior"),
+  effect: z.enum(["supports", "contradicts"]),
+  direct: z.boolean().describe("The record states this outright"),
+  informed: z.boolean().default(false).describe(
+    "Made near the event by someone likely to know. Not a guess about later copies or informants",
+  ),
+  names: z.array(z.string()).default([]).describe(
+    "IDs of the names in the record this leans on, like barren-1820#m1",
+  ),
+  says: z.string().min(1).describe("What the record says about this"),
+  answer: z.string().optional().describe(
+    "For contradicting evidence: why it does not defeat the claim",
+  ),
+  at: z.string(),
+});
+export type Evidence = z.infer<typeof Evidence>;
+
+export const Confidence = z.enum(["proven", "probable"]);
+export const Case = z.object({
+  by: z.string(),
+  confidence: Confidence,
+  argument: z.string().min(1).describe(
+    "Why these records are about these people",
+  ),
+  searched: z.string().default("").describe("Where we looked, and what for"),
+  rivals: z.array(z.object({
+    who: z.string(),
+    ruledOutBy: z.string().default("").describe("Empty if still possible"),
+  })).default([]),
+  unread: z.array(z.string()).default([]).describe(
+    "Known records that could settle this and have not been read",
+  ),
+  at: z.string(),
+});
+export type Case = z.infer<typeof Case>;
+
+export const Decision = z.object({
+  claim: z.string(),
+  decision: z.enum(["approved", "sent_back"]),
+  by: z.string(),
+  reason: z.string(),
+  basis: z.record(z.string(), z.string()).describe(
+    "When each thing they saw last changed",
+  ),
+  at: z.string(),
+});
+export type Decision = z.infer<typeof Decision>;
+
+export type Claim = {
+  name: string;
+  statement: Statement;
+  reason: string;
+  evidence: Evidence[];
+  case: Case | null;
+  setAside: { reason: string; at: string } | null;
+};
+
+export function readClaim(name: string, data: StoredRecord[]): Claim | null {
+  const proposal = one(data, "proposal");
+  if (!proposal) return null;
+  const setAside = one(data, "setAside");
+  const stored = one(data, "case");
+  return {
+    name,
+    statement: Statement.parse(proposal.statement),
+    reason: String(proposal.reason),
+    evidence: data.filter((d) => d.specName === "evidence")
+      .map((d) => Evidence.parse(d.attributes)),
+    case: stored ? Case.parse(stored) : null,
+    setAside: setAside
+      ? { reason: String(setAside.reason), at: String(setAside.at) }
+      : null,
+  };
+}
+
+export type Records = { get(name: string): Standing | null | undefined };
+/** "name|person" pairs a signed is_not claim has ruled out. */
+export type RuledOut = Set<string>;
+
+const peopleIn = ({ kind, subject, object }: Statement) =>
+  [kind === "is" || kind === "is_not" ? null : subject, object]
+    .filter((p): p is string => !!p);
+
+/** Everything between this claim and being ready. Empty means ready. */
+export function problemsWith(
+  claim: Claim,
+  records: Records,
+  ruledOut: RuledOut = new Set(),
+): string[] {
+  const problems: string[] = [];
+  const support = claim.evidence.filter((e) => e.effect === "supports");
+  const usable: Evidence[] = [];
+  const pointers: string[] = [];
+  for (const e of support) {
+    const standing = records.get(e.record);
+    const wrong = claim.statement.kind === "is_not" ? undefined : e.names
+      .flatMap((n) => peopleIn(claim.statement).map((p) => `${n}|${p}`))
+      .find((pair) => ruledOut.has(pair));
+    if (wrong) {
+      const [name, person] = wrong.split("|");
+      problems.push(`${name} has been ruled out as ${person}.`);
+    } else if (!standing) problems.push(`${e.record}: not on file.`);
+    else if (!standing.problem) usable.push(e);
+    else if (
+      ["original", "image", "family_testimony"].includes(standing.form)
+    ) {
+      problems.push(`${e.record}: ${standing.problem}`);
+    } else pointers.push(`${e.record}: ${standing.problem}`);
+  }
+  if (support.length === 0) problems.push("No supporting evidence is cited.");
+  else if (usable.length === 0 && problems.length === 0) {
+    problems.push(...pointers);
+  }
+  for (const e of claim.evidence) {
+    if (e.effect === "contradicts" && !e.answer) {
+      problems.push(`${e.record}: contradicts the claim and is unanswered.`);
+    }
+  }
+  if (claim.case?.confidence === "proven") {
+    problems.push(...provenProblems(claim.case, usable, records));
+  }
+  return problems;
+}
+
+function provenProblems(
+  { searched, rivals, unread }: Case,
+  usable: Evidence[],
+  records: Records,
+): string[] {
+  // What a relative told us reaches probable at most.
+  const documents = usable.filter((e) =>
+    records.get(e.record)?.form !== "family_testimony"
+  );
+  const stated = documents.some((e) => e.direct && e.informed);
+  const originals = new Set(
+    documents.map((e) => records.get(e.record)?.copyOf ?? e.record),
+  );
+  const problems: string[] = [];
+  if (!stated && originals.size < 2) {
+    problems.push(
+      "Proven needs a record that states this outright, made by someone likely to know, or at least two independent originals.",
+    );
+  }
+  if (!stated && !searched) {
+    problems.push("Proven needs a note of what was searched.");
+  }
+  // Even a record that states it outright may be about someone else.
+  for (const { who, ruledOutBy } of rivals) {
+    if (!ruledOutBy) problems.push(`${who} is still possible.`);
+  }
+  for (const record of unread) problems.push(`Not read yet: ${record}`);
+  return problems.length > 0 ? [...problems, "It can still be probable."] : [];
+}
+
+/** What a sign-off covers. If any of it changes, the sign-off lapses. */
+export function basisOf(
+  claim: Claim,
+  records: Records,
+): Record<string, string> {
+  return Object.fromEntries([
+    ["case", claim.case?.at ?? ""],
+    ...claim.evidence.map((e) => [
+      e.record,
+      `${e.effect} ${e.at} ${records.get(e.record)?.changedAt ?? ""}`,
+    ]),
+  ]);
+}
+
+/** Extra support leaves a sign-off alone. Anything else reopens it. */
+export function changesSince(
+  signed: Record<string, string>,
+  current: Record<string, string>,
+): string[] {
+  return [
+    ...Object.keys(signed).filter((k) => signed[k] !== current[k])
+      .map((k) =>
+        k === "case" ? "The argument was rewritten." : `${k} changed.`
+      ),
+    ...Object.keys(current)
+      .filter((k) => !(k in signed) && current[k].startsWith("contradicts"))
+      .map((k) => `${k} now speaks against it.`),
+  ];
+}
+
+export type Status =
+  | "draft" // still being worked on
+  | "ready" // waiting for a first decision
+  | "signed_off" // the only status that counts in the tree
+  | "changed" // was signed off, then something it rests on changed
+  | "sent_back"
+  | "set_aside";
+
+export function statusOf(
+  claim: Claim,
+  records: Records,
+  decision: Decision | null,
+  ruledOut: RuledOut = new Set(),
+): { status: Status; why: string[] } {
+  const readyAt = claim.case?.at ?? "";
+  if (claim.setAside && claim.setAside.at >= readyAt) {
+    return { status: "set_aside", why: [claim.setAside.reason] };
+  }
+  if (decision?.decision === "sent_back" && decision.at >= readyAt) {
+    return { status: "sent_back", why: [decision.reason] };
+  }
+  const problems = problemsWith(claim, records, ruledOut);
+  if (decision?.decision === "approved") {
+    const why = [
+      ...changesSince(decision.basis, basisOf(claim, records)),
+      ...problems,
+    ];
+    return { status: why.length > 0 ? "changed" : "signed_off", why };
+  }
+  return claim.case && problems.length === 0
+    ? { status: "ready", why: [] }
+    : { status: "draft", why: problems };
+}

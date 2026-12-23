@@ -1,0 +1,399 @@
+import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.15";
+import type { StoredRecord } from "./_lib/runtime.ts";
+import { standingOf } from "./_lib/record_rules.ts";
+import { type Decision, problemsWith, Statement } from "./_lib/claim_rules.ts";
+import { buildFile, type ByOwner, contradictions } from "./_lib/file.ts";
+import { decide } from "./sign_off.ts";
+import { buildTree, personPage } from "./tree.ts";
+import { holder } from "./question.ts";
+
+type Spec = [string, Record<string, unknown>];
+const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
+const items = (owner: string, specs: Spec[]): StoredRecord[] =>
+  specs.map(([specName, attributes], i) => ({
+    modelType: "",
+    name: `${specName}-${i}`,
+    specName,
+    modelName: owner,
+    attributes,
+  }));
+
+const cite = (over = {}): Spec => ["citation", {
+  title: "t",
+  form: "image",
+  ...over,
+}];
+const scan: Spec = ["scanInfo", {}];
+const read = (reader: string, at = 1, blind = true): Spec => ["reading", {
+  reader,
+  text: "x",
+  blind,
+  at: day(at),
+}];
+const settle = (at = 3): Spec => ["settlement", { at: day(at) }];
+const good: Spec[] = [cite(), scan, read("a"), read("b", 2), settle()];
+const problem = (...specs: Spec[]) => standingOf(items("r", specs))?.problem;
+
+Deno.test("only an original, a scan or family testimony can carry a claim", () => {
+  for (const form of ["derivative", "index", "authored", "public_tree"]) {
+    const p = problem(cite({ form }), scan, read("a"), read("b"), settle());
+    assertEquals(p?.includes("Find and read the original"), true, form);
+  }
+  assertEquals(problem(cite({ form: "family_testimony" }), read("dad")), null);
+  assertEquals(
+    problem(cite(), read("a"), read("b"), settle()),
+    "called an image, but no scan is stored.",
+  );
+});
+
+Deno.test("handwriting needs two readers and a comparison; clear print needs one", () => {
+  assertEquals(problem(cite(), scan), "has not been read.");
+  const another =
+    "needs another reading by someone who hasn't seen the others.";
+  assertEquals(problem(cite(), scan, read("a")), another);
+  // Seeing an earlier reading makes it a check, not a second reading.
+  assertEquals(
+    problem(cite(), scan, read("a"), read("b", 2, false), settle()),
+    another,
+  );
+  assertEquals(
+    problem(cite(), scan, read("a"), read("a", 2), settle()),
+    another,
+  );
+  assertEquals(
+    problem(cite(), scan, read("a"), read("b", 2)),
+    "has readings nobody has compared.",
+  );
+  assertEquals(problem(...good), null);
+  const print = cite({ legibility: "clear_print" });
+  assertEquals(problem(print, scan, read("a", 1, false)), null);
+  const dispute: Spec = ["dispute", { at: day(4) }];
+  assertEquals(
+    problem(print, scan, read("a"), dispute, read("b", 5)),
+    another,
+  );
+});
+
+type Made = { claims?: [string, Spec[]][]; decisions?: Decision[] };
+const records = (extra: [string, Spec[]][] = []): ByOwner =>
+  new Map(
+    [["r1", good], ["r2", good], ...extra].map(([n, s]) => [
+      n as string,
+      items(n as string, s as Spec[]),
+    ]),
+  );
+const file = (
+  { claims = [], decisions = [] }: Made,
+  recs = records(),
+) =>
+  buildFile(
+    new Map([["me", []]]),
+    recs,
+    new Map(claims.map(([n, s]) => [n, items(n, s)])),
+    decisions,
+  );
+const evidence = (record: string, over = {}): Spec => ["evidence", {
+  record,
+  effect: "supports",
+  direct: false,
+  says: "s",
+  at: day(5),
+  ...over,
+}];
+const argued = (over = {}): Spec => ["case", {
+  by: "agent",
+  confidence: "probable",
+  argument: "a",
+  at: day(6),
+  ...over,
+}];
+const claim = (
+  kind: string,
+  subject: string,
+  object: string,
+  ...specs: Spec[]
+): [string, Spec[]] => [
+  `${object}-${kind}-${subject}`,
+  [
+    ["proposal", { statement: { kind, subject, object }, reason: "r" }],
+    ...(specs.length > 0 ? specs : [evidence("r1"), argued()]),
+  ],
+];
+const RIGHT = `supports ${day(5)} ${day(3)}`;
+const approve = (name: string, basis = {}): Decision => ({
+  claim: name,
+  decision: "approved",
+  by: "owner",
+  reason: "",
+  basis: { case: day(6), r1: RIGHT, ...basis },
+  at: day(7),
+});
+/** What stops these being approved together. */
+const refusals = (f: ReturnType<typeof file>, ...names: string[]) =>
+  decide(f, { claims: names, by: "owner", note: "" }, day(8)).problems;
+const statusOf = (f: ReturnType<typeof file>, name: string) =>
+  f.claims.find((c) => c.name === name)?.status;
+
+Deno.test("proven needs an informed direct record, or a finished argument", () => {
+  const check = (e: Spec[], over = {}) => {
+    const f = file({
+      claims: [
+        claim(
+          "father",
+          "c",
+          "p",
+          ...e,
+          argued({ confidence: "proven", ...over }),
+        ),
+      ],
+    }, records([["letter", [cite({ form: "family_testimony" }), read("a")]]]));
+    return problemsWith(f.claims[0], f.records).length === 0;
+  };
+  const two = [evidence("r1"), evidence("r2")];
+  assertEquals(check([evidence("r1", { direct: true, informed: true })]), true);
+  const outright = [evidence("r1", { direct: true, informed: true })];
+  assertEquals(check(outright, { rivals: [{ who: "j" }] }), false);
+  assertEquals(check(outright, { unread: ["will"] }), false);
+  assertEquals(check([evidence("r1", { direct: true })]), false);
+  assertEquals(
+    check([evidence("letter", { direct: true, informed: true })]),
+    false,
+  );
+  assertEquals(check(two, { searched: "x" }), true);
+  assertEquals(check(two), false);
+  assertEquals(check(two, { searched: "x", unread: ["warrant file"] }), false);
+  assertEquals(check(two, { searched: "x", rivals: [{ who: "j" }] }), false);
+  assertEquals(
+    check(two, { searched: "x", rivals: [{ who: "j", ruledOutBy: "age" }] }),
+    true,
+  );
+});
+
+Deno.test("copies of one record count once", () => {
+  const f = file(
+    {
+      claims: [claim(
+        "father",
+        "c",
+        "p",
+        evidence("r1"),
+        evidence("copy"),
+        argued({ confidence: "proven", searched: "x" }),
+      )],
+    },
+    records([["copy", [cite({ copyOf: "r1" }), ...good.slice(1)]]]),
+  );
+  assertEquals(problemsWith(f.claims[0], f.records).length > 0, true);
+});
+
+Deno.test("a name that was ruled out can't support a claim about that person", () => {
+  const no = claim("is_not", "r1#m1", "amos");
+  const father = claim(
+    "father",
+    "ruth",
+    "amos",
+    evidence("r1", { names: ["r1#m1"] }),
+    argued(),
+  );
+  const open = file({ claims: [no, father] });
+  assertEquals(statusOf(open, father[0]), "ready");
+  const ruled = file({ claims: [no, father], decisions: [approve(no[0])] });
+  assertEquals(statusOf(ruled, father[0]), "draft");
+  assertEquals(ruled.claims[1].why, [
+    "r1#m1 has been ruled out as amos.",
+  ]);
+  const yes = claim("is", "r1#m1", "amos");
+  const both = file({ claims: [no, yes], decisions: [approve(no[0])] });
+  assertEquals(refusals(both, yes[0]).length, 1);
+});
+
+Deno.test("a sign-off lapses when what it rested on changes, not when support is added", () => {
+  const status = (specs: Spec[], recs = records()) => {
+    const c = claim("father", "c", "p", ...specs);
+    return statusOf(
+      file({ claims: [c], decisions: [approve(c[0])] }, recs),
+      c[0],
+    );
+  };
+  const base = [evidence("r1"), argued()];
+  assertEquals(status(base), "signed_off");
+  assertEquals(status([...base, evidence("r2")]), "signed_off");
+  assertEquals(
+    status([...base, evidence("r2", { effect: "contradicts", answer: "no" })]),
+    "changed",
+  );
+  assertEquals(status([evidence("r1", { at: day(8) }), argued()]), "changed");
+  assertEquals(status([evidence("r1"), argued({ at: day(8) })]), "changed");
+  const reread = records([["r1", [...good, read("c", 9)]]]);
+  assertEquals(status(base, reread), "changed");
+});
+
+Deno.test("nothing reaches the tree unsigned, and a fallen link detaches the rest", () => {
+  const [dad, gran, great] = [
+    claim("father", "me", "dad"),
+    claim("mother", "dad", "gran"),
+    claim("father", "gran", "great"),
+  ];
+  const tree = (...signed: string[]) => {
+    const f = file({
+      claims: [dad, gran, great],
+      decisions: signed.map((n) => approve(n)),
+    });
+    return {
+      f,
+      ...buildTree(f, { proband: "me", recheckDays: 90 }, day(9)),
+    };
+  };
+  const show = (p: { number: string; person: string }[]) =>
+    p.map((x) => `${x.number} ${x.person}`);
+  const none = tree();
+  assertEquals(show(none.positions), ["1 me"]);
+  assertEquals(show(none.drafts), ["2 dad", "5 gran", "10 great"]);
+  assertEquals(none.toReview.length, 3);
+  assertEquals(show(tree(dad[0], gran[0], great[0]).positions), [
+    "1 me",
+    "2 dad",
+    "5 gran",
+    "10 great",
+  ]);
+  const broken = tree(dad[0], great[0]);
+  assertEquals(show(broken.positions), ["1 me", "2 dad"]);
+  assertEquals(statusOf(broken.f, great[0]), "signed_off");
+});
+
+Deno.test("a couple can fill two places, and each path stands alone", () => {
+  const claims = [
+    claim("father", "me", "dad"),
+    claim("mother", "me", "mom"),
+    claim("father", "dad", "nathaniel"),
+    claim("father", "mom", "nathaniel"),
+  ];
+  const places = (names: string[]) =>
+    buildTree(
+      file({ claims, decisions: names.map((n) => approve(n)) }),
+      { proband: "me", recheckDays: 90 },
+      day(9),
+    ).positions.filter((p) => p.person === "nathaniel").map((p) => p.number);
+  const names = claims.map(([n]) => n);
+  assertEquals(places(names), ["4", "6"]);
+  assertEquals(places(names.slice(0, 3)), ["4"]);
+});
+
+Deno.test("two signed fathers clash, unless they are the same person", () => {
+  const one = claim("father", "c", "p");
+  const two = claim("father", "c", "q");
+  const same = claim("same_person", "q", "p");
+  const claims = [one, two, same];
+  const f = file({ claims, decisions: [approve(one[0])] });
+  assertEquals(refusals(f, two[0]).length, 1);
+  assertEquals(refusals(file({ claims }), one[0], two[0]).length, 1);
+  assertEquals(refusals(f, two[0], same[0]), []);
+  const merged = file({
+    claims,
+    decisions: [approve(one[0]), approve(same[0])],
+  });
+  assertEquals(refusals(merged, two[0]), []);
+});
+
+Deno.test("a person's page covers every ID they are known by", () => {
+  const claims = [
+    claim("father", "c", "p"),
+    claim("same_person", "c", "c2"),
+    claim("father", "x", "c"),
+  ];
+  const page = (id: string, ...signed: string[]) =>
+    personPage(
+      file({ claims, decisions: signed.map((n) => approve(n)) }),
+      id,
+    );
+  assertEquals(page("c2").includes("p is the father of c"), false);
+  const merged = page("c2", claims[1][0]);
+  assertEquals(merged.includes("p is the father of c"), true);
+  assertEquals(merged.includes("c is the father of x"), false);
+});
+
+Deno.test("a ruling holds for every ID a person is known by", () => {
+  const no = claim("is_not", "r1#m1", "amos");
+  const same = claim("same_person", "amos", "amos-2");
+  const father = claim(
+    "father",
+    "ruth",
+    "amos-2",
+    evidence("r1", { names: ["r1#m1"] }),
+    argued(),
+  );
+  const yes = claim("is", "r1#m1", "amos-2");
+  const claims = [no, same, father, yes];
+  const ruled = file({ claims, decisions: [approve(no[0])] });
+  assertEquals(statusOf(ruled, father[0]), "ready");
+  const merged = file({
+    claims,
+    decisions: [approve(no[0]), approve(same[0])],
+  });
+  assertEquals(statusOf(merged, father[0]), "draft");
+  assertEquals(refusals(merged, yes[0]).length, 1);
+  // Merging can also be what breaks things.
+  const named = file({ claims, decisions: [approve(no[0]), approve(yes[0])] });
+  assertEquals(refusals(named, same[0]).length, 1);
+});
+
+Deno.test("a batch is judged as a whole, in any order", () => {
+  const no = claim("is_not", "r1#m1", "amos");
+  const father = claim(
+    "father",
+    "ruth",
+    "amos",
+    evidence("r1", { names: ["r1#m1"] }),
+    argued(),
+  );
+  const f = file({ claims: [no, father] });
+  assertEquals(refusals(f, no[0], father[0]).length, 1);
+  assertEquals(refusals(f, father[0], no[0]).length, 1);
+  assertEquals(refusals(f, no[0]), []);
+});
+
+Deno.test("nobody can be signed off as their own ancestor", () => {
+  const claims = [
+    claim("father", "a", "b"),
+    claim("mother", "b", "c"),
+    claim("father", "c", "a2"),
+    claim("same_person", "a2", "a"),
+  ];
+  const [ab, bc, ca, same] = claims.map(([n]) => n);
+  const f = file({ claims, decisions: [ab, bc, ca].map((n) => approve(n)) });
+  assertEquals(contradictions(f), []);
+  assertEquals(refusals(f, same).length, 1);
+  assertEquals(refusals(f, same)[0].includes("own ancestor"), true);
+});
+
+Deno.test("refuses a signed-off person who is their own ancestor", () => {
+  const claims = [claim("father", "me", "dad"), claim("father", "dad", "me")];
+  const f = file({ claims, decisions: claims.map(([n]) => approve(n)) });
+  const tree = (proband: string) => () =>
+    buildTree(f, { proband, recheckDays: 90 }, day(9));
+  assertThrows(tree("me"), Error, "own ancestor");
+  assertThrows(tree("nobody"), Error, "Nobody on file");
+});
+
+Deno.test("statements must fit their kind", () => {
+  const ok = (s: unknown) => Statement.safeParse(s).success;
+  assertEquals(ok({ kind: "is", subject: "r#m1", object: "p" }), true);
+  assertEquals(ok({ kind: "is", subject: "p", object: "q" }), false);
+  assertEquals(ok({ kind: "father", subject: "p" }), false);
+  assertEquals(ok({ kind: "fact", subject: "p", fact: "died 1849" }), true);
+});
+
+Deno.test("a hold on a question runs out", () => {
+  const q = {
+    asks: "?",
+    about: [],
+    status: "in_progress" as const,
+    note: "",
+    claims: [],
+    takenBy: "a",
+    takenUntil: day(2),
+    at: day(1),
+  };
+  assertEquals(holder(q, day(1)), "a");
+  assertEquals(holder(q, day(3)), null);
+});

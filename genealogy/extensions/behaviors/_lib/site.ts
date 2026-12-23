@@ -1,0 +1,399 @@
+import { extname, join } from "jsr:@std/path@1.1.2";
+import { z } from "npm:zod@4";
+import { browse, downloadsFolder } from "./browse.ts";
+import { type Context, KEEP_EVERYTHING, now, sha256, slug } from "./runtime.ts";
+import { scanType } from "./scan.ts";
+import { blockIn, judge, Page, reusable, SavedSearch } from "./saved_search.ts";
+
+/** Arguments every site's search takes. */
+export const asking = {
+  question: z.string().optional().describe("The question this is for"),
+  by: z.string().describe("Who is searching"),
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
+};
+export const upTo = (most: number, usual = 50) =>
+  z.number().int().min(1).max(most).default(usual).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  );
+export const Year = z.number().int().min(1400).max(2100);
+
+const Verdict = z.object({
+  id: z.string().describe("The result's ID"),
+  verdict: z.enum(["ours", "not_ours", "unsure"]),
+  note: z.string().min(1).describe("Why"),
+  by: z.string(),
+  at: z.string(),
+});
+const Mark = Verdict.omit({ at: true });
+
+const Hold = z.object({
+  until: z.string(),
+  minutes: z.number(),
+  reason: z.string(),
+  told: z.boolean().default(true).describe("The site said so. False: a guess"),
+  at: z.string(),
+});
+type Hold = z.infer<typeof Hold>;
+/** A site can limit downloads while its search still works. */
+type Held = "search" | "download";
+
+/** Start short. Double it each time the site still says no, up to 4 hours. */
+export function holdMinutes(last: Hold | null, at: Date): number {
+  const recent = last && at.getTime() - Date.parse(last.until) < 2 * 3_600_000;
+  return recent ? Math.min(Math.max(last.minutes * 2, 15), 240) : 15;
+}
+
+const ClearHold = z.object({
+  what: z.enum(["search", "download"]),
+  reason: z.string().min(1).describe("What was fixed"),
+});
+
+const Download = z.object({
+  id: z.string(),
+  url: z.string(),
+  title: z.string(),
+  by: z.string(),
+  at: z.string(),
+  status: z.enum(["saved", "refused"]),
+  reason: z.string().optional(),
+  path: z.string().optional().describe("Give this to a record's attach"),
+  sha256: z.string().optional(),
+});
+type Download = z.infer<typeof Download>;
+
+export const searchResources = {
+  search: {
+    description:
+      "One search, its filters, and what came back. Each rerun is a new version",
+    schema: SavedSearch,
+    ...KEEP_EVERYTHING,
+  },
+  verdict: {
+    description: "What we made of one result",
+    schema: Verdict,
+    ...KEEP_EVERYTHING,
+  },
+  hold: {
+    description: "Pause searching or downloading here until then",
+    schema: Hold,
+    ...KEEP_EVERYTHING,
+  },
+};
+export const downloadResources = {
+  download: {
+    description: "One download, or the refusal we got",
+    schema: Download,
+    ...KEEP_EVERYTHING,
+  },
+};
+export const downloadFiles = {
+  scan: {
+    description: "The file exactly as it arrived",
+    contentType: "image/jpeg",
+    ...KEEP_EVERYTHING,
+  },
+};
+
+async function readHold<G>(context: Context<G>, what: Held) {
+  const stored = await context.readResource(`hold-${what}`);
+  return stored ? Hold.parse(stored) : null;
+}
+export async function checkHold<G>(context: Context<G>, what: Held) {
+  const hold = await readHold(context, what);
+  if (hold && hold.until > now()) {
+    throw new Error(
+      `No ${what} here until ${hold.until}. ${hold.reason}. If that is fixed, run clear_hold.`,
+    );
+  }
+}
+export async function writeHold<G>(
+  context: Context<G>,
+  what: Held,
+  reason: string,
+  told = true,
+) {
+  const minutes = holdMinutes(await readHold(context, what), new Date());
+  return await context.writeResource("hold", `hold-${what}`, {
+    until: new Date(Date.now() + minutes * 60_000).toISOString(),
+    minutes,
+    reason,
+    told,
+    at: now(),
+  });
+}
+
+/** Save a scan the site hands out by plain address, with no browser. */
+export async function fetchScan(
+  context: Context,
+  { id, by }: { id: string; by: string },
+  url: string,
+  title: string,
+) {
+  const name = `download-${slug(id)}`;
+  if ((await context.readResource(name))?.status === "saved") {
+    return { dataHandles: [] };
+  }
+  await checkHold(context, "download");
+  const save = (rest: Partial<Download>) =>
+    context.writeResource("download", name, {
+      id,
+      url,
+      title,
+      by,
+      at: now(),
+      ...rest,
+    });
+  const response = await fetch(url, {
+    signal: AbortSignal.any([context.signal, AbortSignal.timeout(120_000)]),
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const kind = response.ok ? scanType(bytes) : null;
+  if (kind) {
+    return {
+      dataHandles: [
+        await context.createFileWriter("scan", `scan-${slug(id)}`, {
+          contentType: kind.contentType,
+        }).writeAll(bytes),
+        await save({ status: "saved", sha256: await sha256(bytes) }),
+      ],
+    };
+  }
+  const reason = response.ok
+    ? "What arrived was not a picture or PDF"
+    : `The site answered ${response.status}`;
+  return {
+    dataHandles: [
+      await save({ status: "refused", reason }),
+      ...([403, 429].includes(response.status)
+        ? [await writeHold(context, "download", reason)]
+        : []),
+    ],
+  };
+}
+
+/** Different filters or quote marks make a different search. */
+async function searchName(fields: SavedSearch["fields"]): Promise<string> {
+  const text = JSON.stringify(Object.entries(fields).sort());
+  const digest = await sha256(new TextEncoder().encode(text));
+  return `search-${slug(Object.values(fields).join(" "))}-${
+    digest.slice(0, 6)
+  }`;
+}
+
+/** Return the saved search if it is fresh. Otherwise run it and save it. */
+export async function search<G>(
+  context: Context<G>,
+  { by, question, again, limit }: {
+    by: string;
+    question?: string;
+    again: boolean;
+    limit?: number;
+  },
+  filters: Record<string, string | number | undefined>,
+  url: URL,
+  fetchPage: () => Promise<unknown>,
+) {
+  const fields = Object.fromEntries(
+    Object.entries(filters).filter(([, v]) => v !== undefined),
+  ) as SavedSearch["fields"];
+  const name = await searchName(fields);
+  const stored = await context.readResource(name);
+  const last = stored ? SavedSearch.parse(stored) : null;
+  if (!again && reusable(last, new Date(), limit)) return { dataHandles: [] };
+  await checkHold(context, "search");
+  let page: Page;
+  try {
+    page = Page.parse(await fetchPage());
+  } catch (error) {
+    // A failure is worth knowing about later, so it is saved too.
+    page = { total: null, hits: [], text: String(error) };
+  }
+  const outcome = judge(page, last);
+  const handles = [
+    await context.writeResource("search", name, {
+      fields,
+      url: url.href,
+      question,
+      by,
+      at: now(),
+      ...outcome,
+    }),
+  ];
+  if (outcome.status === "blocked") {
+    handles.push(await writeHold(context, "search", outcome.reason!));
+  }
+  return { dataHandles: handles };
+}
+
+export const siteMethods = {
+  mark: {
+    kind: "update",
+    description: "Say whether a result is ours, so nobody checks it twice",
+    arguments: Mark,
+    execute: async (args: z.infer<typeof Mark>, context: Context) => ({
+      dataHandles: [
+        await context.writeResource("verdict", `verdict-${slug(args.id)}`, {
+          ...args,
+          at: now(),
+        }),
+      ],
+    }),
+  },
+  clear_hold: {
+    kind: "update",
+    description: "Use the site again after a sign-in or limit is sorted out",
+    arguments: ClearHold,
+    execute: async (args: z.infer<typeof ClearHold>, context: Context) => ({
+      dataHandles: [
+        await context.writeResource("hold", `hold-${args.what}`, {
+          until: now(),
+          minutes: 0,
+          reason: args.reason,
+          at: now(),
+        }),
+      ],
+    }),
+  },
+};
+
+/**
+ * Finished pictures and PDFs that turned up in the folder since then. Each site
+ * names its files its own way, so two sites can download at once.
+ */
+export async function arrivals(folder: string, since: number, named: RegExp) {
+  const found: string[] = [];
+  for await (const { name, isFile } of Deno.readDir(folder)) {
+    if (!isFile || !/^\.(jpe?g|png|pdf)$/i.test(extname(name))) continue;
+    if (!named.test(name)) continue;
+    const { mtime, birthtime } = await Deno.stat(join(folder, name));
+    if (Math.max(+(mtime ?? 0), +(birthtime ?? 0)) >= since) {
+      found.push(join(folder, name));
+    }
+  }
+  return found;
+}
+
+const partly = async (folder: string, since: number) => {
+  for await (const { name } of Deno.readDir(folder)) {
+    if (extname(name) !== ".crdownload") continue;
+    const { mtime } = await Deno.stat(join(folder, name)).catch(() => ({
+      mtime: null,
+    }));
+    if (+(mtime ?? 0) >= since) return true;
+  }
+  return false;
+};
+/** Ten seconds for a file to turn up, or two minutes once one has started. */
+async function waitForFile(since: number, named: RegExp) {
+  const folder = downloadsFolder();
+  for (let i = 0; i < 240; i++) {
+    const files = await arrivals(folder, since, named);
+    if (files.length > 0) return files;
+    if (i >= 20 && !await partly(folder, since)) break;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  return [];
+}
+
+const NOTHING = "No file arrived";
+/**
+ * One missing file may be a bad page. Two different ones in a row look like a
+ * site that refuses without saying so.
+ */
+export function silentRefusal(id: string, earlier: Download[]): boolean {
+  const last = earlier.filter((d) => d.id !== id)
+    .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  return last?.reason === NOTHING;
+}
+
+/**
+ * Press the site's own download button once. It counts only if a real file
+ * arrives, whatever the site says. The script returns
+ * { loaded, title, text }.
+ */
+export async function download(
+  context: Context,
+  { id, by }: { id: string; by: string },
+  url: string,
+  script: string,
+  named: RegExp,
+) {
+  const name = `download-${slug(id)}`;
+  if ((await context.readResource(name))?.status === "saved") {
+    return { dataHandles: [] };
+  }
+  await checkHold(context, "download");
+  const started = Date.now();
+  let files: string[] = [];
+  const { loaded, title, text } = z.object({
+    loaded: z.boolean().describe("The page and its download button appeared"),
+    title: z.string(),
+    text: z.string(),
+  })
+    .parse(
+      await browse(script, context.signal, async () => {
+        files = await waitForFile(started, named);
+      }),
+    );
+  const save = (rest: Partial<Download>) =>
+    context.writeResource("download", name, {
+      id,
+      url,
+      title,
+      by,
+      at: now(),
+      ...rest,
+    });
+  if (files.length === 1) {
+    const bytes = await Deno.readFile(files[0]);
+    const kind = scanType(bytes);
+    if (kind) {
+      return {
+        dataHandles: [
+          await context.createFileWriter("scan", `scan-${slug(id)}`, {
+            contentType: kind.contentType,
+          }).writeAll(bytes),
+          await save({
+            status: "saved",
+            path: files[0],
+            sha256: await sha256(bytes),
+          }),
+        ],
+      };
+    }
+  }
+  // A page that loaded shows old newsprint, which can say anything.
+  const limit = files.length > 0
+    ? null
+    : loaded
+    ? /rate limit|too many (?:requests|downloads)/i.exec(text)?.[0] ?? null
+    : blockIn(text);
+  const reason = limit ??
+    (files.length > 1
+      ? `${files.length} files arrived at once. Look in ${downloadsFolder()}`
+      : files.length === 1
+      ? "What arrived was not a picture or PDF"
+      : NOTHING);
+  const silent = reason === NOTHING && silentRefusal(
+    id,
+    (await context.readModelData(context.definition.name, "download"))
+      .map((d) => Download.parse(d.attributes)),
+  );
+  return {
+    dataHandles: [
+      await save({ status: "refused", reason }),
+      ...(limit || silent
+        ? [
+          await writeHold(
+            context,
+            "download",
+            limit ?? "Two files in a row never arrived",
+            !silent,
+          ),
+        ]
+        : []),
+    ],
+  };
+}

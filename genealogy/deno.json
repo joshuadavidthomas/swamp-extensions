@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "strict": true
+  },
+  "nodeModulesDir": "auto",
+  "lint": {
+    "rules": {
+      "exclude": [
+        "no-import-prefix"
+      ]
+    }
+  },
+  "tasks": {
+    "check": "deno check extensions/behaviors/**/*.ts",
+    "lint": "deno lint extensions/behaviors",
+    "fmt": "deno fmt extensions/behaviors",
+    "test": "deno test --allow-read --allow-env extensions/behaviors"
+  }
+}

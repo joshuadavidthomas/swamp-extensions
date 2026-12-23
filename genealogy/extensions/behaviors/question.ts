@@ -1,0 +1,398 @@
+import { z } from "npm:zod@4";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  now,
+  one,
+  slug,
+} from "./_lib/runtime.ts";
+import {
+  Investigation,
+  loadItems,
+  MOST_AT_ONCE,
+  readyToWake,
+  sendMessage,
+  wakeMessage,
+} from "./_lib/investigation.ts";
+import { loadJobs } from "./_lib/queue_data.ts";
+
+const Question = z.object({
+  asks: z.string(),
+  about: z.array(z.string()).default([]).describe("People it is about"),
+  status: z.enum(["open", "in_progress", "blocked", "answered"]),
+  note: z.string().default("").describe("What blocks it, or the answer"),
+  claims: z.array(z.string()).default([]).describe("Claims that answer it"),
+  takenBy: z.string().nullable(),
+  takenUntil: z.string().nullable(),
+  at: z.string(),
+});
+type Question = z.infer<typeof Question>;
+
+const Candidate = z.object({
+  id: z.string(),
+  who: z.string().describe("A person, or a name in a record"),
+  note: z.string().describe("Why they might be the answer"),
+  claim: z.string().optional().describe("The claim that settles this one"),
+});
+const Lead = z.object({
+  id: z.string(),
+  what: z.string(),
+  from: z.string().describe("Where the lead came from"),
+  outcome: z.string().default("").describe("Empty while still open"),
+  at: z.string(),
+});
+const ToGet = z.object({
+  id: z.string(),
+  what: z.string().describe("The exact record"),
+  where: z.string().describe("Film, reel, book and page, or web address"),
+  access: z.enum(["open", "browser", "order", "in_person"]),
+  site: z.string().optional(),
+  retryAfter: z.string().optional().describe("Set when a site refused us"),
+  outcome: z.string().default("").describe("Empty while still wanted"),
+  at: z.string(),
+});
+
+const Open = Question.pick({ asks: true, about: true });
+const Take = z.object({
+  by: z.string(),
+  hours: z.number().positive().max(72).default(4),
+});
+const Release = z.object({
+  by: z.string(),
+  blockedBy: z.string().optional().describe("Leave out if anyone can carry on"),
+});
+const Answer = z.object({
+  by: z.string(),
+  answer: z.string().min(1),
+  claims: z.array(z.string()).min(1),
+});
+
+const Assign = Investigation.pick({
+  mainThread: true,
+  childThread: true,
+  maxRounds: true,
+});
+const Wait = z.object({ by: z.string() });
+
+/** An expired hold is no hold, so a stopped agent never locks a question. */
+export function holder(q: Question, at: string): string | null {
+  return q.takenBy && q.takenUntil && q.takenUntil > at ? q.takenBy : null;
+}
+
+async function load(context: Context, by?: string): Promise<Question> {
+  const stored = await context.readResource("question");
+  if (!stored) throw new Error("Open the question first.");
+  const question = Question.parse(stored);
+  const held = holder(question, now());
+  if (by !== undefined && held && held !== by) {
+    throw new Error(`${held} is working on this until ${question.takenUntil}.`);
+  }
+  return question;
+}
+const save = (context: Context, question: Question) =>
+  context.writeResource("question", "question", { ...question, at: now() });
+
+async function investigation(context: Context) {
+  const stored = await context.readResource("investigation");
+  return stored ? Investigation.parse(stored) : null;
+}
+const saveInvestigation = (context: Context, i: Investigation) =>
+  context.writeResource("investigation", "investigation", { ...i, at: now() });
+/** Free the investigator's place when the question is put down. */
+async function stop(context: Context, why: string) {
+  const i = await investigation(context);
+  return i && !i.stopped
+    ? [await saveInvestigation(context, { ...i, waitingFor: [], stopped: why })]
+    : [];
+}
+
+export const behavior = {
+  type: "@josh/genealogy/question",
+  version: "2026.12.23.3",
+  description:
+    "One thing we want to know: candidates, leads, records to get, and who is working on it.",
+  globalArguments: z.object({}),
+  resources: {
+    question: {
+      description: "What we want to know and where it stands",
+      schema: Question,
+      ...KEEP_EVERYTHING,
+    },
+    investigation: {
+      description: "Who is investigating, and which jobs they are waiting for",
+      schema: Investigation,
+      ...KEEP_EVERYTHING,
+    },
+    candidate: {
+      description: "A possible answer",
+      schema: Candidate,
+      ...KEEP_EVERYTHING,
+    },
+    lead: {
+      description: "Something to follow up",
+      schema: Lead,
+      ...KEEP_EVERYTHING,
+    },
+    toGet: {
+      description: "An exact record to get",
+      schema: ToGet,
+      ...KEEP_EVERYTHING,
+    },
+  },
+  methods: {
+    open: {
+      kind: "update",
+      description: "Ask the question, or open it again",
+      arguments: Open,
+      execute: async (args: z.infer<typeof Open>, context: Context) => {
+        if (await context.readResource("question")) await load(context, "");
+        return {
+          dataHandles: [
+            await save(context, {
+              ...args,
+              status: "open",
+              note: "",
+              claims: [],
+              takenBy: null,
+              takenUntil: null,
+              at: "",
+            }),
+          ],
+        };
+      },
+    },
+    take: {
+      kind: "update",
+      description:
+        "Start work, so nobody else does. The hold runs out by itself",
+      arguments: Take,
+      execute: async (args: z.infer<typeof Take>, context: Context) => {
+        const question = await load(context, args.by);
+        if (question.status === "answered") {
+          throw new Error(`Already answered: ${question.note}`);
+        }
+        return {
+          dataHandles: [
+            await save(context, {
+              ...question,
+              status: "in_progress",
+              takenBy: args.by,
+              takenUntil: new Date(Date.now() + args.hours * 3_600_000)
+                .toISOString(),
+            }),
+          ],
+        };
+      },
+    },
+    release: {
+      kind: "update",
+      description: "Stop work, and say what blocks it if something does",
+      arguments: Release,
+      execute: async (args: z.infer<typeof Release>, context: Context) => ({
+        dataHandles: [
+          await save(context, {
+            ...await load(context, args.by),
+            status: args.blockedBy ? "blocked" : "open",
+            note: args.blockedBy ?? "",
+            takenBy: null,
+            takenUntil: null,
+          }),
+          ...await stop(context, args.blockedBy ?? "Released"),
+        ],
+      }),
+    },
+    answer: {
+      kind: "update",
+      description: "Record the answer and the claims that carry it",
+      arguments: Answer,
+      execute: async (args: z.infer<typeof Answer>, context: Context) => ({
+        dataHandles: [
+          await save(context, {
+            ...await load(context, args.by),
+            status: "answered",
+            note: args.answer,
+            claims: args.claims,
+            takenBy: null,
+            takenUntil: null,
+          }),
+          ...await stop(context, "Answered"),
+        ],
+      }),
+    },
+    assign: {
+      kind: "update",
+      description:
+        "Say which T3 Code thread is investigating. Run this right after starting it. The rounds start again",
+      arguments: Assign,
+      execute: async (args: z.infer<typeof Assign>, context: Context) => {
+        await load(context);
+        const others = (await context.queryData(
+          `modelType == "@josh/genealogy/question" && specName == "investigation" && dataType == "resource"`,
+        )).filter((d) =>
+          d.modelName !== context.definition.name &&
+          !Investigation.parse(d.attributes).stopped
+        ).map((d) => d.modelName);
+        if (others.length >= MOST_AT_ONCE) {
+          throw new Error(
+            `Already investigating ${
+              others.join(" and ")
+            }. Release one before starting another.`,
+          );
+        }
+        const before = await investigation(context);
+        return {
+          dataHandles: [
+            await saveInvestigation(context, {
+              ...args,
+              round: 1,
+              // Work already queued still wakes whoever takes over.
+              waitingFor: before?.waitingFor ?? [],
+              lastWake: null,
+              stopped: null,
+              at: "",
+            }),
+          ],
+        };
+      },
+    },
+    wait: {
+      kind: "update",
+      description:
+        "For the investigator: wake me when this question's jobs are finished. Then end your turn",
+      arguments: Wait,
+      execute: async (args: z.infer<typeof Wait>, context: Context) => {
+        await load(context, args.by);
+        const i = await investigation(context);
+        if (!i) throw new Error("No thread is assigned to this question.");
+        const mine = (await loadJobs(context)).filter((j) =>
+          j.questions.includes(context.definition.name)
+        );
+        const items = await loadItems(context, mine);
+        const waitingFor = items.filter((x) => x.stage !== "finished").map((
+          x,
+        ) => x.job.id);
+        if (waitingFor.length === 0) {
+          throw new Error("Nothing is outstanding, so carry on.");
+        }
+        if (i.round >= i.maxRounds) {
+          const stopped = `Reached its limit of ${i.maxRounds} rounds`;
+          await saveInvestigation(context, { ...i, waitingFor: [], stopped });
+          throw new Error(
+            `${stopped}. Release the question and report what you found.`,
+          );
+        }
+        return {
+          dataHandles: [
+            await saveInvestigation(context, {
+              ...i,
+              waitingFor,
+              stopped: null,
+            }),
+          ],
+        };
+      },
+    },
+    wake: {
+      kind: "update",
+      description:
+        "Message the investigator if everything they wait for is finished. Swamp runs this. Safe to repeat",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => {
+        const i = await investigation(context);
+        if (!i || i.stopped || i.waitingFor.length === 0) {
+          return { dataHandles: [] };
+        }
+        const jobs = (await loadJobs(context)).filter((j) =>
+          i.waitingFor.includes(j.id)
+        );
+        const items = await loadItems(context, jobs);
+        if (!readyToWake(items, new Date())) return { dataHandles: [] };
+        const name = context.definition.name;
+        const desk = one(await context.readModelData("desk"), "desk");
+        const mainNow = String(desk?.mainThread ?? i.mainThread);
+        const round = i.round + 1;
+        const news = wakeMessage(
+          name,
+          round,
+          i.maxRounds,
+          items,
+          context.repoDir,
+        );
+        const moved = mainNow !== i.mainThread;
+        let error = moved
+          ? "the investigator belongs to an earlier main thread"
+          : await sendMessage(context, i.childThread, name, news);
+        const to = error === null ? "investigator" : "main";
+        if (error !== null) {
+          const failed = await sendMessage(
+            context,
+            mainNow,
+            name,
+            `${news}\n\nThis came to you because ${error}. Start a new investigator for ${name} from what is saved, then run assign.`,
+          );
+          // Still waiting, so the next run tries again.
+          if (failed) throw new Error(`Nobody could be told: ${failed}`);
+          error = `Told the main thread: ${error}`;
+        }
+        return {
+          dataHandles: [
+            await saveInvestigation(context, {
+              ...i,
+              round,
+              waitingFor: [],
+              lastWake: { at: now(), to, note: error ?? "" },
+              // Nobody is on it until assign runs again, so free the place.
+              stopped: error,
+            }),
+          ],
+        };
+      },
+    },
+    add_candidate: {
+      kind: "update",
+      description: "Add or update a possible answer",
+      arguments: Candidate,
+      execute: async (args: z.infer<typeof Candidate>, context: Context) => ({
+        dataHandles: [
+          await context.writeResource(
+            "candidate",
+            `candidate-${slug(args.id)}`,
+            args,
+          ),
+        ],
+      }),
+    },
+    add_lead: {
+      kind: "update",
+      description: "Add a lead, or close it by giving the outcome",
+      arguments: Lead.omit({ at: true }),
+      execute: async (
+        args: Omit<z.infer<typeof Lead>, "at">,
+        context: Context,
+      ) => ({
+        dataHandles: [
+          await context.writeResource("lead", `lead-${slug(args.id)}`, {
+            ...args,
+            at: now(),
+          }),
+        ],
+      }),
+    },
+    add_to_get: {
+      kind: "update",
+      description: "Add an exact record to get, or close it with the outcome",
+      arguments: ToGet.omit({ at: true }),
+      execute: async (
+        args: Omit<z.infer<typeof ToGet>, "at">,
+        context: Context,
+      ) => ({
+        dataHandles: [
+          await context.writeResource("toGet", `to-get-${slug(args.id)}`, {
+            ...args,
+            at: now(),
+          }),
+        ],
+      }),
+    },
+  },
+};

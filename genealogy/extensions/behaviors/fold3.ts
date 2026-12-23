@@ -1,0 +1,139 @@
+import { z } from "npm:zod@4";
+import { browse } from "./_lib/browse.ts";
+import type { Context } from "./_lib/runtime.ts";
+import {
+  asking,
+  download,
+  downloadFiles,
+  downloadResources,
+  search,
+  searchResources,
+  siteMethods,
+  upTo,
+} from "./_lib/site.ts";
+
+const Search = z.object({
+  text: z.string().min(2).refine((s) => !/["(),]/.test(s), {
+    message: "Leave out quotes, brackets and commas.",
+  }).describe(
+    "Words that must all appear: a name, a regiment or a file number",
+  ),
+  ...asking,
+  limit: upTo(200),
+});
+const GetPage = z.object({
+  id: z.string().regex(/^\d+$/).describe(
+    "The number in an /image/ address. Files and index records have none",
+  ),
+  by: z.string(),
+});
+
+const PER_PAGE = 50;
+const address = (text: string, offset = 0) =>
+  `https://www.fold3.com/search?docQuery=(keywords:${
+    encodeURIComponent(`"${text}"`)
+  }${offset ? `,offset:${offset}` : ""})`;
+
+const searchScript = (text: string, limit: number) => `
+const pages = ${
+  JSON.stringify(
+    Array.from(
+      { length: Math.ceil(limit / PER_PAGE) },
+      (_, i) => address(text, i * PER_PAGE),
+    ),
+  )
+};
+const read = () => page.evaluate(() => {
+  const text = document.body.innerText;
+  const m = /Showing [\\d,]+ - [\\d,]+ of ([\\d.,]+)(K|M)?/.exec(text);
+  return {
+    total: m
+      ? Number(m[1].replaceAll(",", "")) * ({ K: 1e3, M: 1e6 }[m[2]] ?? 1)
+      : /No more results found/.test(text) ? 0 : null,
+    hits: [...document.querySelectorAll("[data-cy^=search-result-item-]")].flatMap((card) => {
+      const link = [...card.querySelectorAll("a[href]")].find((a) => /\\/\\d+\\//.test(a.pathname + "/"));
+      const [, kind, number] = /^\\/([a-z-]+)\\/(\\d+)/.exec(link?.pathname ?? "") ?? [];
+      if (!number) return [];
+      const lines = card.innerText.split("\\n").map((l) => l.trim()).filter(Boolean);
+      const secret = lines.findIndex((l) => /Social Security Number/i.test(l));
+      if (secret >= 0) lines.splice(secret, 2);
+      return [{
+        id: kind + "/" + number,
+        title: lines[1] ?? lines[0],
+        url: "https://www.fold3.com/" + kind + "/" + number + "/",
+        preview: [lines[0], ...lines.slice(2)].filter((l) => l !== "+ Add tags").join(" | ").slice(0, 300),
+      }];
+    }),
+    text: text.slice(0, 3000),
+  };
+});
+let result = null;
+for (const url of pages) {
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await until(() => /Showing \\d|No more results found/.test(document.body.innerText));
+  const next = await read();
+  if (!result) result = next;
+  else {
+    // A later page that never loaded means the search isn't finished.
+    if (next.total === null) {
+      result.total = null;
+      result.text = next.text;
+      break;
+    }
+    result.hits.push(...next.hits);
+  }
+  if (result.hits.length >= (result.total ?? 0)) break;
+}
+return result;`;
+
+const downloadScript = (url: string) => `
+await page.goto(${
+  JSON.stringify(`${url}?view=download`)
+}, { waitUntil: "domcontentloaded" });
+const loaded = await until(() => /Entire Page/.test(document.body.innerText));
+const title = await page.evaluate(() => document.title);
+const text = () => page.evaluate(() => document.body.innerText);
+if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
+await page.getByRole("button", { name: "Entire Page" }).first().click();
+await until(() => /select a download format/i.test(document.body.innerText), 10);
+await page.getByRole("button", { name: "JPG", exact: true }).click();
+await page.waitForTimeout(4000);
+return { loaded, title, text: (await text()).slice(0, 3000) };`;
+
+export const behavior = {
+  type: "@josh/genealogy/fold3",
+  version: "2026.12.23.3",
+  description:
+    "Search Fold3's military records and save images, in your own signed-in browser.",
+  globalArguments: z.object({}),
+  resources: { ...searchResources, ...downloadResources },
+  files: downloadFiles,
+  methods: {
+    ...siteMethods,
+    search: {
+      kind: "update",
+      description:
+        "Search military records. Returns the saved search when it is under six months old",
+      arguments: Search,
+      execute: (args: z.infer<typeof Search>, context: Context) =>
+        search(
+          context,
+          args,
+          { text: args.text },
+          new URL(address(args.text)),
+          () => browse(searchScript(args.text, args.limit), context.signal),
+        ),
+    },
+    download: {
+      kind: "update",
+      description: "Save one image",
+      arguments: GetPage,
+      execute: (args: z.infer<typeof GetPage>, context: Context) => {
+        const url = `https://www.fold3.com/image/${args.id}`;
+        // Such as Example Ann - Page 1.jpg
+        const named = / - Page \d+/;
+        return download(context, args, url, downloadScript(url), named);
+      },
+    },
+  },
+};

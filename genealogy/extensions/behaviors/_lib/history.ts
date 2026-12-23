@@ -1,0 +1,100 @@
+import type { SavedSearch } from "./saved_search.ts";
+
+/**
+ * Soundex, the code census indexes use for names that sound alike. It ignores
+ * vowels and doubled letters, so old spellings of a name usually share one.
+ */
+export function soundex(word: string): string {
+  const letters = word.toUpperCase().normalize("NFKD").replace(/[^A-Z]/g, "");
+  if (!letters) return "";
+  const code = (c: string) =>
+    ["", "BFPV", "CGJKQSXZ", "DT", "L", "MN", "R"].findIndex((g) =>
+      g.includes(c)
+    );
+  let out = letters[0];
+  let last = code(letters[0]);
+  for (const c of letters.slice(1)) {
+    const digit = code(c);
+    if (digit > 0 && digit !== last) out += digit;
+    // H and W don't separate two letters with the same code. Vowels do.
+    if (!"HW".includes(c)) last = digit;
+  }
+  return out.padEnd(4, "0").slice(0, 4);
+}
+
+const words = (s: unknown): string[] =>
+  String(s ?? "").toLowerCase().normalize("NFKD").match(/[a-z0-9]+/g) ?? [];
+
+export type Asked = {
+  name: string;
+  spellings: string[];
+  place?: string;
+  from?: number;
+  to?: number;
+};
+export type Past = Pick<
+  SavedSearch,
+  "fields" | "status" | "total" | "hits" | "at" | "by" | "url" | "reason"
+>;
+export type Match = {
+  /** "same" has the surname as asked. "similar" only sounds like it. */
+  spelling: "same" | "similar";
+  /** What was asked for that this search did not look at. */
+  gaps: string[];
+};
+
+/** How far a past search answers "have we looked for this?" Null: it doesn't. */
+export function compare(asked: Asked, past: Past): Match | null {
+  const text = words(past.fields.text);
+  const names = [asked.name, ...asked.spellings].map(words);
+  const surnames = names.map((n) => n.at(-1) ?? "");
+  const codes = surnames.map(soundex);
+  const said = surnames.some((n) => text.includes(n));
+  if (!said && !text.some((w) => !/\d/.test(w) && codes.includes(soundex(w)))) {
+    return null;
+  }
+
+  const { text: _, place, from, to, item, ...others } = past.fields;
+  const gaps: string[] = [];
+  const extra = text.filter((w) =>
+    !names.flat().includes(w) && !codes.includes(soundex(w))
+  );
+  if (extra.length > 0) gaps.push(`only with "${extra.join(" ")}"`);
+  if (/"[^"]+\s[^"]+"/.test(String(past.fields.text))) {
+    gaps.push("only that exact phrase");
+  }
+  // Whatever else a site can filter by also leaves something out.
+  for (const [filter, value] of Object.entries(others)) {
+    gaps.push(`only ${filter} ${value}`);
+  }
+  if (item) gaps.push(`only inside ${item}`);
+  if (place) {
+    const [there, here] = [words(place), words(asked.place)];
+    if (here.length > 0 && !here.some((w) => there.includes(w))) return null;
+    if (!there.every((w) => here.includes(w))) gaps.push(`only ${place}`);
+  }
+  const start = Number(from ?? -Infinity), end = Number(to ?? Infinity);
+  if (start > (asked.to ?? Infinity) || end < (asked.from ?? -Infinity)) {
+    return null;
+  }
+  if (start > (asked.from ?? -Infinity) || end < (asked.to ?? Infinity)) {
+    gaps.push(`only ${from ?? "the start"} to ${to ?? "the end"}`);
+  }
+  return {
+    spelling: said ? "same" : "similar",
+    gaps: [...gaps, ...unfinished(past)],
+  };
+}
+
+function unfinished({ status, hits, total, reason }: Past): string[] {
+  switch (status) {
+    case "complete":
+      return [];
+    case "partial":
+      return [`saved ${hits.length} of ${total}`];
+    case "not_saved":
+      return ["results were not saved"];
+    default:
+      return [`${status}: ${reason ?? "no reason given"}`];
+  }
+}

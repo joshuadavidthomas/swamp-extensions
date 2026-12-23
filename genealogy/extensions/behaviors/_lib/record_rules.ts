@@ -1,0 +1,143 @@
+import { z } from "npm:zod@4";
+import { all, one, type StoredRecord } from "./runtime.ts";
+
+export const Form = z.enum([
+  "original", // the document itself, in hand
+  "image", // a photograph or scan of the original
+  "family_testimony", // what a relative wrote or told us
+  "derivative", // a transcription, abstract or translation
+  "index", // including data from a website's search or API
+  "authored", // a published genealogy or history
+  "public_tree", // FamilySearch Family Tree, WikiTree, Ancestry trees
+]);
+export type Form = z.infer<typeof Form>;
+
+export const Citation = z.object({
+  title: z.string(),
+  form: Form.describe("What we hold or can reach, not what we wish we had"),
+  legibility: z.enum(["handwritten", "damaged", "clear_print"])
+    .default("handwritten")
+    .describe(
+      "Only clear_print may be read once. Filled-in forms are handwritten",
+    ),
+  copyOf: z.string().optional().describe(
+    "Another record this was copied from. Copies count once",
+  ),
+  visibility: z.enum(["private", "shareable"]).default("private"),
+  date: z.string().optional(),
+  place: z.string().optional(),
+  repository: z.string().optional(),
+  locator: z.string().optional().describe("Reel, book, page, column, line"),
+  url: z.string().optional(),
+  part: z.string().optional().describe(
+    "Which part of the scan to read, such as 'lines 15 to 23'. Don't say what you expect to find: readers see this",
+  ),
+  note: z.string().optional(),
+});
+
+export const Reading = z.object({
+  reader: z.string().describe("Who read it: a person, or a model and run"),
+  text: z.string().min(1).describe("Word for word, with doubts in [brackets]"),
+  blind: z.boolean().default(false).describe(
+    "True only when the reader had seen no earlier reading",
+  ),
+  unclear: z.array(z.string()).default([]).describe(
+    "Doubtful words, and what else they could say",
+  ),
+  hard: z.boolean().default(false).describe(
+    "The reader wants someone else to read it too",
+  ),
+  at: z.string(),
+});
+export type Reading = z.infer<typeof Reading>;
+
+export const Settlement = z.object({
+  by: z.string(),
+  differences: z.string().min(1).describe(
+    "How the readings differ and why this one, or 'none that matter'",
+  ),
+  text: z.string().min(1).describe("The reading to use"),
+  at: z.string(),
+});
+
+/**
+ * How many more separate readings a record needs. When it needs two, only
+ * blind ones count: someone who has seen a reading tends to agree with it.
+ */
+export function readingsLeft(data: StoredRecord[]): number {
+  const needed = readersNeeded(data);
+  const readings = currentReadings(data);
+  const count = needed === 1
+    ? readings.length
+    : new Set(readings.filter((r) => r.blind).map((r) => r.reader)).size;
+  return Math.max(0, needed - count);
+}
+
+export type Standing = {
+  form: Form;
+  copyOf: string | null;
+  /** What still has to happen before this record can carry a claim. */
+  problem: string | null;
+  /** When what we think it says last changed. */
+  changedAt: string;
+};
+
+export const UNCOMPARED = "has readings nobody has compared.";
+
+/** Readings made since the last dispute. ISO times compare as text. */
+export function currentReadings(data: StoredRecord[]): Reading[] {
+  const disputedAt = String(one(data, "dispute")?.at ?? "");
+  return all(data, "reading").map((r) => Reading.parse(r))
+    .filter((r) => r.at > disputedAt);
+}
+
+/** How many people must read this separately before it can be used. */
+export function readersNeeded(data: StoredRecord[]): 1 | 2 {
+  const { form, legibility } = Citation.parse(one(data, "citation"));
+  if (form === "family_testimony") return 1;
+  const easy = legibility === "clear_print" && !one(data, "dispute") &&
+    !currentReadings(data).some((r) => r.hard);
+  return easy ? 1 : 2;
+}
+
+export function standingOf(data: StoredRecord[] | undefined): Standing | null {
+  const stored = one(data, "citation");
+  if (!data || !stored) return null;
+  const citation = Citation.parse(stored);
+  const dispute = one(data, "dispute");
+  const settlement = one(data, "settlement");
+  const readings = currentReadings(data);
+  const latest = readings.map((r) => r.at).sort().at(-1) ?? "";
+  const left = readingsLeft(data);
+  return {
+    form: citation.form,
+    copyOf: citation.copyOf ?? null,
+    problem: problemWith(),
+    changedAt: [latest, String(settlement?.at ?? ""), String(dispute?.at ?? "")]
+      .sort().at(-1)!,
+  };
+
+  function problemWith(): string | null {
+    const { form } = citation;
+    if (!["original", "image", "family_testimony"].includes(form)) {
+      return `only ${/^[aeiou]/.test(form) ? "an" : "a"} ${
+        form.replace("_", " ")
+      }. Find and read the original or an image of it.`;
+    }
+    if (form === "image" && all(data, "scanInfo").length === 0) {
+      return "called an image, but no scan is stored.";
+    }
+    if (readings.length === 0) {
+      return dispute ? "disputed, and not read again." : "has not been read.";
+    }
+    if (left > 0) {
+      return `needs ${
+        left === 1 ? "another reading" : `${left} readings`
+      } by someone who hasn't seen the others.`;
+    }
+    if (readings.length > 1 && String(settlement?.at ?? "") <= latest) {
+      return UNCOMPARED;
+    }
+    return null;
+  }
+}

@@ -1,0 +1,43 @@
+manifestVersion: 1
+name: "@josh/genealogy"
+version: "2026.12.23.3"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Genealogy with proof. Agents draft people, records and claims. A claim joins
+  the tree only when its evidence passes the rules and the family signs it off.
+behaviors:
+  - extensions/behaviors/person.ts
+  - extensions/behaviors/record.ts
+  - extensions/behaviors/claim.ts
+  - extensions/behaviors/question.ts
+  - extensions/behaviors/sign_off.ts
+  - extensions/behaviors/tree.ts
+  - extensions/behaviors/archive_org.ts
+  - extensions/behaviors/loc_newspapers.ts
+  - extensions/behaviors/familysearch.ts
+  - extensions/behaviors/newspapers_com.ts
+  - extensions/behaviors/fold3.ts
+  - extensions/behaviors/findagrave.ts
+  - extensions/behaviors/census_1950.ts
+  - extensions/behaviors/index.ts
+  - extensions/behaviors/search_history.ts
+  - extensions/behaviors/queue.ts
+  - extensions/behaviors/runner.ts
+  - extensions/behaviors/reader.ts
+  - extensions/behaviors/desk.ts
+skills:
+  - genealogy
+dependencies:
+  - "@swamp/agent-runner"
+  - "@josh/t3code"
+additionalFiles:
+  - LICENSE.md
+binaries:
+  - files/closeups.py
+platforms: []
+labels:
+  - genealogy
