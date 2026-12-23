@@ -8,7 +8,7 @@ import {
   loadHolds,
   loadStates,
 } from "./queue_data.ts";
-import { currentReadings, readingsLeft } from "./record_rules.ts";
+import { currentReadings, readingsLeft, unreadSince } from "./record_rules.ts";
 
 export const Investigation = z.object({
   mainThread: z.string().describe("Where the owner is talking"),
@@ -136,7 +136,7 @@ export async function loadItems(
       ? await context.readModelData(job.fileAs.record)
       : [];
     const filing = currentFiling(filings.get(job.id), state);
-    const disputedAt = String(one(record, "dispute")?.at ?? "");
+    const since = unreadSince(record);
     return itemOf(
       job,
       state,
@@ -145,7 +145,7 @@ export async function loadItems(
       [
         ...(filing?.gaveUp ? [filing] : []),
         ...attempts.filter((a) =>
-          a.record === job.fileAs?.record && String(a.at) > disputedAt
+          a.record === job.fileAs?.record && String(a.at) > since
         ),
       ].map((f) => String(f.error)),
       at,

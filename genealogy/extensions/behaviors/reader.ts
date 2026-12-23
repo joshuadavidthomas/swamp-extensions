@@ -31,6 +31,7 @@ import {
   currentReadings,
   readersNeeded,
   readingsLeft,
+  unreadSince,
 } from "./_lib/record_rules.ts";
 import {
   type Backend,
@@ -98,9 +99,8 @@ export function shouldRead(
 ): boolean {
   if (one(data, "citation")?.form !== "image") return false;
   if (all(data, "scanInfo").length === 0) return false;
-  const disputedAt = String(one(data, "dispute")?.at ?? "");
-  // A dispute asks for fresh readings, so old failures are forgotten too.
-  if (attempt && attempt.at > disputedAt) {
+  // Once fresh readings are wanted, old failures are forgotten too.
+  if (attempt && attempt.at > unreadSince(data)) {
     if (attempt.gaveUp || (attempt.notBefore ?? "") > at) return false;
   }
   return readersNeeded(data) >= pass && readingsLeft(data) > 0 &&
@@ -302,7 +302,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.23.5",
+  version: "2026.12.23.6",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,

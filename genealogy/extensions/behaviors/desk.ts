@@ -21,7 +21,7 @@ import {
   loadJobs,
   loadStates,
 } from "./_lib/queue_data.ts";
-import { readingsLeft, UNCOMPARED } from "./_lib/record_rules.ts";
+import { readingsLeft, UNCOMPARED, unreadSince } from "./_lib/record_rules.ts";
 import { SITES } from "./_lib/sites.ts";
 
 const Desk = z.object({
@@ -136,7 +136,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -230,11 +230,11 @@ export const behavior = {
             ? [`${f.record} couldn't be filed: ${f.error}`]
             : [];
         });
-        // Old failures stop mattering once the record is read or disputed.
+        // Old failures stop mattering once the record is read, disputed or added to.
         const unread = all(attempts, "attempt").filter((a) => {
           const data = tree.recordData.get(String(a.record));
-          const disputedAt = String(one(data, "dispute")?.at ?? "");
-          return a.gaveUp && String(a.at) > disputedAt &&
+          const since = data ? unreadSince(data) : "";
+          return a.gaveUp && String(a.at) > since &&
             !(data && one(data, "citation") && readingsLeft(data) === 0);
         }).map((a) => `${a.record} couldn't be read: ${a.error}`);
         const board = {

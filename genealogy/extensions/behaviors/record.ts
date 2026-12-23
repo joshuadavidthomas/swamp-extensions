@@ -100,7 +100,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
@@ -210,7 +210,11 @@ export const behavior = {
         return {
           dataHandles: [
             await store(`scan-${file}`),
-            await context.writeResource("scanInfo", `info-${file}`, info),
+            // Storing the same page again doesn't make it a new one.
+            await context.writeResource("scanInfo", `info-${file}`, {
+              ...info,
+              at: stored?.at ?? info.at,
+            }),
           ],
         };
       },

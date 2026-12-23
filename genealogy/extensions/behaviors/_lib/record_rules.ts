@@ -87,11 +87,21 @@ export type Standing = {
 
 export const UNCOMPARED = "has readings nobody has compared.";
 
-/** Readings made since the last dispute. ISO times compare as text. */
+/**
+ * When the record last needed reading afresh: a dispute, or a page added to it.
+ * Readings and failures from before then no longer count.
+ */
+export function unreadSince(data: StoredRecord[]): string {
+  const pages = all(data, "scanInfo").filter((s) => s.read !== false);
+  return [one(data, "dispute"), ...pages].map((d) => String(d?.at ?? ""))
+    .sort().at(-1)!;
+}
+
+/** Readings of the record as it is now. ISO times compare as text. */
 export function currentReadings(data: StoredRecord[]): Reading[] {
-  const disputedAt = String(one(data, "dispute")?.at ?? "");
+  const since = unreadSince(data);
   return all(data, "reading").map((r) => Reading.parse(r))
-    .filter((r) => r.at > disputedAt);
+    .filter((r) => r.at > since);
 }
 
 /** How many people must read this separately before it can be used. */
@@ -131,7 +141,10 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
       return "called an image, but no scan is stored.";
     }
     if (readings.length === 0) {
-      return dispute ? "disputed, and not read again." : "has not been read.";
+      if (dispute) return "disputed, and not read again.";
+      return all(data, "reading").length > 0
+        ? "has a new page, and has not been read again."
+        : "has not been read.";
     }
     if (left > 0) {
       return `needs ${

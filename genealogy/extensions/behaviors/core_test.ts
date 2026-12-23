@@ -46,6 +46,21 @@ Deno.test("only an original, a scan or family testimony can carry a claim", () =
   );
 });
 
+Deno.test("a page added later means reading the record again", () => {
+  const page = (at: number, over = {}): Spec => [
+    "scanInfo",
+    { at: day(at), ...over },
+  ];
+  assertEquals(
+    problem(...good, page(4)),
+    "has a new page, and has not been read again.",
+  );
+  assertEquals(problem(...good, page(4, { read: false })), null);
+  const again = [read("a", 5), read("b", 6)];
+  assertEquals(problem(...good, page(4), ...again)?.includes("compared"), true);
+  assertEquals(problem(cite(), scan, page(4), ...again, settle(7)), null);
+});
+
 Deno.test("handwriting needs two readers and a comparison; clear print needs one", () => {
   assertEquals(problem(cite(), scan), "has not been read.");
   const another =
