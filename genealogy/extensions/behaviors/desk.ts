@@ -49,7 +49,7 @@ const Summary = Review.extend({
     model: z.string(),
     startWith: z.record(z.string(), z.unknown()),
     since: z.string(),
-    told: z.boolean().describe("The main thread was already asked"),
+    told: z.boolean().describe("This main thread was already asked"),
   })).default([]).describe(
     "Scans waiting for an agent. Start one for each task file, unless one is already on it",
   ),
@@ -253,6 +253,8 @@ export const behavior = {
             ...unread,
           ],
         };
+        const mainThread = args.mainThread ??
+          (await context.readResource("desk"))?.mainThread;
         const stored = await context.readResource("summary");
         const last = stored ? Summary.parse(stored) : null;
         const handles = [
@@ -266,13 +268,15 @@ export const behavior = {
             toHandOut: [...new Set(attempts.map((d) => d.modelName))]
               .flatMap((reader) =>
                 openHandouts(attempts.filter((d) => d.modelName === reader))
-                  .map(({ tasks, model, startWith, at: since, told }) => ({
+                  .map((
+                    { tasks, model, startWith, at: since, told, toldTo },
+                  ) => ({
                     reader,
                     tasks,
                     model,
                     startWith,
                     since,
-                    told: told !== null,
+                    told: told !== null && toldTo === mainThread,
                   }))
               ),
             toOrder: all(asked, "toGet").filter((t) =>

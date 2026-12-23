@@ -305,10 +305,16 @@ async function handedOut(
     run: () => Promise<unknown>;
     calls: Call[];
     saved: Data[];
+    set: (changes: Data) => void;
+    moveTo: (thread: string) => void;
   }) => Promise<void>,
-  sends = true,
-  reads = true,
+  { sends = true, reads = true, waiting = [] }: {
+    sends?: boolean;
+    reads?: boolean;
+    waiting?: StoredRecord[];
+  } = {},
 ) {
+  let mainThread = "main-1";
   const folder = await Deno.makeTempDir();
   const task = await writeTask(folder, "Read it", { type: "object" });
   let handout: Data = {
@@ -317,6 +323,7 @@ async function handedOut(
     tasks: [task],
     model: "m-1",
     startWith: { providerInstanceId: "antigravity" },
+    // No toldTo, like one saved before that was kept.
     told: null,
     closed: null,
     at: "2026-01-01T00:00:00Z",
@@ -328,13 +335,18 @@ async function handedOut(
     definition: { name: "reader-1" },
     signal,
     repoDir: "/family",
-    queryData: () => Promise.resolve([]),
+    queryData: (predicate: string) =>
+      Promise.resolve(predicate.includes("/record") ? waiting : []),
+    extensionFile: (path: string) => path,
+    dataRepository: {
+      getContent: () => Promise.resolve(new Uint8Array([1])),
+    },
     readResource: () => Promise.resolve(null),
     readModelData: (name: string) =>
       Promise.resolve(
         name === "desk"
           ? [
-            item("desk", "desk", { mainThread: "main-1" }),
+            item("desk", "desk", { mainThread }),
             item("desk", "settings", { notifier: { kind: "t3code" } }),
           ]
           : name === "reader-1"
@@ -356,9 +368,17 @@ async function handedOut(
       );
     },
   } as unknown as Parameters<typeof reader.methods.work.execute>[1];
-  const run = () => reader.methods.work.execute({ most: 2 }, context);
+  const run = () => reader.methods.work.execute({ most: 1 }, context);
   try {
-    await work({ folder, task, run, calls, saved });
+    await work({
+      folder,
+      task,
+      run,
+      calls,
+      saved,
+      set: (changes) => handout = { ...handout, ...changes },
+      moveTo: (thread) => mainThread = thread,
+    });
   } finally {
     await Deno.remove(folder, { recursive: true }).catch(() => {});
   }
@@ -408,8 +428,7 @@ Deno.test("an answer that can't be saved yet is kept, and an unusable one counts
       await assertRejects(run, Error, "busy");
       assertEquals([await exists(folder), saved.length], [true, 0]);
     },
-    true,
-    false,
+    { reads: false },
   );
   await handedOut(async ({ folder, run, calls, saved }) => {
     await Deno.writeTextFile(join(folder, "answer.json"), "{}");
@@ -419,12 +438,91 @@ Deno.test("an answer that can't be saved yet is kept, and an unusable one counts
   });
 });
 
+Deno.test("a new main thread is told about scans the old one was given", () =>
+  handedOut(async ({ run, calls, saved, moveTo }) => {
+    await run();
+    moveTo("main-2");
+    await run();
+    await run();
+    assertEquals(calls.map((c) => c.arguments.threadId), ["main-1", "main-2"]);
+    assertEquals(saved.map((s) => s.toldTo), ["main-1", "main-2"]);
+  }));
+
+const hoursAgo = (n: number) =>
+  new Date(Date.now() - n * 3_600_000).toISOString();
+
+/** Runs with a stand-in for uv, which makes the close-ups. */
+async function withCloseUps(work: () => Promise<void>) {
+  const bin = await Deno.makeTempDir();
+  const path = Deno.env.get("PATH")!;
+  // uv run --quiet --script closeups.py <source> <folder> ...
+  await Deno.writeTextFile(
+    join(bin, "uv"),
+    '#!/bin/sh\nmkdir "$6/1"\necho \'[["page1-whole.jpg"]]\'\n',
+    { mode: 0o755 },
+  );
+  try {
+    Deno.env.set("PATH", `${bin}:${path}`);
+    await work();
+  } finally {
+    Deno.env.set("PATH", path);
+    await Deno.remove(bin, { recursive: true });
+  }
+}
+const deed = [
+  item("deed", "citation", { title: "A deed", form: "image" }),
+  item("deed", "scanInfo", { file: "1.jpg" }),
+];
+
+Deno.test("an agent that never answers counts as a try, and the next scan takes its place", () =>
+  withCloseUps(() =>
+    handedOut(async ({ folder, run, calls, saved, set }) => {
+      set({ told: hoursAgo(1), toldTo: "main-1" });
+      await run();
+      assertEquals([calls.length, saved.length], [0, 0]);
+      set({ told: hoursAgo(3) });
+      await run();
+      assertEquals(await exists(folder), false);
+      assertEquals(saved.map((s) => [s.spec, s.record, typeof s.closed]), [
+        ["attempt", "will", "undefined"],
+        ["handout", "will", "string"],
+        // Laid out and told in one run, so written once.
+        ["handout", "deed", "object"],
+      ]);
+      assertEquals([saved[0].tries, saved[2].toldTo], [1, "main-1"]);
+      assertEquals(calls.map((c) => c.method), ["send"]);
+      await Deno.remove(String(saved[2].folder), { recursive: true });
+    }, { waiting: deed })
+  ));
+
+Deno.test("a scan nobody could be told about is still saved, once", () =>
+  withCloseUps(() =>
+    handedOut(async ({ folder, run, saved, set }) => {
+      set({ closed: hoursAgo(1) });
+      await run();
+      assertEquals(saved.map((s) => [s.spec, s.record, s.told]), [
+        ["handout", "deed", null],
+      ]);
+      await Deno.remove(String(saved[0].folder), { recursive: true });
+      assertEquals(await exists(folder), true);
+    }, { waiting: deed, sends: false })
+  ));
+
+Deno.test("a late answer still counts", () =>
+  handedOut(async ({ folder, run, calls, saved, set }) => {
+    set({ told: hoursAgo(3), toldTo: "main-1" });
+    await Deno.writeTextFile(join(folder, "answer.json"), answer);
+    await run();
+    assertEquals(calls.map((c) => c.method), ["read"]);
+    assertEquals(saved.map((s) => s.spec), ["handout"]);
+  }));
+
 Deno.test("a main thread that can't be reached is asked again, and a lost folder is let go", async () => {
   await handedOut(async ({ run, calls, saved }) => {
     await run();
     await run();
     assertEquals([calls.length, saved.length], [2, 0]);
-  }, false);
+  }, { sends: false });
   await handedOut(async ({ folder, run, calls, saved }) => {
     await Deno.remove(folder, { recursive: true });
     await run();

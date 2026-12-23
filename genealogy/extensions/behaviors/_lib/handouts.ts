@@ -15,18 +15,27 @@ export const Handout = z.object({
     "How to start the agent, as the reader's settings give it",
   ),
   told: z.string().nullable().describe("When the main thread was told"),
+  toldTo: z.string().nullable().default(null).describe(
+    "The thread that was told. A new main thread has to be told again",
+  ),
   closed: z.string().nullable(),
   at: z.string(),
 });
 export type Handout = z.infer<typeof Handout>;
 
 const ANSWER = "answer.json";
+/** A reading takes minutes. After this, the agent has died or was never started. */
+export const ANSWER_HOURS = 2;
 /** An answer this new may still be being written. */
 const SETTLING_MS = 20_000;
 
 export const openHandouts = (data: StoredRecord[]) =>
   data.filter((d) => d.specName === "handout" && !d.attributes.closed)
     .map((d) => Handout.parse(d.attributes));
+
+/** Told long ago, and still no answer. One nobody was told about can wait. */
+export const isStale = ({ told }: Handout, at: Date) =>
+  told !== null && +at - Date.parse(told) > ANSWER_HOURS * 3_600_000;
 
 /** Save one task beside its pictures. Returns the file to give the agent. */
 export async function writeTask(
@@ -90,7 +99,7 @@ export const handoutMessage = (
   handouts: Handout[],
   repository: string,
 ) =>
-  `Scans are ready to be read. For each file below, start one separate agent under this thread. Its whole task is: "Read <file> and do what it says." Tell it nothing else, and don't read the scan or the answer yourself.
+  `Scans are ready to be read. For each file below, start one separate agent under this thread, unless one is already on it. Its whole task is: "Read <file> and do what it says." Tell it nothing else, and don't read the scan or the answer yourself.
 
 ${handouts.flatMap((h) => h.tasks).map((task) => `- ${task}`).join("\n")}
 

@@ -80,6 +80,18 @@ Deno.test("an investigator is woken by news, not by a pause or half the work", (
   assertEquals(stage([...half, reading("b")]), "finished");
   assertEquals(stage(half, {}, ["too many pages"]), "finished");
   assertEquals(stage(half, { at: minutes(-180) }), "finished");
+  // One laid out for the main thread gets the night, but not for ever.
+  const overnight = (hours: number) =>
+    itemOf(
+      filed("4"),
+      state("4", { at: minutes(-60 * hours) }),
+      "",
+      half,
+      [],
+      NOW,
+      true,
+    ).stage;
+  assertEquals([overnight(11), overnight(13)], ["reading", "finished"]);
 });
 
 Deno.test("a second reader reads only what needs one, and nobody reads twice", () => {

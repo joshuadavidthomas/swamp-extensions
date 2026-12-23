@@ -11,9 +11,11 @@ import {
 } from "./_lib/runtime.ts";
 import { savedSettings } from "./_lib/desk_settings.ts";
 import {
+  ANSWER_HOURS,
   answersTo,
   Handout,
   handoutMessage,
+  isStale,
   openHandouts,
   writeTask,
 } from "./_lib/handouts.ts";
@@ -76,7 +78,7 @@ const Seen = z.object({
 });
 
 const PROMPT =
-  `You are reading a scan of one historical record. The images are in this folder: a whole-page view of each page, and overlapping close-ups named by row and column. Open the whole page first, then every close-up of the part you are reading. Use only these images. This is read only: don't change any files, open anything outside this folder, or search for anything.
+  `You are reading a scan of one historical record. The images are in this folder: a whole-page view of each page, and overlapping close-ups named by row and column. Open the whole page first, then every close-up of the part you are reading. Use only these images. This is read only: don't change any existing files, open anything outside this folder, or search for anything.
 
 Write down what is on the page, not what it probably meant.
 - Keep the original spelling, even when the same name is spelled differently in two places.
@@ -246,6 +248,7 @@ async function handOut(
       model,
       startWith,
       told: null,
+      toldTo: null,
       closed: null,
       at: now(),
     };
@@ -255,25 +258,25 @@ async function handOut(
   }
 }
 
-/** Tell the main thread what to start. Returns when, or null if nobody was. */
+/** Tell the main thread what to start. Returns whether it was told. */
 async function tellMain(
   context: Context<GlobalArgs>,
+  to: string | null,
   handouts: Handout[],
-): Promise<string | null> {
+): Promise<boolean> {
   const asDesk = { ...context, globalArgs: {} };
-  const to = one(await context.readModelData("desk"), "desk")?.mainThread;
   const { notifier: config } = await savedSettings(asDesk);
   const notifier = notifierFor(config, context);
-  if (!notifier || !to) return null;
+  if (!notifier || !to) return false;
   const reader = context.definition.name;
   const failed = await notifier.send({
-    to: String(to),
+    to,
     role: "main",
     question: reader,
     message: handoutMessage(reader, handouts, context.repoDir),
   });
   // Not told, so the next run tries again. The desk lists them meanwhile.
-  return failed ? null : now();
+  return failed === null;
 }
 
 /** Make sense of one agent's answer. */
@@ -410,12 +413,19 @@ export const behavior = {
           )
         ) {
           const answers = await answersTo(handout);
-          if (answers === null) {
+          const stale = answers === null && isStale(handout, new Date());
+          if (answers === null && !stale) {
             out.push(handout);
             continue;
           }
-          if (answers !== "gone") {
-            justDone.add(handout.record);
+          justDone.add(handout.record);
+          if (stale) {
+            // Free the place, or one dead agent would hold up every scan.
+            await saveFailure(
+              handout.record,
+              `No answer ${ANSWER_HOURS} hours after the main thread was told`,
+            );
+          } else if (Array.isArray(answers)) {
             let seen = null;
             try {
               seen = answers.map(understand);
@@ -430,6 +440,10 @@ export const behavior = {
             await Deno.remove(handout.folder, { recursive: true });
           }
         }
+        const mainThread = z.string().nullable().parse(
+          one(await context.readModelData("desk"), "desk")?.mainThread ?? null,
+        );
+        const fresh = new Set<Handout>();
         let read = out.length;
         for (
           const record of new Set(
@@ -439,7 +453,7 @@ export const behavior = {
           if (read >= args.most) break;
           const data = records.get(record) ?? [];
           if (!allPagesIn(record, jobs, states, filings, data)) continue;
-          // What we loaded doesn't show a reading saved a moment ago.
+          // What we loaded doesn't show what was saved a moment ago.
           if (justDone.has(record) || out.some((h) => h.record === record)) {
             continue;
           }
@@ -452,17 +466,29 @@ export const behavior = {
               await save(record, seen, backend.sealed);
             } else {
               const handout = await handOut(context, settings, record, data);
-              await saveHandout(handout);
+              fresh.add(handout);
               out.push(handout);
             }
           } catch (error) {
             if (await saveFailure(record, error)) break;
           }
         }
-        const untold = out.filter((h) => !h.told);
-        const told = untold.length > 0 ? await tellMain(context, untold) : null;
-        if (told) {
-          for (const handout of untold) await saveHandout({ ...handout, told });
+        const untold = out.filter((h) => !h.told || h.toldTo !== mainThread);
+        let told = false;
+        try {
+          told = untold.length > 0 &&
+            await tellMain(context, mainThread, untold);
+        } finally {
+          // Swamp wants each one written once a run, so wait until it is known.
+          for (const handout of untold) {
+            if (told) {
+              await saveHandout({
+                ...handout,
+                told: now(),
+                toldTo: mainThread,
+              });
+            } else if (fresh.has(handout)) await saveHandout(handout);
+          }
         }
         return { dataHandles: handles };
       },

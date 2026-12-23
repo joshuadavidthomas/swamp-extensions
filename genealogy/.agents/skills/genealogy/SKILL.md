@@ -71,7 +71,9 @@ summary. For each task file:
 2. When it finishes, run `reader work <reader>`. That saves its answer. Don't read
    the scan, or copy or correct the answer, yourself.
 
-If an agent ends without an answer, start another on the same file. In T3 Code, use
+If an agent ends without an answer, start another on the same file. Two hours after
+you were told, Swamp gives up on an unanswered scan and lays it out again later, up
+to three times. In T3 Code, use
 `delegate_task`, `mode: "async"`, with `startWith` and the model as its `target`.
 
 **Which model for which job.** Use what the owner has asked for. Otherwise:

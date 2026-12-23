@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4";
 import { all, type Context, one, type StoredRecord } from "./runtime.ts";
 import { current, dueAt, finished, type Job, type State } from "./jobs.ts";
+import { openHandouts } from "./handouts.ts";
 import {
   currentFiling,
   loadFilings,
@@ -33,6 +34,12 @@ export type Investigation = z.infer<typeof Investigation>;
 const SOON_MINUTES = 20;
 /** Readings normally take minutes. After this, stop waiting for them. */
 const READING_HOURS = 2;
+/**
+ * A scan laid out for the main thread gets a night, in case nobody is there to
+ * start its reader. Waking an investigator sooner costs a round, and the
+ * reading would then arrive with nobody waiting for it.
+ */
+const HANDOUT_HOURS = 12;
 
 /** Results came in with no notifier to say so. Someone has to pick them up. */
 export const isUncollected = (i: Investigation) =>
@@ -56,6 +63,7 @@ export function itemOf(
   record: StoredRecord[],
   readingFailed: string[],
   at: Date,
+  handedOut = false,
 ): Item {
   if (!finished(state)) {
     return { job, stage: "queued", due, ok: false, note: state?.note ?? "" };
@@ -85,7 +93,8 @@ export function itemOf(
   if (readingFailed.length > 0) {
     return end(false, `record ${name} couldn't be read: ${readingFailed[0]}`);
   }
-  if (+at - Date.parse(state!.at) > READING_HOURS * 3_600_000) {
+  const hours = handedOut ? HANDOUT_HOURS : READING_HOURS;
+  if (+at - Date.parse(state!.at) > hours * 3_600_000) {
     return end(false, `record ${name} is saved but still not read`);
   }
   return { job, stage: "reading", due: "", ok: false, note: `record ${name}` };
@@ -116,9 +125,11 @@ export async function loadItems(
     ),
   );
   const filings = await loadFilings(context);
-  const attempts = (await context.queryData(
-    `modelType == "@josh/genealogy/reader" && specName == "attempt" && dataType == "resource"`,
-  )).map((d) => d.attributes).filter((a) => a.gaveUp);
+  const readers = await context.queryData(
+    `modelType == "@josh/genealogy/reader" && dataType == "resource"`,
+  );
+  const attempts = all(readers, "attempt").filter((a) => a.gaveUp);
+  const handedOut = new Set(openHandouts(readers).map((h) => h.record));
   return await Promise.all(jobs.map(async (job) => {
     const state = current(job, states.get(job.id));
     const record = job.fileAs
@@ -138,6 +149,7 @@ export async function loadItems(
         ),
       ].map((f) => String(f.error)),
       at,
+      handedOut.has(job.fileAs?.record ?? ""),
     );
   }));
 }
