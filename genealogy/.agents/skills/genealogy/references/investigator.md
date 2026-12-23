@@ -45,10 +45,13 @@ Then save what you did, or the next agent will repeat it:
 - A record that needs a sign-in, a fee, a letter or a visit, with
   `question add_to_get`. The owner gets those.
 
-## Find a Grave and the 1950 census
+## FamilySearch, Find a Grave and the 1950 census
 
-Both run through the queue. Their traps are in [archives.md](archives.md).
+All run through the queue. Their traps are in [archives.md](archives.md).
 
+- `familysearch`: `search_text`, then `open_page` with the `ark` for the automatic
+  transcript, which is a clue. For a page that matters, queue `download` with the
+  ark as its `id`, and `fileAs`, so the scan itself gets read.
 - `findagrave`: `search` by `last` with a `place` or a `cemetery`, then
   `open_memorial` for what looks right. That lists every photo and its kind. Queue
   `download` for the stone and for anything marked Other, which can be a death

@@ -5,6 +5,9 @@ import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
   checkHold,
+  download,
+  downloadFiles,
+  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -23,9 +26,17 @@ const Search = z.object({
   ...asking,
   limit: upTo(100, 100),
 });
+const Ark = z.string().regex(
+  /^3:1:[A-Z0-9-]+$/,
+  "Expected an ID like 3:1:3QS7-…",
+);
 const Open = z.object({
-  ark: z.string().regex(/^3:1:[A-Z0-9-]+$/, "Expected an ID like 3:1:3QS7-…"),
+  ark: Ark,
   again: z.boolean().default(false).describe("Open it even if it is saved"),
+});
+const GetPage = z.object({
+  id: Ark.describe("The image's ark, as open_page takes it"),
+  by: z.string(),
 });
 
 const PageText = z.object({
@@ -72,11 +83,29 @@ const result = {
 };
 return result;`;
 
+const downloadScript = (url: string) => `
+await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
+const loaded = await until(() =>
+  document.querySelector("button[data-testid=full-text-download]") &&
+  /LEARN MORE/.test(document.body.innerText)
+);
+const title = await page.evaluate(() => document.title);
+const text = () => page.evaluate(() => document.body.innerText);
+if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
+await page.waitForTimeout(2000);
+await page.locator("button[data-testid=full-text-download]").first().click();
+await until(() => /JPG Only/.test(document.body.innerText), 10);
+const dialog = page.getByRole("dialog");
+await dialog.getByText("JPG Only").first().click();
+await dialog.getByRole("button", { name: "Download", exact: true }).click();
+await page.waitForTimeout(4000);
+return { loaded, title, text: (await text()).slice(-3000) };`;
+
 export const behavior = {
   type: "@josh/genealogy/familysearch",
   version: "2026.12.23.4",
   description:
-    "Search FamilySearch's full text in your own signed-in browser, and keep every search.",
+    "Search FamilySearch's full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
@@ -85,7 +114,9 @@ export const behavior = {
       schema: PageText,
       ...KEEP_EVERYTHING,
     },
+    ...downloadResources,
   },
+  files: downloadFiles,
   methods: {
     ...siteMethods,
     search_text: {
@@ -157,6 +188,23 @@ export const behavior = {
             }),
           ],
         };
+      },
+    },
+    download: {
+      kind: "update",
+      description: "Save one page image",
+      arguments: GetPage,
+      execute: (args: z.infer<typeof GetPage>, context: Context) => {
+        const url = `https://www.familysearch.org/ark:/61903/${args.id}`;
+        // Such as image - 2026-01-02T030405.678.jpg or 004818752_00452.jpg
+        const named = /^image - \d{4}-\d{2}-\d{2}T|^\d{9}_\d{5}/;
+        return download(
+          context,
+          args,
+          url,
+          downloadScript(`${url}?view=fullText&lang=en`),
+          named,
+        );
       },
     },
   },

@@ -352,3 +352,30 @@ Deno.test("opening a FamilySearch page respects saved pages and pauses", async (
     "No search here until",
   );
 });
+
+Deno.test("a FamilySearch image is saved once, and waits while downloads are paused", async () => {
+  const get = (saved: Record<string, unknown>) =>
+    familysearch.methods.download.execute(
+      { id: "3:1:AAAA-BBBB", by: "test" },
+      {
+        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+      } as unknown as Context,
+    );
+  assertEquals(
+    await get({ "download-3-1-aaaa-bbbb": { status: "saved" } }),
+    { dataHandles: [] },
+  );
+  await assertRejects(
+    () =>
+      get({
+        "hold-download": {
+          until: minutes(10),
+          minutes: 15,
+          reason: "r",
+          at: minutes(-5),
+        },
+      }),
+    Error,
+    "No download here until",
+  );
+});
