@@ -1,7 +1,14 @@
 import { extname, join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { browse, downloadsFolder } from "./browse.ts";
-import { type Context, KEEP_EVERYTHING, now, sha256, slug } from "./runtime.ts";
+import {
+  type Context,
+  type Handle,
+  KEEP_EVERYTHING,
+  now,
+  sha256,
+  slug,
+} from "./runtime.ts";
 import { scanType } from "./scan.ts";
 import { blockIn, judge, Page, reusable, SavedSearch } from "./saved_search.ts";
 
@@ -50,6 +57,8 @@ const ClearHold = z.object({
   reason: z.string().min(1).describe("What was fixed"),
 });
 
+const Visit = z.object({ until: z.string() });
+
 const Download = z.object({
   id: z.string(),
   url: z.string(),
@@ -80,6 +89,12 @@ export const searchResources = {
     schema: Hold,
     ...KEEP_EVERYTHING,
   },
+  visit: {
+    description: "When the site has rested enough for the next request",
+    schema: Visit,
+    lifetime: "infinite" as const,
+    garbageCollection: 1,
+  },
 };
 export const downloadResources = {
   download: {
@@ -95,6 +110,58 @@ export const downloadFiles = {
     ...KEEP_EVERYTHING,
   },
 };
+
+/** Seconds to leave a site alone after each request. */
+type Pace = Record<Held, number>;
+const BROWSER: Pace = { search: 5, download: 15 };
+export const API: Pace = { search: 2, download: 5 };
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done, stop) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(done, Math.max(0, ms));
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      stop(signal.reason);
+    }, { once: true });
+  });
+
+/**
+ * Ask the site for something once it has had its rest. Swamp runs one method of
+ * a behavior at a time, so the queue and any number of agents share one line.
+ * Give `another` when this run goes on to ask for more.
+ */
+export async function visit<G, T>(
+  context: Context<G>,
+  what: Held,
+  ask: () => Promise<T>,
+  { pace = BROWSER, another = false } = {},
+): Promise<{ found: T; handles: Handle[] }> {
+  const last = await context.readResource("visit");
+  if (last) {
+    const { until } = Visit.parse(last);
+    await sleep(Date.parse(until) - Date.now(), context.signal);
+  }
+  // Uneven gaps are kinder to a site than a steady drumbeat.
+  const rest = pace[what] * (1 + Math.random()) * 1000;
+  let found: T;
+  try {
+    found = await ask();
+  } catch (error) {
+    // A run that fails may save nothing, so rest now.
+    await sleep(rest, context.signal);
+    throw error;
+  }
+  if (another) {
+    await sleep(rest, context.signal);
+    return { found, handles: [] };
+  }
+  const until = new Date(Date.now() + rest).toISOString();
+  return {
+    found,
+    handles: [await context.writeResource("visit", "visit", { until })],
+  };
+}
 
 async function readHold<G>(context: Context<G>, what: Held) {
   const stored = await context.readResource(`hold-${what}`);
@@ -145,10 +212,17 @@ export async function fetchScan(
       at: now(),
       ...rest,
     });
-  const response = await fetch(url, {
-    signal: AbortSignal.any([context.signal, AbortSignal.timeout(120_000)]),
-  });
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const { found: { response, bytes }, handles } = await visit(
+    context,
+    "download",
+    async () => {
+      const response = await fetch(url, {
+        signal: AbortSignal.any([context.signal, AbortSignal.timeout(120_000)]),
+      });
+      return { response, bytes: new Uint8Array(await response.arrayBuffer()) };
+    },
+    { pace: API },
+  );
   const kind = response.ok ? scanType(bytes) : null;
   if (kind) {
     return {
@@ -157,6 +231,7 @@ export async function fetchScan(
           contentType: kind.contentType,
         }).writeAll(bytes),
         await save({ status: "saved", sha256: await sha256(bytes) }),
+        ...handles,
       ],
     };
   }
@@ -166,6 +241,7 @@ export async function fetchScan(
   return {
     dataHandles: [
       await save({ status: "refused", reason }),
+      ...handles,
       ...([403, 429].includes(response.status)
         ? [await writeHold(context, "download", reason)]
         : []),
@@ -194,6 +270,7 @@ export async function search<G>(
   filters: Record<string, string | number | undefined>,
   url: URL,
   fetchPage: () => Promise<unknown>,
+  pace?: Pace,
 ) {
   const fields = Object.fromEntries(
     Object.entries(filters).filter(([, v]) => v !== undefined),
@@ -204,14 +281,20 @@ export async function search<G>(
   if (!again && reusable(last, new Date(), limit)) return { dataHandles: [] };
   await checkHold(context, "search");
   let page: Page;
+  let visited: Handle[] = [];
   try {
-    page = Page.parse(await fetchPage());
+    const { found, handles } = await visit(context, "search", fetchPage, {
+      pace,
+    });
+    visited = handles;
+    page = Page.parse(found);
   } catch (error) {
     // A failure is worth knowing about later, so it is saved too.
     page = { total: null, hits: [], text: String(error) };
   }
   const outcome = judge(page, last);
   const handles = [
+    ...visited,
     await context.writeResource("search", name, {
       fields,
       url: url.href,
@@ -325,18 +408,20 @@ export async function download(
     return { dataHandles: [] };
   }
   await checkHold(context, "download");
-  const started = Date.now();
+  let started = 0;
   let files: string[] = [];
+  const { found, handles } = await visit(context, "download", () => {
+    // Another agent's file can land while this one waits its turn.
+    started = Date.now();
+    return browse(script, context.signal, async () => {
+      files = await waitForFile(started, named);
+    });
+  });
   const { loaded, title, text } = z.object({
     loaded: z.boolean().describe("The page and its download button appeared"),
     title: z.string(),
     text: z.string(),
-  })
-    .parse(
-      await browse(script, context.signal, async () => {
-        files = await waitForFile(started, named);
-      }),
-    );
+  }).parse(found);
   const save = (rest: Partial<Download>) =>
     context.writeResource("download", name, {
       id,
@@ -360,6 +445,7 @@ export async function download(
             path: files[0],
             sha256: await sha256(bytes),
           }),
+          ...handles,
         ],
       };
     }
@@ -384,6 +470,7 @@ export async function download(
   return {
     dataHandles: [
       await save({ status: "refused", reason }),
+      ...handles,
       ...(limit || silent
         ? [
           await writeHold(

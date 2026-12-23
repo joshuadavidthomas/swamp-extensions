@@ -8,6 +8,7 @@ const Event = z.object({
   note: z.string().optional(),
   record: z.string().optional().describe("Name of the record it rests on"),
 });
+type Event = z.infer<typeof Event>;
 
 const Profile = z.object({
   name: z.string(),
@@ -22,6 +23,50 @@ const Profile = z.object({
 }).refine((p) => !(p.living && p.visibility === "shareable"), {
   message: "A living person stays private.",
 });
+type Profile = z.infer<typeof Profile>;
+
+/** No defaults, so what is left out can be told from what is empty. */
+const Draft = z.object({
+  name: Profile.shape.name,
+  variants: Profile.shape.variants.unwrap().optional(),
+  sex: Profile.shape.sex.unwrap().optional(),
+  living: Profile.shape.living.unwrap().optional(),
+  visibility: Profile.shape.visibility.unwrap().optional(),
+  events: Profile.shape.events.unwrap().optional(),
+  story: Profile.shape.story.unwrap().optional(),
+  replace: z.boolean().default(false).describe(
+    "Throw away everything saved and keep only this. For correcting a mistake",
+  ),
+});
+
+/** Whether `more` says everything `less` does. */
+const covers = (more: Event, less: Event) =>
+  Object.entries(less).every(([key, value]) =>
+    value === undefined || more[key as keyof Event] === value
+  );
+
+/** Add to what is saved, so two agents can work on the same person. */
+export function addTo(
+  saved: Profile | null,
+  { replace, ...draft }: z.input<typeof Draft>,
+): Profile {
+  if (!saved || replace) return Profile.parse(draft);
+  const { variants = [], events = [], ...given } = draft;
+  const names = [...saved.variants, saved.name, ...variants];
+  const kept = [...saved.events];
+  for (const event of events) {
+    if (kept.some((e) => covers(e, event))) continue;
+    const vaguer = kept.findIndex((e) => covers(event, e));
+    if (vaguer < 0) kept.push(event);
+    else kept[vaguer] = event;
+  }
+  return Profile.parse({
+    ...saved,
+    ...given,
+    variants: [...new Set(names)].filter((n) => n !== draft.name),
+    events: kept,
+  });
+}
 
 const TreeCheck = z.object({
   site: z.string(),
@@ -36,7 +81,7 @@ const LogTreeCheck = TreeCheck.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
@@ -55,11 +100,22 @@ export const behavior = {
   methods: {
     draft: {
       kind: "update",
-      description: "Add or replace the person's details",
-      arguments: Profile,
-      execute: async (args: z.infer<typeof Profile>, context: Context) => ({
-        dataHandles: [await context.writeResource("profile", "profile", args)],
-      }),
+      description:
+        "Add details. What is saved already stays, and a name or story given again takes over",
+      arguments: Draft,
+      execute: async (args: z.infer<typeof Draft>, context: Context) => {
+        const stored = await context.readResource("profile");
+        const saved = stored ? Profile.parse(stored) : null;
+        return {
+          dataHandles: [
+            await context.writeResource(
+              "profile",
+              "profile",
+              addTo(saved, args),
+            ),
+          ],
+        };
+      },
     },
     log_tree_check: {
       kind: "update",

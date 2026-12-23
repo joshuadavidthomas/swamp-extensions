@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
+  API,
   asking,
   search,
   searchResources,
@@ -47,7 +48,7 @@ const Matches = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/archive-org",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Find books, films and county histories on archive.org, and search their text.",
   globalArguments: z.object({}),
@@ -77,7 +78,7 @@ export const behavior = {
               preview: String(d.year ?? ""),
             })),
           };
-        });
+        }, API);
       },
     },
     search_inside: {
@@ -129,6 +130,7 @@ export const behavior = {
               }),
             };
           },
+          API,
         );
       },
     },

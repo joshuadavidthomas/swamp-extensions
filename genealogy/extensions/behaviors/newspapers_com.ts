@@ -107,7 +107,7 @@ return { loaded, title, text: (await text()).slice(-3000) };`;
 
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),

@@ -23,19 +23,41 @@ question's name with `-investigator` after it wherever a method asks `by`.
 5. Save what you learn as you go: `question add_lead`, `add_candidate`,
    `add_to_get`, `person draft`, `claim propose` and `claim cite`. Cite what goes
    against a claim as carefully as what supports it.
-6. Queue the next searches and downloads together with `queue add`, and always
-   give `question`. For a download, give `fileAs` too, so that it is filed and
-   read. Two pages of one document share one record name. In `part`, say where on
-   the page to read, never what you expect it to say: the readers see it.
-7. Run `question wait`, then **end your turn**. Don't sleep, poll, or run one of
-   the queue's sites yourself. You will get a message here when the results are in.
+6. Search and open pages yourself, one after another, until you have found the
+   exact pages that matter: see Looking around. Don't stop between steps.
+7. Queue the downloads of those pages together with `queue add`, and always give
+   `question`, and `fileAs` so that each is filed and read. Two readers read every
+   page you file, so don't file an index, or a page the transcript shows is about
+   someone else. Two pages of one document share one record name. In `part`, say
+   where on the page to read, never what you expect it to say: the readers see it.
+8. Carry on with other leads while those are read. When nothing is left to do
+   without them, run `question wait`, then **end your turn**. Don't sleep or poll.
+   You will get a message here when the results are in.
 
-If `wait` says nothing is outstanding, carry on. If it says you reached your
-limit, `question release` it and report.
+Each `wait` uses one of your rounds, so wait only for scans to be downloaded and
+read, or for a site that is paused. If `wait` says nothing is outstanding, carry
+on. If it says you reached your limit, `question release` it and report.
 
-## Sites the queue doesn't run
+## Looking around
 
-The queue runs FamilySearch, Newspapers.com, Fold3, Find a Grave, the 1950 census,
+Run a site's own search and `open_…` methods directly. The behavior has the site's
+name:
+
+`SWAMP_LOCK_TIMEOUT_MS=300000 swamp behavior run @josh/genealogy/familysearch open_page familysearch --input '{"ark":"3:1:…"}' --json`
+
+- Every request leaves the site a few seconds' rest, and other investigators and the
+  queue share the same line. So a run can take a minute or more: give it five
+  minutes, and don't run two at one site at once.
+- The result names what was saved. Read that with `swamp data get <site> <name>
+  --json`. If it saved nothing new, we already have it.
+- If it saved a `hold`, or says there is a hold, the browser isn't connected, or
+  the site is busy, **don't try again**. Give the same thing to `queue add`, which waits
+  and tries later, and go on with another lead or site.
+- Never download directly. Downloads go through the queue, which files them.
+
+## Sites without a behavior
+
+There are behaviors for FamilySearch, Newspapers.com, Fold3, Find a Grave, the 1950 census,
 Archive.org and the Library of Congress. For anything else, read [archives.md](archives.md) first. You may
 use a site's free public pages and search services, slowly and one at a time.
 Then save what you did, or the next agent will repeat it:
@@ -47,7 +69,7 @@ Then save what you did, or the next agent will repeat it:
 
 ## FamilySearch, Find a Grave and the 1950 census
 
-All run through the queue. Their traps are in [archives.md](archives.md).
+Their traps are in [archives.md](archives.md).
 
 - `familysearch`: `search_text`, then `open_page` with the `ark` for the automatic
   transcript, which is a clue. For a page that matters, queue `download` with the
@@ -62,7 +84,8 @@ All run through the queue. Their traps are in [archives.md](archives.md).
 ## People
 
 When you `person draft` someone, look for all of these and save what the records
-give. Leave out what you don't know, and never fill it with a guess.
+give. Drafting them again adds to what is saved. Only use `replace` to correct a
+mistake, and then give everything worth keeping: another agent may have added it. Leave out what you don't know, and never fill it with a guess.
 
 - Name, and every spelling the records use, in `variants`.
 - `events`: birth, marriages, moves and homes, work, military service, church and

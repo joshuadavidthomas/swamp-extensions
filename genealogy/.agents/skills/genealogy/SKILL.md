@@ -45,9 +45,16 @@ Do this only for a question the owner has agreed to.
 3. Straight away, run `question assign <name>` with `mainThread`, `childThread` (how
    to reach the investigator) and `maxRounds` (6 unless the owner says otherwise).
 
-The desk's `maxInvestigations` says how many can run at once. Swamp wakes each
-investigator when its results arrive. A finished turn usually means it is waiting,
+The desk's `maxInvestigations` says how many can run at once. Give each a separate
+person or branch: `assign` refuses one about somebody already being investigated.
+Lines that need different sites go fastest side by side, because everyone using a
+site shares one queue for it. Swamp wakes each investigator when its results arrive. A finished turn usually means it is waiting,
 not that it is done: look at the question before you say so. Never poll.
+
+**Keep this thread quiet.** An investigator stopping to wait for scans is not news.
+Unless your setup requires a reply, say nothing, and otherwise keep it to a line. Write to the
+owner about a real finding, a claim worth judging or ready to sign, something stuck,
+or a decision only they can make. Put several finished investigations in one message.
 
 If the desk's `notifier` is `none`, nobody is woken. Look at `resultsIn` in the
 summary whenever you are asked where things stand, and tell those investigators to

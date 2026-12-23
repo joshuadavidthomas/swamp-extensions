@@ -12,6 +12,7 @@ import {
   searchResources,
   siteMethods,
   upTo,
+  visit,
   writeHold,
   Year,
 } from "./_lib/site.ts";
@@ -242,9 +243,13 @@ async function findPlace(context: Context, asked: string) {
   const stored = await context.readResource(name);
   if (stored) return { place: Place.parse(stored), handles: [] };
   await checkHold(context, "search");
-  const { found, offered, text } = Looked.parse(
-    await browse(placeScript(asked), context.signal),
+  const looked = await visit(
+    context,
+    "search",
+    () => browse(placeScript(asked), context.signal),
+    { another: true },
   );
+  const { found, offered, text } = Looked.parse(looked.found);
   if (!found?.id) {
     const blocked = offered.length === 0 && blockIn(text);
     if (blocked) {
@@ -288,7 +293,7 @@ export function searchUrl(
 
 export const behavior = {
   type: "@josh/genealogy/findagrave",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Search Find a Grave, open memorials and save photos, in your own browser.",
   globalArguments: z.object({}),
@@ -356,21 +361,30 @@ export const behavior = {
           return { dataHandles: [] };
         }
         await checkHold(context, "search");
+        const { found, handles } = await visit(
+          context,
+          "search",
+          () => browse(memorialScript(args.id), context.signal),
+        );
         const { memorial, text } = z.object({
           memorial: Memorial.omit({ id: true, at: true }).nullable(),
           text: z.string(),
-        }).parse(await browse(memorialScript(args.id), context.signal));
+        }).parse(found);
         if (!memorial) {
           const blocked = blockIn(text);
           if (blocked) {
             return {
-              dataHandles: [await writeHold(context, "search", blocked)],
+              dataHandles: [
+                ...handles,
+                await writeHold(context, "search", blocked),
+              ],
             };
           }
           throw new Error(`Memorial ${args.id} did not open. Nothing saved.`);
         }
         return {
           dataHandles: [
+            ...handles,
             await context.writeResource("memorial", name, {
               ...memorial,
               id: args.id,

@@ -11,12 +11,7 @@ type Site = {
   type: string;
   /** What the queue may run, and how to check its arguments. */
   jobs: Record<string, z.ZodType>;
-  /** Seconds to leave between jobs. */
-  pause: { search: number; download: number };
 };
-
-const BROWSER = { search: 5, download: 15 };
-const API = { search: 2, download: 5 };
 
 export const SITES: Record<string, Site> = {
   "familysearch": {
@@ -26,7 +21,6 @@ export const SITES: Record<string, Site> = {
       open_page: familysearch.methods.open_page.arguments,
       download: familysearch.methods.download.arguments,
     },
-    pause: BROWSER,
   },
   "newspapers-com": {
     type: newspapersCom.type,
@@ -34,7 +28,6 @@ export const SITES: Record<string, Site> = {
       search: newspapersCom.methods.search.arguments,
       download: newspapersCom.methods.download.arguments,
     },
-    pause: BROWSER,
   },
   "fold3": {
     type: fold3.type,
@@ -42,7 +35,6 @@ export const SITES: Record<string, Site> = {
       search: fold3.methods.search.arguments,
       download: fold3.methods.download.arguments,
     },
-    pause: BROWSER,
   },
   "findagrave": {
     type: findagrave.type,
@@ -51,7 +43,6 @@ export const SITES: Record<string, Site> = {
       open_memorial: findagrave.methods.open_memorial.arguments,
       download: findagrave.methods.download.arguments,
     },
-    pause: BROWSER,
   },
   "census-1950": {
     type: census1950.type,
@@ -59,7 +50,6 @@ export const SITES: Record<string, Site> = {
       search: census1950.methods.search.arguments,
       download: census1950.methods.download.arguments,
     },
-    pause: API,
   },
   "archive-org": {
     type: archiveOrg.type,
@@ -67,11 +57,9 @@ export const SITES: Record<string, Site> = {
       search: archiveOrg.methods.search.arguments,
       search_inside: archiveOrg.methods.search_inside.arguments,
     },
-    pause: API,
   },
   "loc-newspapers": {
     type: locNewspapers.type,
     jobs: { search: locNewspapers.methods.search.arguments },
-    pause: API,
   },
 };

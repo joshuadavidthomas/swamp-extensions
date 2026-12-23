@@ -108,7 +108,7 @@ async function stop(context: Context, why: string) {
 
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
@@ -225,13 +225,27 @@ export const behavior = {
         "Say who is investigating and how to reach them. Run this right after starting it. The rounds start again",
       arguments: Assign,
       execute: async (args: z.infer<typeof Assign>, context: Context) => {
-        await load(context);
-        const others = (await context.queryData(
-          `modelType == "@josh/genealogy/question" && specName == "investigation" && dataType == "resource"`,
-        )).filter((d) =>
+        const { about } = await load(context);
+        const ofQuestions = (spec: string) =>
+          context.queryData(
+            `modelType == "@josh/genealogy/question" && specName == "${spec}" && dataType == "resource"`,
+          );
+        const others = (await ofQuestions("investigation")).filter((d) =>
           d.modelName !== context.definition.name &&
           !Investigation.parse(d.attributes).stopped
         ).map((d) => d.modelName);
+        for (const { modelName, attributes } of await ofQuestions("question")) {
+          if (!others.includes(modelName)) continue;
+          const shared = Question.parse(attributes).about
+            .filter((person) => about.includes(person));
+          if (shared.length > 0) {
+            throw new Error(
+              `${modelName} is already being investigated and is also about ${
+                shared.join(" and ")
+              }. Wait for it, or add this to it as a lead.`,
+            );
+          }
+        }
         const { maxInvestigations } = await askDesk(context);
         if (others.length >= maxInvestigations) {
           throw new Error(

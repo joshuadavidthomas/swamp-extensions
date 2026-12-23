@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
+  API,
   asking,
   downloadFiles,
   downloadResources,
@@ -86,7 +87,7 @@ const imageUrl = (id: string) => {
 
 export const behavior = {
   type: "@josh/genealogy/census-1950",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
@@ -159,6 +160,7 @@ export const behavior = {
             const seen = pages.length >= total;
             return { total: seen ? hits.length : total, hits };
           },
+          API,
         );
       },
     },

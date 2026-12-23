@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
+  API,
   asking,
   search,
   searchResources,
@@ -31,7 +32,7 @@ const Response = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/loc-newspapers",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Search American newspapers to 1963 at the Library of Congress (Chronicling America).",
   globalArguments: z.object({}),
@@ -76,6 +77,7 @@ export const behavior = {
               })),
             };
           },
+          API,
         );
       },
     },

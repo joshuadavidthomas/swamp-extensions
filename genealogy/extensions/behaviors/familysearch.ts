@@ -12,6 +12,7 @@ import {
   searchResources,
   siteMethods,
   upTo,
+  visit,
   writeHold,
   Year,
 } from "./_lib/site.ts";
@@ -103,7 +104,7 @@ return { loaded, title, text: (await text()).slice(-3000) };`;
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Search FamilySearch's full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -154,15 +155,16 @@ export const behavior = {
         }
         await checkHold(context, "search");
         const url = `https://www.familysearch.org/ark:/61903/${args.ark}`;
+        const { found, handles } = await visit(
+          context,
+          "search",
+          () =>
+            browse(openScript(`${url}?view=fullText&lang=en`), context.signal),
+        );
         const { text, image } = z.object({
           text: z.string(),
           image: z.string(),
-        }).parse(
-          await browse(
-            openScript(`${url}?view=fullText&lang=en`),
-            context.signal,
-          ),
-        );
+        }).parse(found);
         const body =
           /LEARN MORE\s+(?:Show Translation\s+)?([\s\S]+?)\s*(?:Feedback)?\s*$/
             .exec(text)?.[1];
@@ -171,13 +173,17 @@ export const behavior = {
           const blocked = blockIn(text);
           if (blocked) {
             return {
-              dataHandles: [await writeHold(context, "search", blocked)],
+              dataHandles: [
+                ...handles,
+                await writeHold(context, "search", blocked),
+              ],
             };
           }
           throw new Error("The page did not show a transcript. Nothing saved.");
         }
         return {
           dataHandles: [
+            ...handles,
             await context.writeResource("page", name, {
               ark: args.ark,
               url,

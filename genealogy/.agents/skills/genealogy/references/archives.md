@@ -57,7 +57,7 @@ owner's details into a form.
 - County histories on Archive.org give moves and family stories, and get dates
   wrong by a year to five. Books on loan can't be searched inside.
 - FamilySearch full-text search reads many deeds, wills and court books that have
-  no index. The queue runs it.
+  no index. There is a behavior for it.
 
 ## Australia and New Zealand
 

@@ -6,6 +6,7 @@ import { buildFile, type ByOwner, contradictions } from "./_lib/file.ts";
 import { decide } from "./sign_off.ts";
 import { buildTree, personPage } from "./tree.ts";
 import { holder } from "./question.ts";
+import { addTo } from "./person.ts";
 
 type Spec = [string, Record<string, unknown>];
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
@@ -411,4 +412,46 @@ Deno.test("a hold on a question runs out", () => {
   };
   assertEquals(holder(q, day(1)), "a");
   assertEquals(holder(q, day(3)), null);
+});
+
+Deno.test("drafting a person again adds to them and loses nothing", () => {
+  const saved = addTo(null, {
+    name: "Ann Example",
+    sex: "female",
+    story: "Kept",
+    events: [
+      { type: "birth", date: "1790" },
+      { type: "residence", note: "in Ohio" },
+    ],
+  });
+  const more = addTo(saved, {
+    name: "Ann Sample",
+    variants: ["Anne"],
+    events: [
+      { type: "birth", date: "1790", record: "bible" },
+      { type: "birth", date: "1792" },
+      { type: "residence", date: "1820" },
+      { type: "residence" },
+    ],
+  });
+  assertEquals(more, {
+    name: "Ann Sample",
+    variants: ["Ann Example", "Anne"],
+    sex: "female",
+    living: false,
+    visibility: "private",
+    story: "Kept",
+    events: [
+      // The same fact with its record. Nothing else is close enough to join up.
+      { type: "birth", date: "1790", record: "bible" },
+      { type: "residence", note: "in Ohio" },
+      { type: "birth", date: "1792" },
+      { type: "residence", date: "1820" },
+    ],
+  });
+  assertEquals(addTo(more, { name: "Ann", replace: true }).events, []);
+  const living = addTo(null, { name: "Bob Example", living: true });
+  assertThrows(() =>
+    addTo(living, { name: "Bob Example", visibility: "shareable" })
+  );
 });

@@ -122,7 +122,9 @@ export function settle(
 
   const hold = ran.saved.find((r) => r.specName === "hold");
   // A place looked up on the way isn't what the job was for.
-  const main = ran.saved.find((r) => !["hold", "place"].includes(r.specName));
+  const main = ran.saved.find((r) =>
+    !["hold", "place", "visit"].includes(r.specName)
+  );
   const { status, reason, hits, total } = main?.attributes ?? {};
   if (hold?.attributes.told === false) {
     // Only our guess, so it still costs a try. A bad page can't wait forever.

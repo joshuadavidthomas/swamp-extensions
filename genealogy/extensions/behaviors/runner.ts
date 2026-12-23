@@ -1,13 +1,6 @@
 import { z } from "npm:zod@4";
 import { type Context, KEEP_EVERYTHING } from "./_lib/runtime.ts";
-import {
-  current,
-  heldBy,
-  nextUp,
-  type Ran,
-  settle,
-  State,
-} from "./_lib/jobs.ts";
+import { current, nextUp, type Ran, settle, State } from "./_lib/jobs.ts";
 import { loadHolds, loadJobs, loadStates } from "./_lib/queue_data.ts";
 import { SITES } from "./_lib/sites.ts";
 
@@ -19,18 +12,9 @@ const Work = z.object({
 /** Swamp allows 100 nested runs. */
 const MOST_JOBS = 80;
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((done, stop) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      stop(signal.reason);
-    }, { once: true });
-  });
-
 export const behavior = {
   type: "@josh/genealogy/runner",
-  version: "2026.12.23.4",
+  version: "2026.12.23.5",
   description:
     "Does one site's queued jobs, one at a time. Name it after the site: runner-fold3.",
   globalArguments: z.object({}),
@@ -45,7 +29,7 @@ export const behavior = {
     work: {
       kind: "update",
       description:
-        "Run what is due, with a pause between jobs. Retries wait for the next run",
+        "Run what is due, one job at a time. Retries wait for the next run",
       arguments: Work,
       execute: async (args: z.infer<typeof Work>, context: Context) => {
         const name = context.definition.name.replace(/^runner-/, "");
@@ -99,10 +83,6 @@ export const behavior = {
           handles.push(
             await context.writeResource("state", `state-${job.id}`, state),
           );
-          if (state.note === "already saved") continue;
-          // Uneven gaps are kinder to a site than a steady drumbeat.
-          const pause = site.pause[heldBy(job)] * (1 + Math.random());
-          await sleep(pause * 1000, context.signal);
         }
         return { dataHandles: handles };
       },

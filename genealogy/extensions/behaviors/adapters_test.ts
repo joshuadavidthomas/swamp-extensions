@@ -12,6 +12,7 @@ import { DeskSettings } from "./_lib/desk_settings.ts";
 import { isUncollected } from "./_lib/investigation.ts";
 import { Job, settle } from "./_lib/jobs.ts";
 import { notifierFor } from "./_lib/notifier.ts";
+import { visit } from "./_lib/site.ts";
 import {
   type BackendContext,
   backendFor,
@@ -19,6 +20,7 @@ import {
 } from "./_lib/reader_backends.ts";
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
+import { behavior as familysearch } from "./familysearch.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader } from "./reader.ts";
 
@@ -196,6 +198,31 @@ Deno.test("the desk decides how many questions run at once", async () => {
   await assign(7, { maxInvestigations: 8 });
   await assertRejects(() => assign(8, { maxInvestigations: 8 }));
   assertThrows(() => DeskSettings.parse({ maxInvestigations: 0 }));
+});
+
+Deno.test("two investigators can't be given the same person", async () => {
+  const { context, saved, investigation } = asking(0, {});
+  saved.question.about = ["ann-example", "bob-example"];
+  const assign = (theirs: Data, about: string[]) =>
+    question.methods.assign.execute(
+      { mainThread: "main", childThread: "child", maxRounds: 6 },
+      {
+        ...context,
+        queryData: (q: string) =>
+          Promise.resolve([
+            q.includes('"investigation"')
+              ? item("other", "investigation", { ...investigation, ...theirs })
+              : item("other", "question", { ...saved.question, about }),
+          ]),
+      } as Context,
+    );
+  await assertRejects(
+    () => assign({}, ["bob-example"]),
+    Error,
+    "other is already being investigated and is also about bob-example",
+  );
+  await assign({}, ["cat-example"]);
+  await assign({ stopped: "Released" }, ["bob-example"]);
 });
 
 Deno.test("with no notifier, results wait to be picked up and hold their place", async () => {
@@ -663,6 +690,82 @@ Deno.test("sites use whichever browser is named, and a closed one costs no try",
 
     Deno.env.set("GENEALOGY_BROWSER_DRIVER", "missing");
     assertThrows(() => downloadsFolder(), Error, "It can be browse");
+  } finally {
+    delete DRIVERS.fake;
+    if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
+  }
+});
+
+Deno.test("everyone who asks a site for something waits out the same rest", async () => {
+  const saved: Record<string, Data> = {};
+  const context = {
+    signal,
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_: string, name: string, data: Data) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+  } as unknown as Context;
+  const pace = { search: 0.1, download: 0.3 };
+  const took = async (what: () => Promise<unknown>) => {
+    const from = performance.now();
+    await what();
+    return performance.now() - from;
+  };
+  const ask = (what: "search" | "download", over = {}) =>
+    visit(context, what, () => Promise.resolve("page"), { pace, ...over });
+  assertEquals(await took(() => ask("search")) < 50, true);
+  // The rest comes before the next request, whoever makes it.
+  assertEquals(await took(() => ask("download")) >= 90, true);
+  assertEquals(await took(() => ask("search")) >= 290, true);
+  // Nothing may be saved by these, so they rest before they end.
+  delete saved.visit;
+  assertEquals(
+    await took(() => ask("search", { another: true })) >= 90,
+    true,
+  );
+  const broken = () =>
+    assertRejects(
+      () =>
+        visit(context, "search", () => Promise.reject(new Error("no")), {
+          pace,
+        }),
+      Error,
+      "no",
+    );
+  assertEquals(await took(broken) >= 90, true);
+  assertEquals(saved.visit, undefined);
+});
+
+Deno.test("opening a page directly leaves the site its rest", async () => {
+  const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  DRIVERS.fake = {
+    downloadsFolder: () => "/fake",
+    isOffline: () => false,
+    run: () =>
+      Promise.resolve({
+        image: "7",
+        text: "SKIP TO DETAILS PANEL\nA book\nLEARN MORE\nSome old words",
+      }),
+  };
+  Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
+  try {
+    const saved: Record<string, Data> = {};
+    await familysearch.methods.open_page.execute(
+      { ark: "3:1:AAAA-BBBB", again: false },
+      {
+        signal,
+        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+        writeResource: (_: string, name: string, data: Data) => {
+          saved[name] = data;
+          return Promise.resolve({ name });
+        },
+      } as unknown as Context,
+    );
+    assertEquals(saved["page-3-1-aaaa-bbbb"].machineText, "Some old words");
+    const rest = Date.parse(String(saved.visit.until)) - Date.now();
+    assertEquals(rest > 4_000 && rest <= 10_000, true);
   } finally {
     delete DRIVERS.fake;
     if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
