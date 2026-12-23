@@ -6,6 +6,7 @@ import {
 } from "jsr:@std/assert@1.0.15";
 import { join } from "jsr:@std/path@1.1.2";
 import { browse, downloadsFolder, DRIVERS } from "./_lib/browse.ts";
+import { askAntigravity } from "./_lib/antigravity.ts";
 import { writeTask } from "./_lib/handouts.ts";
 import { DeskSettings } from "./_lib/desk_settings.ts";
 import { isUncollected } from "./_lib/investigation.ts";
@@ -264,6 +265,7 @@ Deno.test("only the readers we lock down count as sealed", () => {
   const sealed = (settings: Data) => reading(settings).sealed;
   assertEquals(sealed({ agentVersion: "1" }), true);
   assertEquals(sealed({ provider: "codex" }), true);
+  assertEquals(sealed({ provider: "antigravity" }), false);
   assertEquals(sealed({ provider: "command", command: ["x"] }), false);
   // Each says what it is missing, before any scan is prepared.
   assertThrows(() => reading({}), Error, "agentVersion");
@@ -556,6 +558,57 @@ Deno.test("the command reader fills in its arguments and reads what is printed",
       ask(program(`console.error('later'); Deno.exit(${code})`));
     assertEquals((await exits(75)).outOfUsage, true);
     await assertRejects(() => exits(1), Error, "exited with 1: later");
+  } finally {
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+Deno.test("a Gemini reading is kept only if it stayed with the pictures", async () => {
+  const folder = await Deno.makeTempDir();
+  try {
+    const real = await Deno.realPath(folder);
+    const ask = (steps: [string, string?][], result: Data) => {
+      const events = [
+        ...steps.map(([tool_name, Path]) => ({
+          event: "step_update",
+          step_update: {
+            step_type: "tool",
+            tool_name,
+            tool_info: { parameters: { Path } },
+          },
+        })),
+        { event: "result", result },
+      ];
+      const print = `for (const e of ${JSON.stringify(events)})
+        console.log(JSON.stringify(e))`;
+      return askAntigravity({
+        ...task,
+        folder,
+        model: "m-1",
+        effort: "high",
+        signal,
+        minutes: 1,
+      }, program(print));
+    };
+    const read = { status: "SUCCESS", structured_output: { a: 1 } };
+    const page: [string, string] = ["read_file", `${real}/page1.jpg`];
+    assertEquals(await ask([page], read), {
+      output: '{"a":1}',
+      outOfUsage: false,
+    });
+    for (
+      const step of [
+        ["search_web"],
+        ["read_file", "/etc/hosts"],
+        ["read_file", `${real}-2/page1.jpg`],
+        ["read_file", `${real}/../notes.txt`],
+      ] as [string, string?][]
+    ) {
+      await assertRejects(() => ask([page, step], read), Error, "looked past");
+    }
+    const full = { status: "ERROR", error: "RESOURCE_EXHAUSTED" };
+    assertEquals((await ask([page], full)).outOfUsage, true);
+    await assertRejects(() => ask([], { status: "ERROR", error: "no" }));
   } finally {
     await Deno.remove(folder, { recursive: true });
   }

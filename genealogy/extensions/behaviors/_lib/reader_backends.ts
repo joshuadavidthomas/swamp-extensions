@@ -1,20 +1,22 @@
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
+import { askAntigravity } from "./antigravity.ts";
 import { askCodex, OUT_OF_USAGE } from "./codex.ts";
 import { runCommand } from "./command.ts";
 import type { Context } from "./runtime.ts";
 
 /** Who does the reading. The reader itself never needs to know. */
 export const ReaderSettings = z.object({
-  provider: z.enum(["claude", "codex", "handout", "command"]).default("claude")
+  provider: z.enum(["claude", "codex", "antigravity", "handout", "command"])
+    .default("claude")
     .describe(
-      "claude and codex can't look anything up. handout leaves the scan for an agent you start yourself, such as a child of your thread. command runs any program",
+      "claude and codex can't look anything up. antigravity runs Gemini on your Google account, and a reading that looked elsewhere is thrown away. handout leaves the scan for an agent you start yourself, such as a child of your thread. command runs any program",
     ),
   model: z.string().describe(
     "Give each pass a different model if you can. Saved with every reading",
   ),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high")
-    .describe("For claude and codex"),
+    .describe("For claude, codex and antigravity"),
   agentVersion: z.string().optional().describe(
     "For claude: the Claude Code version to run",
   ),
@@ -62,6 +64,17 @@ export function backendFor(
         sealed: true,
         ask: (task) =>
           askCodex({ ...task, ...settings, signal: context.signal }),
+      };
+    case "antigravity":
+      return {
+        sealed: false,
+        ask: (task) =>
+          askAntigravity({
+            ...task,
+            ...settings,
+            signal: context.signal,
+            minutes: READING_MINUTES,
+          }),
       };
     case "handout":
       throw new Error("Someone else starts this reader's agents.");

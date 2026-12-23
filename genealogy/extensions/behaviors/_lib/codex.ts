@@ -25,7 +25,7 @@ const OFF = [
   "hooks",
 ];
 export const OUT_OF_USAGE =
-  /usage limit|rate limit|too many requests|quota|overloaded|at capacity/i;
+  /usage limit|rate limit|too many requests|quota|exhausted|overloaded|at capacity/i;
 
 /**
  * Ask Codex about the pictures in one folder. @swamp/agent-runner can't turn
