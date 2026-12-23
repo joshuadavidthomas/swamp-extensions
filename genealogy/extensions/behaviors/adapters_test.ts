@@ -6,6 +6,7 @@ import {
 } from "jsr:@std/assert@1.0.15";
 import { join } from "jsr:@std/path@1.1.2";
 import { browse, downloadsFolder, DRIVERS } from "./_lib/browse.ts";
+import { writeTask } from "./_lib/handouts.ts";
 import { DeskSettings } from "./_lib/desk_settings.ts";
 import { isUncollected } from "./_lib/investigation.ts";
 import { Job, settle } from "./_lib/jobs.ts";
@@ -18,6 +19,7 @@ import {
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as question } from "./question.ts";
+import { behavior as reader } from "./reader.ts";
 
 type Call = Parameters<Context["runModel"]>[0];
 type Data = StoredRecord["attributes"];
@@ -262,14 +264,9 @@ Deno.test("only the readers we lock down count as sealed", () => {
   const sealed = (settings: Data) => reading(settings).sealed;
   assertEquals(sealed({ agentVersion: "1" }), true);
   assertEquals(sealed({ provider: "codex" }), true);
-  assertEquals(
-    sealed({ provider: "t3code", t3code: { instance: "antigravity" } }),
-    false,
-  );
   assertEquals(sealed({ provider: "command", command: ["x"] }), false);
   // Each says what it is missing, before any scan is prepared.
   assertThrows(() => reading({}), Error, "agentVersion");
-  assertThrows(() => reading({ provider: "t3code" }), Error, "t3code");
   assertThrows(() => reading({ provider: "command" }), Error, "command");
 });
 
@@ -300,54 +297,140 @@ Deno.test("the Claude reader may only open files", async () => {
   );
 });
 
-Deno.test("the T3 Code reader uses a scratch thread and archives only its own", async () => {
-  const run = async (fails: string | null, started = true) => {
-    const calls: Call[] = [];
-    let state: Data = { threadId: "old" };
-    const { ask } = reading(
-      { provider: "t3code", t3code: { instance: "antigravity" } },
-      (call) => {
-        calls.push(call);
-        if (call.method !== "start") {
-          return Promise.resolve({ ok: true, resources: [] });
-        }
-        if (started) state = { threadId: "new", output: { a: 1 } };
-        return Promise.resolve(
-          fails
-            ? { ok: false, error: { message: fails } }
-            : { ok: true, resources: [] },
-        );
-      },
-      () => [item("reader-1-thread", "state", state)],
-    );
-    const answer = await ask(task).catch((error: Error) => error.message);
-    return { answer, calls, methods: calls.map((c) => c.method) };
-  };
-  const good = await run(null);
-  assertEquals(good.answer, { output: '{"a":1}', outOfUsage: false });
-  assertEquals(good.methods, ["start", "organize"]);
-  const { scratch, runtimeMode, modelSelection, outputSchema, prompt } =
-    good.calls[0].arguments;
-  assertEquals([scratch, runtimeMode], [true, "approval-required"]);
-  assertEquals(modelSelection, {
-    instanceId: "antigravity",
+/** A handout reader in a family where nothing new is waiting. */
+async function handedOut(
+  work: (h: {
+    folder: string;
+    task: string;
+    run: () => Promise<unknown>;
+    calls: Call[];
+    saved: Data[];
+  }) => Promise<void>,
+  sends = true,
+  reads = true,
+) {
+  const folder = await Deno.makeTempDir();
+  const task = await writeTask(folder, "Read it", { type: "object" });
+  let handout: Data = {
+    record: "will",
+    folder,
+    tasks: [task],
     model: "m-1",
-    options: {},
-  });
-  assertEquals(outputSchema, task.schema);
-  assertStringIncludes(String(prompt), "/scan");
-  assertEquals(good.calls[1].arguments, { action: "archive" });
+    startWith: { providerInstanceId: "antigravity" },
+    told: null,
+    closed: null,
+    at: "2026-01-01T00:00:00Z",
+  };
+  const calls: Call[] = [];
+  const saved: Data[] = [];
+  const context = {
+    globalArgs: { pass: 1, provider: "handout", model: "m-1" },
+    definition: { name: "reader-1" },
+    signal,
+    repoDir: "/family",
+    queryData: () => Promise.resolve([]),
+    readResource: () => Promise.resolve(null),
+    readModelData: (name: string) =>
+      Promise.resolve(
+        name === "desk"
+          ? [
+            item("desk", "desk", { mainThread: "main-1" }),
+            item("desk", "settings", { notifier: { kind: "t3code" } }),
+          ]
+          : name === "reader-1"
+          ? [item("reader-1", "handout", handout)]
+          : [],
+      ),
+    writeResource: (spec: string, name: string, data: Data) => {
+      if (spec === "handout") handout = data;
+      saved.push({ spec, ...data });
+      return Promise.resolve({ name });
+    },
+    runModel: (call: Call) => {
+      calls.push(call);
+      const ok = call.method === "read" ? reads : sends;
+      return Promise.resolve(
+        ok
+          ? { ok: true, resources: [] }
+          : { ok: false, error: { message: "busy" } },
+      );
+    },
+  } as unknown as Parameters<typeof reader.methods.work.execute>[1];
+  const run = () => reader.methods.work.execute({ most: 2 }, context);
+  try {
+    await work({ folder, task, run, calls, saved });
+  } finally {
+    await Deno.remove(folder, { recursive: true }).catch(() => {});
+  }
+}
+const answer = JSON.stringify({
+  transcription: "In the name of God",
+  unclear: [],
+  needs_second_reader: true,
+});
+const exists = (path: string) => Deno.stat(path).then(() => true, () => false);
 
-  const bad = await run("it asked a question");
-  assertEquals(bad.answer, "it asked a question");
-  assertEquals(bad.methods, ["start", "interrupt", "organize"]);
-  const full = await run("usage limit reached");
-  assertEquals(full.answer, {
-    output: "usage limit reached",
-    outOfUsage: true,
+Deno.test("a handed-out scan asks the main thread for a child once, then collects its answer", () =>
+  handedOut(async ({ folder, task, run, calls, saved }) => {
+    await run();
+    assertEquals(calls.map((c) => [c.method, c.arguments.threadId]), [
+      ["send", "main-1"],
+    ]);
+    const { prompt } = calls[0].arguments;
+    assertStringIncludes(String(prompt), task);
+    assertStringIncludes(String(prompt), "antigravity");
+    // The record's name would give the answer away.
+    assertEquals(String(prompt).includes("will"), false);
+    await run();
+    assertEquals(calls.length, 1);
+
+    await Deno.writeTextFile(join(folder, "answer.json"), '{"transcr');
+    await run();
+    assertEquals(calls.length, 1, "half an answer is left alone");
+    await Deno.writeTextFile(join(folder, "answer.json"), answer);
+    await run();
+    const { name, method, arguments: read } = calls[1];
+    assertEquals([name, method], ["will", "read"]);
+    assertEquals(
+      [read.reader, read.text, read.blind, read.sealed, read.hard],
+      ["reader-1 (m-1)", "In the name of God", true, false, true],
+    );
+    assertEquals(typeof saved.at(-1)?.closed, "string");
+    assertEquals(await exists(folder), false);
+    await run();
+    assertEquals(calls.length, 2);
+  }));
+
+Deno.test("an answer that can't be saved yet is kept, and an unusable one counts as a try", async () => {
+  await handedOut(
+    async ({ folder, run, saved }) => {
+      await Deno.writeTextFile(join(folder, "answer.json"), answer);
+      await assertRejects(run, Error, "busy");
+      assertEquals([await exists(folder), saved.length], [true, 0]);
+    },
+    true,
+    false,
+  );
+  await handedOut(async ({ folder, run, calls, saved }) => {
+    await Deno.writeTextFile(join(folder, "answer.json"), "{}");
+    await run();
+    assertEquals(calls, []);
+    assertEquals(saved.map((s) => s.spec), ["attempt", "handout"]);
   });
-  // It never started, so the thread on file is someone's earlier one.
-  assertEquals((await run("no token", false)).methods, ["start"]);
+});
+
+Deno.test("a main thread that can't be reached is asked again, and a lost folder is let go", async () => {
+  await handedOut(async ({ run, calls, saved }) => {
+    await run();
+    await run();
+    assertEquals([calls.length, saved.length], [2, 0]);
+  }, false);
+  await handedOut(async ({ folder, run, calls, saved }) => {
+    await Deno.remove(folder, { recursive: true });
+    await run();
+    assertEquals(calls, []);
+    assertEquals(typeof saved[0].closed, "string");
+  });
 });
 
 Deno.test("the command reader fills in its arguments and reads what is printed", async () => {

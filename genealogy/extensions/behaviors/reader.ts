@@ -3,12 +3,22 @@ import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  type Handle,
   KEEP_EVERYTHING,
   now,
   one,
   type StoredRecord,
 } from "./_lib/runtime.ts";
+import { savedSettings } from "./_lib/desk_settings.ts";
+import {
+  answersTo,
+  Handout,
+  handoutMessage,
+  openHandouts,
+  writeTask,
+} from "./_lib/handouts.ts";
 import { backoffMinutes, type Job } from "./_lib/jobs.ts";
+import { notifierFor } from "./_lib/notifier.ts";
 import {
   allPagesIn,
   loadFilings,
@@ -66,7 +76,7 @@ const Seen = z.object({
 });
 
 const PROMPT =
-  `You are reading a scan of one historical record. The images are in this folder: a whole-page view of each page, and overlapping close-ups named by row and column. Open the whole page first, then every close-up of the part you are reading. Use only these images.
+  `You are reading a scan of one historical record. The images are in this folder: a whole-page view of each page, and overlapping close-ups named by row and column. Open the whole page first, then every close-up of the part you are reading. Use only these images. This is read only: don't change any files, open anything outside this folder, or search for anything.
 
 Write down what is on the page, not what it probably meant.
 - Keep the original spelling, even when the same name is spelled differently in two places.
@@ -150,11 +160,12 @@ async function closeUps(folder: string, scans: Uint8Array[], context: {
 /** The account's usage ran out. Nothing is wrong with the scan. */
 class OutOfUsage extends Error {}
 
-async function readScan(
+/** Lay the scan out for reading. Returns a folder and a prompt for each part. */
+async function layOut(
   context: Context<GlobalArgs>,
-  backend: Backend,
   record: string,
   data: StoredRecord[],
+  folder: string,
 ) {
   const scans = await Promise.all(
     all(data, "scanInfo").map((s) => String(s.file)).sort().map(
@@ -169,41 +180,104 @@ async function readScan(
       },
     ),
   );
-  // Our names for files and folders give the answer away, so use neutral ones.
-  const folder = await Deno.makeTempDir({ prefix: "scan-" });
+  const parts = await closeUps(folder, scans, context);
+  const only = one(data, "citation")?.part;
+  return parts.map((images, i) => ({
+    folder: join(folder, `${i + 1}`),
+    prompt: [
+      PROMPT,
+      ...(only ? [`Transcribe only this part: ${only}`] : []),
+      ...(parts.length > 1
+        ? [
+          `This is part ${
+            i + 1
+          } of ${parts.length} of a long file. Other agents read the rest.`,
+        ]
+        : []),
+      `The images, all of them:\n${images.join("\n")}`,
+    ].join("\n\n"),
+  }));
+}
+
+/** Our names for files and folders give the answer away, so use neutral ones. */
+const neutralFolder = () => Deno.makeTempDir({ prefix: "scan-" });
+
+async function readScan(
+  context: Context<GlobalArgs>,
+  backend: Backend,
+  record: string,
+  data: StoredRecord[],
+) {
+  const folder = await neutralFolder();
   try {
-    const parts = await closeUps(folder, scans, context);
-    const only = one(data, "citation")?.part;
     const seen = [];
-    for (const [i, images] of parts.entries()) {
-      const prompt = [
-        PROMPT,
-        ...(only ? [`Transcribe only this part: ${only}`] : []),
-        ...(parts.length > 1
-          ? [
-            `This is part ${
-              i + 1
-            } of ${parts.length} of a long file. Other agents read the rest.`,
-          ]
-          : []),
-        `The images, all of them:\n${images.join("\n")}`,
-      ].join("\n\n");
-      seen.push(await ask(backend, join(folder, `${i + 1}`), prompt));
+    for (const part of await layOut(context, record, data, folder)) {
+      const { output, outOfUsage } = await backend.ask({
+        ...part,
+        schema: strict(z.toJSONSchema(Seen)),
+      });
+      if (outOfUsage) throw new OutOfUsage(output);
+      seen.push(understand(output));
     }
-    return {
-      transcription: seen.map((s) => s.transcription).join("\n\n"),
-      unclear: seen.flatMap((s) => s.unclear),
-      needs_second_reader: seen.some((s) => s.needs_second_reader),
-    };
+    return seen;
   } finally {
     await Deno.remove(folder, { recursive: true });
   }
 }
 
-async function ask(backend: Backend, folder: string, prompt: string) {
-  const schema = strict(z.toJSONSchema(Seen));
-  const { output, outOfUsage } = await backend.ask({ folder, prompt, schema });
-  if (outOfUsage) throw new OutOfUsage(output);
+/** Leave a scan ready for an agent that someone else starts. */
+async function handOut(
+  context: Context<GlobalArgs>,
+  { model, startWith }: ReaderSettings,
+  record: string,
+  data: StoredRecord[],
+): Promise<Handout> {
+  const folder = await neutralFolder();
+  try {
+    const tasks = [];
+    for (const part of await layOut(context, record, data, folder)) {
+      const schema = strict(z.toJSONSchema(Seen));
+      tasks.push(await writeTask(part.folder, part.prompt, schema));
+    }
+    return {
+      record,
+      folder,
+      tasks,
+      model,
+      startWith,
+      told: null,
+      closed: null,
+      at: now(),
+    };
+  } catch (error) {
+    await Deno.remove(folder, { recursive: true });
+    throw error;
+  }
+}
+
+/** Tell the main thread what to start. Returns when, or null if nobody was. */
+async function tellMain(
+  context: Context<GlobalArgs>,
+  handouts: Handout[],
+): Promise<string | null> {
+  const asDesk = { ...context, globalArgs: {} };
+  const to = one(await context.readModelData("desk"), "desk")?.mainThread;
+  const { notifier: config } = await savedSettings(asDesk);
+  const notifier = notifierFor(config, context);
+  if (!notifier || !to) return null;
+  const reader = context.definition.name;
+  const failed = await notifier.send({
+    to: String(to),
+    role: "main",
+    question: reader,
+    message: handoutMessage(reader, handouts, context.repoDir),
+  });
+  // Not told, so the next run tries again. The desk lists them meanwhile.
+  return failed ? null : now();
+}
+
+/** Make sense of one agent's answer. */
+export function understand(output: string): z.infer<typeof Seen> {
   try {
     // Some models wrap JSON in a code block however firmly they are told.
     const [, inside] =
@@ -234,18 +308,26 @@ export const behavior = {
       schema: Attempt,
       ...KEEP_EVERYTHING,
     },
+    handout: {
+      description: "A scan left ready for an agent someone else starts",
+      schema: Handout,
+      ...KEEP_EVERYTHING,
+    },
   },
   methods: {
     work: {
       kind: "update",
-      description: "Read what is waiting, one record at a time",
+      description:
+        "Read what is waiting, one record at a time. A handout reader collects finished answers, then lays out what is next",
       arguments: Work,
       execute: async (
         args: z.infer<typeof Work>,
         context: Context<GlobalArgs>,
       ) => {
         const settings = GlobalArgs.parse(context.globalArgs);
-        const backend = backendFor(settings, context);
+        const backend = settings.provider === "handout"
+          ? null
+          : backendFor(settings, context);
         const reader = `${context.definition.name} (${settings.model})`;
         const stored = (type: string) =>
           context.queryData(
@@ -265,8 +347,90 @@ export const behavior = {
           else records.set(item.modelName, [item]);
         }
         const cited = all(claims, "evidence").map((e) => String(e.record));
-        const handles = [];
-        let read = 0;
+        const handles: Handle[] = [];
+        const save = async (
+          record: string,
+          seen: z.infer<typeof Seen>[],
+          sealed: boolean,
+        ) => {
+          const saved = await context.runModel({
+            modelType: "@josh/genealogy/record",
+            name: record,
+            method: "read",
+            arguments: {
+              reader,
+              text: seen.map((s) => s.transcription).join("\n\n"),
+              blind: true,
+              sealed,
+              hard: seen.some((s) => s.needs_second_reader),
+              unclear: seen.flatMap((s) => s.unclear).map((u) =>
+                `${u.reading} (${u.where}). Could be: ${
+                  u.other_possibilities.join("; ") || "not known"
+                }`
+              ),
+            },
+          });
+          if (!saved.ok) throw new Error(saved.error.message);
+        };
+        const lastTry = async (record: string) => {
+          const failed = await context.readResource(`attempt-${record}`);
+          return failed ? Attempt.parse(failed) : null;
+        };
+        const saveFailure = async (record: string, error: unknown) => {
+          context.signal.throwIfAborted();
+          const full = error instanceof OutOfUsage;
+          const tries = ((await lastTry(record))?.tries ?? 0) + (full ? 0 : 1);
+          const wait = full ? 30 : backoffMinutes(tries);
+          handles.push(
+            await context.writeResource("attempt", `attempt-${record}`, {
+              record,
+              tries,
+              notBefore: new Date(Date.now() + wait * 60_000).toISOString(),
+              gaveUp: tries >= MAX_TRIES,
+              error: error instanceof Error ? error.message : String(error),
+              at: now(),
+            }),
+          );
+          return full;
+        };
+        const saveHandout = async (handout: Handout) => {
+          handles.push(
+            await context.writeResource(
+              "handout",
+              `handout-${handout.record}`,
+              handout,
+            ),
+          );
+        };
+        const out: Handout[] = [];
+        const justDone = new Set<string>();
+        for (
+          const handout of openHandouts(
+            await context.readModelData(context.definition.name),
+          )
+        ) {
+          const answers = await answersTo(handout);
+          if (answers === null) {
+            out.push(handout);
+            continue;
+          }
+          if (answers !== "gone") {
+            justDone.add(handout.record);
+            let seen = null;
+            try {
+              seen = answers.map(understand);
+            } catch (error) {
+              await saveFailure(handout.record, error);
+            }
+            // If this fails the answer stays put, and the next run tries again.
+            if (seen) await save(handout.record, seen, false);
+          }
+          await saveHandout({ ...handout, closed: now() });
+          if (answers !== "gone") {
+            await Deno.remove(handout.folder, { recursive: true });
+          }
+        }
+        let read = out.length;
         for (
           const record of new Set(
             args.records ?? worthReading(jobs, cited, records),
@@ -275,47 +439,30 @@ export const behavior = {
           if (read >= args.most) break;
           const data = records.get(record) ?? [];
           if (!allPagesIn(record, jobs, states, filings, data)) continue;
-          const failed = await context.readResource(`attempt-${record}`);
-          const last = failed ? Attempt.parse(failed) : null;
+          // What we loaded doesn't show a reading saved a moment ago.
+          if (justDone.has(record) || out.some((h) => h.record === record)) {
+            continue;
+          }
+          const last = await lastTry(record);
           if (!shouldRead(data, reader, settings.pass, last, now())) continue;
           read++;
           try {
-            const seen = await readScan(context, backend, record, data);
-            const saved = await context.runModel({
-              modelType: "@josh/genealogy/record",
-              name: record,
-              method: "read",
-              arguments: {
-                reader,
-                text: seen.transcription,
-                blind: true,
-                sealed: backend.sealed,
-                hard: seen.needs_second_reader,
-                unclear: seen.unclear.map((u) =>
-                  `${u.reading} (${u.where}). Could be: ${
-                    u.other_possibilities.join("; ") || "not known"
-                  }`
-                ),
-              },
-            });
-            if (!saved.ok) throw new Error(saved.error.message);
+            if (backend) {
+              const seen = await readScan(context, backend, record, data);
+              await save(record, seen, backend.sealed);
+            } else {
+              const handout = await handOut(context, settings, record, data);
+              await saveHandout(handout);
+              out.push(handout);
+            }
           } catch (error) {
-            context.signal.throwIfAborted();
-            const full = error instanceof OutOfUsage;
-            const tries = (last?.tries ?? 0) + (full ? 0 : 1);
-            const wait = full ? 30 : backoffMinutes(tries);
-            handles.push(
-              await context.writeResource("attempt", `attempt-${record}`, {
-                record,
-                tries,
-                notBefore: new Date(Date.now() + wait * 60_000).toISOString(),
-                gaveUp: tries >= MAX_TRIES,
-                error: error instanceof Error ? error.message : String(error),
-                at: now(),
-              }),
-            );
-            if (full) break;
+            if (await saveFailure(record, error)) break;
           }
+        }
+        const untold = out.filter((h) => !h.told);
+        const told = untold.length > 0 ? await tellMain(context, untold) : null;
+        if (told) {
+          for (const handout of untold) await saveHandout({ ...handout, told });
         }
         return { dataHandles: handles };
       },

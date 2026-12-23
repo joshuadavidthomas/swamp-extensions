@@ -61,6 +61,19 @@ keeps its thread attached to this one. Nothing else does, so never start one fro
 Swamp or the `t3` command. `mainThread` is `$T3CODE_THREAD_ID`, and `childThread` is
 the `childThreadId` you got back. The judge is a `delegate_task` child too.
 
+**Reading scans yourself.** Only for a reader whose `provider` is `handout`. You get
+a message when scans are ready, and they are listed under `toHandOut` in the desk's
+summary. For each task file:
+
+1. Start one separate agent under this thread, on the `model` given and with
+   `startWith`. Its whole task is "Read <file> and do what it says." Add nothing:
+   a reader who knows whose record it is may see what it expects.
+2. When it finishes, run `reader work <reader>`. That saves its answer. Don't read
+   the scan, or copy or correct the answer, yourself.
+
+If an agent ends without an answer, start another on the same file. In T3 Code, use
+`delegate_task`, `mode: "async"`, with `startWith` and the model as its `target`.
+
 **Which model for which job.** Use what the owner has asked for. Otherwise:
 
 - Investigators mostly search and take notes, and everything they claim is checked.

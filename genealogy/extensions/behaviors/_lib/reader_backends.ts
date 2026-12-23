@@ -6,9 +6,9 @@ import type { Context } from "./runtime.ts";
 
 /** Who does the reading. The reader itself never needs to know. */
 export const ReaderSettings = z.object({
-  provider: z.enum(["claude", "codex", "t3code", "command"]).default("claude")
+  provider: z.enum(["claude", "codex", "handout", "command"]).default("claude")
     .describe(
-      "claude and codex can't look anything up. t3code and command are only as closed as you make them",
+      "claude and codex can't look anything up. handout leaves the scan for an agent you start yourself, such as a child of your thread. command runs any program",
     ),
   model: z.string().describe(
     "Give each pass a different model if you can. Saved with every reading",
@@ -18,18 +18,8 @@ export const ReaderSettings = z.object({
   agentVersion: z.string().optional().describe(
     "For claude: the Claude Code version to run",
   ),
-  t3code: z.object({
-    instance: z.string().describe("T3 Code provider, such as antigravity"),
-    options: z.record(z.string(), z.union([z.string(), z.boolean()]))
-      .default({}).describe("Model options, such as thought_level"),
-    runtimeMode: z.enum([
-      "approval-required",
-      "auto-accept-edits",
-      "auto",
-      "full-access",
-    ]).default("approval-required"),
-  }).optional().describe(
-    "For t3code. Needs a @josh/t3code/thread called <reader>-thread with a url and token",
+  startWith: z.record(z.string(), z.unknown()).default({}).describe(
+    "For handout: how to start the agent, passed on to whoever does. For T3 Code, a delegate_task target",
   ),
   command: z.array(z.string()).optional().describe(
     "For command: program and arguments. {folder}, {prompt}, {schema} and {model} are filled in. It prints the answer as JSON. Exit code 75 means out of usage",
@@ -73,8 +63,8 @@ export function backendFor(
         ask: (task) =>
           askCodex({ ...task, ...settings, signal: context.signal }),
       };
-    case "t3code":
-      return t3code(settings, context);
+    case "handout":
+      throw new Error("Someone else starts this reader's agents.");
     case "command":
       return command(settings, context);
   }
@@ -159,64 +149,6 @@ function claude(
 
 /** Longer than any part of a file should take. */
 const READING_MINUTES = 20;
-
-/**
- * Any model T3 Code can run. Its strictest mode asks before it acts, but it
- * can't take tools away, so nothing guarantees the agent looked only at the
- * pictures. A scratch thread at least starts outside the family's files.
- */
-function t3code(
-  { t3code: t3, model }: ReaderSettings,
-  context: BackendContext,
-): Backend {
-  if (!t3) throw new Error("Set t3code, with an instance, for this reader.");
-  const name = `${context.definition.name}-thread`;
-  const thread = (method: string, args: Record<string, unknown>) =>
-    context.runModel({
-      modelType: "@josh/t3code/thread",
-      name,
-      method,
-      arguments: args,
-    });
-  const state = async () =>
-    (await context.readModelData(name)).find((d) => d.specName === "state")
-      ?.attributes;
-  return {
-    sealed: false,
-    ask: async ({ folder, prompt, schema }) => {
-      const before = (await state())?.threadId;
-      const result = await thread("start", {
-        prompt: `${prompt}\n\nThe folder is ${folder}.`,
-        title: "Read a scan",
-        scratch: true,
-        rebind: true,
-        modelSelection: { instanceId: t3.instance, model, options: t3.options },
-        runtimeMode: t3.runtimeMode,
-        outputSchema: schema,
-        waitTimeoutMs: READING_MINUTES * 60_000,
-        failOnQuestion: true,
-      });
-      const saved = await state();
-      // Clear up our own thread only, never whichever one came before it.
-      if (saved?.threadId && saved.threadId !== before) {
-        if (!result.ok) {
-          await thread("interrupt", { stop: true, reason: "Reading failed" });
-        }
-        await thread("organize", { action: "archive" });
-      }
-      if (!result.ok) {
-        const { message } = result.error;
-        return outcome(message);
-      }
-      return {
-        output: saved?.output
-          ? JSON.stringify(saved.output)
-          : String(saved?.reply ?? ""),
-        outOfUsage: false,
-      };
-    },
-  };
-}
 
 function outcome(problem: string): Answer {
   if (!OUT_OF_USAGE.test(problem)) throw new Error(problem);

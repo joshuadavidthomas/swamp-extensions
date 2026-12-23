@@ -11,7 +11,7 @@ description: |
   the tree only when its evidence passes the rules and the family signs it off.
 
   Nothing else has to be installed. Add @swamp/agent-runner to read scans with
-  Claude, and @josh/t3code to wake agents or read scans through T3 Code.
+  Claude, and @josh/t3code to wake agents in T3 Code.
 behaviors:
   - extensions/behaviors/person.ts
   - extensions/behaviors/record.ts

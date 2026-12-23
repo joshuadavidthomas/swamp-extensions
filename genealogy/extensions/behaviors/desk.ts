@@ -9,6 +9,7 @@ import {
 } from "./_lib/runtime.ts";
 import { loadFile, Review, reviewLists } from "./_lib/file.ts";
 import { DeskSettings } from "./_lib/desk_settings.ts";
+import { openHandouts } from "./_lib/handouts.ts";
 import { Investigation, isUncollected } from "./_lib/investigation.ts";
 import { backoffMinutes, current, finished, type Job } from "./_lib/jobs.ts";
 import {
@@ -41,6 +42,16 @@ const Summary = Review.extend({
   })),
   resultsIn: z.array(z.string()).default([]).describe(
     "Questions whose results are in, with nobody told. Their investigators can carry on",
+  ),
+  toHandOut: z.array(z.object({
+    reader: z.string(),
+    tasks: z.array(z.string()),
+    model: z.string(),
+    startWith: z.record(z.string(), z.unknown()),
+    since: z.string(),
+    told: z.boolean().describe("The main thread was already asked"),
+  })).default([]).describe(
+    "Scans waiting for an agent. Start one for each task file, unless one is already on it",
   ),
   toOrder: z.array(z.string()).describe("Records only a person can get"),
   toSettle: z.array(z.string()).describe("Records with readings to compare"),
@@ -252,6 +263,18 @@ export const behavior = {
               d.specName === "investigation" &&
               isUncollected(Investigation.parse(d.attributes))
             ).map((d) => d.modelName),
+            toHandOut: [...new Set(attempts.map((d) => d.modelName))]
+              .flatMap((reader) =>
+                openHandouts(attempts.filter((d) => d.modelName === reader))
+                  .map(({ tasks, model, startWith, at: since, told }) => ({
+                    reader,
+                    tasks,
+                    model,
+                    startWith,
+                    since,
+                    told: told !== null,
+                  }))
+              ),
             toOrder: all(asked, "toGet").filter((t) =>
               !t.outcome && ["order", "in_person"].includes(String(t.access))
             ).map((t) => `${t.what} (${t.where})`),

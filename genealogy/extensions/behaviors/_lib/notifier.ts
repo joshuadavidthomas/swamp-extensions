@@ -26,6 +26,7 @@ export type Message = {
   /** Whatever the notifier needs to reach them: a thread, a session, a pane. */
   to: string;
   role: "investigator" | "main";
+  /** The question or the reader it is about. */
   question: string;
   message: string;
 };
