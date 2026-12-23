@@ -48,7 +48,9 @@ Do this only for a question the owner has agreed to.
 The desk's `maxInvestigations` says how many can run at once. Give each a separate
 person or branch: `assign` refuses one about somebody already being investigated.
 Lines that need different sites go fastest side by side, because everyone using a
-site shares one queue for it. Swamp wakes each investigator when its results arrive. A finished turn usually means it is waiting,
+site shares one queue for it. To run more than one, the repository needs a server
+(`serverAddress` in `.swamp.yaml`), started with `SWAMP_LOCK_TIMEOUT_MS=300000` so
+that nobody is turned away while waiting for a busy site. Swamp wakes each investigator when its results arrive. A finished turn usually means it is waiting,
 not that it is done: look at the question before you say so. Never poll.
 
 **Keep this thread quiet.** An investigator stopping to wait for scans is not news.

@@ -10,6 +10,11 @@ from the repository. See arguments with
 `swamp data list <name>` and `swamp data get <name> <data name> --json`. Use your
 question's name with `-investigator` after it wherever a method asks `by`.
 
+**If `.swamp.yaml` has a `serverAddress`, add `--server <that address>` to every
+`behavior run`.** Without it only one agent in this folder can save anything at a
+time, and you would hold up all the others. Reading data needs no `--server`. Give
+any file as a full path.
+
 ## Each round
 
 1. `question take`, then read the question: candidates, leads, records to get.
@@ -43,11 +48,11 @@ on. If it says you reached your limit, `question release` it and report.
 Run a site's own search and `open_…` methods directly. The behavior has the site's
 name:
 
-`SWAMP_LOCK_TIMEOUT_MS=300000 swamp behavior run @josh/genealogy/familysearch open_page familysearch --input '{"ark":"3:1:…"}' --json`
+`swamp behavior run @josh/genealogy/familysearch open_page familysearch --input '{"ark":"3:1:…"}' --server <address> --json`
 
 - Every request leaves the site a few seconds' rest, and other investigators and the
   queue share the same line. So a run can take a minute or more: give it five
-  minutes, and don't run two at one site at once.
+  minutes. Different sites don't hold each other up, so run those side by side.
 - The result names what was saved. Read that with `swamp data get <site> <name>
   --json`. If it saved nothing new, we already have it.
 - If it saved a `hold`, or says there is a hold, the browser isn't connected, or
