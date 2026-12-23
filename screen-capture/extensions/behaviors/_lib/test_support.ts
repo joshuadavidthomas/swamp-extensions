@@ -109,6 +109,12 @@ export function scriptedToolkit(
       await Deno.writeTextFile(to, `sample ${taken}`);
       taken += 1;
     },
+    async captureRegion({ x, y, width, height }, to) {
+      calls.push(`captureRegion ${x},${y},${width},${height}`);
+      if (options.failAt === taken) throw new Error("the window is gone");
+      await Deno.writeTextFile(to, `sample ${taken}`);
+      taken += 1;
+    },
     async thumbnail(path) {
       const index = Number(
         /sample (\d+)/.exec(await Deno.readTextFile(path))?.[1],

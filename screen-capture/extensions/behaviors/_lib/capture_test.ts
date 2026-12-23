@@ -310,6 +310,43 @@ Deno.test("the latest tick of one meeting is found among many", () => {
   assertEquals(latestTick(rows, "9-9"), null);
 });
 
+Deno.test("a tick captures the shared screen region when the user is screen-sharing", async () => {
+  await withTempDir(async (dir) => {
+    const windows: AppWindow[] = [
+      {
+        id: 7401,
+        owner: "Microsoft Teams",
+        title: "Meeting compact view | Weekly sync",
+        layer: 19,
+        width: 192,
+        height: 286,
+        onScreen: true,
+      },
+      {
+        id: 7394,
+        owner: "Microsoft Teams ModuleHost",
+        title: "Sharing Indicator",
+        layer: 2147483631,
+        x: 0,
+        y: 0,
+        width: 1512,
+        height: 949,
+        onScreen: true,
+      },
+    ];
+    const { toolkit, calls } = scriptedToolkit(windows, TWO_SLIDES);
+    const tick = await runTick(REQUEST, globals(), dir, null, deps(toolkit));
+    assertEquals(tick.status, "captured");
+    assertEquals(tick.windowTitle, "Sharing Indicator (Weekly sync)");
+    assertEquals(tick.samplesTaken, 10);
+    assertEquals(
+      calls.filter((call) => call === "captureRegion 0,0,1512,949").length,
+      10,
+    );
+    assertEquals(tick.kept.length, 2);
+  });
+});
+
 Deno.test("the command toolkit runs screencapture and sips with arguments, not a shell", async () => {
   const seen: string[] = [];
   const toolkit = commandToolkit({
@@ -323,6 +360,10 @@ Deno.test("the command toolkit runs screencapture and sips with arguments, not a
     },
   });
   await toolkit.capture(77, "/tmp/one.png");
+  await toolkit.captureRegion(
+    { x: 100, y: 20, width: 1512, height: 949 },
+    "/tmp/region.png",
+  );
   await toolkit.save("/tmp/one.png", "/tmp/one.jpg", {
     format: "jpeg",
     maxWidth: 1600,
@@ -332,13 +373,17 @@ Deno.test("the command toolkit runs screencapture and sips with arguments, not a
     maxWidth: 4000,
   });
   assertEquals(seen[0], "/usr/sbin/screencapture -x -o -l 77 /tmp/one.png");
-  assertEquals(seen[1], "/usr/bin/sips -g pixelWidth /tmp/one.png");
   assertEquals(
-    seen[2],
+    seen[1],
+    "/usr/sbin/screencapture -x -R 100,20,1512,949 /tmp/region.png",
+  );
+  assertEquals(seen[2], "/usr/bin/sips -g pixelWidth /tmp/one.png");
+  assertEquals(
+    seen[3],
     "/usr/bin/sips --resampleWidth 1600 -s format jpeg -s formatOptions 80 /tmp/one.png --out /tmp/one.jpg",
   );
   assertEquals(
-    seen[4],
+    seen[5],
     "/usr/bin/sips -s format png /tmp/two.png --out /tmp/two.png",
   );
 });

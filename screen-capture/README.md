@@ -4,7 +4,9 @@ Swamp behavior that captures one app's window in short bursts and keeps a frame
 only when the window changed and then settled. A shared slide or document holds
 still and is saved once; camera tiles and scrolling keep moving and are not. The
 app is a global argument (`Microsoft Teams` by default), and the window is the
-one whose title matches the meeting.
+one whose title matches the meeting (across Spaces). When the local user is
+screen-sharing in Teams (`Sharing Indicator`), it captures the shared screen or
+window region instead of the collapsed compact PiP.
 
 No image is sent anywhere or read by a model. Frames are files on disk, and the
 records hold only their paths, hashes, and a 64×36 grayscale thumbnail of the

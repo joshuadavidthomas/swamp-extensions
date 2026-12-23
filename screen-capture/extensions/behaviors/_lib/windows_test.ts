@@ -4,9 +4,12 @@ import { ScreenError } from "./errors.ts";
 import {
   type AppWindow,
   isCandidateWindow,
+  LIST_WINDOWS_SCRIPT,
   listWindows,
   normalizeTitle,
   parseWindows,
+  pickShareTarget,
+  pickTarget,
   pickWindow,
   titleMatches,
 } from "./windows.ts";
@@ -64,7 +67,126 @@ Deno.test("empty titles, generic windows, overlays and other layers are skipped"
   assertEquals(isCandidateWindow(window({ width: 300 })), false);
   assertEquals(isCandidateWindow(window({ height: 100 })), false);
   assertEquals(isCandidateWindow(window({ layer: 25 })), false);
+  assertEquals(
+    isCandidateWindow(window({ title: "Sharing Indicator" })),
+    false,
+  );
+  assertEquals(
+    isCandidateWindow(
+      window({ title: "Meeting compact view | Weekly sync" }),
+    ),
+    false,
+  );
+  assertEquals(
+    isCandidateWindow(
+      window({ title: "Sharing control bar | Pinned window" }),
+    ),
+    false,
+  );
   assertEquals(isCandidateWindow(window()), true);
+});
+
+Deno.test("a meeting window on another Space is still found, while on-screen windows win ties", () => {
+  const offSpace = window({
+    id: 1,
+    width: 2000,
+    height: 1200,
+    onScreen: false,
+  });
+  const onSpace = window({ id: 2, width: 1400, height: 900, onScreen: true });
+  assertEquals(pickWindow([offSpace], "Weekly sync")?.id, 1);
+  assertEquals(pickWindow([offSpace, onSpace], "Weekly sync")?.id, 2);
+});
+
+Deno.test("active local screen share picks Teams Sharing Indicator region when it matches the meeting", () => {
+  const indicator: AppWindow = {
+    id: 7394,
+    owner: "Microsoft Teams ModuleHost",
+    title: "Sharing Indicator",
+    layer: 2147483631,
+    x: 1512,
+    y: 0,
+    width: 1920,
+    height: 1080,
+    onScreen: true,
+  };
+  const compact: AppWindow = {
+    id: 7401,
+    owner: "Microsoft Teams",
+    title: "Meeting compact view | Meeting with Josh Thomas",
+    layer: 19,
+    width: 192,
+    height: 286,
+    onScreen: true,
+  };
+  const target = pickTarget([compact, indicator], "Meeting with Josh Thomas");
+  assertEquals(target, {
+    kind: "region",
+    x: 1512,
+    y: 0,
+    width: 1920,
+    height: 1080,
+    title: "Sharing Indicator (Meeting with Josh Thomas)",
+  });
+  // Off-screen meeting window also proves the share belongs to this meeting.
+  const offSpace = window({
+    id: 7373,
+    title: "Meeting with Josh Thomas",
+    onScreen: false,
+  });
+  assertEquals(
+    pickShareTarget([offSpace, indicator], "Meeting with Josh Thomas")?.kind,
+    "region",
+  );
+  // Single-window share (layer 0 Sharing Indicator) targets the specific shared window id beneath it.
+  const windowShareIndicator: AppWindow = {
+    id: 7716,
+    owner: "Microsoft Teams ModuleHost",
+    title: "Sharing Indicator",
+    layer: 0,
+    x: 0,
+    y: 33,
+    width: 1512,
+    height: 949,
+    onScreen: true,
+    sharedWindow: {
+      id: 7365,
+      owner: "Microsoft Teams",
+      title: "Calendar",
+    },
+  };
+  assertEquals(
+    pickTarget([compact, windowShareIndicator], "Meeting with Josh Thomas"),
+    {
+      kind: "window",
+      id: 7365,
+      title: "Shared window: Calendar (Meeting with Josh Thomas)",
+    },
+  );
+  // Layer-0 Sharing Indicator without a resolved shared window does not blindly capture the screen region.
+  assertEquals(
+    pickShareTarget(
+      [compact, { ...windowShareIndicator, sharedWindow: undefined }],
+      "Meeting with Josh Thomas",
+    ),
+    null,
+  );
+  // A share for a different meeting is not captured.
+  assertEquals(pickTarget([compact, indicator], "Other sync"), null);
+  // An off-screen Sharing Indicator is ignored.
+  assertEquals(
+    pickTarget(
+      [compact, { ...indicator, onScreen: false }],
+      "Meeting with Josh Thomas",
+    ),
+    null,
+  );
+});
+
+Deno.test("window listing queries all Spaces and includes helper processes", () => {
+  assertEquals(LIST_WINDOWS_SCRIPT.includes("kCGWindowListOptionAll"), true);
+  assertEquals(LIST_WINDOWS_SCRIPT.includes("startsWith(prefix)"), true);
+  assertEquals(LIST_WINDOWS_SCRIPT.includes("kCGWindowIsOnscreen"), true);
 });
 
 Deno.test("a meeting named like a chat is still found by its own title", () => {

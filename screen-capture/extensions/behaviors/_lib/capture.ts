@@ -41,14 +41,19 @@ import {
   THUMB_HEIGHT,
   THUMB_WIDTH,
 } from "./thumbs.ts";
-import { type AppWindow, listWindows, pickWindow } from "./windows.ts";
+import { type AppWindow, listWindows, pickTarget } from "./windows.ts";
 
 /** The macOS side of a tick. */
 export interface Toolkit {
-  /** The app's on-screen windows. */
+  /** The app's windows (across Spaces, plus helper windows such as Teams' sharing indicator). */
   listWindows(app: string): Promise<AppWindow[]>;
   /** Save one window to a PNG. */
   capture(windowId: number, to: string): Promise<void>;
+  /** Save one screen region (in display points) to a PNG. */
+  captureRegion(
+    region: { x: number; y: number; width: number; height: number },
+    to: string,
+  ): Promise<void>;
   /** Shrink an image to the comparison grid. */
   thumbnail(path: string): Promise<Thumb>;
   /** Write the kept form of a sample: at most `maxWidth` wide, in the chosen format. */
@@ -70,6 +75,17 @@ export function commandToolkit(settings: CommandSettings): Toolkit {
         "-o",
         "-l",
         String(windowId),
+        to,
+      ]);
+    },
+    async captureRegion({ x, y, width, height }, to) {
+      // -x: no sound; -R: screen rectangle in display points (e.g. Teams' Sharing Indicator).
+      await runChecked(settings, SCREENCAPTURE, [
+        "-x",
+        "-R",
+        `${Math.round(x)},${Math.round(y)},${Math.round(width)},${
+          Math.round(height)
+        }`,
         to,
       ]);
     },
@@ -240,14 +256,14 @@ export async function runTick(
   const { toolkit, clock, sleep, signal } = deps;
   const policy = policyOf(args);
   const windows = await toolkit.listWindows(args.app);
-  const window = pickWindow(windows, request.title);
+  const target = pickTarget(windows, request.title);
   const nowMs = clock();
   const base = {
     meetingId: request.meetingId,
     lastThumbnail: previous?.lastThumbnail ?? null,
     updatedAt: new Date(nowMs).toISOString(),
   };
-  if (window === null) {
+  if (target === null) {
     deps.log("no {app} window matches {title}", {
       app: args.app,
       title: request.title,
@@ -286,7 +302,11 @@ export async function runTick(
       const atMs = clock();
       let thumb: Thumb;
       try {
-        await toolkit.capture(window.id, files.temporary);
+        if (target.kind === "window") {
+          await toolkit.capture(target.id, files.temporary);
+        } else {
+          await toolkit.captureRegion(target, files.temporary);
+        }
         thumb = await toolkit.thumbnail(files.temporary);
       } catch (error) {
         // The window closing mid-burst ends the burst; a first sample that fails is a real failure.
@@ -328,7 +348,7 @@ export async function runTick(
   return {
     ...base,
     status: "captured",
-    windowTitle: window.title,
+    windowTitle: target.title,
     samplesTaken,
     kept,
     lastThumbnail,
