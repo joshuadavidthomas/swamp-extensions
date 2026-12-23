@@ -94,8 +94,13 @@ const loaded = await until(() => /Entire Page/.test(document.body.innerText));
 const title = await page.evaluate(() => document.title);
 const text = () => page.evaluate(() => document.body.innerText);
 if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
-await page.getByRole("button", { name: "Entire Page" }).first().click();
-await until(() => /select a download format/i.test(document.body.innerText), 10);
+// The page ignores a click that comes before it has finished starting up.
+for (let i = 0; i < 3; i++) {
+  await page.waitForTimeout(1500);
+  const button = page.getByRole("button", { name: "Entire Page" }).first();
+  if (await button.isVisible()) await button.click();
+  if (await until(() => /select a download format/i.test(document.body.innerText), 5)) break;
+}
 await page.getByRole("button", { name: "JPG", exact: true }).click();
 await page.waitForTimeout(4000);
 return { loaded, title, text: (await text()).slice(0, 3000) };`;

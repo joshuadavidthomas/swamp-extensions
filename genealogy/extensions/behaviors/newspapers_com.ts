@@ -97,7 +97,8 @@ const title = await page.evaluate(() => document.title);
 const text = () => page.evaluate(() => document.body.innerText);
 if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
 await page.waitForTimeout(1500);
-await page.locator("#btn-print").click();
+// A narrow window folds this button into a menu, where a real click can't reach it.
+await page.evaluate(() => document.querySelector("#btn-print").click());
 await until(() => /Entire Page/.test(document.body.innerText), 10);
 await page.getByRole("button", { name: "Entire Page" }).first().click();
 await until(() => /Save as JPG/.test(document.body.innerText), 10);
