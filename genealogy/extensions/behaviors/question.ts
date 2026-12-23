@@ -9,11 +9,11 @@ import {
 import {
   Investigation,
   loadItems,
-  MOST_AT_ONCE,
   readyToWake,
-  sendMessage,
   wakeMessage,
 } from "./_lib/investigation.ts";
+import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
+import { notifierFor } from "./_lib/notifier.ts";
 import { loadJobs } from "./_lib/queue_data.ts";
 
 const Question = z.object({
@@ -108,7 +108,7 @@ async function stop(context: Context, why: string) {
 
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
@@ -222,7 +222,7 @@ export const behavior = {
     assign: {
       kind: "update",
       description:
-        "Say which T3 Code thread is investigating. Run this right after starting it. The rounds start again",
+        "Say who is investigating and how to reach them. Run this right after starting it. The rounds start again",
       arguments: Assign,
       execute: async (args: z.infer<typeof Assign>, context: Context) => {
         await load(context);
@@ -232,11 +232,12 @@ export const behavior = {
           d.modelName !== context.definition.name &&
           !Investigation.parse(d.attributes).stopped
         ).map((d) => d.modelName);
-        if (others.length >= MOST_AT_ONCE) {
+        const { maxInvestigations } = await askDesk(context);
+        if (others.length >= maxInvestigations) {
           throw new Error(
             `Already investigating ${
               others.join(" and ")
-            }. Release one before starting another.`,
+            }. Release one before starting another, or raise the desk's maxInvestigations.`,
           );
         }
         const before = await investigation(context);
@@ -295,7 +296,7 @@ export const behavior = {
     wake: {
       kind: "update",
       description:
-        "Message the investigator if everything they wait for is finished. Swamp runs this. Safe to repeat",
+        "Tell the investigator if everything they wait for is finished. Swamp runs this. Safe to repeat",
       arguments: z.object({}),
       execute: async (_args: Record<string, never>, context: Context) => {
         const i = await investigation(context);
@@ -318,18 +319,38 @@ export const behavior = {
           items,
           context.repoDir,
         );
+        const { notifier: config } = await savedSettings(context);
+        const notifier = notifierFor(config, context);
+        if (!notifier) {
+          return {
+            dataHandles: [
+              await saveInvestigation(context, {
+                ...i,
+                round,
+                waitingFor: [],
+                lastWake: { at: now(), to: "nobody", note: news },
+              }),
+            ],
+          };
+        }
         const moved = mainNow !== i.mainThread;
         let error = moved
           ? "the investigator belongs to an earlier main thread"
-          : await sendMessage(context, i.childThread, name, news);
+          : await notifier.send({
+            to: i.childThread,
+            role: "investigator",
+            question: name,
+            message: news,
+          });
         const to = error === null ? "investigator" : "main";
         if (error !== null) {
-          const failed = await sendMessage(
-            context,
-            mainNow,
-            name,
-            `${news}\n\nThis came to you because ${error}. Start a new investigator for ${name} from what is saved, then run assign.`,
-          );
+          const failed = await notifier.send({
+            to: mainNow,
+            role: "main",
+            question: name,
+            message:
+              `${news}\n\nThis came to you because ${error}. Start a new investigator for ${name} from what is saved, then run assign.`,
+          });
           // Still waiting, so the next run tries again.
           if (failed) throw new Error(`Nobody could be told: ${failed}`);
           error = `Told the main thread: ${error}`;

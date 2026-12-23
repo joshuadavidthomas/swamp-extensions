@@ -8,7 +8,8 @@ import {
   type StoredRecord,
 } from "./_lib/runtime.ts";
 import { loadFile, Review, reviewLists } from "./_lib/file.ts";
-import { Investigation } from "./_lib/investigation.ts";
+import { DeskSettings } from "./_lib/desk_settings.ts";
+import { Investigation, isUncollected } from "./_lib/investigation.ts";
 import { backoffMinutes, current, finished, type Job } from "./_lib/jobs.ts";
 import {
   currentFiling,
@@ -23,7 +24,7 @@ import { readingsLeft, UNCOMPARED } from "./_lib/record_rules.ts";
 import { SITES } from "./_lib/sites.ts";
 
 const Desk = z.object({
-  mainThread: z.string().describe("T3 Code thread the owner is talking in"),
+  mainThread: z.string().describe("Where the owner is talking"),
   at: z.string(),
 });
 /** Tries before a download that can't be filed is left for a person. */
@@ -34,10 +35,13 @@ const Summary = Review.extend({
     asks: z.string(),
     status: z.string(),
     note: z.string(),
-    investigator: z.string().nullable().describe("Their T3 Code thread"),
+    investigator: z.string().nullable().describe("How to reach them"),
     round: z.string(),
     waitingFor: z.number().describe("Jobs not finished yet"),
   })),
+  resultsIn: z.array(z.string()).default([]).describe(
+    "Questions whose results are in, with nobody told. Their investigators can carry on",
+  ),
   toOrder: z.array(z.string()).describe("Records only a person can get"),
   toSettle: z.array(z.string()).describe("Records with readings to compare"),
   problems: z.array(z.string()),
@@ -55,7 +59,7 @@ const Look = z.object({
   ),
 });
 
-const query = (context: Context, type: string) =>
+const query = <G>(context: Context<G>, type: string) =>
   context.queryData(
     `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
   );
@@ -83,8 +87,8 @@ export function newsSince(
 }
 
 /** Turn a finished download into a record. Returns what went wrong, or null. */
-async function file(
-  context: Context,
+async function file<G>(
+  context: Context<G>,
   job: Job,
   record: StoredRecord[],
 ): Promise<string | null> {
@@ -109,16 +113,31 @@ async function file(
   return await run("attach", { download: { site: job.site, id } });
 }
 
+/** Save the settings if they changed, for the questions to follow. */
+async function saveSettings(context: Context<DeskSettings>) {
+  const settings = DeskSettings.parse(context.globalArgs);
+  const last = await context.readResource("settings");
+  const same = (a: DeskSettings, b: DeskSettings) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  if (last && same(DeskSettings.parse(last), settings)) return [];
+  return [await context.writeResource("settings", "settings", settings)];
+}
+
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
-  globalArguments: z.object({}),
+  globalArguments: DeskSettings,
   resources: {
     desk: {
       description: "The main thread",
       schema: Desk,
+      ...KEEP_EVERYTHING,
+    },
+    settings: {
+      description: "The settings in use, for questions to follow",
+      schema: DeskSettings,
       ...KEEP_EVERYTHING,
     },
     summary: {
@@ -133,12 +152,24 @@ export const behavior = {
     },
   },
   methods: {
+    save_settings: {
+      kind: "update",
+      description: "Pass changed settings on. The other methods do this too",
+      arguments: z.object({}),
+      execute: async (
+        _args: Record<string, never>,
+        context: Context<DeskSettings>,
+      ) => ({ dataHandles: await saveSettings(context) }),
+    },
     where_are_we: {
       kind: "update",
       description:
         "What needs the owner, what is in progress, what is stuck, and what changed since last time",
       arguments: Look,
-      execute: async (args: z.infer<typeof Look>, context: Context) => {
+      execute: async (
+        args: z.infer<typeof Look>,
+        context: Context<DeskSettings>,
+      ) => {
         const [tree, asked, jobs, states, filings, attempts] = await Promise
           .all([
             loadFile(context),
@@ -214,8 +245,13 @@ export const behavior = {
         const stored = await context.readResource("summary");
         const last = stored ? Summary.parse(stored) : null;
         const handles = [
+          ...await saveSettings(context),
           await context.writeResource("summary", "summary", {
             ...board,
+            resultsIn: asked.filter((d) =>
+              d.specName === "investigation" &&
+              isUncollected(Investigation.parse(d.attributes))
+            ).map((d) => d.modelName),
             toOrder: all(asked, "toGet").filter((t) =>
               !t.outcome && ["order", "in_person"].includes(String(t.access))
             ).map((t) => `${t.what} (${t.where})`),
@@ -244,13 +280,16 @@ export const behavior = {
       description:
         "File finished downloads, then wake investigators whose jobs are finished. Swamp runs this every minute",
       arguments: z.object({}),
-      execute: async (_args: Record<string, never>, context: Context) => {
+      execute: async (
+        _args: Record<string, never>,
+        context: Context<DeskSettings>,
+      ) => {
         const [jobs, states, filings] = await Promise.all([
           loadJobs(context),
           loadStates(context),
           loadFilings(context),
         ]);
-        const handles = [];
+        const handles = await saveSettings(context);
         // Swamp allows 100 nested runs, and filing takes two.
         let filed = 0;
         for (const job of jobs) {

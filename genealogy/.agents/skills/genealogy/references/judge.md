@@ -11,6 +11,8 @@ Ask:
 - Does each record really say what the claim says it says?
 - Is this the same person, or only the same name? Who else could it be?
 - Are two of the records copies of one another?
+- Was each reader sealed? One with `sealed` false was only told not to look
+  elsewhere. Check its reading against the scan yourself.
 - Who gave the information, and could they have known? Be strict about evidence
   marked `informed`. The person who filled in a death certificate often never met
   the dead person's parents, and a gravestone may be decades late.

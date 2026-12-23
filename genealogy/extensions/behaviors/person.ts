@@ -36,7 +36,7 @@ const LogTreeCheck = TreeCheck.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),

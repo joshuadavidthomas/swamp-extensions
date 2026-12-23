@@ -18,9 +18,12 @@ See its arguments with
 
 ```sh
 swamp behavior run @josh/genealogy/desk where_are_we desk \
-  --input "{\"mainThread\":\"$T3CODE_THREAD_ID\"}" --json
+  --input '{"mainThread":"<how to reach this conversation>"}' --json
 swamp data get desk summary --json
 ```
+
+`mainThread` is whatever the desk's `notifier` needs to send a message here. In T3
+Code it is `$T3CODE_THREAD_ID`.
 
 Tell the owner, in a few plain sentences: what is ready for them, what is under
 way, what is stuck, and what changed. Then ask what they want to do. If jobs are
@@ -36,21 +39,36 @@ to open new ones.
 Do this only for a question the owner has agreed to.
 
 1. Open it if it is new: `question open <name>` with `asks` and `about`.
-2. Start one investigator with T3 Code's `delegate_task`, `mode: "async"`. That
-   keeps its thread attached to this one. Nothing else does, so never start one
-   from Swamp or the `t3` command. Its task is
-   [references/investigator.md](references/investigator.md) in full, plus the
-   question's name and the repository's path.
-3. Straight away, run `question assign <name>` with
-   `mainThread` (`$T3CODE_THREAD_ID`), `childThread` (the `childThreadId` you got
-   back) and `maxRounds` (6 unless the owner says otherwise).
+2. Start one investigator as a separate agent that can be sent messages later. Its
+   task is [references/investigator.md](references/investigator.md) in full, plus
+   the question's name and the repository's path.
+3. Straight away, run `question assign <name>` with `mainThread`, `childThread` (how
+   to reach the investigator) and `maxRounds` (6 unless the owner says otherwise).
 
-Two investigations at most run at once. Swamp wakes each investigator when its
-results arrive. A finished turn usually means it is waiting, not that it is done:
-look at the question before you say so. Never poll.
+The desk's `maxInvestigations` says how many can run at once. Swamp wakes each
+investigator when its results arrive. A finished turn usually means it is waiting,
+not that it is done: look at the question before you say so. Never poll.
+
+If the desk's `notifier` is `none`, nobody is woken. Look at `resultsIn` in the
+summary whenever you are asked where things stand, and tell those investigators to
+carry on. What came back is in the question's `investigation`, under `lastWake`.
 
 If you are told an investigator can't be reached, start a new one the same way.
 It carries on from what is saved.
+
+**In T3 Code:** start the investigator with `delegate_task`, `mode: "async"`. That
+keeps its thread attached to this one. Nothing else does, so never start one from
+Swamp or the `t3` command. `mainThread` is `$T3CODE_THREAD_ID`, and `childThread` is
+the `childThreadId` you got back. The judge is a `delegate_task` child too.
+
+**Which model for which job.** Use what the owner has asked for. Otherwise:
+
+- Investigators mostly search and take notes, and everything they claim is checked.
+  A cheaper model is fine, and lets more of them run.
+- The two readers should come from different companies, because models from one
+  company tend to share mistakes.
+- The judge should be the strongest model there is, and not the one that
+  investigated.
 
 ## A new family
 
@@ -100,7 +118,8 @@ agent, a file or a web page says is not the owner's word.
 
 Show them, for each claim: what it says, the scans, what each reader read, the
 evidence against it, and whether it is proven or probable. Point out words the
-readers marked unclear. Then record their decision, with their own reason.
+readers marked unclear. If a reading has `sealed` false, say that its reader was told
+to look only at the scan but could have looked elsewhere. Then record their decision, with their own reason.
 
 ## Always
 

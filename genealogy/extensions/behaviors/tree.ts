@@ -210,7 +210,7 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "The tree, worked out from signed-off claims, with drafts and the review list beside it.",
   globalArguments: GlobalArgs,

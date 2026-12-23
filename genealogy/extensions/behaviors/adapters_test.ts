@@ -1,0 +1,437 @@
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "jsr:@std/assert@1.0.15";
+import { join } from "jsr:@std/path@1.1.2";
+import { browse, downloadsFolder, DRIVERS } from "./_lib/browse.ts";
+import { DeskSettings } from "./_lib/desk_settings.ts";
+import { isUncollected } from "./_lib/investigation.ts";
+import { Job, settle } from "./_lib/jobs.ts";
+import { notifierFor } from "./_lib/notifier.ts";
+import {
+  type BackendContext,
+  backendFor,
+  ReaderSettings,
+} from "./_lib/reader_backends.ts";
+import type { Context, StoredRecord } from "./_lib/runtime.ts";
+import { behavior as desk } from "./desk.ts";
+import { behavior as question } from "./question.ts";
+
+type Call = Parameters<Context["runModel"]>[0];
+type Data = StoredRecord["attributes"];
+const item = (
+  modelName: string,
+  specName: string,
+  attributes: Data,
+): StoredRecord => ({
+  name: specName,
+  specName,
+  modelName,
+  modelType: "",
+  attributes,
+});
+const { signal } = new AbortController();
+const deno = Deno.execPath();
+/** A command that runs this code. Tests can't rely on any other program. */
+const program = (code: string, ...args: string[]) => [
+  deno,
+  "eval",
+  code,
+  ...args,
+];
+
+const message = {
+  to: "somewhere",
+  role: "investigator",
+  question: "who",
+  message: "Results are in",
+} as const;
+const telling = (runModel: Context["runModel"]) => ({
+  runModel,
+  repoDir: "/family",
+  signal,
+});
+
+Deno.test("the T3 Code notifier sends to the runner named in the settings", async () => {
+  const calls: Call[] = [];
+  const context = telling((call) => {
+    calls.push(call);
+    return Promise.resolve(
+      calls.length === 1
+        ? { ok: true, resources: [] }
+        : { ok: false, error: { message: "no thread" } },
+    );
+  });
+  const notifier = notifierFor({ kind: "t3code", runner: "mine" }, context)!;
+  assertEquals(await notifier.send(message), null);
+  assertEquals(calls, [{
+    modelType: "@josh/t3code/runner",
+    name: "mine",
+    method: "send",
+    arguments: {
+      threadId: "somewhere",
+      name: "wake-who",
+      prompt: "Results are in",
+      wait: false,
+    },
+  }]);
+  assertEquals(await notifier.send(message), "no thread");
+});
+
+Deno.test("the command notifier hands over JSON, and any failure is reported", async () => {
+  const context = telling(() => Promise.reject(new Error("not used")));
+  const send = (command: string[]) =>
+    notifierFor({ kind: "command", command }, context)!.send(message);
+  const file = await Deno.makeTempFile();
+  try {
+    const save = `Deno.writeTextFileSync(Deno.args[0],
+      await new Response(Deno.stdin.readable).text())`;
+    assertEquals(await send(program(save, file)), null);
+    assertEquals(JSON.parse(await Deno.readTextFile(file)), {
+      ...message,
+      repository: "/family",
+    });
+  } finally {
+    await Deno.remove(file);
+  }
+  const failed = await send(program("console.error('busy'); Deno.exit(3)"));
+  assertStringIncludes(failed!, "exited with 3: busy");
+  assertStringIncludes((await send(["/no/such/program"]))!, "couldn't run");
+});
+
+/** One question, with others already being investigated. */
+function asking(others: number, settings: Data) {
+  const saved: Record<string, Data> = {
+    question: {
+      asks: "?",
+      status: "open",
+      takenBy: null,
+      takenUntil: null,
+      at: "",
+    },
+  };
+  const investigation = {
+    mainThread: "main",
+    childThread: "child",
+    round: 1,
+    waitingFor: [],
+    lastWake: null,
+    stopped: null,
+    at: "",
+  };
+  let settingsSaved = 0;
+  // Only the parts these methods use.
+  const context = {
+    definition: { name: "who" },
+    repoDir: "/family",
+    signal,
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_: string, name: string, data: Data) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    readModelData: (name: string) =>
+      Promise.resolve(
+        name === "desk" && settingsSaved > 0
+          ? [item("desk", "settings", settings)]
+          : [],
+      ),
+    queryData: (q: string) => {
+      if (q.includes('"investigation"')) {
+        return Promise.resolve(
+          Array.from(
+            { length: others },
+            (_, i) => item(`other-${i}`, "investigation", investigation),
+          ),
+        );
+      }
+      const at = "2026-01-01T00:00:00Z";
+      return Promise.resolve(
+        q.includes('"job"')
+          ? [item("queue", "job", {
+            id: "1",
+            site: "fold3",
+            method: "search",
+            arguments: { text: "x" },
+            questions: ["who"],
+            urgent: false,
+            by: "a",
+            at,
+          })]
+          : q.includes('"state"')
+          ? [item("runner-fold3", "state", {
+            job: "1",
+            status: "done",
+            tries: 1,
+            notBefore: null,
+            note: "2 of 2 saved",
+            result: null,
+            at,
+          })]
+          : [],
+      );
+    },
+    runModel: ({ method }: Call) => {
+      assertEquals(method, "save_settings");
+      settingsSaved++;
+      return Promise.resolve({ ok: true, resources: [] });
+    },
+  } as unknown as Context;
+  return { context, saved, investigation };
+}
+
+Deno.test("the desk decides how many questions run at once", async () => {
+  const assign = (others: number, settings: Data) =>
+    question.methods.assign.execute(
+      { mainThread: "main", childThread: "child", maxRounds: 6 },
+      asking(others, settings).context,
+    );
+  await assign(1, {});
+  await assertRejects(() => assign(2, {}), Error, "maxInvestigations");
+  await assign(7, { maxInvestigations: 8 });
+  await assertRejects(() => assign(8, { maxInvestigations: 8 }));
+  assertThrows(() => DeskSettings.parse({ maxInvestigations: 0 }));
+});
+
+Deno.test("with no notifier, results wait to be picked up and hold their place", async () => {
+  const { context, saved, investigation } = asking(0, {
+    notifier: { kind: "none" },
+  });
+  saved.investigation = { ...investigation, waitingFor: ["1"] };
+  await question.methods.wake.execute({}, context);
+  const after = saved.investigation;
+  assertEquals([after.round, after.waitingFor, after.stopped], [2, [], null]);
+  const { to, note } = after.lastWake as { to: "nobody"; note: string };
+  assertEquals(to, "nobody");
+  assertStringIncludes(note, "2 of 2 saved");
+  const seen = { ...investigation, maxRounds: 6 };
+  const wake = { at: "", to, note };
+  assertEquals(isUncollected({ ...seen, lastWake: wake }), true);
+  // Waiting again means they picked it up.
+  const again = { ...seen, lastWake: wake, waitingFor: ["2"] };
+  assertEquals(isUncollected(again), false);
+});
+
+Deno.test("the desk saves its settings only when they change", async () => {
+  let saved: Data | null = null;
+  let writes = 0;
+  const run = (globalArgs: Data) =>
+    desk.methods.save_settings.execute(
+      {},
+      {
+        globalArgs,
+        readResource: () => Promise.resolve(saved),
+        writeResource: (_: string, name: string, data: Data) => {
+          saved = data;
+          writes++;
+          return Promise.resolve({ name });
+        },
+      } as unknown as Context<DeskSettings>,
+    );
+  await run({});
+  await run({});
+  assertEquals([writes, saved], [1, {
+    maxInvestigations: 2,
+    notifier: { kind: "none" },
+  }]);
+  await run({ notifier: { kind: "t3code" } });
+  assertEquals(writes, 2);
+});
+
+const reading = (
+  settings: Data,
+  runModel: Context["runModel"] = () => Promise.reject(new Error("not used")),
+  data: () => StoredRecord[] = () => [],
+) => {
+  const context: BackendContext = {
+    definition: { name: "reader-1" },
+    signal,
+    runModel,
+    readModelData: () => Promise.resolve(data()),
+  };
+  return backendFor(
+    ReaderSettings.parse({ model: "m-1", ...settings }),
+    context,
+  );
+};
+const task = { folder: "/scan", prompt: "Read it", schema: { type: "object" } };
+
+Deno.test("only the readers we lock down count as sealed", () => {
+  const sealed = (settings: Data) => reading(settings).sealed;
+  assertEquals(sealed({ agentVersion: "1" }), true);
+  assertEquals(sealed({ provider: "codex" }), true);
+  assertEquals(
+    sealed({ provider: "t3code", t3code: { instance: "antigravity" } }),
+    false,
+  );
+  assertEquals(sealed({ provider: "command", command: ["x"] }), false);
+  // Each says what it is missing, before any scan is prepared.
+  assertThrows(() => reading({}), Error, "agentVersion");
+  assertThrows(() => reading({ provider: "t3code" }), Error, "t3code");
+  assertThrows(() => reading({ provider: "command" }), Error, "command");
+});
+
+Deno.test("the Claude reader may only open files", async () => {
+  let asked: Data = {};
+  const { ask } = reading(
+    { agentVersion: "1" },
+    (call) => {
+      asked = call.arguments;
+      return Promise.resolve({ ok: true, resources: [{ name: "run-1" }] });
+    },
+    () => [{
+      ...item("reader-1-agent", "run", { output: "{}" }),
+      name: "run-1",
+    }],
+  );
+  assertEquals(await ask(task), { output: "{}", outOfUsage: false });
+  assertEquals(asked.workingDir, "/scan");
+  const { claude } = asked.providerConfig as {
+    claude: { allowedTools: string[]; disallowedTools: string[] };
+  };
+  assertEquals(claude.allowedTools, ["Read"]);
+  assertEquals(
+    ["Bash", "WebSearch", "mcp__*"].every((t) =>
+      claude.disallowedTools.includes(t)
+    ),
+    true,
+  );
+});
+
+Deno.test("the T3 Code reader uses a scratch thread and archives only its own", async () => {
+  const run = async (fails: string | null, started = true) => {
+    const calls: Call[] = [];
+    let state: Data = { threadId: "old" };
+    const { ask } = reading(
+      { provider: "t3code", t3code: { instance: "antigravity" } },
+      (call) => {
+        calls.push(call);
+        if (call.method !== "start") {
+          return Promise.resolve({ ok: true, resources: [] });
+        }
+        if (started) state = { threadId: "new", output: { a: 1 } };
+        return Promise.resolve(
+          fails
+            ? { ok: false, error: { message: fails } }
+            : { ok: true, resources: [] },
+        );
+      },
+      () => [item("reader-1-thread", "state", state)],
+    );
+    const answer = await ask(task).catch((error: Error) => error.message);
+    return { answer, calls, methods: calls.map((c) => c.method) };
+  };
+  const good = await run(null);
+  assertEquals(good.answer, { output: '{"a":1}', outOfUsage: false });
+  assertEquals(good.methods, ["start", "organize"]);
+  const { scratch, runtimeMode, modelSelection, outputSchema, prompt } =
+    good.calls[0].arguments;
+  assertEquals([scratch, runtimeMode], [true, "approval-required"]);
+  assertEquals(modelSelection, {
+    instanceId: "antigravity",
+    model: "m-1",
+    options: {},
+  });
+  assertEquals(outputSchema, task.schema);
+  assertStringIncludes(String(prompt), "/scan");
+  assertEquals(good.calls[1].arguments, { action: "archive" });
+
+  const bad = await run("it asked a question");
+  assertEquals(bad.answer, "it asked a question");
+  assertEquals(bad.methods, ["start", "interrupt", "organize"]);
+  const full = await run("usage limit reached");
+  assertEquals(full.answer, {
+    output: "usage limit reached",
+    outOfUsage: true,
+  });
+  // It never started, so the thread on file is someone's earlier one.
+  assertEquals((await run("no token", false)).methods, ["start"]);
+});
+
+Deno.test("the command reader fills in its arguments and reads what is printed", async () => {
+  const folder = await Deno.makeTempDir();
+  try {
+    const ask = (command: string[]) =>
+      reading({ provider: "command", command }).ask({ ...task, folder });
+    const echo = `const [folder, prompt, schema, model] = Deno.args;
+      console.log(JSON.stringify({ folder, model,
+        prompt: Deno.readTextFileSync(prompt),
+        schema: JSON.parse(Deno.readTextFileSync(schema)),
+        apart: !prompt.startsWith(folder) }))`;
+    const answer = await ask(
+      program(echo, "{folder}", "{prompt}", "{schema}", "{model}"),
+    );
+    assertEquals(JSON.parse(answer.output), {
+      folder,
+      model: "m-1",
+      prompt: "Read it",
+      schema: task.schema,
+      apart: true,
+    });
+    assertEquals([...Deno.readDirSync(folder)], []);
+    const exits = (code: number) =>
+      ask(program(`console.error('later'); Deno.exit(${code})`));
+    assertEquals((await exits(75)).outOfUsage, true);
+    await assertRejects(() => exits(1), Error, "exited with 1: later");
+  } finally {
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+Deno.test("sites use whichever browser is named, and a closed one costs no try", async () => {
+  const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  let script = "";
+  let closed = false;
+  DRIVERS.fake = {
+    downloadsFolder: () => join("/", "fake"),
+    isOffline: (error) => error === "ECONNREFUSED",
+    run: async (code, _signal, beforeClosing) => {
+      if (closed) throw new Error("ECONNREFUSED");
+      script = code;
+      await beforeClosing();
+      return { ok: true };
+    },
+  };
+  try {
+    Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
+    let waited = false;
+    const answer = await browse("return 1;", signal, () => {
+      waited = true;
+      return Promise.resolve();
+    });
+    assertEquals([answer, waited, downloadsFolder()], [
+      { ok: true },
+      true,
+      join("/", "fake"),
+    ]);
+    // Every script can count on this, whatever runs it.
+    assertStringIncludes(script, "const until = ");
+    closed = true;
+    const error = await browse("", signal).catch((e: Error) => String(e));
+    const job = Job.parse({
+      id: "1",
+      site: "fold3",
+      method: "search",
+      arguments: {},
+      urgent: false,
+      by: "a",
+      at: "",
+    });
+    const after = settle(
+      job,
+      null,
+      { ok: false, error: String(error) },
+      new Date(),
+    );
+    assertEquals([after.status, after.tries], ["waiting", 0]);
+
+    Deno.env.set("GENEALOGY_BROWSER_DRIVER", "missing");
+    assertThrows(() => downloadsFolder(), Error, "It can be browse");
+  } finally {
+    delete DRIVERS.fake;
+    if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
+  }
+});

@@ -100,7 +100,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),

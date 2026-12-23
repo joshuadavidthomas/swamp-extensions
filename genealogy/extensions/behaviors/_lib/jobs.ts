@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { OFFLINE } from "./browse.ts";
 import { Citation } from "./record_rules.ts";
 import type { StoredRecord } from "./runtime.ts";
 
@@ -35,7 +36,7 @@ export const State = z.object({
 export type State = z.infer<typeof State>;
 
 export const MAX_TRIES = 5;
-const OFFLINE = /paired browser isn't connected/i;
+const isOffline = (error: string) => error.includes(OFFLINE);
 const OFFLINE_MINUTES = 10;
 /** 2, 4, 8, then 16 minutes. */
 export const backoffMinutes = (tries: number) => 2 ** tries;
@@ -116,7 +117,7 @@ export function settle(
         .toISOString(),
     });
   if (!ran.ok) {
-    return OFFLINE.test(ran.error) ? offline(null) : again(ran.error, null);
+    return isOffline(ran.error) ? offline(null) : again(ran.error, null);
   }
 
   const hold = ran.saved.find((r) => r.specName === "hold");
@@ -138,7 +139,7 @@ export function settle(
     });
   }
   if (status === "failed" || status === "refused") {
-    if (OFFLINE.test(String(reason))) return offline(main!.name);
+    if (isOffline(String(reason))) return offline(main!.name);
     return again(String(reason), main!.name);
   }
   return state({

@@ -52,7 +52,7 @@ const Log = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/search-history",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description: "What have we already tried? Across every site and spelling.",
   globalArguments: z.object({}),
   resources: {

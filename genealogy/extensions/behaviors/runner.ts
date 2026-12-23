@@ -30,7 +30,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
 
 export const behavior = {
   type: "@josh/genealogy/runner",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "Does one site's queued jobs, one at a time. Name it after the site: runner-fold3.",
   globalArguments: z.object({}),

@@ -28,7 +28,7 @@ const SetAsideArgs = SetAside.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "One statement, with the evidence for and against it. It counts only once signed off.",
   globalArguments: z.object({}),

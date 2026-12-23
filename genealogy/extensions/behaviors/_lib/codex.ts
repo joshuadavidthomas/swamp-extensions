@@ -24,7 +24,7 @@ const OFF = [
   "goals",
   "hooks",
 ];
-const FULL =
+export const OUT_OF_USAGE =
   /usage limit|rate limit|too many requests|quota|overloaded|at capacity/i;
 
 /**
@@ -71,7 +71,7 @@ export async function askCodex({ folder, prompt, schema, ...settings }: {
     if (success && output) return { output, outOfUsage: false };
     const said = problemsIn(new TextDecoder().decode(stdout)) ||
       new TextDecoder().decode(stderr).trim().slice(-500);
-    return { output: said, outOfUsage: FULL.test(said) };
+    return { output: said, outOfUsage: OUT_OF_USAGE.test(said) };
   } finally {
     await Deno.remove(scratch, { recursive: true });
   }

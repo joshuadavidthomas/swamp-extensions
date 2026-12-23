@@ -391,7 +391,7 @@ const page = {
 
 export const behavior = {
   type: "@josh/genealogy/index",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     'Lists drawn from every record: enslaved people, and names that keep turning up. Make one, called "index".',
   globalArguments: z.object({}),

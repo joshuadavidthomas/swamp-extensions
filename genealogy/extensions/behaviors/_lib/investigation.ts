@@ -10,14 +10,18 @@ import {
 import { currentReadings, readingsLeft } from "./record_rules.ts";
 
 export const Investigation = z.object({
-  mainThread: z.string().describe("T3 Code thread the owner is talking in"),
-  childThread: z.string().describe("The investigator's thread, attached to it"),
+  mainThread: z.string().describe("Where the owner is talking"),
+  childThread: z.string().describe(
+    "How to reach the investigator, in whatever form the notifier takes",
+  ),
   round: z.number().int(),
   maxRounds: z.number().int().min(1).max(50).default(6),
   waitingFor: z.array(z.string()).describe("Job IDs. Empty: not waiting"),
   lastWake: z.object({
     at: z.string(),
-    to: z.enum(["investigator", "main"]),
+    to: z.enum(["investigator", "main", "nobody"]).describe(
+      "nobody: results are in, and nobody has been told",
+    ),
     note: z.string(),
   }).nullable(),
   stopped: z.string().nullable().describe("Why it is over, if it is"),
@@ -25,11 +29,14 @@ export const Investigation = z.object({
 });
 export type Investigation = z.infer<typeof Investigation>;
 
-export const MOST_AT_ONCE = 2;
 /** A longer wait than this is a pause. It doesn't hold up everything else. */
 const SOON_MINUTES = 20;
 /** Readings normally take minutes. After this, stop waiting for them. */
 const READING_HOURS = 2;
+
+/** Results came in with no notifier to say so. Someone has to pick them up. */
+export const isUncollected = (i: Investigation) =>
+  !i.stopped && i.waitingFor.length === 0 && i.lastWake?.to === "nobody";
 
 export type Item = {
   job: Job;
@@ -163,20 +170,4 @@ export function wakeMessage(
     ),
     `Carry on from what is saved in Swamp, in ${repoDir}.`,
   ].join("\n\n");
-}
-
-/** Message a T3 Code thread. Returns what went wrong, or null. */
-export async function sendMessage(
-  context: Context,
-  threadId: string,
-  name: string,
-  prompt: string,
-): Promise<string | null> {
-  const result = await context.runModel({
-    modelType: "@josh/t3code/runner",
-    name: "t3-runner",
-    method: "send",
-    arguments: { threadId, name: `wake-${name}`, prompt, wait: false },
-  });
-  return result.ok ? null : result.error.message;
 }

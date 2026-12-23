@@ -1,0 +1,27 @@
+/** Run a command the owner chose. It gets input on stdin, never in a shell. */
+export async function runCommand(
+  [program, ...args]: string[],
+  { input = "", cwd, signal, minutes }: {
+    input?: string;
+    cwd?: string;
+    signal: AbortSignal;
+    minutes: number;
+  },
+): Promise<{ code: number; out: string; err: string }> {
+  const child = new Deno.Command(program, {
+    args,
+    cwd,
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(minutes * 60_000)]),
+  }).spawn();
+  const output = child.output();
+  const stdin = child.stdin.getWriter();
+  // A command may ignore its input and be gone before we have written it.
+  await stdin.write(new TextEncoder().encode(input)).catch(() => {});
+  await stdin.close().catch(() => {});
+  const { code, stdout, stderr } = await output;
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim();
+  return { code, out: text(stdout), err: text(stderr) };
+}

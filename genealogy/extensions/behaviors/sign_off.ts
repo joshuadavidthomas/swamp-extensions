@@ -68,7 +68,7 @@ export function decide(
 
 export const behavior = {
   type: "@josh/genealogy/sign-off",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "The family's decisions on claims. For the person who owns the tree, never for agents.",
   globalArguments: z.object({}),

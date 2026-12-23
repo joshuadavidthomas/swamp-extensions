@@ -1,5 +1,6 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
+import type { DeskSettings } from "./_lib/desk_settings.ts";
 import { itemOf, readyToWake } from "./_lib/investigation.ts";
 import { Job, type State } from "./_lib/jobs.ts";
 import { allPagesIn, Filing } from "./_lib/queue_data.ts";
@@ -171,6 +172,8 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
   let runs = 0;
   const context = {
     definition: { name: "desk" },
+    globalArgs: {},
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
     writeResource: (_: string, name: string, data: Record<string, unknown>) => {
       saved[name] = data;
       return Promise.resolve({ name });
@@ -183,14 +186,16 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
           : q.includes('"state"')
           ? [item("runner-fold3", "state", state("1"), "runner")]
           : q.includes('"filing"')
-          ? Object.values(saved).map((f) => item("desk", "filing", f, "desk"))
+          ? Object.values(saved).filter((f) => "job" in f).map((f) =>
+            item("desk", "filing", f, "desk")
+          )
           : [],
       ),
     runModel: () => {
       runs++;
       return Promise.resolve({ ok: false, error: { message: "bad file" } });
     },
-  } as unknown as Context;
+  } as unknown as Context<DeskSettings>;
   const errands = () => desk.methods.run_errands.execute({}, context);
   await errands();
   await errands();
@@ -212,7 +217,11 @@ Deno.test("Codex's own error is what gets reported", () => {
 });
 
 /** A question whose investigator waits for one finished job. */
-function waiting(mainNow: string, dead = false) {
+function waiting(
+  mainNow: string,
+  dead = false,
+  notifier: Record<string, unknown> = { kind: "t3code" },
+) {
   const saved: Record<string, Record<string, unknown>> = {
     investigation: {
       mainThread: "main-1",
@@ -236,7 +245,12 @@ function waiting(mainNow: string, dead = false) {
     },
     readModelData: (name: string) =>
       Promise.resolve(
-        name === "desk" ? [item("desk", "desk", { mainThread: mainNow })] : [],
+        name === "desk"
+          ? [
+            item("desk", "desk", { mainThread: mainNow }),
+            item("desk", "settings", { notifier }),
+          ]
+          : [],
       ),
     queryData: (q: string) =>
       Promise.resolve(

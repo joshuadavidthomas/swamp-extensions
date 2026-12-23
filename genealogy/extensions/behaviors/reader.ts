@@ -20,18 +20,17 @@ import {
   readersNeeded,
   readingsLeft,
 } from "./_lib/record_rules.ts";
-import { askCodex } from "./_lib/codex.ts";
+import {
+  type Backend,
+  backendFor,
+  ReaderSettings,
+} from "./_lib/reader_backends.ts";
 
 const GlobalArgs = z.object({
   pass: z.union([z.literal(1), z.literal(2)]).describe(
     "1 reads everything. 2 reads only what needs a second reader",
   ),
-  provider: z.enum(["claude", "codex"]).default("claude"),
-  model: z.string().describe("Give each pass a different model if you can"),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
-  agentVersion: z.string().optional().describe(
-    "Claude Code version to run. Codex runs as installed",
-  ),
+  ...ReaderSettings.shape,
 });
 type GlobalArgs = z.infer<typeof GlobalArgs>;
 
@@ -153,7 +152,7 @@ class OutOfUsage extends Error {}
 
 async function readScan(
   context: Context<GlobalArgs>,
-  args: GlobalArgs,
+  backend: Backend,
   record: string,
   data: StoredRecord[],
 ) {
@@ -189,7 +188,7 @@ async function readScan(
           : []),
         `The images, all of them:\n${images.join("\n")}`,
       ].join("\n\n");
-      seen.push(await ask(context, args, join(folder, `${i + 1}`), prompt));
+      seen.push(await ask(backend, join(folder, `${i + 1}`), prompt));
     }
     return {
       transcription: seen.map((s) => s.transcription).join("\n\n"),
@@ -201,96 +200,20 @@ async function readScan(
   }
 }
 
-/** Tools that could show Claude more than the pictures, or act on anything. */
-const NOT_FOR_READERS = [
-  "Agent",
-  "Artifact",
-  "ArtifactComments",
-  "ArtifactData",
-  "Bash",
-  "CronCreate",
-  "CronDelete",
-  "CronList",
-  "Edit",
-  "EnterWorktree",
-  "ExitWorktree",
-  "Glob",
-  "Grep",
-  "ListAgents",
-  "ListMcpResourcesTool",
-  "NotebookEdit",
-  "PushNotification",
-  "ReadMcpResourceTool",
-  "RemoteTrigger",
-  "SavePlugin",
-  "ScheduleWakeup",
-  "SendMessage",
-  "Skill",
-  "TaskStop",
-  "ToolSearch",
-  "WebFetch",
-  "WebSearch",
-  "Workflow",
-  "Write",
-  "mcp__*",
-];
-
-async function ask(
-  context: Context<GlobalArgs>,
-  { provider, model, effort, agentVersion }: GlobalArgs,
-  folder: string,
-  prompt: string,
-) {
+async function ask(backend: Backend, folder: string, prompt: string) {
   const schema = strict(z.toJSONSchema(Seen));
-  const answer = provider === "codex"
-    ? await askCodex({
-      folder,
-      prompt,
-      schema,
-      model,
-      effort,
-      signal: context.signal,
-    })
-    : await askClaude();
-  if (answer.outOfUsage) throw new OutOfUsage(answer.output);
+  const { output, outOfUsage } = await backend.ask({ folder, prompt, schema });
+  if (outOfUsage) throw new OutOfUsage(output);
   try {
-    return Seen.parse(JSON.parse(answer.output));
+    // Some models wrap JSON in a code block however firmly they are told.
+    const [, inside] =
+      /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(output.trim()) ??
+        [];
+    return Seen.parse(JSON.parse(inside ?? output));
   } catch {
     throw new Error(
-      `The agent gave no usable answer: ${answer.output.slice(0, 300)}`,
+      `The agent gave no usable answer: ${output.slice(0, 300)}`,
     );
-  }
-
-  async function askClaude() {
-    if (!agentVersion) throw new Error("Set agentVersion for this reader.");
-    const agent = `${context.definition.name}-agent`;
-    const result = await context.runModel({
-      modelType: "@swamp/agent-runner",
-      name: agent,
-      method: "run",
-      arguments: {
-        version: agentVersion,
-        auth: "cli",
-        provider,
-        model,
-        effort,
-        workingDir: folder,
-        persistSession: false,
-        outputSchema: schema,
-        prompt,
-        providerConfig: {
-          claude: { allowedTools: ["Read"], disallowedTools: NOT_FOR_READERS },
-        },
-      },
-    });
-    if (!result.ok) throw new Error(result.error.message);
-    const names = new Set(result.resources.map((r) => r.name));
-    const saved = (await context.readModelData(agent))
-      .find((d) => names.has(d.name))?.attributes;
-    return {
-      output: String(saved?.output),
-      outOfUsage: !!saved?.capacityStop,
-    };
   }
 }
 
@@ -301,7 +224,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
@@ -322,6 +245,7 @@ export const behavior = {
         context: Context<GlobalArgs>,
       ) => {
         const settings = GlobalArgs.parse(context.globalArgs);
+        const backend = backendFor(settings, context);
         const reader = `${context.definition.name} (${settings.model})`;
         const stored = (type: string) =>
           context.queryData(
@@ -356,7 +280,7 @@ export const behavior = {
           if (!shouldRead(data, reader, settings.pass, last, now())) continue;
           read++;
           try {
-            const seen = await readScan(context, settings, record, data);
+            const seen = await readScan(context, backend, record, data);
             const saved = await context.runModel({
               modelType: "@josh/genealogy/record",
               name: record,
@@ -365,6 +289,7 @@ export const behavior = {
                 reader,
                 text: seen.transcription,
                 blind: true,
+                sealed: backend.sealed,
                 hard: seen.needs_second_reader,
                 unclear: seen.unclear.map((u) =>
                   `${u.reading} (${u.where}). Could be: ${

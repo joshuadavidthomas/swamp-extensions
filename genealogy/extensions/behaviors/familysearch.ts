@@ -74,7 +74,7 @@ return result;`;
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.23.3",
+  version: "2026.12.23.4",
   description:
     "Search FamilySearch's full text in your own signed-in browser, and keep every search.",
   globalArguments: z.object({}),

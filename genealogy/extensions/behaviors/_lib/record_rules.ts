@@ -41,6 +41,9 @@ export const Reading = z.object({
   blind: z.boolean().default(false).describe(
     "True only when the reader had seen no earlier reading",
   ),
+  sealed: z.boolean().optional().describe(
+    "True when the reader had no way to look past the scan. False when it was only told not to",
+  ),
   unclear: z.array(z.string()).default([]).describe(
     "Doubtful words, and what else they could say",
   ),
