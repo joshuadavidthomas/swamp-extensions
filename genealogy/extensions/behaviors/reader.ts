@@ -36,6 +36,8 @@ import {
 import {
   type Backend,
   backendFor,
+  type Choice,
+  makerOf,
   ReaderSettings,
 } from "./_lib/reader_backends.ts";
 
@@ -89,6 +91,25 @@ Write down what is on the page, not what it probably meant.
 - List every doubtful name, number or date under "unclear", with the other readings the ink allows.
 - Ask for a second reader if anything is handwritten, faded or damaged.`;
 
+/** Who to ask, in order: nobody who is out, or shares a maker with the other reading. */
+export function choicesFor(
+  settings: ReaderSettings,
+  data: StoredRecord[],
+  reader: string,
+  spent: Set<string>,
+): Choice[] {
+  const makers = currentReadings(data)
+    .filter((r) => r.blind && nameOf(r.reader) !== reader)
+    .map((r) => makerOf(modelOf(r.reader)));
+  return [settings, ...settings.fallbacks].filter((c, i) =>
+    !spent.has(c.model) && (i === 0 || !makers.includes(makerOf(c.model)))
+  );
+}
+/** A reading is signed "reader-1 (model)", since the model can change. */
+const signature = (reader: string, model: string) => `${reader} (${model})`;
+const nameOf = (signed: string) => signed.replace(/ \(.*\)$/, "");
+const modelOf = (signed: string) => /\((.*)\)$/.exec(signed)?.[1] ?? signed;
+
 /** Whether this reader should read the record now. */
 export function shouldRead(
   data: StoredRecord[],
@@ -104,7 +125,7 @@ export function shouldRead(
     if (attempt.gaveUp || (attempt.notBefore ?? "") > at) return false;
   }
   return readersNeeded(data) >= pass && readingsLeft(data) > 0 &&
-    !currentReadings(data).some((r) => r.blind && r.reader === reader);
+    !currentReadings(data).some((r) => r.blind && nameOf(r.reader) === reader);
 }
 
 /**
@@ -209,7 +230,7 @@ async function readScan(
   backend: Backend,
   record: string,
   data: StoredRecord[],
-) {
+): Promise<z.infer<typeof Seen>[]> {
   const folder = await neutralFolder();
   try {
     const seen = [];
@@ -302,7 +323,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.23.6",
+  version: "2026.12.23.7",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
@@ -329,10 +350,17 @@ export const behavior = {
         context: Context<GlobalArgs>,
       ) => {
         const settings = GlobalArgs.parse(context.globalArgs);
-        const backend = settings.provider === "handout"
-          ? null
-          : backendFor(settings, context);
-        const reader = `${context.definition.name} (${settings.model})`;
+        const handsOut = settings.provider === "handout";
+        // Finds a bad setting now, not when the first choice runs out.
+        const backends = new Map(
+          handsOut
+            ? []
+            : [settings, ...settings.fallbacks].map((c) =>
+              [c.model, backendFor(c, context)] as const
+            ),
+        );
+        const reader = context.definition.name;
+        const spent = new Set<string>();
         const stored = (type: string) =>
           context.queryData(
             `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
@@ -356,13 +384,14 @@ export const behavior = {
           record: string,
           seen: z.infer<typeof Seen>[],
           sealed: boolean,
+          model = settings.model,
         ) => {
           const saved = await context.runModel({
             modelType: "@josh/genealogy/record",
             name: record,
             method: "read",
             arguments: {
-              reader,
+              reader: signature(reader, model),
               text: seen.map((s) => s.transcription).join("\n\n"),
               blind: true,
               sealed,
@@ -462,9 +491,33 @@ export const behavior = {
           if (!shouldRead(data, reader, settings.pass, last, now())) continue;
           read++;
           try {
-            if (backend) {
-              const seen = await readScan(context, backend, record, data);
-              await save(record, seen, backend.sealed);
+            if (!handsOut) {
+              let said = "Everyone who may read this is out of usage";
+              let done = false;
+              while (!done) {
+                // Read again, as the other reader may have finished meanwhile.
+                const latest = await context.readModelData(record);
+                const [choice] = choicesFor(settings, latest, reader, spent);
+                if (!choice) throw new OutOfUsage(said);
+                const backend = backends.get(choice.model)!;
+                try {
+                  const seen = await readScan(context, backend, record, data);
+                  const allowed = choicesFor(
+                    settings,
+                    await context.readModelData(record),
+                    reader,
+                    spent,
+                  );
+                  // The other reader fell back to the same company first.
+                  if (!allowed.includes(choice)) continue;
+                  await save(record, seen, backend.sealed, choice.model);
+                  done = true;
+                } catch (error) {
+                  if (!(error instanceof OutOfUsage)) throw error;
+                  spent.add(choice.model);
+                  said = error.message;
+                }
+              }
             } else {
               const handout = await handOut(context, settings, record, data);
               fresh.add(handout);

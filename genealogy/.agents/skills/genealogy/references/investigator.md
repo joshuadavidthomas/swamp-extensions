@@ -77,7 +77,9 @@ Then save what you did, or the next agent will repeat it:
 Their traps are in [archives.md](archives.md).
 
 - `familysearch`: `search_text`, then `open_page` with the `ark` for the automatic
-  transcript, which is a clue. For a page that matters, queue `download` with the
+  transcript, which is a clue. `open_image` takes an `ark` and an image number, and
+  goes to that image of the same film. Use it to step through a book: work out from
+  the page numbers how far to jump, then go one at a time. For a page that matters, queue `download` with the
   ark as its `id`, and `fileAs`, so the scan itself gets read.
 - `findagrave`: `search` by `last` with a `place` or a `cemetery`, then
   `open_memorial` for what looks right. That lists every photo and its kind. Queue

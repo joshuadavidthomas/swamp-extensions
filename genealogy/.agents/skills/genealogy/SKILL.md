@@ -91,6 +91,8 @@ to three times. In T3 Code, use
   A cheaper model is fine, and lets more of them run.
 - The two readers should come from different companies, because models from one
   company tend to share mistakes.
+  Give each reader `fallbacks` for when its model is out of usage. A fallback from
+  the same company as the other reading is passed over.
 - The judge should be the strongest model there is, and not the one that
   investigated.
 

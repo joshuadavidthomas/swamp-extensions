@@ -19,6 +19,7 @@ export const SITES: Record<string, Site> = {
     jobs: {
       search_text: familysearch.methods.search_text.arguments,
       open_page: familysearch.methods.open_page.arguments,
+      open_image: familysearch.methods.open_image.arguments,
       download: familysearch.methods.download.arguments,
     },
   },

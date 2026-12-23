@@ -32,8 +32,9 @@ export async function askAntigravity(
   },
   program?: string[],
 ): Promise<{ output: string; outOfUsage: boolean }> {
+  const command = program ?? [await findAntigravity()];
   const { out, err } = await runCommand([
-    ...(program ?? [await findAntigravity()]),
+    ...command,
     ...["--settings", JSON.stringify({ permissions: { deny: DENY } })],
     "--sandbox",
     "--no-server",
@@ -57,8 +58,19 @@ export async function askAntigravity(
   const said = [result?.status, result?.error, err].filter(Boolean)
     .map((part) => typeof part === "string" ? part : JSON.stringify(part))
     .join(": ").slice(-500) || "Antigravity said nothing.";
-  if (!OUT_OF_USAGE.test(said)) throw new Error(said);
-  return { output: said, outOfUsage: true };
+  if (OUT_OF_USAGE.test(said) || await isEmpty(command, signal)) {
+    return { output: said, outOfUsage: true };
+  }
+  throw new Error(said);
+}
+
+/** Its own error may not say why it stopped, but its usage report does. */
+async function isEmpty(command: string[], signal: AbortSignal) {
+  const { out } = await runCommand([...command, "usage"], {
+    signal,
+    minutes: 1,
+  });
+  return /^Gemini Models\t.*\t0%/m.test(out);
 }
 
 type Event = {

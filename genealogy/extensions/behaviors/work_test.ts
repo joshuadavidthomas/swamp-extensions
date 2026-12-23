@@ -122,6 +122,8 @@ Deno.test("a second reader reads only what needs one, and nobody reads twice", (
   const unsure = [...print, reading("r1", { hard: true })];
   assertEquals([go(unsure, 1), go(unsure, 2)], [false, true]);
   const seen = [...will, reading("r9", { blind: false }), reading("r2")];
+  // Whichever model it used last time, it has had its turn.
+  assertEquals(go([...will, reading("r1 (some model)")], 1), false);
   assertEquals([go(seen, 1), go(seen, 2)], [true, false]);
   assertEquals(go([cited()], 1), false);
   assertEquals(go(will, 1, { notBefore: minutes(5) }), false);

@@ -6,7 +6,7 @@ import { runCommand } from "./command.ts";
 import type { Context } from "./runtime.ts";
 
 /** Who does the reading. The reader itself never needs to know. */
-export const ReaderSettings = z.object({
+const Choice = z.object({
   provider: z.enum(["claude", "codex", "antigravity", "handout", "command"])
     .default("claude")
     .describe(
@@ -19,6 +19,13 @@ export const ReaderSettings = z.object({
     .describe("For claude, codex and antigravity"),
   agentVersion: z.string().optional().describe(
     "For claude: the Claude Code version to run",
+  ),
+});
+export type Choice = z.infer<typeof Choice>;
+
+export const ReaderSettings = Choice.extend({
+  fallbacks: z.array(Choice).default([]).describe(
+    "Who reads instead while the first choice is out of usage, best first. One from the same company as the scan's other reading is passed over",
   ),
   startWith: z.record(z.string(), z.unknown()).default({}).describe(
     "For handout: how to start the agent, passed on to whoever does. For T3 Code, a delegate_task target",
@@ -52,8 +59,17 @@ export type BackendContext = Pick<
   "runModel" | "readModelData" | "signal" | "definition"
 >;
 
+/** Models from one company tend to share mistakes, so they count as one. */
+export const makerOf = (model: string) =>
+  [
+    ["Anthropic", /claude/i],
+    ["OpenAI", /gpt|astra|codex/i],
+    ["Google", /gemini/i],
+  ].find(([, names]) => (names as RegExp).test(model))?.[0] as string ??
+    model;
+
 export function backendFor(
-  settings: ReaderSettings,
+  settings: Choice & Pick<ReaderSettings, "command">,
   context: BackendContext,
 ): Backend {
   switch (settings.provider) {
@@ -118,7 +134,7 @@ const NOT_FOR_READERS = [
 ];
 
 function claude(
-  { agentVersion, model, effort }: ReaderSettings,
+  { agentVersion, model, effort }: Choice,
   context: BackendContext,
 ): Backend {
   if (!agentVersion) throw new Error("Set agentVersion for this reader.");
@@ -173,7 +189,7 @@ const TEMPORARY = 75;
 
 /** Any program at all: a script for one model's API, or another agent. */
 function command(
-  { command: parts, model }: ReaderSettings,
+  { command: parts, model }: Choice & Pick<ReaderSettings, "command">,
   context: BackendContext,
 ): Backend {
   if (!parts?.length) throw new Error("Set command for this reader.");

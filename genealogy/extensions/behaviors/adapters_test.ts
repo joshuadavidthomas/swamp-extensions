@@ -22,7 +22,7 @@ import type { Context, StoredRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
 import { behavior as question } from "./question.ts";
-import { behavior as reader } from "./reader.ts";
+import { behavior as reader, choicesFor } from "./reader.ts";
 
 type Call = Parameters<Context["runModel"]>[0];
 type Data = StoredRecord["attributes"];
@@ -297,6 +297,33 @@ Deno.test("only the readers we lock down count as sealed", () => {
   // Each says what it is missing, before any scan is prepared.
   assertThrows(() => reading({}), Error, "agentVersion");
   assertThrows(() => reading({ provider: "command" }), Error, "command");
+});
+
+Deno.test("a fallback never repeats the company behind the other reading", () => {
+  const settings = ReaderSettings.parse({
+    provider: "antigravity",
+    model: "gemini-9",
+    fallbacks: [
+      { provider: "claude", agentVersion: "1", model: "claude-9" },
+      { provider: "codex", model: "gpt-9" },
+    ],
+  });
+  const next = (readings: string[], ...spent: string[]) =>
+    choicesFor(
+      settings,
+      readings.map((reader) =>
+        item("will", "reading", { reader, text: "x", blind: true, at: "2026" })
+      ),
+      "reader-2",
+      new Set(spent),
+    ).map((c) => c.model);
+  assertEquals(next([]), ["gemini-9", "claude-9", "gpt-9"]);
+  assertEquals(next(["reader-1 (gpt-8)"], "gemini-9"), ["claude-9"]);
+  assertEquals(next(["reader-1 (claude-8)"], "gemini-9"), ["gpt-9"]);
+  assertEquals(
+    next(["reader-1 (claude-8)", "Bob (gpt-8)"], "gemini-9"),
+    [],
+  );
 });
 
 Deno.test("the Claude reader may only open files", async () => {
@@ -740,11 +767,13 @@ Deno.test("everyone who asks a site for something waits out the same rest", asyn
 
 Deno.test("opening a page directly leaves the site its rest", async () => {
   const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  let ark = "3:1:AAAA-BBBB";
   DRIVERS.fake = {
     downloadsFolder: () => "/fake",
     isOffline: () => false,
     run: () =>
       Promise.resolve({
+        ark,
         image: "7",
         text: "SKIP TO DETAILS PANEL\nA book\nLEARN MORE\nSome old words",
       }),
@@ -752,20 +781,25 @@ Deno.test("opening a page directly leaves the site its rest", async () => {
   Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
   try {
     const saved: Record<string, Data> = {};
-    await familysearch.methods.open_page.execute(
-      { ark: "3:1:AAAA-BBBB", again: false },
-      {
-        signal,
-        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-        writeResource: (_: string, name: string, data: Data) => {
-          saved[name] = data;
-          return Promise.resolve({ name });
-        },
-      } as unknown as Context,
-    );
+    const context = {
+      signal,
+      readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+      writeResource: (_: string, name: string, data: Data) => {
+        saved[name] = data;
+        return Promise.resolve({ name });
+      },
+    } as unknown as Context;
+    const { open_page, open_image } = familysearch.methods;
+    await open_page.execute({ ark, again: false }, context);
     assertEquals(saved["page-3-1-aaaa-bbbb"].machineText, "Some old words");
     const rest = Date.parse(String(saved.visit.until)) - Date.now();
     assertEquals(rest > 4_000 && rest <= 10_000, true);
+    // A page reached by its number is saved under its own ark.
+    delete saved.visit;
+    const from = ark;
+    ark = "3:1:CCCC-DDDD";
+    await open_image.execute({ ark: from, image: 7 }, context);
+    assertEquals(saved["page-3-1-cccc-dddd"].ark, ark);
   } finally {
     delete DRIVERS.fake;
     if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");

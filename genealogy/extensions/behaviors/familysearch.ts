@@ -35,6 +35,10 @@ const Open = z.object({
   ark: Ark,
   again: z.boolean().default(false).describe("Open it even if it is saved"),
 });
+const OpenImage = z.object({
+  ark: Ark.describe("Any image in the same film or book"),
+  image: z.number().int().min(1).describe("The image to go to, by number"),
+});
 const GetPage = z.object({
   id: Ark.describe("The image's ark, as open_page takes it"),
   by: z.string(),
@@ -73,12 +77,31 @@ const result = {
 };
 return result;`;
 
-const openScript = (url: string) => `
+/** With `image`, go on from there to that image of the same film. */
+const openScript = (url: string, image?: number) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
 const text = () => page.evaluate(() => document.body.innerText);
 await until(() => /LEARN MORE/.test(document.body.innerText));
 await page.waitForTimeout(2000);
+const image = ${image ?? null};
+const box = page.locator("input[type=number]").first();
+if (image !== null && /LEARN MORE/.test(await text())) {
+  const most = Number(await box.getAttribute("max"));
+  if (image > most) throw new Error("This film has only " + most + " images.");
+  if (await box.inputValue() !== String(image)) {
+    const from = page.url();
+    await box.fill(String(image));
+    await box.press("Enter");
+    for (let i = 0; i < 20 && page.url() === from; i++) await page.waitForTimeout(500);
+    if (page.url() === from) throw new Error("The site didn't go to image " + image + ".");
+    // The old page's words stay up for a moment.
+    await page.waitForTimeout(4000);
+    await until(() => /LEARN MORE/.test(document.body.innerText));
+    await page.waitForTimeout(1000);
+  }
+}
 const result = {
+  ark: /3:1:[A-Z0-9-]+/.exec(page.url())?.[0] ?? "",
   text: await text(),
   image: await page.evaluate(() => document.querySelector("input[type=number]")?.value ?? ""),
 };
@@ -102,9 +125,62 @@ await dialog.getByRole("button", { name: "Download", exact: true }).click();
 await page.waitForTimeout(4000);
 return { loaded, title, text: (await text()).slice(-3000) };`;
 
+async function openAndSave(context: Context, from: string, number?: number) {
+  await checkHold(context, "search");
+  const address = (ark: string) =>
+    `https://www.familysearch.org/ark:/61903/${ark}`;
+  const { found, handles } = await visit(
+    context,
+    "search",
+    () =>
+      browse(
+        openScript(`${address(from)}?view=fullText&lang=en`, number),
+        context.signal,
+      ),
+  );
+  const { ark, text, image } = z.object({
+    ark: z.string(),
+    text: z.string(),
+    image: z.string(),
+  }).parse(found);
+  const body =
+    /LEARN MORE\s+(?:Show Translation\s+)?([\s\S]+?)\s*(?:Feedback)?\s*$/
+      .exec(text)?.[1];
+  const title = /SKIP TO DETAILS PANEL\s+(.+)/.exec(text)?.[1];
+  if (!body || !title) {
+    const blocked = blockIn(text);
+    if (blocked) {
+      return {
+        dataHandles: [
+          ...handles,
+          await writeHold(context, "search", blocked),
+        ],
+      };
+    }
+    throw new Error(
+      `The page did not show a transcript. Nothing saved.${
+        number ? ` Image ${number} is ${ark}.` : ""
+      }`,
+    );
+  }
+  return {
+    dataHandles: [
+      ...handles,
+      await context.writeResource("page", `page-${slug(ark)}`, {
+        ark,
+        url: address(ark),
+        title,
+        image,
+        machineText: body,
+        at: now(),
+      }),
+    ],
+  };
+}
+
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.23.5",
+  version: "2026.12.23.6",
   description:
     "Search FamilySearch's full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -153,48 +229,16 @@ export const behavior = {
         if (!args.again && await context.readResource(name)) {
           return { dataHandles: [] };
         }
-        await checkHold(context, "search");
-        const url = `https://www.familysearch.org/ark:/61903/${args.ark}`;
-        const { found, handles } = await visit(
-          context,
-          "search",
-          () =>
-            browse(openScript(`${url}?view=fullText&lang=en`), context.signal),
-        );
-        const { text, image } = z.object({
-          text: z.string(),
-          image: z.string(),
-        }).parse(found);
-        const body =
-          /LEARN MORE\s+(?:Show Translation\s+)?([\s\S]+?)\s*(?:Feedback)?\s*$/
-            .exec(text)?.[1];
-        const title = /SKIP TO DETAILS PANEL\s+(.+)/.exec(text)?.[1];
-        if (!body || !title) {
-          const blocked = blockIn(text);
-          if (blocked) {
-            return {
-              dataHandles: [
-                ...handles,
-                await writeHold(context, "search", blocked),
-              ],
-            };
-          }
-          throw new Error("The page did not show a transcript. Nothing saved.");
-        }
-        return {
-          dataHandles: [
-            ...handles,
-            await context.writeResource("page", name, {
-              ark: args.ark,
-              url,
-              title,
-              image,
-              machineText: body,
-              at: now(),
-            }),
-          ],
-        };
+        return await openAndSave(context, args.ark);
       },
+    },
+    open_image: {
+      kind: "update",
+      description:
+        "Go to an image by its number in the same film, and save it as open_page does. For stepping through a book",
+      arguments: OpenImage,
+      execute: (args: z.infer<typeof OpenImage>, context: Context) =>
+        openAndSave(context, args.ark, args.image),
     },
     download: {
       kind: "update",
