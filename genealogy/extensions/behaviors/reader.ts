@@ -265,15 +265,16 @@ async function tellMain(
   handouts: Handout[],
 ): Promise<boolean> {
   const asDesk = { ...context, globalArgs: {} };
-  const { notifier: config } = await savedSettings(asDesk);
-  const notifier = notifierFor(config, context);
+  const { notifier: config, repository } = await savedSettings(asDesk);
+  const repoDir = repository ?? context.repoDir;
+  const notifier = notifierFor(config, { ...context, repoDir });
   if (!notifier || !to) return false;
   const reader = context.definition.name;
   const failed = await notifier.send({
     to,
     role: "main",
     question: reader,
-    message: handoutMessage(reader, handouts, context.repoDir),
+    message: handoutMessage(reader, handouts, repoDir),
   });
   // Not told, so the next run tries again. The desk lists them meanwhile.
   return failed === null;

@@ -10,6 +10,9 @@ export const DeskSettings = z.object({
   notifier: NotifierConfig.default({ kind: "none" }).describe(
     "How agents are told their results are in",
   ),
+  repository: z.string().optional().describe(
+    "Full path of the folder agents should run Swamp in. Needed when `swamp serve` runs from a separate clone, since no other command can run there",
+  ),
 });
 export type DeskSettings = z.infer<typeof DeskSettings>;
 

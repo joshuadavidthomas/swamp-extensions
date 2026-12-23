@@ -233,6 +233,7 @@ function waiting(
   mainNow: string,
   dead = false,
   notifier: Record<string, unknown> = { kind: "t3code" },
+  repository?: string,
 ) {
   const saved: Record<string, Record<string, unknown>> = {
     investigation: {
@@ -260,7 +261,7 @@ function waiting(
         name === "desk"
           ? [
             item("desk", "desk", { mainThread: mainNow }),
-            item("desk", "settings", { notifier }),
+            item("desk", "settings", { notifier, repository }),
           ]
           : [],
       ),
@@ -297,6 +298,21 @@ Deno.test("each batch of results wakes the investigator once", async () => {
     2,
     [],
   ]);
+});
+
+Deno.test("a wake message names the folder agents can run Swamp in", async () => {
+  const note = async (repository?: string) => {
+    const { saved, wake } = waiting(
+      "main-1",
+      false,
+      { kind: "none" },
+      repository,
+    );
+    await wake();
+    return (saved.investigation.lastWake as unknown as { note: string }).note;
+  };
+  assertEquals((await note()).endsWith("in /family."), true);
+  assertEquals((await note("/work")).endsWith("in /work."), true);
 });
 
 Deno.test("results go to the main thread when the investigator is gone", async () => {

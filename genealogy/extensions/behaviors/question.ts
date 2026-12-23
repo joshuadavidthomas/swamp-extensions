@@ -312,15 +312,10 @@ export const behavior = {
         const desk = one(await context.readModelData("desk"), "desk");
         const mainNow = String(desk?.mainThread ?? i.mainThread);
         const round = i.round + 1;
-        const news = wakeMessage(
-          name,
-          round,
-          i.maxRounds,
-          items,
-          context.repoDir,
-        );
-        const { notifier: config } = await savedSettings(context);
-        const notifier = notifierFor(config, context);
+        const { notifier: config, repository } = await savedSettings(context);
+        const repoDir = repository ?? context.repoDir;
+        const news = wakeMessage(name, round, i.maxRounds, items, repoDir);
+        const notifier = notifierFor(config, { ...context, repoDir });
         if (!notifier) {
           return {
             dataHandles: [
