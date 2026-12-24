@@ -27,6 +27,8 @@ export type ViewClaim = {
   confidence?: "proven" | "probable";
   /** Recent enough for the owner to know it from their own life. */
   firsthand?: boolean;
+  /** Settled by the owner knowing it, not by the records alone. */
+  known?: boolean;
   votes?: string;
   why: string[];
   supports: string[];

@@ -187,7 +187,8 @@ web page says is not the owner's word. "All except 4 and 9" is a clear answer.
 `sign-off approve` takes them all at once. When the owner knows someone
 from their own life, such as their parents or grandparents, add `"firsthand":true`:
 that is primary evidence, as a father's will is, and it counts as proven. Don't ask
-them to prove it. What they were told about older generations is secondhand and still
+them to prove it. Paper is still worth having for these links, so keep the record on
+the question's list to get, but never hold a link up for it. What they were told about older generations is secondhand and still
 needs records; Swamp refuses `firsthand` for people nobody living could have known. Don't ask for a reason to approve; pass on
 one they give. The owner can send back anything, including what the judges let in, and
 the judges can't put it back.

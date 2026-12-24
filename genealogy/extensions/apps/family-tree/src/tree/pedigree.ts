@@ -19,6 +19,8 @@ export function linkNote(claim: ViewClaim): string {
     case "signed_off":
       return claim.confidence === "probable"
         ? "approved as probable"
+        : claim.known
+        ? "known firsthand"
         : "";
     case "ready":
       return "waiting for review";

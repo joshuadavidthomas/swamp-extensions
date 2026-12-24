@@ -51,6 +51,9 @@ export const View = z.object({
     firsthand: z.boolean().default(false).describe(
       "Recent enough for the owner to know it from their own life",
     ),
+    known: z.boolean().default(false).describe(
+      "Settled by the owner knowing it firsthand, not by the records alone",
+    ),
     votes: z.string().optional(),
     why: z.array(z.string()),
     supports: z.array(z.string()).describe("Records cited for it"),
@@ -151,6 +154,7 @@ export function buildView(
       approvedBy: c.status === "signed_off" ? c.decision?.from : undefined,
       confidence: confidenceOf(c),
       firsthand: canKnowFirsthand(file, c, tree.at),
+      known: c.status === "signed_off" && c.decision?.firsthand === true,
       votes: c.ruling?.votes,
       why: c.why.slice(0, MOST_REASONS),
       supports: cited("supports"),
