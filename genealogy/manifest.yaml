@@ -32,6 +32,7 @@ behaviors:
   - extensions/behaviors/runner.ts
   - extensions/behaviors/reader.ts
   - extensions/behaviors/desk.ts
+  - extensions/behaviors/bulk.ts
 skills:
   - genealogy
 additionalFiles:
