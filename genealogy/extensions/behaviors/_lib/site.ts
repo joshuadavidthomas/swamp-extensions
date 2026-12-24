@@ -46,9 +46,17 @@ type Hold = z.infer<typeof Hold>;
 /** A site can limit downloads while its search still works. */
 type Held = "search" | "download";
 
-/** Start short. Double it each time the site still says no, up to 4 hours. */
-export function holdMinutes(last: Hold | null, at: Date): number {
-  const recent = last && at.getTime() - Date.parse(last.until) < 2 * 3_600_000;
+/**
+ * Start short. Double it each time the site still says no, up to 4 hours. Once
+ * something has been saved again, a new refusal starts over.
+ */
+export function holdMinutes(
+  last: Hold | null,
+  at: Date,
+  lastSaved = "",
+): number {
+  const recent = last && lastSaved < last.at &&
+    at.getTime() - Date.parse(last.until) < 2 * 3_600_000;
   return recent ? Math.min(Math.max(last.minutes * 2, 5), 240) : 5;
 }
 
@@ -179,6 +187,21 @@ export async function visit<G, T>(
   };
 }
 
+/**
+ * When a site that allows so many downloads an hour takes the next one. Refused
+ * tries count too. Null: now.
+ */
+export function nextAllowed(
+  tries: string[],
+  perHour: number,
+  at: Date,
+): string | null {
+  const oldest = [...tries].sort().at(-perHour);
+  if (!oldest) return null;
+  const until = Date.parse(oldest) + 3_600_000;
+  return until > at.getTime() ? new Date(until).toISOString() : null;
+}
+
 async function readHold<G>(context: Context<G>, what: Held) {
   const stored = await context.readResource(`hold-${what}`);
   return stored ? Hold.parse(stored) : null;
@@ -202,8 +225,10 @@ export async function writeHold<G>(
   what: Held,
   reason: string,
   told = true,
+  lastSaved = "",
 ) {
-  const minutes = holdMinutes(await readHold(context, what), new Date());
+  const last = await readHold(context, what);
+  const minutes = holdMinutes(last, new Date(), lastSaved);
   return await context.writeResource("hold", `hold-${what}`, {
     until: new Date(Date.now() + minutes * 60_000).toISOString(),
     minutes,
@@ -432,7 +457,8 @@ export function refusalIn(answers: Answer[]): string | null {
  * arrives, whatever the site says. The script returns
  * { loaded, title, text }, and can add `answers` and `locked`, the site's words
  * for a page it lets nobody download here. `gap` is how many minutes to leave
- * between downloads, without holding up searches.
+ * between downloads, and `perHour` how many a site allows. Neither holds up
+ * searches.
  */
 export async function download(
   context: Context,
@@ -440,9 +466,10 @@ export async function download(
   url: string,
   script: string,
   named: RegExp,
-  { pace, gap, fits = () => true }: {
+  { pace, gap, perHour, fits = () => true }: {
     pace?: Pace;
     gap?: number;
+    perHour?: number;
     /** Whether a file's name goes with the page's title. */
     fits?: (file: string, title: string) => boolean;
   } = {},
@@ -469,8 +496,16 @@ export async function download(
     locked: z.string().nullable().default(null),
   }).parse(found);
   files = files.filter((file) => fits(basename(file), title));
-  if (gap) {
-    const until = new Date(Date.now() + gap * 60_000).toISOString();
+  const earlier = (await context.readModelData(
+    context.definition.name,
+    "download",
+  )).map((d) => Download.parse(d.attributes));
+  const until = gap
+    ? new Date(Date.now() + gap * 60_000).toISOString()
+    : perHour
+    ? nextAllowed([...earlier.map((d) => d.at), now()], perHour, new Date())
+    : null;
+  if (until) {
     handles.push(
       await context.writeResource("rest", "rest-download", { until }),
     );
@@ -518,11 +553,7 @@ export async function download(
       : locked
       ? `This page can't be downloaded here: ${locked}`
       : NOTHING);
-  const silent = reason === NOTHING && silentRefusal(
-    id,
-    (await context.readModelData(context.definition.name, "download"))
-      .map((d) => Download.parse(d.attributes)),
-  );
+  const silent = reason === NOTHING && silentRefusal(id, earlier);
   return {
     dataHandles: [
       await save({
@@ -538,6 +569,8 @@ export async function download(
             "download",
             limit ?? "Two files in a row never arrived",
             !silent,
+            earlier.filter((d) => d.status === "saved").map((d) => d.at).sort()
+              .at(-1),
           ),
         ]
         : []),

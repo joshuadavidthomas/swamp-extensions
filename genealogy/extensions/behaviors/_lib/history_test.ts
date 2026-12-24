@@ -1,6 +1,12 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { type Asked, compare, type Past, soundex } from "./history.ts";
-import { arrivals, holdMinutes, refusalIn, silentRefusal } from "./site.ts";
+import {
+  arrivals,
+  holdMinutes,
+  nextAllowed,
+  refusalIn,
+  silentRefusal,
+} from "./site.ts";
 import { scanType } from "./scan.ts";
 
 const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
@@ -160,4 +166,15 @@ Deno.test("a pause starts at 5 minutes and doubles while the site says no", () =
   assertEquals(holdMinutes(hold(240), soon), 240);
   assertEquals(holdMinutes(hold(0), soon), 5);
   assertEquals(holdMinutes(hold(240), new Date("2026-12-02T12:00:00Z")), 5);
+  assertEquals(holdMinutes(hold(40), soon, "2026-12-01T11:30:00Z"), 80);
+  assertEquals(holdMinutes(hold(40), soon, "2026-12-01T12:00:30Z"), 5);
+});
+
+Deno.test("a site with an hourly limit is left alone until the hour frees a place", () => {
+  const at = new Date("2026-12-01T12:00:00Z");
+  const tries = ["11:50", "10:30", "11:20", "11:40"]
+    .map((t) => `2026-12-01T${t}:00.000Z`);
+  assertEquals(nextAllowed(tries, 3, at), "2026-12-01T12:20:00.000Z");
+  assertEquals(nextAllowed(tries, 4, at), null);
+  assertEquals(nextAllowed(tries, 5, at), null);
 });

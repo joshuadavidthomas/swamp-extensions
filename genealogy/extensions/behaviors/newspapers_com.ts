@@ -90,6 +90,9 @@ return await page.evaluate(() => {
   };
 });`;
 
+/** The site refuses the 31st in an hour. A few are left for the owner. */
+const DOWNLOADS_AN_HOUR = 27;
+
 const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
 const loaded = await until(() => document.querySelector("#btn-print"));
@@ -110,7 +113,7 @@ return { loaded, title, text: (await text()).slice(-3000), answers };`;
 
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
-  version: "2026.12.24.3",
+  version: "2026.12.24.4",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -147,7 +150,9 @@ export const behavior = {
         const url = `https://www.newspapers.com/image/${args.id}/`;
         // Such as Example_Times_1910_03_10_7.jpg
         const named = /_\d{4}_\d{2}_\d{2}_/;
-        return download(context, args, url, downloadScript(url), named);
+        return download(context, args, url, downloadScript(url), named, {
+          perHour: DOWNLOADS_AN_HOUR,
+        });
       },
     },
   },
