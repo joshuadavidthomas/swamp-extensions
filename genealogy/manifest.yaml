@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@josh/genealogy"
-version: "2026.12.24.2"
+version: "2026.12.24.3"
 license: MIT
 minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
@@ -8,7 +8,8 @@ paths:
   base: manifest
 description: |
   Genealogy with proof. Agents draft people, records and claims. A claim joins
-  the tree only when its evidence passes the rules and the family signs it off.
+  the tree only when its evidence passes the rules, and either judges from
+  different companies all find it proven or the family signs it off.
 
   Nothing else has to be installed. Add @swamp/agent-runner to read scans with
   Claude, and @josh/t3code to wake agents in T3 Code.

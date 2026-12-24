@@ -40,10 +40,15 @@ const Position = z.object({
   name: z.string(),
   via: z.string().nullable().describe("Claim that puts them here"),
   confidence: Confidence.nullable(),
+  approvedBy: z.enum(["owner", "panel"]).nullable().default(null).describe(
+    "panel: the judges all found it proven, and the owner hasn't signed it",
+  ),
 });
 const Tree = z.object({
   proband: z.string(),
-  positions: z.array(Position).describe("Signed off all the way down"),
+  positions: z.array(Position).describe(
+    "Approved all the way down, by the owner or the judges",
+  ),
   drafts: z.array(Position.extend({ status: z.string() })).describe(
     "Where people would go if every open claim were signed off",
   ),
@@ -126,6 +131,9 @@ export function buildTree(
     name: nameOf(file, person),
     via: via?.claim.name ?? null,
     confidence: via?.claim.case?.confidence ?? null,
+    approvedBy: via?.claim.status === "signed_off"
+      ? via.claim.decision!.from
+      : null,
   });
   const inTree = walk(signed).map(position);
   const key = (p: { number: string; person: string }) =>
@@ -213,9 +221,13 @@ export function personPage(file: File, person: string): string {
       "",
       `## ${describe(file, claim.statement)}`,
       "",
-      `**${claim.status.replace("_", " ")}${
-        claim.case ? `, ${claim.case.confidence}` : ""
-      }.** ${claim.case?.argument ?? claim.reason}`,
+      `**${
+        claim.status === "signed_off" && claim.decision?.from === "panel"
+          ? "approved by the judges, not yet by the owner"
+          : claim.status.replace("_", " ")
+      }${claim.case ? `, ${claim.case.confidence}` : ""}.** ${
+        claim.case?.argument ?? claim.reason
+      }`,
       "",
     );
     for (const e of claim.evidence) {
@@ -231,6 +243,9 @@ export function personPage(file: File, person: string): string {
     }
     for (const { who, ruledOutBy } of claim.case?.rivals ?? []) {
       lines.push(`- Rival: ${who}. ${ruledOutBy || "Still possible."}`);
+    }
+    for (const d of claim.ruling?.dissent ?? []) {
+      lines.push(`- Judge who disagreed: ${d}`);
     }
     for (const u of claim.case?.unread ?? []) {
       lines.push(`- Not read yet: ${u}`);
@@ -251,9 +266,9 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.23.4",
+  version: "2026.12.24.1",
   description:
-    "The tree, worked out from signed-off claims, with drafts and the review list beside it.",
+    "The tree, worked out from approved claims, with drafts and the review list beside it.",
   globalArguments: GlobalArgs,
   resources: {
     tree: {

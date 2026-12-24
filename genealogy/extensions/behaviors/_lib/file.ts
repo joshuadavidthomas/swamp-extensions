@@ -12,6 +12,8 @@ import {
   type Status,
   statusOf,
 } from "./claim_rules.ts";
+import { tally, votesOn } from "./trial.ts";
+import { makerOf } from "./reader_backends.ts";
 import { type Standing, standingOf } from "./record_rules.ts";
 
 export type ByOwner = Map<string, StoredRecord[]>;
@@ -38,12 +40,20 @@ export function buildFile(
   const records = new Map(
     [...recordData].map(([name, data]) => [name, standingOf(data)]),
   );
-  const byClaim = new Map(decisions.map((d) => [d.claim, d]));
+  const byOwner = new Map(decisions.map((d) => [d.claim, d]));
   const claims = [...claimData].flatMap(([name, data]) => {
     const claim = readClaim(name, data);
-    return claim ? { ...claim, decision: byClaim.get(name) ?? null } : [];
+    return claim ? { ...claim, decision: latest(byOwner.get(name), data) } : [];
   });
   return { people, recordData, records, ...judgeAll(claims, records) };
+}
+
+/** The owner's word stands over the panel's, unless it was given earlier. */
+function latest(owner: Decision | undefined, data: StoredRecord[]) {
+  const stored = one(data, "admission");
+  const panel = stored ? Decision.parse(stored) : null;
+  if (!owner || !panel) return owner ?? panel;
+  return owner.decision === "sent_back" || owner.at >= panel.at ? owner : panel;
 }
 
 type Decided = Claim & { decision: Decision | null };
@@ -72,6 +82,12 @@ function judgeAll(claims: Decided[], records: File["records"]) {
     ),
   );
   return { claims: claims.map((c) => judge(c, ruledOut)), ruledOut };
+}
+
+/** The same file with one claim replaced. */
+export function withClaim(file: File, claim: Decided): File {
+  const claims = file.claims.map((c) => c.name === claim.name ? claim : c);
+  return { ...file, ...judgeAll(claims, file.records) };
 }
 
 /** The same file as it would stand if these decisions were made too. */
@@ -159,7 +175,18 @@ export const Review = z.object({
     says: z.string(),
     confidence: Confidence,
     why: z.array(z.string()).describe("Why it came back, if it did"),
+    votes: z.string().default("").describe("How a panel of judges voted"),
+    dissent: z.array(z.string()).default([]),
   })),
+  byPanel: z.array(z.object({ claim: z.string(), says: z.string() }))
+    .default([]).describe(
+      "In the tree because the judges all found it proven. The owner hasn't signed it",
+    ),
+  onTrial: z.array(z.object({
+    claim: z.string(),
+    says: z.string(),
+    judged: z.array(z.string()).describe("Companies whose model has voted"),
+  })).default([]).describe("Claims that need another judge"),
   needsWork: z.array(z.object({
     claim: z.string(),
     says: z.string(),
@@ -170,17 +197,41 @@ export const Review = z.object({
 
 /** What waits for a sign-off, and what isn't ready for one. */
 export function reviewLists(file: File): z.infer<typeof Review> {
-  const lists: z.infer<typeof Review> = { toReview: [], needsWork: [] };
+  const lists: z.infer<typeof Review> = {
+    toReview: [],
+    byPanel: [],
+    onTrial: [],
+    needsWork: [],
+  };
   for (const claim of file.claims) {
     const { name, status, why } = claim;
-    if (status === "signed_off" || status === "set_aside") continue;
+    if (status === "set_aside") continue;
     const says = describe(file, claim.statement);
+    const votes = votesOn(claim, file.records);
+    if (votes.length > 0 && !tally(votes)) {
+      const judged = votes.map((v) => makerOf(v.model));
+      lists.onTrial.push({ claim: name, says, judged });
+    }
+    if (status === "signed_off") {
+      if (claim.decision?.from === "panel") {
+        lists.byPanel.push({ claim: name, says });
+      }
+      continue;
+    }
     const waiting = status === "ready" ||
       status === "changed" &&
         problemsWith(claim, file.records, file.ruledOut).length === 0;
     if (waiting) {
       const { confidence } = claim.case!;
-      lists.toReview.push({ claim: name, says, confidence, why });
+      const ruling = claim.ruling?.at === claim.case!.at ? claim.ruling : null;
+      lists.toReview.push({
+        claim: name,
+        says,
+        confidence,
+        why: ruling?.note ? [...why, ruling.note] : why,
+        votes: ruling?.votes ?? "",
+        dissent: ruling?.dissent ?? [],
+      });
     } else lists.needsWork.push({ claim: name, says, status, why });
   }
   return lists;

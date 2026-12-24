@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { one, type StoredRecord } from "./runtime.ts";
+import { all, one, type StoredRecord } from "./runtime.ts";
 import type { Standing } from "./record_rules.ts";
 
 export const Kind = z.enum([
@@ -69,8 +69,38 @@ export const Case = z.object({
 });
 export type Case = z.infer<typeof Case>;
 
+/** One judge's verdict. Judges don't see each other's until the panel decides. */
+export const Verdict = Case.omit({ confidence: true }).extend({
+  model: z.string().min(1).describe("The model judging, such as gpt-6.3-astra"),
+  vote: z.enum(["proven", "probable", "reject"]),
+  weakestPoint: z.string().min(1),
+  leads: z.array(z.object({
+    what: z.string().min(1).describe(
+      "The exact record, and what it would settle",
+    ),
+    promise: z.enum(["high", "medium", "low"]).default("medium"),
+  })).default([]).describe("What to look for if the panel rejects the claim"),
+  basis: z.string().describe("The evidence as it stood"),
+});
+export type Verdict = z.infer<typeof Verdict>;
+
+/** What a panel decided. */
+export const Ruling = z.object({
+  outcome: Verdict.shape.vote,
+  votes: z.string().describe('Such as "2-1"'),
+  unanimous: z.boolean(),
+  judges: z.array(z.string()),
+  dissent: z.array(z.string()).describe("What the outvoted judge objected to"),
+  admitted: z.boolean().describe("The panel let it into the tree"),
+  note: z.string().describe("Why a unanimous claim still waits for the owner"),
+  leadsFor: z.array(z.string()).describe("Questions given the judges' leads"),
+  at: z.string(),
+});
+export type Ruling = z.infer<typeof Ruling>;
+
 export const Decision = z.object({
   claim: z.string(),
+  from: z.enum(["owner", "panel"]).default("owner"),
   decision: z.enum(["approved", "sent_back"]),
   by: z.string(),
   reason: z.string(),
@@ -88,6 +118,8 @@ export type Claim = {
   evidence: Evidence[];
   case: Case | null;
   setAside: { reason: string; at: string } | null;
+  verdicts: Verdict[];
+  ruling: Ruling | null;
 };
 
 export function readClaim(name: string, data: StoredRecord[]): Claim | null {
@@ -95,6 +127,7 @@ export function readClaim(name: string, data: StoredRecord[]): Claim | null {
   if (!proposal) return null;
   const setAside = one(data, "setAside");
   const stored = one(data, "case");
+  const ruling = one(data, "ruling");
   return {
     name,
     statement: Statement.parse(proposal.statement),
@@ -105,6 +138,8 @@ export function readClaim(name: string, data: StoredRecord[]): Claim | null {
     setAside: setAside
       ? { reason: String(setAside.reason), at: String(setAside.at) }
       : null,
+    verdicts: all(data, "verdict").map((v) => Verdict.parse(v)),
+    ruling: ruling ? Ruling.parse(ruling) : null,
   };
 }
 
@@ -237,6 +272,13 @@ export function statusOf(
   }
   if (decision?.decision === "sent_back" && decision.at >= readyAt) {
     return { status: "sent_back", why: [decision.reason] };
+  }
+  const { ruling } = claim;
+  if (ruling?.outcome === "reject" && ruling.at >= readyAt) {
+    return {
+      status: "draft",
+      why: [`Judges rejected it ${ruling.votes}. ${ruling.note}`.trim()],
+    };
   }
   const problems = problemsWith(claim, records, ruledOut);
   if (decision?.decision === "approved") {

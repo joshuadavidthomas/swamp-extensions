@@ -7,10 +7,21 @@ import {
   now,
   slug,
 } from "./_lib/runtime.ts";
-import { Case, Evidence, problemsWith, Statement } from "./_lib/claim_rules.ts";
+import {
+  Case,
+  Decision,
+  Evidence,
+  problemsWith,
+  Ruling,
+  Statement,
+  Verdict,
+} from "./_lib/claim_rules.ts";
 import { describe, identities, loadFile } from "./_lib/file.ts";
 import { loadSearches } from "./_lib/history.ts";
-import { packet } from "./_lib/packet.ts";
+import { packet, questionsAbout } from "./_lib/packet.ts";
+import { cannotVote, hear } from "./_lib/panel.ts";
+import { makerOf } from "./_lib/reader_backends.ts";
+import { evidenceNow } from "./_lib/trial.ts";
 
 const Proposal = z.object({
   statement: Statement,
@@ -37,13 +48,19 @@ const Packet = z.object({
 const Propose = Proposal.omit({ at: true });
 const Cite = Evidence.omit({ at: true });
 const MarkReady = Case.omit({ at: true });
+const PacketArgs = z.object({
+  forJudge: z.boolean().default(false).describe(
+    "Leave out what any earlier judge said",
+  ),
+});
+const GiveVerdict = Verdict.omit({ at: true, basis: true });
 const SetAsideArgs = SetAside.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
-    "One statement, with the evidence for and against it. It counts only once signed off.",
+    "One statement, with the evidence for and against it. It counts once the judges all find it proven, or the owner signs it off.",
   globalArguments: z.object({}),
   resources: {
     proposal: {
@@ -59,6 +76,21 @@ export const behavior = {
     case: {
       description: "The argument for accepting it",
       schema: Case,
+      ...KEEP_EVERYTHING,
+    },
+    verdict: {
+      description: "What one judge decided, and why",
+      schema: Verdict,
+      ...KEEP_EVERYTHING,
+    },
+    ruling: {
+      description: "What the judges decided between them",
+      schema: Ruling,
+      ...KEEP_EVERYTHING,
+    },
+    admission: {
+      description: "The judges letting it into the tree",
+      schema: Decision,
       ...KEEP_EVERYTHING,
     },
     packet: {
@@ -78,8 +110,8 @@ export const behavior = {
       kind: "update",
       description:
         "Lay out everything needed to judge or sign off this claim: readings, scans, uncited records that name them, and what was already tried",
-      arguments: z.object({}),
-      execute: async (_args: Record<string, never>, context: Context) => {
+      arguments: PacketArgs,
+      execute: async (args: z.infer<typeof PacketArgs>, context: Context) => {
         const name = context.definition.name;
         const [file, questions, searches] = await Promise.all([
           loadFile(context),
@@ -93,7 +125,7 @@ export const behavior = {
         const folder = join(
           Deno.env.get("TMPDIR") ?? "/tmp",
           "genealogy-packets",
-          name,
+          args.forJudge ? `${name}--judge` : name,
         );
         await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
         const scans = new Map<string, string[]>();
@@ -125,15 +157,21 @@ export const behavior = {
         const page = join(folder, "packet.md");
         await Deno.writeTextFile(
           page,
-          packet(file, name, { questions, ...searches }, scans),
+          packet(
+            file,
+            name,
+            { questions, ...searches },
+            scans,
+            args.forJudge,
+          ),
         );
         return {
           dataHandles: [
             await context.writeResource("packet", "packet", {
               page,
               scans: [...scans.values()].flat(),
-              status: claim.status,
-              why: claim.why,
+              status: args.forJudge ? "being judged" : claim.status,
+              why: args.forJudge ? [] : claim.why,
               at: now(),
             }),
           ],
@@ -203,7 +241,7 @@ export const behavior = {
     mark_ready: {
       kind: "update",
       description:
-        "Make the case and put it on the sign-off list. Refused until the evidence passes the rules",
+        "Put it on the owner's list without a panel, when they ask for that. Refused until the evidence passes the rules",
       arguments: MarkReady,
       execute: async (args: z.infer<typeof MarkReady>, context: Context) => {
         const file = await loadFile(context);
@@ -227,6 +265,81 @@ export const behavior = {
         return {
           dataHandles: [await context.writeResource("case", "case", stored)],
         };
+      },
+    },
+    verdict: {
+      kind: "update",
+      description:
+        "Give one judge's verdict. Two judges from different companies decide it, or a third if they differ. All finding it proven lets it into the tree",
+      arguments: GiveVerdict,
+      execute: async (
+        args: z.infer<typeof GiveVerdict>,
+        context: Context,
+      ) => {
+        const { name } = context.definition;
+        const file = await loadFile(context);
+        const claim = file.claims.find((c) => c.name === name);
+        if (!claim) throw new Error("Propose the claim first.");
+        const verdict = Verdict.parse({
+          ...args,
+          basis: evidenceNow(claim, file.records),
+          at: now(),
+        });
+        const refused = cannotVote(file, claim, verdict);
+        if (refused) throw new Error(refused);
+        const { ruling, case: agreed, admission, leads } = hear(
+          file,
+          name,
+          verdict,
+        );
+        const handles = [
+          await context.writeResource(
+            "verdict",
+            `verdict-${slug(makerOf(verdict.model))}`,
+            verdict,
+          ),
+        ];
+        if (agreed) {
+          handles.push(await context.writeResource("case", "case", agreed));
+        }
+        if (admission) {
+          handles.push(
+            await context.writeResource("admission", "admission", admission),
+          );
+        }
+        if (!ruling) return { dataHandles: handles };
+        if (leads.length > 0) {
+          const asked = questionsAbout(
+            claim,
+            await context.queryData(
+              `modelType == "@josh/genealogy/question" && dataType == "resource"`,
+            ),
+          );
+          const failed: string[] = [];
+          for (const { question } of asked) {
+            for (const [i, lead] of leads.entries()) {
+              const result = await context.runModel({
+                modelType: "@josh/genealogy/question",
+                name: question,
+                method: "add_lead",
+                arguments: {
+                  ...lead,
+                  id: `judges-${verdict.at.slice(0, 10)}-${i + 1}-${name}`,
+                  from: `the judges of ${name}`,
+                },
+              });
+              if (!result.ok) failed.push(result.error.message);
+            }
+            ruling.leadsFor.push(question);
+          }
+          if (asked.length === 0 || failed.length > 0) {
+            ruling.note += ` Leads not passed on: ${
+              failed.join("; ") || "no question asks about this"
+            }.`;
+          }
+        }
+        handles.push(await context.writeResource("ruling", "ruling", ruling));
+        return { dataHandles: handles };
       },
     },
     set_aside: {

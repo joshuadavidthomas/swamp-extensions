@@ -3,7 +3,7 @@ import type { StoredRecord } from "./_lib/runtime.ts";
 import { standingOf } from "./_lib/record_rules.ts";
 import { type Decision, problemsWith, Statement } from "./_lib/claim_rules.ts";
 import { buildFile, type ByOwner, contradictions } from "./_lib/file.ts";
-import { decide } from "./sign_off.ts";
+import { decide } from "./_lib/decide.ts";
 import { buildTree, personPage } from "./tree.ts";
 import { holder } from "./question.ts";
 import { addTo } from "./person.ts";
@@ -138,6 +138,7 @@ const claim = (
 const RIGHT = `supports ${day(5)} ${day(3)}`;
 const approve = (name: string, basis = {}): Decision => ({
   claim: name,
+  from: "owner",
   decision: "approved",
   by: "owner",
   reason: "",

@@ -89,12 +89,30 @@ const some = (items: string[], none = "None.", left = "") =>
       : []),
   ].join("\n");
 
+/** Questions that ask about these people, or offer this claim as an answer. */
+export function questionsAbout(claim: Claim, questions: StoredRecord[]) {
+  const people = peopleOf(claim);
+  const about = (id?: string) => !!id && people.includes(id);
+  return [...new Set(questions.map((d) => d.modelName))]
+    .map((q) => ({
+      question: q,
+      data: questions.filter((d) => d.modelName === q),
+    })).filter(({ data }) => {
+      const q = one(data, "question");
+      return ((q?.about ?? []) as string[]).some(about) ||
+        all(data, "candidate").some((c) =>
+          c.claim === claim.name || about(String(c.who))
+        );
+    });
+}
+
 /** Everything needed to judge a claim, as one page to read. */
 export function packet(
   file: File,
   name: string,
   { questions, searches, verdicts }: Around,
   scans: Map<string, string[]> = new Map(),
+  forJudge = false,
 ): string {
   const claim = file.claims.find((c) => c.name === name);
   if (!claim) throw new Error(`There is no claim called ${name}.`);
@@ -107,17 +125,7 @@ export function packet(
   const rival = (c: Claim) =>
     c.statement.kind === claim.statement.kind &&
     c.statement.subject === claim.statement.subject;
-  const asked = [...new Set(questions.map((d) => d.modelName))]
-    .map((q) => ({
-      question: q,
-      data: questions.filter((d) => d.modelName === q),
-    })).filter(({ data }) => {
-      const q = one(data, "question");
-      return ((q?.about ?? []) as string[]).some(about) ||
-        all(data, "candidate").some((c) =>
-          c.claim === name || about(String(c.who))
-        );
-    });
+  const asked = questionsAbout(claim, questions);
   const tried = new Map(
     people.flatMap((p) => {
       const [first, ...spellings] = namesOf(file, p).map((n) =>
@@ -133,10 +141,22 @@ export function packet(
 
   return [
     `# ${describe(file, claim.statement)}`,
-    `Claim \`${name}\`. Status: **${claim.status}**.`,
-    claim.why.length > 0 ? `What stands in the way:\n${some(claim.why)}` : "",
+    forJudge
+      ? `Claim \`${name}\`. Other judges' views are left out, so that yours is your own.`
+      : `Claim \`${name}\`. Status: **${claim.status}**.`,
+    claim.why.length > 0 && !forJudge
+      ? `What stands in the way:\n${some(claim.why)}`
+      : "",
     `Why it was suggested: ${claim.reason}`,
-    claim.case
+    claim.ruling && !forJudge
+      ? [
+        `**The judges** (${
+          claim.ruling.judges.join(", ")
+        }): ${claim.ruling.outcome}, ${claim.ruling.votes}. ${claim.ruling.note}`,
+        ...claim.ruling.dissent.map((d) => `**Disagreed:** ${d}`),
+      ].join("\n\n")
+      : "",
+    claim.case && !forJudge
       ? [
         `**The case**, by ${claim.case.by}: ${claim.case.confidence}. ${claim.case.argument}`,
         `Searched: ${claim.case.searched || "not said"}`,
@@ -152,8 +172,8 @@ export function packet(
         `Not read: ${claim.case.unread.join("; ") || "nothing listed"}`,
       ].join("\n\n")
       : "",
-    claim.decision
-      ? `**Last decision:** ${claim.decision.decision} on ${claim.decision.at}. ${claim.decision.reason}`
+    claim.decision && (!forJudge || claim.decision.from === "owner")
+      ? `**Last decision**, by the ${claim.decision.from}: ${claim.decision.decision} on ${claim.decision.at}. ${claim.decision.reason}`
       : "",
     "## The people",
     ...people.map((p) => {

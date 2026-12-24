@@ -1,12 +1,8 @@
 import { z } from "npm:zod@4";
 import { type Context, KEEP_EVERYTHING, now } from "./_lib/runtime.ts";
-import { basisOf, Decision, problemsWith } from "./_lib/claim_rules.ts";
-import {
-  contradictions,
-  type File,
-  loadFile,
-  withDecisions,
-} from "./_lib/file.ts";
+import { basisOf, Decision } from "./_lib/claim_rules.ts";
+import { decide } from "./_lib/decide.ts";
+import { loadFile } from "./_lib/file.ts";
 
 const Approve = z.object({
   claims: z.array(z.string()).min(1).describe(
@@ -21,54 +17,9 @@ const SendBack = z.object({
   reason: z.string().min(1),
 });
 
-/** Judge a batch by how the whole file would stand with all of it approved. */
-export function decide(
-  file: File,
-  { claims, by, note }: z.infer<typeof Approve>,
-  at: string,
-): { decisions: Decision[]; problems: string[] } {
-  const decisions: Decision[] = [];
-  const problems: string[] = [];
-  for (const name of new Set(claims)) {
-    const claim = file.claims.find((c) => c.name === name);
-    if (!claim) {
-      problems.push(`${name}: no such claim.`);
-      continue;
-    }
-    const waiting = claim.status === "ready" ||
-      claim.status === "changed" &&
-        problemsWith(claim, file.records, file.ruledOut).length === 0;
-    if (!waiting) {
-      problems.push(
-        [`${name}: it is ${claim.status.replace("_", " ")}.`, ...claim.why]
-          .join(" "),
-      );
-      continue;
-    }
-    decisions.push({
-      claim: name,
-      decision: "approved",
-      by,
-      reason: note,
-      basis: basisOf(claim, file.records),
-      at,
-    });
-  }
-  const after = withDecisions(file, decisions);
-  for (const { claim: name } of decisions) {
-    const claim = after.claims.find((c) => c.name === name)!;
-    if (claim.status !== "signed_off") {
-      problems.push(`${name}: ${claim.why.join(" ")}`);
-    }
-  }
-  const already = new Set(contradictions(file));
-  problems.push(...contradictions(after).filter((c) => !already.has(c)));
-  return { decisions, problems };
-}
-
 export const behavior = {
   type: "@josh/genealogy/sign-off",
-  version: "2026.12.23.4",
+  version: "2026.12.24.1",
   description:
     "The family's decisions on claims. For the person who owns the tree, never for agents.",
   globalArguments: z.object({}),
@@ -118,6 +69,7 @@ export const behavior = {
           dataHandles: [
             await context.writeResource("decision", `decision-${args.claim}`, {
               claim: args.claim,
+              from: "owner",
               decision: "sent_back",
               by: args.by,
               reason: args.reason,

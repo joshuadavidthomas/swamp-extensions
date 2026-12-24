@@ -89,16 +89,22 @@ const query = <G>(context: Context<G>, type: string) =>
 /** What to tell someone who has been away. */
 export function newsSince(
   last: Summary | null,
-  next: Pick<Summary, "toReview" | "questions" | "jobs" | "problems">,
+  next: Pick<
+    Summary,
+    "toReview" | "byPanel" | "questions" | "jobs" | "problems"
+  >,
 ): string[] {
   if (!last) return [];
   const waiting = new Set(last.toReview.map((c) => c.claim));
+  const more = next.toReview.filter((c) => !waiting.has(c.claim)).length;
+  const admitted = new Set(last.byPanel.map((c) => c.claim));
   const before = new Map(last.questions.map((q) => [q.question, q.status]));
   const known = new Set(last.problems);
   const jobs = next.jobs.done - last.jobs.done;
   return [
-    ...next.toReview.filter((c) => !waiting.has(c.claim))
-      .map((c) => `Ready for sign-off: ${c.says}`),
+    ...next.byPanel.filter((c) => !admitted.has(c.claim))
+      .map((c) => `The judges let in: ${c.says}`),
+    ...(more > 0 ? [`${more} more waiting for a review`] : []),
     ...next.questions.filter((q) => before.get(q.question) !== q.status)
       .map((q) => `${q.question} is now ${q.status.replace("_", " ")}`),
     ...(jobs > 0
@@ -147,7 +153,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -255,6 +261,8 @@ export const behavior = {
         const started = lists.needsWork.filter((c) => !bare.has(c.claim));
         const board = {
           toReview: lists.toReview,
+          byPanel: lists.byPanel,
+          onTrial: lists.onTrial,
           needsWork: started,
           notStarted: lists.needsWork.length - started.length,
           questions,

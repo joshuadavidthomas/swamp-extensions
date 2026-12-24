@@ -3,6 +3,10 @@
 You are checking one claim that someone else worked on. Try to break it. You
 haven't seen their notes, only what is saved in Swamp.
 
+A judge from another company is checking it too, and there may be a third. Work
+alone. Don't look up another judge's verdict, or a case made for the claim earlier:
+votes that lean on each other are worth one.
+
 If whoever sent you raised some points, those are only points already raised. They
 aren't a full list. Look at everything fresh, and look hardest for what nobody has
 mentioned.
@@ -11,12 +15,12 @@ mentioned.
 
 From the repository, run:
 
-`<this skill's folder>/scripts/run.py claim packet <claim>`
+`<this skill's folder>/scripts/run.py claim packet <claim> '{"forJudge":true}'`
 
 It prints where it put one page, `packet.md`, and the scans. Read the whole page.
 It has:
 
-- the claim, and what stands in its way
+- the claim, and why it was suggested
 - every cited record: its source, each reader's reading and doubts, the settled
   text, and the path of each scan
 - records on file that seem to name these people but aren't cited, and any rival
@@ -47,19 +51,34 @@ To look further into what we hold, use:
 - Was each rival really looked for, or only assumed away? Check the searches and
   what they left out.
 
-## Then do one of these
+## Then vote
 
-- **It holds.** Run `claim mark_ready` with your argument, what was searched, every
-  rival, and every unread record. Use `probable` unless it meets the rules for
-  `proven`. A rival who is still possible, or an unread record that
-  could settle it, always means `probable`. Swamp refuses a claim that fails its rules. Don't argue with it.
-- **It doesn't.** Leave it as a draft. Add the problem as a lead on the question
-  with `question add_lead`, and say exactly what would settle it. First check in the
-  packet that nobody has already tried that. If they have, say what they missed.
-- **Both readers got a word wrong.** Run `record dispute` on the record, with the
-  reason. It will be read again, and until then it can't carry the claim.
+Run `claim verdict <claim>` once, with:
 
-If the claim holds but Swamp refuses only because a record is still being read or
-its readings aren't compared, say so. That is waiting, not a problem with the claim.
+- `by` and `model`: the model you were told you are.
+- `vote`:
+  - `proven`: no reasonable doubt is left. No rival is still possible, and no unread
+    record could settle it. If every judge says this, the claim goes into the tree
+    without the owner looking first, so don't stretch.
+  - `probable`: it holds, but there is a doubt. The owner decides.
+  - `reject`: the evidence doesn't carry it, or something on file goes against it.
+- `argument`: why, including anything uncited that matters. Name the records.
+- `weakestPoint`: the best reason to doubt your vote.
+- `searched`: what was looked for, and where.
+- `rivals`: each as `who`, and `ruledOutBy` if something rules them out.
+- `unread`: known records that could settle it.
+- `leads`: for `reject`, each exact record to get and what it would settle, as `what`
+  and `promise`. First check in the packet that nobody has already tried it. If they
+  have, say what they missed. These reach the investigator if the panel agrees.
 
-Never run `sign-off`. Report your verdict in a few sentences, weakest point first.
+Swamp refuses a vote that its proof rules don't allow. Don't argue with it, and
+don't pick a lower vote only to get past it. If it refuses because a record is still
+being read, or its readings aren't compared, don't vote: say so in your report. That
+is waiting, not a problem with the claim.
+
+Don't change the claim, its evidence or the question. New evidence starts the trial
+over. The one exception is a word both readers got wrong: run `record dispute` on the
+record, with the reason, and don't vote. It will be read again first.
+
+Never run `sign-off` or `claim mark_ready`. Report your vote in a few sentences,
+weakest point first.
