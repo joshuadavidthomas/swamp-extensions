@@ -183,11 +183,18 @@ for (let i = 0; i < 3; i++) {
   await page.waitForTimeout(1500);
   const button = page.getByRole("button", { name: "Entire Page" }).first();
   if (await button.isVisible()) await button.click();
-  if (await until(() => /select a download format/i.test(document.body.innerText), 5)) break;
+  // A page people have marked up asks first. We want the record as it was.
+  const plain = page.getByRole("button", { name: "Download without Annotations" });
+  if (await until(() => /select a download format|without annotations/i.test(document.body.innerText), 5)) {
+    if (await plain.isVisible()) await plain.click();
+    if (await until(() => /select a download format/i.test(document.body.innerText), 5)) break;
+  }
 }
-await page.getByRole("button", { name: "JPG", exact: true }).click();
-await page.waitForTimeout(4000);
-return { loaded, title, text: (await text()).slice(0, 3000) };`;
+const answers = await answersTo(
+  () => page.getByRole("button", { name: "JPG", exact: true }).click(),
+  "fold3.com",
+);
+return { loaded, title, text: (await text()).slice(0, 3000), answers };`;
 
 /**
  * Files are named after the start of the page's title: "Example Ann - Page 1.jpg"
@@ -202,7 +209,7 @@ export function namedAfter(file: string, title: string): boolean {
 
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.24.4",
+  version: "2026.12.24.5",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),

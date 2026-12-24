@@ -102,13 +102,15 @@ await page.evaluate(() => document.querySelector("#btn-print").click());
 await until(() => /Entire Page/.test(document.body.innerText), 10);
 await page.getByRole("button", { name: "Entire Page" }).first().click();
 await until(() => /Save as JPG/.test(document.body.innerText), 10);
-await page.getByRole("link", { name: "Save as JPG" }).click();
-await page.waitForTimeout(4000);
-return { loaded, title, text: (await text()).slice(-3000) };`;
+const answers = await answersTo(
+  () => page.getByRole("link", { name: "Save as JPG" }).click(),
+  "newspapers.com",
+);
+return { loaded, title, text: (await text()).slice(-3000), answers };`;
 
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),

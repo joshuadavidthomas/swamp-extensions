@@ -54,6 +54,31 @@ const until = async (test, tries = 25) => {
   return false;
 };`;
 
+/**
+ * `answersTo(press, site)` for page scripts: press a download button, and say
+ * what the site answered. Only the status and the plain address are kept.
+ * Headers and queries can hold sign-ins. Not every browser we drive can listen
+ * in, and the download still works without.
+ */
+const ANSWERS = `
+const answersTo = async (press, site, wait = 4000) => {
+  const listening = typeof network !== "undefined" &&
+    await network.start().then(() => true, () => false);
+  await press();
+  await page.waitForTimeout(wait);
+  const heard = listening ? await network.stop().catch(() => null) : null;
+  return (heard?.exchanges ?? []).flatMap(({ request, response }) => {
+    const { hostname, pathname } = new URL(request.url);
+    if (hostname !== site && !hostname.endsWith("." + site)) return [];
+    const type = response?.headers?.find((h) => /^content-type$/i.test(h.name));
+    return [{
+      status: response?.status ?? null,
+      from: (hostname + pathname).slice(0, 200),
+      type: (type?.value ?? "").slice(0, 60),
+    }];
+  }).slice(-20);
+};`;
+
 /** Run a page script in whichever browser is set up. */
 export async function browse(
   code: string,
@@ -62,7 +87,7 @@ export async function browse(
 ): Promise<unknown> {
   const { run, isOffline } = driver();
   try {
-    return await run(UNTIL + code, signal, beforeClosing);
+    return await run(UNTIL + ANSWERS + code, signal, beforeClosing);
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error);
     if (isOffline(said)) throw new Error(`The ${OFFLINE}: ${said}`);
