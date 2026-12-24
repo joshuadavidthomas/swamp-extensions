@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EyeOff, Heart, X } from "lucide-react";
+import { EyeOff, Heart, Network, X } from "lucide-react";
 import { useDataChanges, useRequest, useAppLink } from "@swamp-club/app-sdk/react";
 import { Badge, Button, Skeleton } from "@swamp-club/ui";
 import { useDetails } from "../data/hooks.ts";
@@ -14,7 +14,7 @@ import {
 import type { View, ViewClaim, ViewRecord } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
 import { RecordBody } from "../record/RecordBody.tsx";
-import { pathOf, type Route } from "../routes.ts";
+import type { LinkTo } from "../routes.ts";
 import { ApproveLink, type Deciding } from "../review/ApproveLink.tsx";
 import { basisShown } from "../review/seen.ts";
 import type { Showing } from "../scan/ScanViewer.tsx";
@@ -26,6 +26,7 @@ import {
   nameOf,
   relationOf,
 } from "../tree/pedigree.ts";
+import { siblingsOf, spousesOf } from "../tree/relatives.ts";
 import { Fold } from "../ui/Fold.tsx";
 import { DeadEndMark, StateMark } from "../ui/marks.tsx";
 import { count, dayText, lifespan, upper, words } from "../ui/text.ts";
@@ -34,14 +35,14 @@ type Props = Deciding & {
   view: View;
   family: Family;
   person: string;
-  page: Route["page"];
+  linkTo: LinkTo;
   known: Map<string, ViewRecord>;
   onScan: (showing: Showing) => void;
   onClose: () => void;
 };
 
 export function PersonPanel(
-  { view, family, person, page, known, onScan, onClose, signOff, onDecided }:
+  { view, family, person, linkTo, known, onScan, onClose, signOff, onDecided }:
     Props,
 ) {
   const summary = family.people.get(person);
@@ -64,6 +65,8 @@ export function PersonPanel(
   const checks = readTreeChecks([...saved.values()].flat());
   const stories = profiles.map((p) => p.story).filter(Boolean);
   const children = childrenOf(family, person);
+  const spouses = useMemo(() => spousesOf(family, person), [family, person]);
+  const siblings = useMemo(() => siblingsOf(family, person), [family, person]);
   const { details, error: detailsError, loading } = useDetails(
     [...new Set([...claims, ...children].map((c) => c.claim))],
     events.flatMap((e) => e.record ?? []),
@@ -129,6 +132,9 @@ export function PersonPanel(
               </Badge>
             )}
           </div>
+          {summary && person !== family.root.person && (
+            <TreeFromHere to={linkTo({ root: person })} />
+          )}
         </div>
         <Button
           variant="ghost"
@@ -141,7 +147,9 @@ export function PersonPanel(
       </header>
       <div ref={body} className="min-h-0 flex-1 overflow-auto px-4 pb-10">
         <Section title="In the tree">
-          {places.length === 0 && <p>Not linked to the tree.</p>}
+          {places.length === 0 && (
+            <p>Not an ancestor of {nameOf(family, family.root.person)}.</p>
+          )}
           {places.slice(0, 6).map((p) => (
             <p key={p.key}>
               {relationOf(p.number)}{" "}
@@ -177,7 +185,7 @@ export function PersonPanel(
                     <PersonLink
                       key={c.claim}
                       family={family}
-                      page={page}
+                      linkTo={linkTo}
                       person={family.idOf(c.object!)}
                       claim={c}
                       action={approve(c)}
@@ -186,13 +194,41 @@ export function PersonPanel(
                 </Relation>
               );
             })}
+            {siblings.length > 0 && (
+              <Relation title={siblings.length === 1 ? "Sibling" : "Siblings"}>
+                {siblings.map((s) => (
+                  <PersonLink
+                    key={s.person}
+                    family={family}
+                    linkTo={linkTo}
+                    person={s.person}
+                    note={s.shares}
+                    claim={s.claim}
+                  />
+                ))}
+              </Relation>
+            )}
+            {spouses.length > 0 && (
+              <Relation title={spouses.length === 1 ? "Spouse" : "Spouses"}>
+                {spouses.map((s) => (
+                  <PersonLink
+                    key={s.person}
+                    family={family}
+                    linkTo={linkTo}
+                    person={s.person}
+                    claim={s.claim}
+                    action={approve(s.claim)}
+                  />
+                ))}
+              </Relation>
+            )}
             {children.length > 0 && (
               <Relation title={children.length === 1 ? "Child" : "Children"}>
                 {children.map((c) => (
                   <PersonLink
                     key={c.claim}
                     family={family}
-                    page={page}
+                    linkTo={linkTo}
                     person={family.idOf(c.subject)}
                     claim={c}
                     action={approve(c)}
@@ -283,7 +319,9 @@ export function PersonPanel(
                       </ul>
                     )}
                     <div className="mb-3 empty:hidden">{approve(c)}</div>
-                    {waiting.has(c.claim) && <ReviewLink />}
+                    {waiting.has(c.claim) && (
+                      <ReviewLink to={linkTo({ page: "review" })} />
+                    )}
                     {detail
                       ? (
                         <ClaimBody
@@ -344,15 +382,16 @@ function Relation(
 }
 
 function PersonLink(
-  { family, page, person, claim, action }: {
+  { family, linkTo, person, note, claim, action }: {
     family: Family;
-    page: Route["page"];
+    linkTo: LinkTo;
     person: string;
+    note?: string;
     claim: ViewClaim;
-    action: React.ReactNode;
+    action?: React.ReactNode;
   },
 ) {
-  const link = useAppLink(pathOf({ page, person }));
+  const link = useAppLink(linkTo({ person }));
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <a
@@ -361,14 +400,26 @@ function PersonLink(
       >
         {nameOf(family, person)}
       </a>
+      {note && <span>{note}</span>}
       <StateMark claim={claim} />
       {action}
     </span>
   );
 }
 
-function ReviewLink() {
-  const link = useAppLink("/review");
+function TreeFromHere({ to }: { to: string }) {
+  const link = useAppLink(to);
+  return (
+    <Button asChild variant="outline" size="sm" className="mt-2">
+      <a {...link}>
+        <Network aria-hidden className="-rotate-90" /> View tree from here
+      </a>
+    </Button>
+  );
+}
+
+function ReviewLink({ to }: { to: string }) {
+  const link = useAppLink(to);
   return (
     <p className="mb-2 text-sm">
       <a

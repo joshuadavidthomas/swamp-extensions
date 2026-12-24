@@ -150,8 +150,9 @@ Deno.test("only judges who all find it proven let a claim in", () => {
 
 Deno.test("what the panel let in is marked apart from what the owner signed", () => {
   const { file } = trial(["proven", "proven"]);
-  const dad = buildTree(file, { proband: "me", recheckDays: 90 }, day(20))
-    .positions[1];
+  const dad =
+    buildTree(file, { proband: "me", probands: [], recheckDays: 90 }, day(20))
+      .positions[1];
   assertEquals([dad.person, dad.approvedBy], ["dad", "panel"]);
   const lists = reviewLists(file);
   assertEquals(lists.byPanel.map((c) => c.claim), ["dad"]);

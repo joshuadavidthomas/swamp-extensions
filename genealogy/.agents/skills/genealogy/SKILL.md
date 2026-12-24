@@ -99,6 +99,38 @@ grandfather for a father, or swap two grandmothers. Prove the first three
 generations from records before going further back, and tell the owner straight
 away when a record disagrees with what they were told.
 
+## One graph, many roots
+
+Keep one repository for the whole family: the owner's side, a wife's, a cousin's.
+People and claims are one graph, and a tree is that graph seen from one person, its
+root. Don't start a second repository for another side. Someone who belongs to both
+is stored once.
+
+- `proband`, on the `tree`, is the default root. `positions` and `drafts` are always
+  the proband's.
+- `probands` lists the other people whose ancestors are being researched. Their dead
+  ends join `deadEnds` and the desk's `nextUp`. Without them, only the proband's line
+  is there.
+- Each dead end's `roots` says whose ancestor they are. To work on one side, take
+  only the dead ends with that person in `roots`. `number` counts from the first of
+  them.
+- Anyone else on file can still be viewed in the app, with "View tree from here".
+  Nobody researches their line. Don't add someone to `probands` unless the owner asks.
+
+**To add a living relative:**
+
+1. Look for them first, in case they are on file already. If they turn up under two
+   IDs, propose a `same_person` claim.
+2. Run `person draft <id>` with their name, `"living":true` and
+   `"visibility":"private"`. Leave out what the owner doesn't need kept.
+3. Propose the claims that link them: `father`, `mother` or `spouse`. The owner can
+   approve these as firsthand.
+4. If the owner wants their ancestors researched, add their ID to `probands` in the
+   tree's settings, then run `tree refresh tree`. An ID nobody has is refused.
+
+Never search online for a living person. Research starts with the first ancestor who
+has died.
+
 ## Public trees
 
 A gap in our tree can hide a branch someone else has already worked out. Have an

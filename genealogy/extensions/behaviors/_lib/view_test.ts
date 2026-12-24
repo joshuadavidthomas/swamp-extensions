@@ -47,6 +47,22 @@ const approved = (name: string): Decision => ({
 });
 
 Deno.test("the app's view says what is known, and points to the rest", () => {
+  const turnedDown = claim("spouse", "ann", "abel");
+  turnedDown[1].push({
+    ...turnedDown[1][0],
+    specName: "ruling",
+    attributes: {
+      outcome: "reject",
+      votes: "2-0",
+      unanimous: true,
+      judges: [],
+      dissent: [],
+      admitted: false,
+      note: "",
+      leadsFor: [],
+      at: day(5),
+    },
+  });
   const file = buildFile(
     new Map([
       items("ann", ["profile", {
@@ -82,13 +98,20 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
       claim("father", "ann", "abel"),
       claim("same_person", "old", "ann"),
       claim("mother", "ann", "not-on-file"),
+      turnedDown,
     ]),
     [approved("father-ann-abel"), approved("same_person-old-ann")],
   );
   const view = View.parse(buildView(
     file,
-    buildTree(file, { proband: "ann", recheckDays: 90 }, day(9)),
+    buildTree(file, {
+      proband: "ann",
+      probands: ["abel", "old", "abel"],
+      recheckDays: 90,
+    }, day(9)),
   ));
+
+  assertEquals([view.proband, view.probands], ["ann", ["ann", "abel"]]);
 
   const [ann, old, , missing] = view.people;
   assertEquals([ann.living, ann.shareable], [false, true]);
@@ -104,7 +127,11 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
   assertEquals(ann.died?.type, "death");
   assertEquals(ann.story.length < 230 && ann.story.endsWith("…"), true);
 
-  const [father, , mother] = view.claims;
+  const [father, , mother, spouse] = view.claims;
+  assertEquals(
+    [father, mother, spouse].map((c) => c.rejected),
+    [false, false, true],
+  );
   assertEquals(
     [father.status, father.approvedBy, father.confidence],
     ["signed_off", "owner", "probable"],

@@ -2,7 +2,13 @@ import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.15";
 import type { StoredRecord } from "./_lib/runtime.ts";
 import { standingOf } from "./_lib/record_rules.ts";
 import { type Decision, problemsWith, Statement } from "./_lib/claim_rules.ts";
-import { buildFile, type ByOwner, contradictions } from "./_lib/file.ts";
+import {
+  buildFile,
+  type ByOwner,
+  canKnowFirsthand,
+  contradictions,
+} from "./_lib/file.ts";
+import type { Work } from "./_lib/leads.ts";
 import { decide } from "./_lib/decide.ts";
 import { buildTree, personPage } from "./tree.ts";
 import { holder } from "./question.ts";
@@ -268,7 +274,7 @@ Deno.test("nothing reaches the tree unsigned, and a fallen link detaches the res
     });
     return {
       f,
-      ...buildTree(f, { proband: "me", recheckDays: 90 }, day(9)),
+      ...buildTree(f, { proband: "me", probands: [], recheckDays: 90 }, day(9)),
     };
   };
   const show = (p: { number: string; person: string }[]) =>
@@ -302,12 +308,126 @@ Deno.test("a couple can fill two places, and each path stands alone", () => {
   const places = (names: string[]) =>
     buildTree(
       file({ claims, decisions: names.map((n) => approve(n)) }),
-      { proband: "me", recheckDays: 90 },
+      { proband: "me", probands: [], recheckDays: 90 },
       day(9),
     ).positions.filter((p) => p.person === "nathaniel").map((p) => p.number);
   const names = claims.map(([n]) => n);
   assertEquals(places(names), ["4", "6"]);
   assertEquals(places(names.slice(0, 3)), ["4"]);
+});
+
+Deno.test("dead ends are found from every root, and say which ones they belong to", () => {
+  const claims = [
+    claim("father", "me", "dad"),
+    claim("mother", "me", "mum"),
+    claim("father", "dad", "shared"),
+    claim("father", "wife", "her-dad"),
+    claim("father", "cousin", "aunt-or-uncle"),
+    claim("father", "aunt-or-uncle", "shared"),
+    // The same person again, one step further back.
+    claim("mother", "her-dad", "shared"),
+    claim("same_person", "wife-again", "wife"),
+    claim("father", "stranger", "far-off"),
+  ];
+  const people = new Map<string, StoredRecord[]>(
+    ["me", "wife", "wife-again", "cousin", "stranger"].map((
+      id,
+    ) => [id, items(id, [["profile", { name: id }]])]),
+  );
+  const [meDad, , , , , , , same] = claims.map(([name]) => name);
+  const f = buildFile(
+    people,
+    records(),
+    new Map(claims.map(([n, s]) => [n, items(n, s)])),
+    [approve(meDad), approve(same)],
+  );
+  const from = (proband: string, probands: string[], work: Work[] = []) =>
+    buildTree(f, { proband, probands, recheckDays: 90 }, day(9), work);
+  const ends = (tree: ReturnType<typeof from>) =>
+    Object.fromEntries(
+      tree.deadEnds.map((d) => [d.person, `${d.number} ${d.roots.join()}`]),
+    );
+
+  const alone = from("me", []);
+  assertEquals(alone.probands, ["me"]);
+  assertEquals(ends(alone), {
+    dad: "2 me",
+    mum: "3 me",
+    shared: "4 me",
+  });
+
+  // Named twice, once under another ID, and once as the default.
+  const all = from("me", ["wife-again", "cousin", "wife", "me"]);
+  assertEquals(all.probands, ["me", "wife-again", "cousin"]);
+  assertEquals(ends(all), {
+    dad: "2 me",
+    mum: "3 me",
+    shared: "4 me,wife-again,cousin",
+    wife: "1 wife-again",
+    "her-dad": "2 wife-again",
+    cousin: "1 cousin",
+    "aunt-or-uncle": "2 cousin",
+  });
+  assertEquals([all.positions, all.drafts], [alone.positions, alone.drafts]);
+  const signed = (person: string) =>
+    all.deadEnds.find((d) => d.person === person)!.signedOff;
+  assertEquals(["wife", "her-dad", "dad"].map(signed), [true, false, true]);
+
+  assertThrows(() => from("me", ["wife", "ghost"]), Error, "ghost");
+  assertThrows(() => from("ghost", ["wife"]), Error, "ghost");
+});
+
+Deno.test("someone close to any root counts as recent", () => {
+  const line = ["me", "p2", "p3", "p4", "p5", "p6", "p7"];
+  const claims = [
+    ...line.slice(1).map((parent, i) => claim("father", line[i], parent)),
+    claim("father", "aged-aunt", "p7"),
+  ];
+  const f = { ...file({ claims }) };
+  f.people = new Map([["me", []], ["aged-aunt", []]]);
+  const last = (probands: string[]) => {
+    const end = buildTree(
+      f,
+      { proband: "me", probands, recheckDays: 90 },
+      day(9),
+    )
+      .deadEnds.find((d) => d.person === "p7")!;
+    return [end.rank, end.number, end.roots.join()];
+  };
+  assertEquals(last([]), ["warm", "64", "me"]);
+  assertEquals(last(["aged-aunt"]), ["hot", "64", "me,aged-aunt"]);
+});
+
+Deno.test("what can be known firsthand depends on dates and testimony, not on the tree", () => {
+  const people = (about: Record<string, unknown>) =>
+    new Map(
+      ["child", "parent"].map((id) => [
+        id,
+        items(id, [["profile", { name: id, ...about }]]),
+      ]),
+    );
+  const knows = (about: Record<string, unknown>, ...cited: Spec[]) => {
+    const f = buildFile(
+      people(about),
+      records([
+        ["letter", [cite({ form: "family_testimony" }), read("a")]],
+      ]),
+      // Neither of them is linked to anybody's tree.
+      new Map([claim("father", "child", "parent", ...cited, argued())].map((
+        [n, s],
+      ) => [n, items(n, s)])),
+      [],
+    );
+    return canKnowFirsthand(f, f.claims[0], day(9));
+  };
+  const died = (date: string) => ({ events: [{ type: "death", date }] });
+  assertEquals(knows({ living: true }), true);
+  assertEquals(knows(died("1990")), true);
+  assertEquals(knows(died("1890")), false);
+  assertEquals(knows({}), false);
+  const told = { direct: true, informed: true };
+  assertEquals(knows(died("1890"), evidence("letter", told)), true);
+  assertEquals(knows(died("1890"), evidence("r1", told)), false);
 });
 
 Deno.test("two signed fathers clash, unless they are the same person", () => {
@@ -413,7 +533,7 @@ Deno.test("refuses a signed-off person who is their own ancestor", () => {
   const claims = [claim("father", "me", "dad"), claim("father", "dad", "me")];
   const f = file({ claims, decisions: claims.map(([n]) => approve(n)) });
   const tree = (proband: string) => () =>
-    buildTree(f, { proband, recheckDays: 90 }, day(9));
+    buildTree(f, { proband, probands: [], recheckDays: 90 }, day(9));
   assertThrows(tree("me"), Error, "own ancestor");
   assertThrows(tree("nobody"), Error, "Nobody on file");
 });

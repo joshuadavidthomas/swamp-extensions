@@ -62,6 +62,8 @@ export type Export = {
   leftOut: Record<Why, number>;
   json: string;
   csv: string;
+  /** What to call the files, so that it is clear whose tree they hold. */
+  names: { json: string; csv: string };
 };
 
 export const STATE_WORDS = {
@@ -71,22 +73,24 @@ export const STATE_WORDS = {
   draft: "draft, not settled",
 } as const;
 
-/** People, merged, in the order they come in the tree and then by name. */
-function everyone(family: Family): string[] {
-  const rest = [...family.people.values()]
-    .filter((p) => !p.sameAs && !family.whereIs.has(p.id))
-    .sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id);
-  return [...family.whereIs.keys(), ...rest];
-}
+/** Everyone on file, merged. Some may have been added since the tree was built. */
+const everyone = (family: Family, profiles: Map<string, Profile>): string[] => [
+  ...new Set(
+    [...family.whereIs.keys(), ...family.people.keys(), ...profiles.keys()]
+      .map(family.idOf),
+  ),
+];
 
+/** The ancestors of one person, and nobody else. */
 export function buildExport(
   view: View,
   profiles: Map<string, Profile>,
   audience: Audience,
   now: Date,
+  rootId = view.proband,
 ): Export {
-  const family = buildFamily(view);
-  const people = everyone(family);
+  const family = buildFamily(view, rootId);
+  const ancestors = [...family.whereIs.keys()];
   const leftOut: Record<Why, number> = { living: 0, private: 0, unclear: 0 };
 
   const summary = (id: string): Profile | null => {
@@ -105,6 +109,8 @@ export function buildExport(
   };
   const hidden = new Map<string, Hidden>();
   if (audience === "public") {
+    // An ancestor's story can name anybody, so everyone on file is checked.
+    const people = everyone(family, profiles);
     for (const person of people) {
       const ids = idsOf(family, person);
       const full = ids.map((id) => profiles.get(id));
@@ -131,14 +137,18 @@ export function buildExport(
         hidden.set(person, { names: [person, name], why: "unclear" });
       }
     }
-    for (const { why } of hidden.values()) leftOut[why]++;
+    for (const person of ancestors) {
+      const theirs = hidden.get(person);
+      if (theirs) leftOut[theirs.why]++;
+    }
   }
 
-  const kept = people.filter((p) => !hidden.has(p));
+  const kept = ancestors.filter((p) => !hidden.has(p));
   // IDs are made from names, sometimes of more than one person.
-  const publicIds = new Map(kept.map((p, i) => [p, `P${i + 1}`]));
-  const idFor = (person: string) =>
-    audience === "public" ? publicIds.get(person) ?? null : person;
+  const ids = new Map(
+    kept.map((p, i) => [p, audience === "public" ? `P${i + 1}` : p]),
+  );
+  const idFor = (person: string) => ids.get(person) ?? null;
   const reveals = audience === "public"
     ? revealer([...hidden.values()])
     : () => false;
@@ -152,6 +162,9 @@ export function buildExport(
     const child = idFor(family.idOf(claim.subject));
     const parent = idFor(family.idOf(claim.object));
     if (!child || !parent) continue;
+    if (audience === "family") {
+      for (const r of [...claim.supports, ...claim.contradicts]) cited.add(r);
+    }
     links.push({
       child,
       parent,
@@ -223,7 +236,7 @@ export function buildExport(
   });
 
   const records = view.records.filter((r) =>
-    shared.has(r.record) && (audience === "family" || cited.has(r.record))
+    shared.has(r.record) && cited.has(r.record)
   ).map((r): Source => ({
     id: shared.get(r.record)!,
     title: r.title,
@@ -242,13 +255,30 @@ export function buildExport(
     links,
     records,
   };
+  const names = new Map(rows.map((row, i) => [kept[i], row.name]));
+  // Even a safe name may be one that somebody living goes by too.
+  const sayable = kept.find((p) => !reveals(names.get(p)!));
+  const whose = !sayable
+    ? ""
+    : `-of${sayable === family.root.person ? "" : "-a-descendant-of"}-${
+      fileText(names.get(sayable)!)
+    }`;
+  const end = audience === "public" ? "-public" : "";
   return {
     tree,
     leftOut,
+    names: {
+      json: `tree${whose}${end}.json`,
+      csv: `ancestors${whose}${end}.csv`,
+    },
     json: `${JSON.stringify(tree, null, 2)}\n`,
     csv: toCsv(rows, audience),
   };
 }
+
+const fileText = (name: string) =>
+  name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 
 const COLUMNS: [string, (row: Row) => string][] = [
   ["ID", (r) => r.id],

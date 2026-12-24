@@ -27,7 +27,12 @@ import {
 import { buildView, View } from "./_lib/view.ts";
 
 const GlobalArgs = z.object({
-  proband: z.string().describe("Person behavior the tree starts from"),
+  proband: z.string().describe(
+    "Person behavior the tree starts from, unless told otherwise",
+  ),
+  probands: z.array(z.string()).default([]).describe(
+    "Other people whose ancestors are researched too, such as a wife or a cousin",
+  ),
   recheckDays: z.number().int().positive().default(RECHECK_DAYS).describe(
     "How long a dead end can sit before public trees are checked again",
   ),
@@ -47,17 +52,25 @@ const Position = z.object({
 });
 const Tree = z.object({
   proband: z.string(),
+  probands: z.array(z.string()).default([]).describe(
+    "Everyone whose ancestors are researched, the proband first",
+  ),
   positions: z.array(Position).describe(
-    "Approved all the way down, by the owner or the judges",
+    "The proband's ancestors, approved all the way down by the owner or the judges",
   ),
   drafts: z.array(Position.extend({ status: z.string() })).describe(
-    "Where people would go if every open claim were signed off",
+    "Where people would go in the proband's tree if every open claim were signed off",
   ),
   ...Review.shape,
   deadEnds: z.array(z.object({
     person: z.string(),
     name: z.string(),
-    number: z.string().describe("Nearest place in the tree"),
+    roots: z.array(z.string()).default([]).describe(
+      "Which of the probands they are an ancestor of, or are",
+    ),
+    number: z.string().describe(
+      "Nearest place in the tree of the first of those roots",
+    ),
     signedOff: z.boolean().describe("False: drafts hold them in the tree"),
     missing: z.array(Role).describe("Parents nobody has even suggested"),
     rank: Rank,
@@ -80,14 +93,24 @@ type Link = {
 
 export function buildTree(
   file: File,
-  { proband, recheckDays }: GlobalArgs,
+  { proband, probands, recheckDays }: GlobalArgs,
   at: string,
   work: Work[] = [],
 ): Tree {
   if (!file.people.has(proband)) {
     throw new Error(`Nobody on file is called ${proband}. Set proband.`);
   }
+  const unknown = probands.filter((id) => !file.people.has(id));
+  if (unknown.length > 0) {
+    throw new Error(
+      `Nobody on file is called ${unknown.join(" or ")}. Correct probands.`,
+    );
+  }
   const root = identities(file.claims);
+  // Two IDs for one person are one root, under the first of them.
+  const starts = [proband, ...probands].filter((id, i, ids) =>
+    ids.findIndex((other) => root(other) === root(id)) === i
+  );
   const links = file.claims.flatMap((claim): Link[] => {
     const { kind, subject, object } = claim.statement;
     const role = Role.safeParse(kind);
@@ -102,8 +125,8 @@ export function buildTree(
   const signed = links.filter((l) => l.claim.status === "signed_off");
 
   type Place = { n: bigint; person: string; via?: Link; line: string[] };
-  const walk = (use: Link[]): Place[] => {
-    const places: Place[] = [{ n: 1n, person: root(proband), line: [] }];
+  const walk = (use: Link[], start: string): Place[] => {
+    const places: Place[] = [{ n: 1n, person: root(start), line: [] }];
     for (const { n, person, line } of places) {
       if (line.includes(person)) {
         throw new Error(
@@ -136,29 +159,39 @@ export function buildTree(
       ? via.claim.decision!.from
       : null,
   });
-  const inTree = walk(signed).map(position);
+  const inTree = walk(signed, proband).map(position);
   const key = (p: { number: string; person: string }) =>
     `${p.number} ${p.person}`;
   const official = new Set(inTree.map(key));
 
   const cutoff = new Date(Date.parse(at) - recheckDays * 86_400_000)
     .toISOString();
-  const everyone = walk(links);
-  const signedOff = new Set(inTree.map((p) => p.person));
-  const nearest = new Map<string, bigint>();
-  for (const { person, n } of everyone) {
-    const known = nearest.get(person);
-    if (known === undefined || n < known) nearest.set(person, n);
+  const everyone = walk(links, proband);
+  const signedOff = new Set(starts.flatMap((start) => {
+    const places = start === proband ? inTree : walk(signed, start);
+    return places.map((p) => p.person);
+  }));
+  /** Everyone's nearest place in each tree they are in, in the order of roots. */
+  const nearest = new Map<string, Map<string, bigint>>();
+  for (const start of starts) {
+    const places = start === proband ? everyone : walk(links, start);
+    for (const { person, n } of places) {
+      const theirs = nearest.get(person) ?? new Map<string, bigint>();
+      nearest.set(person, theirs);
+      const known = theirs.get(start);
+      if (known === undefined || n < known) theirs.set(start, n);
+    }
   }
   return {
     proband,
+    probands: starts,
     positions: inTree,
     drafts: everyone.map((p) => ({
       ...position(p),
       status: p.via?.claim.status ?? "signed_off",
     })).filter((p) => !official.has(key(p))),
     ...reviewLists(file),
-    deadEnds: [...nearest].flatMap(([person, n]) => {
+    deadEnds: [...nearest].flatMap(([person, theirPlaces]) => {
       // Nobody looks into the living.
       if (one(file.people.get(person), "profile")?.living) return [];
       const known = links.filter((l) => l.child === person).map((l) => l.role);
@@ -170,10 +203,14 @@ export function buildTree(
       const theirs = work.filter((w) =>
         w.about.some((p) => root(p) === person)
       );
+      const numbers = [...theirPlaces.values()];
+      // Someone close to any root is recent, however far off the others are.
+      const n = numbers.reduce((a, b) => b < a ? b : a);
       return [{
         person,
         name: nameOf(file, person),
-        number: String(n),
+        roots: [...theirPlaces.keys()],
+        number: String(numbers[0]),
         signedOff: signedOff.has(person),
         missing,
         ...rankLeaf({
@@ -267,9 +304,9 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.24.5",
+  version: "2026.12.24.6",
   description:
-    "The tree, worked out from approved claims, with drafts and the review list beside it.",
+    "The tree, worked out from approved claims, with drafts, the review list and the dead ends of every root.",
   globalArguments: GlobalArgs,
   resources: {
     tree: {

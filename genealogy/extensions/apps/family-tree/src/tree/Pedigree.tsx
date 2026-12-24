@@ -22,8 +22,8 @@ export type PedigreeHandle = {
   /** Bring a card into the middle, unless it can already be seen. */
   show: (key: string, always?: boolean) => void;
 };
-/** Where the person left the tree, for when they come back from another page. */
-let left: ZoomTransform | null = null;
+/** Where the person left each tree, by its root, for when they come back to it. */
+const left = new Map<string, ZoomTransform>();
 
 export function Pedigree(
   { layout, family, person, dims, scansOf, covered, onOpen, onFold, ref }: {
@@ -39,9 +39,11 @@ export function Pedigree(
     ref: React.Ref<PedigreeHandle>;
   },
 ) {
+  // Another root is another tree, and mounts this again.
+  const root = family.root.person;
   const box = useRef<HTMLDivElement>(null);
   const [transform, setTransform] = useState<ZoomTransform>(
-    () => left ?? zoomIdentity,
+    () => left.get(root) ?? zoomIdentity,
   );
   const behavior = useRef(zoom<HTMLDivElement, unknown>().scaleExtent(RANGE));
   const moving = useRef(0);
@@ -54,16 +56,17 @@ export function Pedigree(
     behavior.current.on("start", (event) => {
       if (event.sourceEvent) cancelAnimationFrame(moving.current);
     }).on("zoom", (event) => {
-      left = event.transform;
+      left.set(root, event.transform);
       setTransform(event.transform);
     });
     node.call(behavior.current).on("dblclick.zoom", null);
-    if (left) node.call(behavior.current.transform, left);
+    const from = left.get(root);
+    if (from) node.call(behavior.current.transform, from);
     return () => {
       cancelAnimationFrame(moving.current);
       node.on(".zoom", null);
     };
-  }, []);
+  }, [root]);
 
   const moveTo = useCallback((to: ZoomTransform, smooth = true) => {
     const element = box.current;
@@ -77,7 +80,7 @@ export function Pedigree(
       node.call(behavior.current.transform, to);
       return;
     }
-    const from = left ?? zoomIdentity;
+    const from = left.get(root) ?? zoomIdentity;
     const seen = (t: ZoomTransform): [number, number, number] => [
       (w / 2 - t.x) / t.k,
       (h / 2 - t.y) / t.k,
@@ -99,7 +102,7 @@ export function Pedigree(
       if (t < 1) moving.current = requestAnimationFrame(step);
     };
     moving.current = requestAnimationFrame(step);
-  }, []);
+  }, [root]);
 
   const fit = useCallback((smooth = true) => {
     const element = box.current;
@@ -127,7 +130,7 @@ export function Pedigree(
   const show = useCallback((key: string, always = false) => {
     const [element, card] = [box.current, cards.current.get(key)];
     if (!element || !card) return;
-    const t = left ?? zoomIdentity;
+    const t = left.get(root) ?? zoomIdentity;
     const [w, h] = [element.clientWidth - covered, element.clientHeight];
     const [x, y] = [t.applyX(card.x), t.applyY(card.y)];
     const inside = x >= 0 && y >= 0 && x + CARD.width * t.k <= w &&
@@ -140,11 +143,11 @@ export function Pedigree(
         h / 2 - (card.y + CARD.height / 2) * k,
       ).scale(k),
     );
-  }, [covered, moveTo]);
+  }, [covered, moveTo, root]);
 
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => {
-      const t = left ?? zoomIdentity;
+      const t = left.get(root) ?? zoomIdentity;
       const element = box.current!;
       const k = Math.min(RANGE[1], Math.max(RANGE[0], t.k * factor));
       const [x, y] = [
@@ -156,10 +159,10 @@ export function Pedigree(
     },
     fit: () => fit(),
     show,
-  }), [covered, fit, moveTo, show]);
+  }), [covered, fit, moveTo, root, show]);
 
   // The first look: the start of the tree, large enough to read.
-  const looked = useRef(left !== null);
+  const looked = useRef(left.has(root));
   useLayoutEffect(() => {
     const element = box.current!;
     const first = () => {

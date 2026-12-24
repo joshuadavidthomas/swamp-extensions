@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAppLink } from "@swamp-club/app-sdk/react";
 import { cn } from "@swamp-club/ui";
-import { pathOf } from "../routes.ts";
+import type { LinkTo } from "../routes.ts";
 import { DeadEndMark, StateMark } from "../ui/marks.tsx";
 import { count, lifespan } from "../ui/text.ts";
 import { type Family, nameOf, type Place, relationOf } from "./pedigree.ts";
@@ -12,17 +12,19 @@ type Shared = {
   person: string | null;
   isOpen: (place: Place) => boolean;
   dims: (place: Place) => boolean;
+  linkTo: LinkTo;
   onFold: (key: string) => void;
 };
 
 function PersonLink(
-  { family, person, current }: {
+  { family, person, current, linkTo }: {
     family: Family;
     person: string;
     current: boolean;
+    linkTo: LinkTo;
   },
 ) {
-  const link = useAppLink(pathOf({ page: "outline", person }));
+  const link = useAppLink(linkTo({ page: "outline", person }));
   return (
     <a
       {...link}
@@ -35,7 +37,7 @@ function PersonLink(
 }
 
 function Branch({ place, ...shared }: Shared & { place: Place }) {
-  const { family, person, isOpen, dims, onFold } = shared;
+  const { family, person, isOpen, dims, linkTo, onFold } = shared;
   const open = isOpen(place);
   const known = family.people.get(place.person);
   const deadEnd = family.deadEnds.get(place.person);
@@ -68,7 +70,12 @@ function Branch({ place, ...shared }: Shared & { place: Place }) {
           )
           : <span className="size-6 shrink-0" />}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
-          <PersonLink family={family} person={place.person} current={current} />
+          <PersonLink
+            family={family}
+            person={place.person}
+            current={current}
+            linkTo={linkTo}
+          />
           <span className="text-muted-foreground">
             {known ? lifespan(known) : "No profile"}
           </span>
@@ -96,7 +103,7 @@ function Branch({ place, ...shared }: Shared & { place: Place }) {
 }
 
 export function Outline(shared: Shared) {
-  const { family, person } = shared;
+  const { family, person, linkTo } = shared;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!person) return;
@@ -114,7 +121,7 @@ export function Outline(shared: Shared) {
       {rest.length > 0 && (
         <section className="mt-6 max-w-3xl">
           <h2 className="mb-2 text-sm font-semibold">
-            {count(rest.length, "person", "people")} on file, not in the tree
+            {count(rest.length, "person", "people")} on file, not in this tree
           </h2>
           <ul className="grid gap-1 text-sm sm:grid-cols-2">
             {rest.map((p) => (
@@ -123,6 +130,7 @@ export function Outline(shared: Shared) {
                   family={family}
                   person={p.id}
                   current={p.id === person}
+                  linkTo={linkTo}
                 />{" "}
                 <span className="text-muted-foreground">{lifespan(p)}</span>
               </li>

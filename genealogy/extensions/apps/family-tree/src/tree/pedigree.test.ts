@@ -8,6 +8,8 @@ import {
   linkNote,
   linkState,
   relationOf,
+  rootFor,
+  rootsOf,
   search,
 } from "./pedigree.ts";
 
@@ -75,6 +77,42 @@ test("rivals, loops and people with two IDs", () => {
   ]);
   expect(fathers[0].parents).toEqual([]);
   expect(claimsAbout(family, "dad").map((c) => c.object)).toEqual(["me"]);
+});
+
+test("a tree can start from anyone, and counts from them", () => {
+  const view = viewOf(
+    "me",
+    ["me", "dad", "gran", "cousin", "aunt", "loner"].map((id) => person(id)),
+    [
+      link("me", "father", "dad"),
+      link("dad", "mother", "gran"),
+      link("cousin", "mother", "aunt"),
+      link("aunt", "mother", "gran"),
+    ],
+  );
+  const numbers = (root?: string) =>
+    [...buildFamily(view, root).places.values()]
+      .map((p) => `${p.number} ${p.person}`);
+  expect(numbers()).toEqual(["1 me", "2 dad", "5 gran"]);
+  expect(numbers("cousin")).toEqual(["1 cousin", "3 aunt", "7 gran"]);
+  expect(numbers("loner")).toEqual(["1 loner"]);
+});
+
+test("the people a tree is kept for, in views old and new", () => {
+  const people = [
+    person("me"),
+    person("wife"),
+    person("wife-again", { sameAs: "wife" }),
+  ];
+  const old = viewOf("me", people);
+  expect("probands" in old).toBe(false);
+  expect(rootsOf(old)).toEqual(["me"]);
+  const probands = ["me", "wife-again", "wife"];
+  expect(rootsOf(viewOf("me", people, [], { probands })))
+    .toEqual(["me", "wife"]);
+  expect(rootFor(old, "wife-again")).toBe("wife");
+  expect(buildFamily(old, "wife-again").root.person).toBe("wife");
+  expect(rootFor(old, "nobody")).toBe(null);
 });
 
 test("a fan of bad drafts can't hang the page", () => {

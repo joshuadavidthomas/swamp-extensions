@@ -227,7 +227,7 @@ test("the public version gives nobody away", () => {
     note: "waiting for review",
   }]);
   expect([abel.children, abel.parents]).toEqual([[], [ruth.id]]);
-  expect(leftOut).toEqual({ living: 1, private: 2, unclear: 4 });
+  expect(leftOut).toEqual({ living: 1, private: 2, unclear: 1 });
 });
 
 test("a flag that differs between the tree and the profile counts against them", () => {
@@ -240,18 +240,173 @@ test("a flag that differs between the tree and the profile counts against them",
     .toEqual([]);
 });
 
-test("the family version has everything", () => {
+test("the family version has everything about the line, and nobody else", () => {
   const { view, profiles } = family();
-  const { tree, csv } = buildExport(view, profiles, "family", NOW);
-  expect(tree.people.length).toBe(9);
+  const { tree, csv, names } = buildExport(view, profiles, "family", NOW);
+  expect(tree.people.map((p) => p.id)).toEqual([
+    "robin-secretto",
+    "pat-hushwell",
+    "abel-marlowe",
+    "lee-maybe",
+    "ruth-marlowe",
+    "eben-marlowe",
+  ]);
   expect(tree.people[0].living).toBe(true);
   const abel = tree.people.find((p) => p.id === "abel-marlowe")!;
   expect(abel.story).toBe("Remembered by his grandson Robin.");
   expect([abel.numbers, abel.children, abel.link])
     .toEqual([["4"], ["pat-hushwell"], "approved by the owner"]);
-  expect(tree.records.length).toBe(5);
+  // One is cited by nobody.
+  expect(tree.records.length).toBe(4);
   expect(csv.split("\r\n")[0]).toContain("Evidence needed");
   expect(csv).toContain("No father suggested. Ask Robin");
+  expect(names).toEqual({
+    json: "tree-of-robin-secretto.json",
+    csv: "ancestors-of-robin-secretto.csv",
+  });
+});
+
+/** Two people who married, each with a line, and each with a sibling. */
+function couple(): { view: View; profiles: Map<string, Profile> } {
+  const living = { living: true, visibility: "private" };
+  const all: [string, string, Partial<Profile>?][] = [
+    ["ada", "Ada Quillfeather", living],
+    ["ben", "Ben Osgood", living],
+    // Marked shareable by mistake.
+    ["una", "Una Quillfeather", { living: true }],
+    ["cal", "Cal Osgood", living],
+    ["hugh", "Hugh Quillfeather", {
+      story: "His daughter Una kept the mill books.",
+      events: [
+        { type: "birth", date: "1840", place: "Tarn", record: "tarn-book" },
+        { type: "census", date: "1850", record: "una-quillfeather-letters" },
+        { type: "gift", date: "1860", note: "From Zed Late" },
+        { type: "death", date: "1890", note: "Ben was told by Ada" },
+      ],
+    }],
+    ["olive", "Olive Osgood", {
+      events: [{ type: "death", date: "1880", record: "olive-stone" }],
+    }],
+  ];
+  const view = viewOf(
+    "ada",
+    all.map(([id, name, over]) =>
+      person(id, {
+        name,
+        living: over?.living === true,
+        shareable: over?.visibility !== "private",
+      })
+    ),
+    [
+      link("ada", "spouse", "ben", { why: ["Ben Osgood says so"] }),
+      link("ada", "father", "hugh", APPROVED),
+      link("una", "father", "hugh", {
+        ...APPROVED,
+        why: ["Una Quillfeather remembers"],
+        supports: ["una-quillfeather-letters"],
+      }),
+      link("ben", "mother", "olive", { supports: ["olive-stone"] }),
+      link("cal", "mother", "olive"),
+    ],
+    {
+      probands: ["ada", "ben"],
+      records: [
+        record("tarn-book", { title: "Tarn parish book" }),
+        record("una-quillfeather-letters", { title: "Letters" }),
+        record("olive-stone", { title: "Osgood stone" }),
+      ],
+    },
+  );
+  return {
+    view,
+    profiles: new Map([
+      ...all.map(([id, name, over]) => [id, profile(name, over)] as const),
+      // Drafted after the tree was last built, so the view doesn't know them.
+      ["zed", profile("Zed Late", living)] as const,
+    ]),
+  };
+}
+
+test("an export holds the line of whoever the tree starts from", () => {
+  const { view, profiles } = couple();
+  const made = (root?: string) =>
+    buildExport(view, profiles, "family", NOW, root);
+  const ids = (root?: string) => made(root).tree.people.map((p) => p.id);
+  expect(ids()).toEqual(["ada", "hugh"]);
+  expect(ids("ben")).toEqual(["ben", "olive"]);
+  expect(ids("una")).toEqual(["una", "hugh"]);
+  const { tree, json, csv, names } = made("ben");
+  expect(tree.links.map((l) => [l.child, l.parent])).toEqual([["ben", "olive"]]);
+  expect(tree.records.map((r) => r.id)).toEqual(["olive-stone"]);
+  expect(names.json).toBe("tree-of-ben-osgood.json");
+  // Not his wife's line, and not his brother.
+  for (const other of ["ada", "quillfeather", "una", "hugh", "tarn", "cal"]) {
+    const found = `${json}${csv}`.toLowerCase().includes(other);
+    expect([other, found]).toEqual([other, false]);
+  }
+});
+
+test("a public copy names no living root, spouse or sibling, from any root", () => {
+  const { view, profiles } = couple();
+  for (const root of [undefined, "ada", "ben", "una", "cal", "hugh", "olive"]) {
+    const { tree, json, csv, names, leftOut } = buildExport(
+      view,
+      profiles,
+      "public",
+      NOW,
+      root,
+    );
+    const whole = [json, csv, names.json, names.csv].join().toLowerCase();
+    const hughs = !["ben", "cal", "olive"].includes(root ?? "ada");
+    for (
+      const secret of [
+        "ada",
+        "ben",
+        "una",
+        "cal ",
+        "cal-",
+        "zed",
+        "letters",
+        ...hughs ? ["osgood", "olive"] : ["quillfeather", "hugh", "tarn"],
+      ]
+    ) {
+      expect([root, secret, whole.includes(secret)])
+        .toEqual([root, secret, false]);
+    }
+    expect(tree.people.map((p) => p.name))
+      .toEqual([hughs ? "Hugh Quillfeather" : "Olive Osgood"]);
+    expect(tree.links).toEqual([]);
+    // Only the root was ever going to be in it.
+    const rootLives = root !== "hugh" && root !== "olive";
+    expect(leftOut).toEqual({
+      living: rootLives ? 1 : 0,
+      private: 0,
+      unclear: 0,
+    });
+  }
+  const { tree } = buildExport(view, profiles, "public", NOW);
+  expect(tree.people[0].story).toBe("");
+  expect(tree.people[0].events).toEqual([
+    { type: "birth", date: "1840", place: "Tarn", record: "R1" },
+    { type: "census", date: "1850" },
+    { type: "gift", date: "1860" },
+    { type: "death", date: "1890" },
+  ]);
+});
+
+test("a public file is named for someone who may be named", () => {
+  const { view, profiles } = couple();
+  const name = (root: string) =>
+    buildExport(view, profiles, "public", NOW, root).names.json;
+  expect(name("ada")).toBe(
+    "tree-of-a-descendant-of-hugh-quillfeather-public.json",
+  );
+  expect(name("hugh")).toBe("tree-of-hugh-quillfeather-public.json");
+  // A living namesake.
+  view.people.push(person("hugh-2", { name: "Hugh Quillfeather" }));
+  profiles.set("hugh-2", profile("Hugh Quillfeather", { living: true }));
+  expect(name("ada")).toBe("tree-public.json");
+  expect(name("hugh")).toBe("tree-public.json");
 });
 
 test("a CSV cell can hold anything, and never runs as a formula", () => {

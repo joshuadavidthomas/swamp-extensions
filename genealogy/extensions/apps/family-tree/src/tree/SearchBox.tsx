@@ -107,7 +107,7 @@ export function SearchBox(
                 <span className="font-semibold">{person.name}</span>{" "}
                 <span className="text-muted-foreground">{lifespan(person)}</span>
                 <span className="block text-xs text-muted-foreground">
-                  {place ? relationOf(place.number) : "Not in the tree"}
+                  {place ? relationOf(place.number) : "Not in this tree"}
                   {person.born?.place && `, ${person.born.place}`}
                 </span>
               </li>

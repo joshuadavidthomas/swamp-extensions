@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@josh/genealogy"
-version: "2026.12.24.12"
+version: "2026.12.24.13"
 license: MIT
 minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
@@ -11,7 +11,8 @@ description: |
   the tree only when its evidence passes the rules, and either judges from
   different companies all find it proven or the family signs it off.
 
-  The Family Tree app shows the tree, the evidence behind every link and the
+  One repository holds the whole family, and its tree can start from anyone.
+  The Family Tree app shows it, the evidence behind every link and the
   scans, and is where the family approves claims or sends them back.
 
   Nothing else has to be installed. Add @swamp/agent-runner to read scans with

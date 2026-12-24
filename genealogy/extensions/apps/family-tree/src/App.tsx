@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck, ListTree, Network, RefreshCw } from "lucide-react";
 import { useAppLink, useSwamp } from "@swamp-club/app-sdk/react";
 import {
@@ -18,14 +18,16 @@ import type { View } from "./data/view.ts";
 import { ExportDialog } from "./export/ExportDialog.tsx";
 import { PersonPanel } from "./person/PersonPanel.tsx";
 import { ReviewPage } from "./review/ReviewPage.tsx";
-import { pathOf, readPath, type Route } from "./routes.ts";
+import { type LinkTo, pathOf, readPath } from "./routes.ts";
 import { ScanViewer, type Showing } from "./scan/ScanViewer.tsx";
-import { buildFamily } from "./tree/pedigree.ts";
+import { buildFamily, nameOf, rootFor, rootsOf } from "./tree/pedigree.ts";
+import { RootPicker } from "./tree/RootPicker.tsx";
 import { type Folds, TreePage } from "./tree/TreePage.tsx";
 import { timeText } from "./ui/text.ts";
 
 /** Matches the person panel's width from `md` up. */
 const PANEL = 440;
+const NO_FOLDS: Folds = new Map();
 
 export function App() {
   const { app } = useSwamp();
@@ -101,24 +103,52 @@ function Shell(
 ) {
   const { app, path, navigate } = useSwamp();
   const route = readPath(path);
-  const family = useMemo(() => buildFamily(view), [view]);
+  const roots = useMemo(() => rootsOf(view), [view]);
+  const asked = route.root === null ? roots[0] : rootFor(view, route.root);
+  const root = asked ?? roots[0];
+  const family = useMemo(() => buildFamily(view, root), [view, root]);
   const known = useMemo(
     () => new Map(view.records.map((r) => [r.record, r])),
     [view],
   );
-  const [folds, setFolds] = useState<Folds>(new Map());
+  /** What is folded in each tree, for when they come back to it. */
+  const [allFolds, setAllFolds] = useState<Map<string, Folds>>(new Map());
+  const folds = allFolds.get(root) ?? NO_FOLDS;
+  const setFolds = useCallback((change: React.SetStateAction<Folds>) => {
+    setAllFolds((was) => {
+      const old = was.get(root) ?? NO_FOLDS;
+      const now = typeof change === "function" ? change(old) : change;
+      return now === old ? was : new Map(was).set(root, now);
+    });
+  }, [root]);
   const [showing, setShowing] = useState<Showing | null>(null);
   const person = route.person && family.idOf(route.person);
 
   const page = route.page;
+  const linkTo: LinkTo = useCallback((to) => {
+    const start = to.root ?? root;
+    return pathOf({
+      page,
+      person: null,
+      ...to,
+      root: start === roots[0] ? null : start,
+    });
+  }, [page, root, roots]);
   const open = useCallback(
-    (id: string) => navigate(pathOf({ page, person: id })),
-    [navigate, page],
+    (id: string) => navigate(linkTo({ person: id })),
+    [navigate, linkTo],
   );
-  const close = useCallback(
-    () => navigate(pathOf({ page, person: null })),
-    [navigate, page],
-  );
+  const close = useCallback(() => navigate(linkTo({})), [navigate, linkTo]);
+  // The button that started another tree goes with the old one, so whoever
+  // pressed it with a key or a screen reader carries on from the new tree.
+  const main = useRef<HTMLElement>(null);
+  const before = useRef(root);
+  useEffect(() => {
+    if (before.current === root) return;
+    before.current = root;
+    const at = document.activeElement;
+    if (!at || at === document.body) main.current?.focus();
+  }, [root]);
   useEffect(() => {
     if (!person || showing) return;
     const onKey = (e: KeyboardEvent) => {
@@ -131,31 +161,39 @@ function Shell(
   const wide = useWide();
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-1 border-b bg-card px-2 py-1.5 sm:gap-2 sm:px-3">
+      <header className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5 sm:gap-2 sm:px-3">
         <span className="mr-2 hidden font-bold md:inline">{app.title}</span>
         <nav aria-label="Pages" className="flex gap-1">
           <Tab
-            route={{ page: "tree", person: page === "outline" ? person : null }}
+            to={linkTo({
+              page: "tree",
+              person: page === "outline" ? person : null,
+            })}
             current={page === "tree"}
           >
             <Network aria-hidden className="size-4 -rotate-90" /> Tree
           </Tab>
           <Tab
-            route={{ page: "outline", person: page === "tree" ? person : null }}
+            to={linkTo({
+              page: "outline",
+              person: page === "tree" ? person : null,
+            })}
             current={page === "outline"}
           >
             <ListTree aria-hidden className="size-4" /> Outline
           </Tab>
-          <Tab
-            route={{ page: "review", person: null }}
-            current={page === "review"}
-          >
+          <Tab to={linkTo({ page: "review" })} current={page === "review"}>
             <ClipboardCheck aria-hidden className="size-4" /> Review
             {view.toReview.length > 0 && (
               <Badge className="tabular-nums">{view.toReview.length}</Badge>
             )}
           </Tab>
         </nav>
+        <RootPicker
+          family={family}
+          roots={roots}
+          onPick={(id) => navigate(linkTo({ root: id }))}
+        />
         <div className="ml-auto flex items-center gap-1">
           <Button
             variant={stale ? "outline" : "ghost"}
@@ -184,10 +222,26 @@ function Shell(
               />
             )}
           </Button>
-          <ExportDialog view={view} />
+          <ExportDialog view={view} root={root} />
         </div>
       </header>
-      <main className="relative min-h-0 flex-1 overflow-hidden">
+      <p
+        role="status"
+        className="border-b bg-secondary px-3 py-2 text-sm text-secondary-foreground empty:hidden"
+      >
+        {asked === null &&
+          `Nobody on file is called ${route.root}. This is the tree for ${
+            nameOf(family, root)
+          }.`}
+      </p>
+      <main
+        ref={main}
+        tabIndex={-1}
+        aria-label={page === "review"
+          ? "Review"
+          : `Tree for ${nameOf(family, root)}`}
+        className="relative min-h-0 flex-1 overflow-hidden outline-none"
+      >
         {page === "review"
           ? (
             <ReviewPage
@@ -201,6 +255,8 @@ function Shell(
           )
           : (
             <TreePage
+              // The panel beside it can be for the same person.
+              key={`tree ${root}`}
               view={view}
               family={family}
               outline={page === "outline"}
@@ -208,6 +264,7 @@ function Shell(
               covered={person && wide ? PANEL : 0}
               folds={folds}
               setFolds={setFolds}
+              linkTo={linkTo}
               onOpen={open}
             />
           )}
@@ -217,7 +274,7 @@ function Shell(
             view={view}
             family={family}
             person={person}
-            page={page}
+            linkTo={linkTo}
             known={known}
             onScan={setShowing}
             onClose={close}
@@ -236,13 +293,13 @@ function Shell(
 }
 
 function Tab(
-  { route, current, children }: {
-    route: Route;
+  { to, current, children }: {
+    to: string;
     current: boolean;
     children: React.ReactNode;
   },
 ) {
-  const link = useAppLink(pathOf(route));
+  const link = useAppLink(to);
   return (
     <a
       {...link}

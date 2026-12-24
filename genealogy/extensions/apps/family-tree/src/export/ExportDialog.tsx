@@ -17,7 +17,9 @@ import type { View } from "../data/view.ts";
 import { count } from "../ui/text.ts";
 import { type Audience, buildExport, type Export } from "./export.ts";
 
-export function ExportDialog({ view }: { view: View }) {
+export function ExportDialog(
+  { view, root }: { view: View; /** Whose tree is showing. */ root: string },
+) {
   const { client } = useSwamp();
   const { supported, status, error: notSaved, save } = useSaveFile();
   const [profiles, setProfiles] = useState<Map<string, Profile> | null>(null);
@@ -43,12 +45,13 @@ export function ExportDialog({ view }: { view: View }) {
   const ready = useMemo(
     () =>
       profiles && {
-        family: buildExport(view, profiles, "family", new Date()),
-        public: buildExport(view, profiles, "public", new Date()),
+        family: buildExport(view, profiles, "family", new Date(), root),
+        public: buildExport(view, profiles, "public", new Date(), root),
       },
-    [view, profiles],
+    [view, profiles, root],
   );
 
+  const name = view.people.find((p) => p.id === root)?.name ?? root;
   return (
     <Dialog onOpenChange={(open) => open && void load()}>
       <DialogTrigger asChild>
@@ -59,10 +62,11 @@ export function ExportDialog({ view }: { view: View }) {
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-auto">
         <DialogHeader>
-          <DialogTitle>Download the tree</DialogTitle>
+          <DialogTitle>Download the tree for {name}</DialogTitle>
           <DialogDescription>
-            <code>tree.json</code> has everything.{" "}
-            <code>ancestors.csv</code> opens in a spreadsheet.
+            Only their own line: them and their ancestors. The{" "}
+            <code>json</code> file has everything about them. The{" "}
+            <code>csv</code> opens in a spreadsheet.
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -81,8 +85,7 @@ export function ExportDialog({ view }: { view: View }) {
               disabled={!supported}
               onSave={save}
             >
-              Everyone, {count(ready.family.tree.people.length, "person", "people")}
-              , living people and private notes included. Keep it in the family.
+              {count(ready.family.tree.people.length, "person", "people")}, living people and private notes included. Keep it in the family.
             </Choice>
             <Choice
               audience="public"
@@ -123,7 +126,6 @@ function Choice(
     children: React.ReactNode;
   },
 ) {
-  const end = audience === "public" ? "-public" : "";
   const empty = made.tree.people.length === 0;
   return (
     <section className="grid gap-2 border-t pt-3 text-sm">
@@ -132,21 +134,19 @@ function Choice(
       </h3>
       <p>{children}</p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          disabled={disabled || empty}
-          onClick={() => void onSave({ name: `tree${end}.json`, data: made.json })}
-        >
-          <Download aria-hidden /> tree{end}.json
-        </Button>
-        <Button
-          variant="outline"
-          disabled={disabled || empty}
-          onClick={() =>
-            void onSave({ name: `ancestors${end}.csv`, data: made.csv })}
-        >
-          <Download aria-hidden /> ancestors{end}.csv
-        </Button>
+        {(["json", "csv"] as const).map((kind) => (
+          <Button
+            key={kind}
+            variant="outline"
+            disabled={disabled || empty}
+            // A name can be long, and a phone is narrow.
+            className="h-auto min-h-9 max-w-full text-left break-all whitespace-normal"
+            onClick={() =>
+              void onSave({ name: made.names[kind], data: made[kind] })}
+          >
+            <Download aria-hidden /> {made.names[kind]}
+          </Button>
+        ))}
       </div>
     </section>
   );

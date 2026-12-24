@@ -221,6 +221,48 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
   assertEquals([runs, saved["filing-1"].gaveUp], [4, true]);
 });
 
+Deno.test("what to look into next covers the dead ends of every root", async () => {
+  const saved: Record<string, Record<string, unknown>> = {};
+  const end = (person: string, roots: string[], over = {}) => ({
+    person,
+    name: person,
+    roots,
+    rank: "hot",
+    why: "Recent",
+    investigating: false,
+    ...over,
+  });
+  const context = {
+    definition: { name: "desk" },
+    globalArgs: { maxInvestigations: 2 },
+    readResource: () => Promise.resolve(null),
+    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    readModelData: (name: string) =>
+      Promise.resolve(
+        name === "tree"
+          ? [item("tree", "tree", {
+            deadEnds: [
+              end("busy", ["me"], { investigating: true }),
+              end("her-dad", ["wife"]),
+              end("cold", ["me"], { rank: "cold" }),
+              end("mum", ["me"]),
+              end("third", ["me"]),
+            ],
+          }, "tree")]
+          : [],
+      ),
+    queryData: () => Promise.resolve([]),
+  } as unknown as Context<DeskSettings>;
+  await desk.methods.where_are_we.execute({}, context);
+  assertEquals(
+    (saved.summary.nextUp as { person: string }[]).map((n) => n.person),
+    ["her-dad", "mum"],
+  );
+});
+
 Deno.test("Codex's own error is what gets reported", () => {
   assertEquals(
     problemsIn(

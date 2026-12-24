@@ -23,6 +23,7 @@ import { layOut } from "./layout.ts";
 import { Outline } from "./Outline.tsx";
 import { Pedigree, type PedigreeHandle } from "./Pedigree.tsx";
 import { type Family, lineBelow, type Place } from "./pedigree.ts";
+import type { LinkTo } from "../routes.ts";
 import { SearchBox } from "./SearchBox.tsx";
 
 /** Generations shown before anyone unfolds more. */
@@ -31,7 +32,7 @@ const FIRST_LOOK = 5;
 export type Folds = Map<string, boolean>;
 
 export function TreePage(
-  { view, family, outline, person, covered, folds, setFolds, onOpen }: {
+  { view, family, outline, person, covered, folds, setFolds, linkTo, onOpen }: {
     view: View;
     family: Family;
     outline: boolean;
@@ -39,6 +40,7 @@ export function TreePage(
     covered: number;
     folds: Folds;
     setFolds: React.Dispatch<React.SetStateAction<Folds>>;
+    linkTo: LinkTo;
     onOpen: (person: string) => void;
   },
 ) {
@@ -229,6 +231,7 @@ export function TreePage(
               person={person}
               isOpen={isOpen}
               dims={dims}
+              linkTo={linkTo}
               onFold={onFold}
             />
           )

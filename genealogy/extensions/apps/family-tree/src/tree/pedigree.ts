@@ -64,11 +64,27 @@ export type Family = {
   idOf: (id: string) => string;
 };
 
-const ORDER: LinkState[] = ["owner", "judges", "probable", "draft"];
+/** The surest first. */
+export const ORDER: LinkState[] = ["owner", "judges", "probable", "draft"];
 /** Bad drafts can loop or fan out; past this nobody could read it anyway. */
 const MOST_PLACES = 5000;
 
-export function buildFamily(view: View): Family {
+/** The people a tree is kept for, the default first and nobody twice. */
+export function rootsOf(view: View): string[] {
+  const sameAs = new Map(view.people.map((p) => [p.id, p.sameAs]));
+  const listed = Array.isArray(view.probands) ? view.probands : [];
+  return [
+    ...new Set([view.proband, ...listed].map((id) => sameAs.get(id) ?? id)),
+  ];
+}
+
+/** Whose tree to show, when a link asks for someone. Null if nobody has that ID. */
+export function rootFor(view: View, asked: string): string | null {
+  const found = view.people.find((p) => p.id === asked);
+  return found ? found.sameAs ?? found.id : null;
+}
+
+export function buildFamily(view: View, rootId = view.proband): Family {
   const people = new Map(view.people.map((p) => [p.id, p]));
   const idOf = (id: string) => people.get(id)?.sameAs ?? id;
   const links = new Map<string, ViewClaim[]>();
@@ -94,7 +110,7 @@ export function buildFamily(view: View): Family {
     key: "1",
     number: "1",
     generation: 1,
-    person: idOf(view.proband),
+    person: idOf(rootId),
     via: null,
     state: null,
     settled: true,

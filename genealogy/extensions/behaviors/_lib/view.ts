@@ -22,6 +22,9 @@ const Moment = z.object({
 });
 export const View = z.object({
   proband: z.string(),
+  probands: z.array(z.string()).default([]).describe(
+    "Everyone whose ancestors are researched, the proband first",
+  ),
   at: z.string(),
   people: z.array(z.object({
     id: z.string(),
@@ -53,6 +56,9 @@ export const View = z.object({
     ),
     known: z.boolean().default(false).describe(
       "Settled by the owner knowing it firsthand, not by the records alone",
+    ),
+    rejected: z.boolean().default(false).describe(
+      "The judges turned it down, and nobody has argued it again since",
     ),
     votes: z.string().optional(),
     why: z.array(z.string()),
@@ -104,7 +110,7 @@ const shareable = (value: unknown) =>
 export function buildView(
   file: File,
   tree:
-    & Pick<View, "proband" | "at" | "toReview" | "onTrial">
+    & Pick<View, "proband" | "probands" | "at" | "toReview" | "onTrial">
     & { deadEnds: View["deadEnds"] },
 ): View {
   const root = identities(file.claims);
@@ -155,6 +161,8 @@ export function buildView(
       confidence: confidenceOf(c),
       firsthand: canKnowFirsthand(file, c, tree.at),
       known: c.status === "signed_off" && c.decision?.firsthand === true,
+      rejected: c.status === "draft" && c.ruling?.outcome === "reject" &&
+        c.ruling.at >= (c.case?.at ?? ""),
       votes: c.ruling?.votes,
       why: c.why.slice(0, MOST_REASONS),
       supports: cited("supports"),
@@ -190,6 +198,7 @@ export function buildView(
   });
   return {
     proband: tree.proband,
+    probands: tree.probands,
     at: tree.at,
     people,
     claims,

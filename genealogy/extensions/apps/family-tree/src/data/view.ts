@@ -29,6 +29,8 @@ export type ViewClaim = {
   firsthand?: boolean;
   /** Settled by the owner knowing it, not by the records alone. */
   known?: boolean;
+  /** The judges turned it down. Missing in a view saved before this was. */
+  rejected?: boolean;
   votes?: string;
   why: string[];
   supports: string[];
@@ -65,6 +67,8 @@ export type ViewRecord = {
 };
 export type View = {
   proband: string;
+  /** Everyone whose ancestors are researched. Missing in an older view. */
+  probands?: string[];
   at: string;
   people: ViewPerson[];
   claims: ViewClaim[];
