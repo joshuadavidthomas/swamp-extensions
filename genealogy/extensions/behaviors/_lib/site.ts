@@ -49,7 +49,7 @@ type Held = "search" | "download";
 /** Start short. Double it each time the site still says no, up to 4 hours. */
 export function holdMinutes(last: Hold | null, at: Date): number {
   const recent = last && at.getTime() - Date.parse(last.until) < 2 * 3_600_000;
-  return recent ? Math.min(Math.max(last.minutes * 2, 15), 240) : 15;
+  return recent ? Math.min(Math.max(last.minutes * 2, 5), 240) : 5;
 }
 
 const ClearHold = z.object({
@@ -113,7 +113,7 @@ export const downloadFiles = {
 
 /** Seconds to leave a site alone after each request. */
 type Pace = Record<Held, number>;
-const BROWSER: Pace = { search: 5, download: 15 };
+const BROWSER: Pace = { search: 2, download: 8 };
 export const API: Pace = { search: 2, download: 5 };
 
 const sleep = (ms: number, signal: AbortSignal) =>

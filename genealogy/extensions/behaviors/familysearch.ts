@@ -61,12 +61,17 @@ const count = () => page.evaluate(() => {
   const m = /Full-Text Search Results \\(([\\d,]+)\\)/.exec(document.body.innerText);
   return m ? Number(m[1].replaceAll(",", "")) : null;
 });
-await until(() => /Full-Text Search Results \\([\\d,]+\\)/.test(document.body.innerText));
-await page.waitForTimeout(3000);
-// The page can say 0 while it is still loading.
-if ((await count()) === 0) await page.waitForTimeout(10000);
+// It says 0 for the several seconds it takes to load. A search that really found
+// nothing says so in words.
+await until(() =>
+  document.querySelector("main h2 a[href*='ark:']") ||
+  /No Results Found/i.test(document.body.innerText)
+);
+await page.waitForTimeout(500);
+const total = await count();
+const empty = await page.evaluate(() => /No Results Found/i.test(document.body.innerText));
 const result = {
-  total: await count(),
+  total: total === 0 && !empty ? null : total,
   text: (await page.evaluate(() => document.body.innerText)).slice(0, 3000),
   hits: await page.evaluate(() =>
     [...document.querySelectorAll("main h2 a[href*='ark:']")].map((a) => {
@@ -77,12 +82,33 @@ const result = {
 };
 return result;`;
 
+/**
+ * `words(not)` waits for the transcript, which loads just after the page. A page
+ * with no writing never gets one, so it gives up after a few seconds.
+ */
+const WORDS = `
+const words = async (not = "") => {
+  for (let i = 0; i < 10; i++) {
+    await page.screenshot();
+    const found = await page.evaluate(() => {
+      const all = document.body.innerText;
+      const at = all.indexOf("LEARN MORE");
+      if (at < 0) return "";
+      return all.slice(at + 10).replace(/Show Translation|Feedback/g, "").trim();
+    });
+    if (found && found !== not) return found;
+    await page.waitForTimeout(400);
+  }
+  return "";
+};`;
+
 /** With `image`, go on from there to that image of the same film. */
 const openScript = (url: string, image?: number) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
 const text = () => page.evaluate(() => document.body.innerText);
 await until(() => /LEARN MORE/.test(document.body.innerText));
-await page.waitForTimeout(2000);
+${WORDS}
+const before = await words();
 const image = ${image ?? null};
 const box = page.locator("input[type=number]").first();
 if (image !== null && /LEARN MORE/.test(await text())) {
@@ -94,12 +120,11 @@ if (image !== null && /LEARN MORE/.test(await text())) {
     await box.press("Enter");
     for (let i = 0; i < 20 && page.url() === from; i++) await page.waitForTimeout(500);
     if (page.url() === from) throw new Error("The site didn't go to image " + image + ".");
-    // The old page's words stay up for a moment.
-    await page.waitForTimeout(4000);
-    await until(() => /LEARN MORE/.test(document.body.innerText));
-    await page.waitForTimeout(1000);
+    // The old page's words can stay up for a moment.
+    await words(before);
   }
 }
+await page.waitForTimeout(300);
 const result = {
   ark: /3:1:[A-Z0-9-]+/.exec(page.url())?.[0] ?? "",
   text: await text(),
@@ -116,13 +141,14 @@ const loaded = await until(() =>
 const title = await page.evaluate(() => document.title);
 const text = () => page.evaluate(() => document.body.innerText);
 if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
-await page.waitForTimeout(2000);
+await page.waitForTimeout(500);
 await page.locator("button[data-testid=full-text-download]").first().click();
 await until(() => /JPG Only/.test(document.body.innerText), 10);
 const dialog = page.getByRole("dialog");
 await dialog.getByText("JPG Only").first().click();
 await dialog.getByRole("button", { name: "Download", exact: true }).click();
-await page.waitForTimeout(4000);
+// Long enough for a refusal to show. The file itself is waited for later.
+await page.waitForTimeout(2000);
 return { loaded, title, text: (await text()).slice(-3000) };`;
 
 async function openAndSave(context: Context, from: string, number?: number) {

@@ -127,7 +127,7 @@ Deno.test("two different pages that never arrive look like a refusal, one doesn'
   assertEquals(silentRefusal("c", [got("a", 1, none), got("b", 2)]), false);
 });
 
-Deno.test("a pause starts at 15 minutes and doubles while the site says no", () => {
+Deno.test("a pause starts at 5 minutes and doubles while the site says no", () => {
   const hold = (minutes: number) => ({
     until: "2026-12-01T12:00:00Z",
     minutes,
@@ -136,9 +136,9 @@ Deno.test("a pause starts at 15 minutes and doubles while the site says no", () 
     at: "2026-12-01T11:45:00Z",
   });
   const soon = new Date("2026-12-01T12:01:00Z");
-  assertEquals(holdMinutes(null, soon), 15);
-  assertEquals(holdMinutes(hold(15), soon), 30);
+  assertEquals(holdMinutes(null, soon), 5);
+  assertEquals(holdMinutes(hold(5), soon), 10);
   assertEquals(holdMinutes(hold(240), soon), 240);
-  assertEquals(holdMinutes(hold(0), soon), 15);
-  assertEquals(holdMinutes(hold(240), new Date("2026-12-02T12:00:00Z")), 15);
+  assertEquals(holdMinutes(hold(0), soon), 5);
+  assertEquals(holdMinutes(hold(240), new Date("2026-12-02T12:00:00Z")), 5);
 });

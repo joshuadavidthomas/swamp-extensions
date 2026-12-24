@@ -793,7 +793,7 @@ Deno.test("opening a page directly leaves the site its rest", async () => {
     await open_page.execute({ ark, again: false }, context);
     assertEquals(saved["page-3-1-aaaa-bbbb"].machineText, "Some old words");
     const rest = Date.parse(String(saved.visit.until)) - Date.now();
-    assertEquals(rest > 4_000 && rest <= 10_000, true);
+    assertEquals(rest > 1_500 && rest <= 4_000, true);
     // A page reached by its number is saved under its own ark.
     delete saved.visit;
     const from = ark;
