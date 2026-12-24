@@ -22,7 +22,7 @@ const Add = z.object({
     ),
     urgent: z.boolean().default(false).describe("Goes ahead of the others"),
     fileAs: FileAs.optional().describe(
-      "For a download: file it as this record and have it read",
+      "For a download: file it as this record and have it read, unless `read` is false",
     ),
   })).min(1),
   question: z.string().optional().describe("Question behavior this is for"),
@@ -49,7 +49,7 @@ const Board = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.24.6",
+  version: "2026.12.24.7",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),

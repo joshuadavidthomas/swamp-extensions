@@ -8,6 +8,9 @@ export const FileAs = Citation.omit({ form: true }).extend({
   record: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe(
     "Name for the new record, such as barren-1820",
   ),
+  read: z.boolean().optional().describe(
+    "Give false to only store it. Then it is read once a claim cites it",
+  ),
 });
 export type FileAs = z.infer<typeof FileAs>;
 

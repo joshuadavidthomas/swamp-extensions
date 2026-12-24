@@ -43,7 +43,9 @@ weigh a record.
    `question`, and `fileAs` so that each is filed and read. Two readers read every
    page you file, so don't file an index, or a page the transcript shows is about
    someone else. Two pages of one document share one record name. In `part`, say
-   where on the page to read, never what you expect it to say: the readers see it.
+   where on the page to read, never what you expect it to say: the readers see it. To
+   store a page for later, put `"read":false` in `fileAs`. It is read once a claim
+   cites it.
 8. Carry on with other leads while those are read. When nothing is left to do
    without them, run `question wait`, then **end your turn**. Don't sleep or poll.
    You will get a message here when the results are in.
@@ -80,7 +82,7 @@ Then save what you did, or the next agent will repeat it:
 - A record that needs a sign-in, a fee, a letter or a visit, with
   `question add_to_get`. The owner gets those.
 
-## FamilySearch, Find a Grave and the 1950 census
+## FamilySearch, Find a Grave, Fold3 and the 1950 census
 
 Their traps are in [archives.md](archives.md).
 
@@ -93,6 +95,8 @@ Their traps are in [archives.md](archives.md).
   `open_memorial` for what looks right. That lists every photo and its kind. Queue
   `download` for the stone and for anything marked Other, which can be a death
   certificate or an obituary, with `fileAs`. What members typed is a clue.
+- `fold3`: a result called `file/…` is a whole service or pension file. Give its
+  number to `open_file`, which lists the images, then queue a `download` of each.
 - `census-1950`: `search` by `name`, `state` and `county`, then `download` the page
   with `fileAs`. Put the line numbers in `part`.
 

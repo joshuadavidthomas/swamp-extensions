@@ -120,7 +120,7 @@ async function file<G>(
   job: Job,
   record: StoredRecord[],
 ): Promise<string | null> {
-  const { record: name, ...citation } = job.fileAs!;
+  const { record: name, read, ...citation } = job.fileAs!;
   const id = String(job.arguments.id);
   const run = async (method: string, args: Record<string, unknown>) => {
     const result = await context.runModel({
@@ -138,7 +138,7 @@ async function file<G>(
     const error = await run("cite", { ...citation, url, form: "image" });
     if (error) return error;
   }
-  return await run("attach", { download: { site: job.site, id } });
+  return await run("attach", { download: { site: job.site, id }, read });
 }
 
 /** Save the settings if they changed, for the questions to follow. */
@@ -153,7 +153,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.3",
+  version: "2026.12.24.4",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,

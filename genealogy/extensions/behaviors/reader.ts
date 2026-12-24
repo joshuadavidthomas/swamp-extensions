@@ -141,7 +141,9 @@ export function worthReading(
   const attached = [...records].filter(([, data]) =>
     all(data, "scanInfo").some((s) => s.read !== false)
   ).map(([name]) => name);
-  const filed = jobs.flatMap((j) => j.fileAs?.record ?? []);
+  const filed = jobs.flatMap(({ fileAs }) =>
+    fileAs && fileAs.read !== false ? fileAs.record : []
+  );
   return [...new Set([...filed, ...cited, ...attached])]
     .filter((name) => records.has(name));
 }
@@ -326,7 +328,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,

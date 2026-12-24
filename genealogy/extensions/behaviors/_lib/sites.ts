@@ -34,6 +34,7 @@ export const SITES: Record<string, Site> = {
     type: fold3.type,
     jobs: {
       search: fold3.methods.search.arguments,
+      open_file: fold3.methods.open_file.arguments,
       download: fold3.methods.download.arguments,
     },
   },

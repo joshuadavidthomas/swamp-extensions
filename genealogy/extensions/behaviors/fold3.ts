@@ -1,8 +1,10 @@
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
-import type { Context } from "./_lib/runtime.ts";
+import { type Context, KEEP_EVERYTHING, now } from "./_lib/runtime.ts";
+import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
+  checkHold,
   download,
   downloadFiles,
   downloadResources,
@@ -10,6 +12,8 @@ import {
   searchResources,
   siteMethods,
   upTo,
+  visit,
+  writeHold,
 } from "./_lib/site.ts";
 
 const Search = z.object({
@@ -26,6 +30,23 @@ const GetPage = z.object({
     "The number in an /image/ address. Files and index records have none",
   ),
   by: z.string(),
+});
+
+const Open = z.object({
+  id: z.string().regex(/^\d+$/).describe("The number in a /file/ address"),
+  by: z.string(),
+  again: asking.again,
+});
+const File = z.object({
+  id: z.string(),
+  url: z.string(),
+  title: z.string(),
+  total: z.number().nullable().describe("How many images the site says it has"),
+  images: z.array(z.string()).describe(
+    "Give each to download. Fewer than the total means some weren't listed",
+  ),
+  info: z.string().describe("What the site says about the file"),
+  at: z.string(),
 });
 
 const PER_PAGE = 50;
@@ -86,6 +107,37 @@ for (const url of pages) {
 }
 return result;`;
 
+/** A long file lists more of its images as the strip of them is scrolled. */
+export const fileScript = (id: string) => `
+await page.goto("https://www.fold3.com/file/${id}", { waitUntil: "domcontentloaded" });
+await until(() => /Total Images\\s+\\d/.test(document.body.innerText) && document.querySelector("img[src*='/reference/IMAGE/']"));
+const seen = new Set();
+const read = () => page.evaluate(() => {
+  const thumbs = [...document.querySelectorAll("img[src*='/reference/IMAGE/']")];
+  thumbs.at(-1)?.scrollIntoView();
+  return thumbs.map((i) => /IMAGE\\/(\\d+)/.exec(i.src)?.[1]).filter(Boolean);
+});
+const text = await page.evaluate(() => document.body.innerText);
+const said = /Total Images\\s+([\\d,]+)/.exec(text);
+const total = said ? Number(said[1].replaceAll(",", "")) : null;
+for (let i = 0, still = 0; i < 60 && still < 4; i++) {
+  const before = seen.size;
+  for (const image of await read()) seen.add(image);
+  if (total !== null && seen.size >= total) break;
+  still = seen.size === before ? still + 1 : 0;
+  await page.screenshot();
+  await page.waitForTimeout(400);
+}
+const from = text.search(/^Total Images/m);
+const info = from < 0 ? "" : text.slice(from, from + 2000).split(/^(?:Contributions|Annotations|Report a)/m)[0];
+return {
+  title: await page.evaluate(() => document.title),
+  total,
+  images: [...seen],
+  info: info.split("\\n").map((l) => l.trim()).filter((l) => l && !/Social Security Number|^[\\d*]{3}-[\\d*]{2}-\\d{4}$/i.test(l)).join(" | "),
+  text: text.slice(0, 3000),
+};`;
+
 const downloadScript = (url: string) => `
 await page.goto(${
   JSON.stringify(`${url}?view=download`)
@@ -107,11 +159,19 @@ return { loaded, title, text: (await text()).slice(0, 3000) };`;
 
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),
-  resources: { ...searchResources, ...downloadResources },
+  resources: {
+    ...searchResources,
+    ...downloadResources,
+    file: {
+      description: "What one file is, and the images in it",
+      schema: File,
+      ...KEEP_EVERYTHING,
+    },
+  },
   files: downloadFiles,
   methods: {
     ...siteMethods,
@@ -128,6 +188,49 @@ export const behavior = {
           new URL(address(args.text)),
           () => browse(searchScript(args.text, args.limit), context.signal),
         ),
+    },
+    open_file: {
+      kind: "update",
+      description:
+        "List the images in a service or pension file, to download one by one",
+      arguments: Open,
+      execute: async (args: z.infer<typeof Open>, context: Context) => {
+        const name = `file-${args.id}`;
+        if (!args.again && await context.readResource(name)) {
+          return { dataHandles: [] };
+        }
+        await checkHold(context, "search");
+        const { found, handles } = await visit(
+          context,
+          "search",
+          () => browse(fileScript(args.id), context.signal),
+        );
+        const { text, ...file } = File.omit({ id: true, url: true, at: true })
+          .extend({ text: z.string() }).parse(found);
+        if (file.images.length === 0) {
+          const blocked = blockIn(text);
+          if (blocked) {
+            return {
+              dataHandles: [
+                ...handles,
+                await writeHold(context, "search", blocked),
+              ],
+            };
+          }
+          throw new Error(`File ${args.id} listed no images. Nothing saved.`);
+        }
+        return {
+          dataHandles: [
+            ...handles,
+            await context.writeResource("file", name, {
+              id: args.id,
+              url: `https://www.fold3.com/file/${args.id}`,
+              ...file,
+              at: now(),
+            }),
+          ],
+        };
+      },
     },
     download: {
       kind: "update",

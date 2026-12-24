@@ -179,6 +179,50 @@ Deno.test("readers find scans attached by hand, but leave a bulk import alone", 
     "cited",
     "attached",
   ]);
+  const kept = job("2", {
+    fileAs: { record: "cited", title: "A page", read: false },
+  });
+  assertEquals(worthReading([kept], [], records), ["attached", "will"]);
+  assertEquals(worthReading([kept], ["cited"], records)[0], "cited");
+});
+
+Deno.test("a queued download can be stored without being read", async () => {
+  const asked: Record<string, unknown>[] = [];
+  const context = {
+    definition: { name: "desk" },
+    globalArgs: {},
+    readResource: () => Promise.resolve(null),
+    writeResource: (_: string, name: string) => Promise.resolve({ name }),
+    readModelData: () => Promise.resolve([]),
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('"job"')
+          ? [item(
+            "queue",
+            "job",
+            job("1", { fileAs: { record: "p", title: "A page", read: false } }),
+            "queue",
+          )]
+          : q.includes('"state"')
+          ? [item("runner-fold3", "state", state("1"), "runner")]
+          : [],
+      ),
+    runModel: (run: { method: string; arguments: Record<string, unknown> }) => {
+      asked.push(run.arguments);
+      return Promise.resolve({ ok: true, resources: [] });
+    },
+  } as unknown as Context<DeskSettings>;
+  await desk.methods.run_errands.execute({}, context);
+  assertEquals(asked, [
+    {
+      title: "A page",
+      legibility: "handwritten",
+      visibility: "private",
+      url: undefined,
+      form: "image",
+    },
+    { download: { site: "fold3", id: "1" }, read: false },
+  ]);
 });
 
 Deno.test("a download that can't be filed is tried a few times, then left", async () => {
