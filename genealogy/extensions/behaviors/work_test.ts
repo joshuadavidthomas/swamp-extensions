@@ -161,6 +161,17 @@ Deno.test("a record is read only when all its pages are in", () => {
     ready([state("1"), state("2", { at: minutes(0) })], "1"),
     false,
   );
+  // Saved by hand while the site refuses, so nobody waits for the download.
+  const byHand = item("will", "scanInfo", { file: "2.jpg" });
+  const waiting = new Map([["1", state("1")]]);
+  assertEquals(
+    allPagesIn("will", jobs, waiting, new Map(), [scan("1"), byHand]),
+    true,
+  );
+  assertEquals(
+    allPagesIn("will", jobs, waiting, new Map(), [byHand]),
+    false,
+  );
 });
 
 Deno.test("readers find scans attached by hand, but leave a bulk import alone", () => {

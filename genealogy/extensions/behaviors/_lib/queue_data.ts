@@ -39,14 +39,18 @@ export const currentFiling = (
   state: State | null,
 ) => filing && state && filing.at >= state.at ? filing : null;
 
-/** Whether a download is one of the record's scans. */
-export const isFiled = (job: Job, record: StoredRecord[]) =>
-  record.some((d) =>
-    d.specName === "scanInfo" &&
-    String(d.attributes.file).startsWith(
-      `${job.site}-${slug(String(job.arguments.id))}.`,
-    )
-  );
+/**
+ * Whether a download is one of the record's scans. A page saved by hand counts
+ * when its file is named after the ID, without the site.
+ */
+export const isFiled = (job: Job, record: StoredRecord[]) => {
+  const id = slug(String(job.arguments.id));
+  return record.some((d) => {
+    const file = String(d.attributes.file);
+    return d.specName === "scanInfo" &&
+      (file.startsWith(`${job.site}-${id}.`) || file.startsWith(`${id}.`));
+  });
+};
 
 /**
  * A record is read once, so every page of it has to be there first. A page we
@@ -61,10 +65,9 @@ export const allPagesIn = (
 ) =>
   jobs.filter((j) => j.fileAs?.record === name).every((j) => {
     const state = current(j, states.get(j.id));
-    return state?.status === "gave_up" ||
+    return isFiled(j, record) || state?.status === "gave_up" ||
       state?.status === "done" &&
-        (isFiled(j, record) ||
-          !!currentFiling(filings.get(j.id), state)?.gaveUp);
+        !!currentFiling(filings.get(j.id), state)?.gaveUp;
   });
 
 export async function loadHolds<G>(
