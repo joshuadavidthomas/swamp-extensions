@@ -36,17 +36,19 @@ export function ApproveLink(
   const [asked, setAsked] = useState<Basis | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const ready = claim.status === "ready";
+  const firsthand = claim.firsthand === true;
   if (linkState(claim) === "owner" || claim.status === "set_aside") return null;
-  const asProbable = claim.status === "ready" &&
-    claim.confidence === "probable";
+  // An old draft has to be proven from records first.
+  if (!ready && !firsthand) return null;
 
-  const approve = async (certain: boolean) => {
+  const approve = async (knows: boolean) => {
     setBusy(true);
     setProblem("");
     try {
       await signOff("approve", {
         claims: [claim.claim],
-        certain,
+        firsthand: knows,
         seen: { [claim.claim]: asked },
       });
     } catch (reason) {
@@ -69,13 +71,16 @@ export function ApproveLink(
         variant="outline"
         size="sm"
         disabled={!seen || busy || app.local}
-        aria-label={`Approve: ${claim.says}`}
+        aria-label={`${
+          ready ? "Approve" : "I know this firsthand"
+        }: ${claim.says}`}
         onClick={() => {
           setProblem("");
           setAsked(seen ?? null);
         }}
       >
-        {busy ? <Spinner /> : <BadgeCheck aria-hidden />} Approve
+        {busy ? <Spinner /> : <BadgeCheck aria-hidden />}{" "}
+        {ready ? "Approve" : "I know this firsthand"}
       </Button>
       <AlertDialog
         open={asked !== null}
@@ -85,8 +90,10 @@ export function ApproveLink(
           <AlertDialogHeader>
             <AlertDialogTitle>{claim.says}?</AlertDialogTitle>
             <AlertDialogDescription>
-              If you're certain, it counts as settled on your word. Only new
-              evidence against it can bring it back.
+              {ready &&
+                `It goes into the tree as ${claim.confidence}. `}
+              {firsthand &&
+                "Firsthand means you know it from your own life, not from being told. That settles it, unless new evidence speaks against it."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {problem && (
@@ -94,18 +101,20 @@ export function ApproveLink(
           )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            {asProbable && (
+            {firsthand && (
               <Button
-                variant="outline"
+                variant={ready ? "outline" : "default"}
                 disabled={busy}
-                onClick={() => void approve(false)}
+                onClick={() => void approve(true)}
               >
-                Only probable
+                I know this firsthand
               </Button>
             )}
-            <Button disabled={busy} onClick={() => void approve(true)}>
-              {busy && <Spinner />} I'm certain
-            </Button>
+            {ready && (
+              <Button disabled={busy} onClick={() => void approve(false)}>
+                Approve
+              </Button>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

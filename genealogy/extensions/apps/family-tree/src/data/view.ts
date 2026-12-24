@@ -25,6 +25,8 @@ export type ViewClaim = {
   status: string;
   approvedBy?: "owner" | "panel";
   confidence?: "proven" | "probable";
+  /** Recent enough for the owner to know it from their own life. */
+  firsthand?: boolean;
   votes?: string;
   why: string[];
   supports: string[];

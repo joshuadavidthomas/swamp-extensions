@@ -6,9 +6,10 @@ const ALLOWED: Record<string, string[]> = {
   person: ["draft"],
   claim: ["propose"],
   record: ["cite", "attach"],
+  question: ["open", "add_candidate", "add_lead", "add_to_get"],
 };
 const Step = z.object({
-  type: z.string().describe("person, claim or record"),
+  type: z.string().describe("person, claim, record or question"),
   name: z.string(),
   method: z.string(),
   arguments: z.record(z.string(), z.unknown()),
@@ -29,7 +30,7 @@ const Save = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/bulk",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Save many drafts in one run, to bring in research done elsewhere.",
   globalArguments: z.object({}),
@@ -48,7 +49,7 @@ export const behavior = {
     save: {
       kind: "update",
       description:
-        "Save drafts of people, claims and records. One that fails doesn't stop the rest",
+        "Save drafts of people, claims and records, and leads on a question. One that fails doesn't stop the rest",
       arguments: Save,
       execute: async (args: z.infer<typeof Save>, context: Context) => {
         const { steps, atOnce } = Save.parse(args);

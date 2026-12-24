@@ -5,6 +5,7 @@ import {
   type Claim,
   Confidence,
   Decision,
+  peopleIn,
   problemsWith,
   readClaim,
   type RuledOut,
@@ -53,7 +54,7 @@ function latest(owner: Decision | undefined, data: StoredRecord[]) {
   const stored = one(data, "admission");
   const panel = stored ? Decision.parse(stored) : null;
   if (!owner || !panel) return owner ?? panel;
-  return owner.decision === "sent_back" || owner.certain ||
+  return owner.decision === "sent_back" || owner.firsthand ||
       owner.at >= panel.at
     ? owner
     : panel;
@@ -157,6 +158,31 @@ export function describe(file: File, s: Statement): string {
   }
 }
 
+/** How long after a death somebody living may still have known them. */
+const LIVING_MEMORY = 80;
+
+/** Whether anyone living could know this for themselves, not from being told. */
+export function canKnowFirsthand(
+  file: File,
+  claim: Claim,
+  at: string,
+): boolean {
+  const stated = claim.evidence.some((e) =>
+    e.effect === "supports" && e.direct && e.informed &&
+    file.records.get(e.record)?.form === "family_testimony"
+  );
+  const oldest = Number(at.slice(0, 4)) - LIVING_MEMORY;
+  return stated || peopleIn(claim.statement).every((person) => {
+    const profile = one(file.people.get(person), "profile");
+    if (profile?.living === true) return true;
+    const events = (profile?.events ?? []) as Record<string, string>[];
+    return events.some((e) =>
+      (e.type === "death" || e.type === "burial") &&
+      Number(/\b\d{4}\b/.exec(e.date ?? "")?.[0] ?? 0) >= oldest
+    );
+  });
+}
+
 /** Follow signed same_person claims, so one person has one ID. */
 export function identities(claims: JudgedClaim[]): (id: string) => string {
   const next = new Map<string, string>();
@@ -211,7 +237,7 @@ export function reviewLists(file: File): z.infer<typeof Review> {
     if (status === "set_aside") continue;
     const says = describe(file, claim.statement);
     const votes = votesOn(claim, file.records);
-    const settled = status === "signed_off" && claim.decision?.certain;
+    const settled = status === "signed_off" && claim.decision?.firsthand;
     if (votes.length > 0 && !tally(votes) && !settled) {
       const judged = votes.map((v) => makerOf(v.model));
       lists.onTrial.push({ claim: name, says, judged });

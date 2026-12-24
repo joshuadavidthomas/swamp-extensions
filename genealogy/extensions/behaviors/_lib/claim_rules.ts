@@ -107,8 +107,8 @@ export const Decision = z.object({
   basis: z.record(z.string(), z.string()).describe(
     "When each thing they saw last changed",
   ),
-  certain: z.boolean().optional().describe(
-    "The owner knows this is right, whatever the records can show",
+  firsthand: z.boolean().optional().describe(
+    "The owner knows this from their own life, like who their parents are",
   ),
   at: z.string(),
 });
@@ -150,7 +150,7 @@ export type Records = { get(name: string): Standing | null | undefined };
 /** "name|person" pairs a signed is_not claim has ruled out. */
 export type RuledOut = Set<string>;
 
-const peopleIn = ({ kind, subject, object }: Statement) =>
+export const peopleIn = ({ kind, subject, object }: Statement) =>
   [kind === "is" || kind === "is_not" ? null : subject, object]
     .filter((p): p is string => !!p);
 
@@ -239,12 +239,12 @@ export function basisOf(
   ]);
 }
 
-/** How sure the tree is: the owner's own word first, then the argument. */
+/** How sure the tree is. Knowing someone firsthand is primary evidence. */
 export function confidenceOf(
   claim: Claim & { decision: Decision | null },
 ): Case["confidence"] | undefined {
   const { decision } = claim;
-  return decision?.decision === "approved" && decision.certain
+  return decision?.decision === "approved" && decision.firsthand
     ? "proven"
     : claim.case?.confidence;
 }
@@ -316,11 +316,11 @@ export function statusOf(
   ruledOut: RuledOut = new Set(),
 ): { status: Status; why: string[] } {
   const readyAt = claim.case?.at ?? "";
-  if (decision?.decision === "approved" && decision.certain) {
+  if (decision?.decision === "approved" && decision.firsthand) {
     if (claim.setAside && claim.setAside.at >= decision.at) {
       return { status: "set_aside", why: [claim.setAside.reason] };
     }
-    // The owner's word doesn't rest on the records, so only new evidence
+    // What they know firsthand doesn't rest on the records, so only new evidence
     // against it brings it back.
     const why = againstSince(decision.basis, basisOf(claim, records));
     return { status: why.length > 0 ? "changed" : "signed_off", why };

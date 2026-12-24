@@ -4,17 +4,22 @@ import {
   type Decision,
   problemsWith,
 } from "./claim_rules.ts";
-import { contradictions, type File, withDecisions } from "./file.ts";
+import {
+  canKnowFirsthand,
+  contradictions,
+  type File,
+  withDecisions,
+} from "./file.ts";
 
 /** Judge a batch by how the whole file would stand with all of it approved. */
 export function decide(
   file: File,
-  { claims, by, note, from = "owner", certain = false }: {
+  { claims, by, note, from = "owner", firsthand = false }: {
     claims: string[];
     by: string;
     note: string;
     from?: Decision["from"];
-    certain?: boolean;
+    firsthand?: boolean;
   },
   at: string,
 ): { decisions: Decision[]; problems: string[] } {
@@ -26,8 +31,14 @@ export function decide(
       problems.push(`${name}: no such claim.`);
       continue;
     }
-    // The owner can be certain of anything still open, drafts included.
-    const open = certain && claim.status !== "set_aside" &&
+    if (firsthand && !canKnowFirsthand(file, claim, at)) {
+      problems.push(
+        `${name}: this is too long ago for anyone living to know firsthand. It needs records.`,
+      );
+      continue;
+    }
+    // Knowing it firsthand needs no case, so drafts count too.
+    const open = firsthand && claim.status !== "set_aside" &&
       !(claim.status === "signed_off" && claim.decision?.from === "owner" &&
         confidenceOf(claim) === "proven");
     const waiting = open || claim.status === "ready" ||
@@ -47,7 +58,7 @@ export function decide(
       by,
       reason: note,
       basis: basisOf(claim, file.records),
-      ...certain ? { certain } : {},
+      ...firsthand ? { firsthand } : {},
       at,
     });
   }

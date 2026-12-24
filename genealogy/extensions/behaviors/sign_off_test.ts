@@ -146,13 +146,30 @@ Deno.test("sending back needs no reason, but must be what was shown", async () =
   assertEquals(saved.length, 2);
 });
 
-Deno.test("the owner's certainty settles a claim, even a draft, until something new speaks against it", async () => {
+Deno.test("what the owner knows firsthand settles even a draft, until something new speaks against it", async () => {
   const draft = claim("three", "cole");
-  const file = [...FILE, ...draft.filter((d) => d.specName !== "case")];
+  const known = (id: string, about: Record<string, unknown>) =>
+    item("person", id, "profile", { name: id, ...about });
+  const died = (date: string) => ({ events: [{ type: "death", date }] });
+  const file = [
+    ...FILE,
+    ...draft.filter((d) => d.specName !== "case"),
+    known("abel", died("about 2001")),
+    known("child-of-one", { living: true }),
+    known("cole", died("3 May 1969")),
+    known("child-of-three", died("2010")),
+    known("bram", died("1849")),
+    known("child-of-two", { living: true }),
+  ];
   await assertRejects(() => run(file).approve({ claims: ["three"] }));
 
   const { approve, saved } = run(file);
-  await approve({ claims: ["one", "three"], certain: true });
+  await assertRejects(
+    () => run(file).approve({ claims: ["one", "two"], firsthand: true }),
+    Error,
+    "- two: this is too long ago",
+  );
+  await approve({ claims: ["one", "three"], firsthand: true });
   const stand = async (...later: StoredRecord[]) => {
     const context = {
       queryData: (predicate: string) =>

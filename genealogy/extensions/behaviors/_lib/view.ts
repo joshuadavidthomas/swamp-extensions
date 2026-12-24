@@ -1,7 +1,14 @@
 import { z } from "npm:zod@4";
 import { all, one } from "./runtime.ts";
 import { Confidence, confidenceOf, Kind } from "./claim_rules.ts";
-import { describe, type File, identities, nameOf, Review } from "./file.ts";
+import {
+  canKnowFirsthand,
+  describe,
+  type File,
+  identities,
+  nameOf,
+  Review,
+} from "./file.ts";
 import { Rank } from "./leads.ts";
 
 /**
@@ -41,6 +48,9 @@ export const View = z.object({
     status: z.string(),
     approvedBy: z.enum(["owner", "panel"]).optional(),
     confidence: Confidence.optional(),
+    firsthand: z.boolean().default(false).describe(
+      "Recent enough for the owner to know it from their own life",
+    ),
     votes: z.string().optional(),
     why: z.array(z.string()),
     supports: z.array(z.string()).describe("Records cited for it"),
@@ -140,6 +150,7 @@ export function buildView(
       status: c.status,
       approvedBy: c.status === "signed_off" ? c.decision?.from : undefined,
       confidence: confidenceOf(c),
+      firsthand: canKnowFirsthand(file, c, tree.at),
       votes: c.ruling?.votes,
       why: c.why.slice(0, MOST_REASONS),
       supports: cited("supports"),

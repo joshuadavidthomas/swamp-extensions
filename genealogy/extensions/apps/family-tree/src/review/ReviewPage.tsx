@@ -39,7 +39,7 @@ type Act = "approve" | "send_back";
 type SignOff = (method: Act, inputs: Record<string, unknown>) => Promise<unknown>;
 type Pending = {
   act: Act;
-  claims: { claim: string; says: string; probable: boolean }[];
+  claims: { claim: string; says: string; probable: boolean; firsthand: boolean }[];
   /** Taken when the question was asked, so nothing can slip in under it. */
   seen: Record<string, Basis>;
 };
@@ -142,6 +142,7 @@ export function ReviewPage(
         claim: c.claim,
         says: c.says,
         probable: c.confidence === "probable",
+        firsthand: family.claims.get(c.claim)?.firsthand === true,
       })),
       seen: Object.fromEntries(
         picked.map((c) => [c.claim, shown.get(c.claim) ?? {}]),
@@ -149,7 +150,7 @@ export function ReviewPage(
     });
   };
 
-  const decide = async (certain = false) => {
+  const decide = async (firsthand = false) => {
     if (!pending) return;
     const { act, claims, seen } = pending;
     const names = claims.map((c) => c.claim);
@@ -165,7 +166,7 @@ export function ReviewPage(
         await signOff(
           act,
           act === "approve"
-            ? { claims: batch, note, certain, seen: theirs }
+            ? { claims: batch, note, firsthand, seen: theirs }
             : { claim: batch[0], reason: note, seen: theirs },
         );
         settled.push(...batch);
@@ -501,13 +502,14 @@ export function ReviewPage(
             <AlertDialogFooter>
               <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
               {pending.act === "approve" &&
-                pending.claims.some((c) => c.probable) && (
+                pending.claims.some((c) => c.probable) &&
+                pending.claims.every((c) => c.firsthand) && (
                 <Button
                   variant="outline"
                   disabled={busy}
                   onClick={() => void decide(true)}
                 >
-                  I'm certain of {pending.claims.length > 1 ? "them all" : "it"}
+                  I know {pending.claims.length > 1 ? "these" : "this"} firsthand
                 </Button>
               )}
               <Button disabled={busy} onClick={() => void decide()}>
