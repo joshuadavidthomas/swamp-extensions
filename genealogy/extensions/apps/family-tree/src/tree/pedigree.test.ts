@@ -1,0 +1,115 @@
+import { expect, test } from "bun:test";
+import { APPROVED, link, person, viewOf } from "../testing.ts";
+import {
+  buildFamily,
+  claimsAbout,
+  isSettled,
+  lineBelow,
+  linkNote,
+  linkState,
+  relationOf,
+  search,
+} from "./pedigree.ts";
+
+test("only a proven, approved link is settled", () => {
+  const state = (over: object) => linkState(link("a", "father", "b", over));
+  expect(state(APPROVED)).toBe("owner");
+  expect(state({ ...APPROVED, approvedBy: "panel" })).toBe("judges");
+  // The owner may approve a probable link, but it is still only probable.
+  expect(state({ ...APPROVED, confidence: "probable" })).toBe("probable");
+  expect(state({ ...APPROVED, confidence: undefined })).toBe("draft");
+  expect(state({ status: "ready", confidence: "probable" })).toBe("probable");
+  expect(state({ status: "ready", confidence: "proven" })).toBe("draft");
+  for (const status of ["changed", "sent_back", "draft", "anything new"]) {
+    for (const confidence of ["proven", "probable"] as const) {
+      expect(isSettled(state({ ...APPROVED, status, confidence }))).toBe(false);
+      expect(state({ ...APPROVED, status, confidence })).toBe("draft");
+    }
+  }
+  expect(linkNote(link("a", "father", "b", { status: "changed" })))
+    .toBe("approval lapsed");
+});
+
+test("numbers, sides and what is settled all the way down", () => {
+  const family = buildFamily(viewOf(
+    "me",
+    ["me", "dad", "mum", "gran", "great"].map((id) => person(id)),
+    [
+      link("me", "mother", "mum"),
+      link("me", "father", "dad", APPROVED),
+      link("mum", "mother", "gran", APPROVED),
+      link("dad", "mother", "great", APPROVED),
+    ],
+  ));
+  const at = (id: string) => family.whereIs.get(id)![0];
+  expect(family.root.parents.map((p) => p.person)).toEqual(["dad", "mum"]);
+  expect(["me", "dad", "mum", "great", "gran"].map((id) => at(id).number))
+    .toEqual(["1", "2", "3", "5", "7"]);
+  expect(at("great").settled).toBe(true);
+  // Approved itself, but it hangs from a draft.
+  expect([at("gran").state, at("gran").settled]).toEqual(["owner", false]);
+  expect(lineBelow(family, at("gran").key)).toEqual([at("mum").key, "1"]);
+});
+
+test("rivals, loops and people with two IDs", () => {
+  const family = buildFamily(viewOf(
+    "me",
+    [
+      person("me"),
+      person("dad"),
+      person("other"),
+      person("old-dad", { sameAs: "dad" }),
+    ],
+    [
+      link("me", "father", "old-dad"),
+      link("me", "father", "dad", APPROVED),
+      link("me", "father", "other"),
+      link("me", "mother", "gone", { status: "set_aside" }),
+      link("old-dad", "father", "me"),
+    ],
+  ));
+  const fathers = family.root.parents;
+  expect(fathers.map((p) => [p.person, p.state, p.candidates])).toEqual([
+    ["dad", "owner", 2],
+    ["other", "draft", 2],
+  ]);
+  expect(fathers[0].parents).toEqual([]);
+  expect(claimsAbout(family, "dad").map((c) => c.object)).toEqual(["me"]);
+});
+
+test("a fan of bad drafts can't hang the page", () => {
+  const ids = Array.from({ length: 40 }, (_, i) => `p${i}`);
+  const claims = ids.flatMap((id, i) =>
+    ids.slice(i + 1, i + 5).flatMap((parent) => [
+      link(id, "father", parent),
+      link(id, "mother", parent),
+    ])
+  );
+  const family = buildFamily(viewOf("p0", ids.map((id) => person(id)), claims));
+  expect(family.places.size).toBeLessThanOrEqual(5000);
+});
+
+test("search looks at names first, then places and stories", () => {
+  const family = buildFamily(viewOf("a", [
+    person("a", { name: "Ann Marlowe", story: "She knew Ezra Drumm" }),
+    person("b", { name: "Ezra Fenwick", places: ["Marlowe, Ohio"] }),
+    person("c", { name: "Zoë Pruett", variants: ["Zoey Prewitt"] }),
+    person("d", { name: "Ezra Fenwick", sameAs: "b" }),
+  ]));
+  const found = (text: string) => search(family, text).map((p) => p.id);
+  expect(found("ezra")).toEqual(["b", "a"]);
+  expect(found("marlowe")).toEqual(["a", "b"]);
+  expect(found("ezra marlowe")).toEqual(["b", "a"]);
+  expect(found("zoe")).toEqual(["c"]);
+  expect(found("prewitt")).toEqual(["c"]);
+  expect(found("nobody")).toEqual([]);
+  expect(found(" ")).toEqual([]);
+});
+
+test("relations by number", () => {
+  expect(relationOf("1")).toBe("Start of the tree");
+  expect(relationOf("3")).toBe("Mother");
+  expect(relationOf("5")).toBe("Grandmother (father's mother)");
+  expect(relationOf("8")).toBe("Great-grandfather (father's father's father)");
+  expect(relationOf("65")).toBe("4× great-grandmother");
+});

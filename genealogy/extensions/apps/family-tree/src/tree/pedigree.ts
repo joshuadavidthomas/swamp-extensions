@@ -1,0 +1,249 @@
+import type { DeadEnd, View, ViewClaim, ViewPerson } from "../data/view.ts";
+
+/** How far a link can be trusted. Only the first two are settled. */
+export type LinkState = "owner" | "judges" | "probable" | "draft";
+
+export function linkState(claim: ViewClaim): LinkState {
+  if (claim.status === "signed_off" && claim.confidence === "proven") {
+    return claim.approvedBy === "panel" ? "judges" : "owner";
+  }
+  const stands = claim.status === "signed_off" || claim.status === "ready";
+  return stands && claim.confidence === "probable" ? "probable" : "draft";
+}
+export const isSettled = (state: LinkState) =>
+  state === "owner" || state === "judges";
+
+/** What the state alone leaves out, such as who approved a probable link. */
+export function linkNote(claim: ViewClaim): string {
+  switch (claim.status) {
+    case "signed_off":
+      return claim.confidence === "probable"
+        ? "approved as probable"
+        : "";
+    case "ready":
+      return "waiting for review";
+    case "changed":
+      return "approval lapsed";
+    case "sent_back":
+      return "sent back";
+    case "set_aside":
+      return "set aside";
+    default:
+      return claim.confidence ? `argued as ${claim.confidence}` : "";
+  }
+}
+
+/** One spot in the pedigree. A person can fill more than one. */
+export type Place = {
+  key: string;
+  /** Ahnentafel number: father 2n, mother 2n+1. */
+  number: string;
+  generation: number;
+  person: string;
+  via: ViewClaim | null;
+  state: LinkState | null;
+  /** Every link from here down to the start is settled. */
+  settled: boolean;
+  /** How many people are suggested for this spot. */
+  candidates: number;
+  child: string | null;
+  parents: Place[];
+};
+
+export type Family = {
+  root: Place;
+  places: Map<string, Place>;
+  /** Where each person is, nearest first. */
+  whereIs: Map<string, Place[]>;
+  people: Map<string, ViewPerson>;
+  claims: Map<string, ViewClaim>;
+  deadEnds: Map<string, DeadEnd>;
+  /** The one ID someone goes by. */
+  idOf: (id: string) => string;
+};
+
+const ORDER: LinkState[] = ["owner", "judges", "probable", "draft"];
+/** Bad drafts can loop or fan out; past this nobody could read it anyway. */
+const MOST_PLACES = 5000;
+
+export function buildFamily(view: View): Family {
+  const people = new Map(view.people.map((p) => [p.id, p]));
+  const idOf = (id: string) => people.get(id)?.sameAs ?? id;
+  const links = new Map<string, ViewClaim[]>();
+  for (const claim of view.claims) {
+    const parent = claim.kind === "father" || claim.kind === "mother";
+    if (!parent || !claim.object || claim.status === "set_aside") continue;
+    const child = idOf(claim.subject);
+    links.set(child, [...links.get(child) ?? [], claim]);
+  }
+  const rank = (c: ViewClaim) =>
+    (c.kind === "mother" ? 10 : 0) + ORDER.indexOf(linkState(c));
+
+  const places = new Map<string, Place>();
+  const whereIs = new Map<string, Place[]>();
+  const add = (place: Place) => {
+    places.set(place.key, place);
+    const known = whereIs.get(place.person);
+    if (known) known.push(place);
+    else whereIs.set(place.person, [place]);
+    return place;
+  };
+  const root = add({
+    key: "1",
+    number: "1",
+    generation: 1,
+    person: idOf(view.proband),
+    via: null,
+    state: null,
+    settled: true,
+    candidates: 1,
+    child: null,
+    parents: [],
+  });
+  const queue = [root];
+  for (const place of queue) {
+    const line = new Set<string>();
+    for (let p: Place | undefined = place; p; p = places.get(p.child ?? "")) {
+      line.add(p.person);
+    }
+    const claims = [...links.get(place.person) ?? []]
+      .sort((a, b) => rank(a) - rank(b));
+    const seen = new Set<string>();
+    for (const via of claims) {
+      const person = idOf(via.object!);
+      const role = `${via.kind} ${person}`;
+      // The better of two claims that say the same thing speaks for both.
+      if (line.has(person) || seen.has(role)) continue;
+      if (places.size >= MOST_PLACES) break;
+      seen.add(role);
+      const state = linkState(via);
+      const parent = add({
+        key: `${place.key}/${via.claim}`,
+        number: String(
+          BigInt(place.number) * 2n + (via.kind === "mother" ? 1n : 0n),
+        ),
+        generation: place.generation + 1,
+        person,
+        via,
+        state,
+        settled: place.settled && isSettled(state),
+        candidates: new Set(
+          claims.filter((c) => c.kind === via.kind).map((c) => idOf(c.object!)),
+        ).size,
+        child: place.key,
+        parents: [],
+      });
+      place.parents.push(parent);
+      queue.push(parent);
+    }
+  }
+  return {
+    root,
+    places,
+    whereIs,
+    people,
+    claims: new Map(view.claims.map((c) => [c.claim, c])),
+    deadEnds: new Map(view.deadEnds.map((d) => [d.person, d])),
+    idOf,
+  };
+}
+
+export const nameOf = (family: Family, id: string) =>
+  family.people.get(id)?.name ?? id;
+
+/** Keys of everyone between a place and the start, so that it can be shown. */
+export function lineBelow(family: Family, key: string): string[] {
+  const line: string[] = [];
+  let at = family.places.get(key)?.child ?? null;
+  while (at) {
+    line.push(at);
+    at = family.places.get(at)?.child ?? null;
+  }
+  return line;
+}
+
+const ordinal = (n: number) => (n > 1 ? `${n}× ` : "");
+/** "Great-grandmother (father's mother's mother)". */
+export function relationOf(number: string): string {
+  const steps = BigInt(number).toString(2).slice(1);
+  if (steps === "") return "Start of the tree";
+  const last = steps.endsWith("1") ? "mother" : "father";
+  const greats = steps.length - 2;
+  const word = steps.length === 1
+    ? last
+    : greats === 0
+    ? `grand${last}`
+    : `${ordinal(greats)}great-grand${last}`;
+  const path = [...steps].map((s) => s === "1" ? "mother" : "father");
+  const named = word[0].toUpperCase() + word.slice(1);
+  return path.length > 1 && path.length < 5
+    ? `${named} (${path.join("'s ")})`
+    : named;
+}
+
+const plain = (text: string) =>
+  text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+
+/** People matching every word, best first: names, then places, then stories. */
+export function search(family: Family, text: string, most = 30): ViewPerson[] {
+  const words = plain(text).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const scored: { person: ViewPerson; score: number }[] = [];
+  for (const person of family.people.values()) {
+    if (person.sameAs) continue;
+    const name = plain(person.name);
+    const names = plain([person.name, ...person.variants].join(" "));
+    const facts = plain(
+      [
+        person.id,
+        person.born?.date,
+        person.died?.date,
+        ...person.places,
+        ...(family.whereIs.get(person.id) ?? []).map((p) => `#${p.number}`),
+      ].join(" "),
+    );
+    const story = plain(person.story);
+    let score = 0;
+    for (const word of words) {
+      const found = name.split(/\s+/).some((w) => w.startsWith(word))
+        ? 1
+        : names.includes(word)
+        ? 2
+        : facts.includes(word)
+        ? 4
+        : story.includes(word)
+        ? 8
+        : 0;
+      if (found === 0) {
+        score = 0;
+        break;
+      }
+      score += found;
+    }
+    if (score > 0) scored.push({ person, score });
+  }
+  const nearness = (p: ViewPerson) =>
+    family.whereIs.get(p.id)?.[0].generation ?? 1000;
+  return scored.sort((a, b) =>
+    a.score - b.score || nearness(a.person) - nearness(b.person) ||
+    a.person.name.localeCompare(b.person.name)
+  ).slice(0, most).map((s) => s.person);
+}
+
+/** Every claim about someone, under each ID they are known by. */
+export function claimsAbout(family: Family, person: string): ViewClaim[] {
+  const isThem = (id?: string) => !!id && family.idOf(id) === person;
+  return [...family.claims.values()].filter((c) =>
+    c.kind === "father" || c.kind === "mother"
+      ? isThem(c.subject)
+      : isThem(c.subject) || isThem(c.object)
+  );
+}
+export const childrenOf = (family: Family, person: string): ViewClaim[] =>
+  [...family.claims.values()].filter((c) =>
+    (c.kind === "father" || c.kind === "mother") && !!c.object &&
+    family.idOf(c.object) === person && c.status !== "set_aside"
+  );
+export const idsOf = (family: Family, person: string): string[] =>
+  [person, ...[...family.people.values()]
+    .filter((p) => p.sameAs === person).map((p) => p.id)];

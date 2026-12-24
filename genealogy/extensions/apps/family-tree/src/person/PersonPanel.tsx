@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { EyeOff, Heart, X } from "lucide-react";
+import { useDataChanges, useRequest, useAppLink } from "@swamp-club/app-sdk/react";
+import { Badge, Button, Skeleton } from "@swamp-club/ui";
+import { useDetails } from "../data/hooks.ts";
+import { ownedBy, TYPE } from "../data/queries.ts";
+import {
+  byOwner,
+  type Event,
+  readProfile,
+  readTreeChecks,
+  type RecordDetail,
+} from "../data/stored.ts";
+import type { View, ViewClaim, ViewRecord } from "../data/view.ts";
+import { ClaimBody } from "../record/ClaimBody.tsx";
+import { RecordBody } from "../record/RecordBody.tsx";
+import { pathOf, type Route } from "../routes.ts";
+import type { Showing } from "../scan/ScanViewer.tsx";
+import {
+  childrenOf,
+  claimsAbout,
+  type Family,
+  idsOf,
+  nameOf,
+  relationOf,
+} from "../tree/pedigree.ts";
+import { Fold } from "../ui/Fold.tsx";
+import { DeadEndMark, StateMark } from "../ui/marks.tsx";
+import { count, dayText, lifespan, upper, words } from "../ui/text.ts";
+
+type Props = {
+  view: View;
+  family: Family;
+  person: string;
+  page: Route["page"];
+  known: Map<string, ViewRecord>;
+  onScan: (showing: Showing) => void;
+  onClose: () => void;
+};
+
+export function PersonPanel(
+  { view, family, person, page, known, onScan, onClose }: Props,
+) {
+  const summary = family.people.get(person);
+  const ids = idsOf(family, person);
+  const claims = useMemo(() => claimsAbout(family, person), [family, person]);
+  const { data, error, refetch } = useRequest("data.query", {
+    predicate: ownedBy("person", ids),
+    limit: 500,
+  });
+  const { version } = useDataChanges({ behaviors: ids, types: [TYPE.person] });
+  useEffect(() => {
+    if (version > 0) refetch();
+  }, [version, refetch]);
+  const saved = useMemo(
+    () => byOwner(data?.data.results ?? []),
+    [data],
+  );
+  const profiles = ids.flatMap((id) => readProfile(saved.get(id) ?? []) ?? []);
+  const events = profiles.flatMap((p) => p.events ?? []);
+  const checks = readTreeChecks([...saved.values()].flat());
+  const stories = profiles.map((p) => p.story).filter(Boolean);
+  const names = claims.map((c) => c.claim);
+  const { details, error: detailsError, loading } = useDetails(
+    names,
+    events.flatMap((e) => e.record ?? []),
+  );
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    body.current?.scrollTo(0, 0);
+    // On a phone this covers the tree, so reading starts here.
+    if (matchMedia("(max-width: 767px)").matches) heading.current?.focus();
+  }, [person]);
+
+  const places = family.whereIs.get(person) ?? [];
+  const deadEnd = family.deadEnds.get(person);
+  const parentLinks = claims.filter((c) =>
+    (c.kind === "father" || c.kind === "mother") && c.status !== "set_aside"
+  );
+  const children = childrenOf(family, person);
+  const waiting = new Set(view.toReview.map((c) => c.claim));
+
+  return (
+    <aside
+      aria-label={summary?.name ?? person}
+      className="absolute inset-0 z-20 flex flex-col bg-card text-card-foreground md:left-auto md:w-[27.5rem] md:border-l md:shadow-lg"
+    >
+      <header className="flex items-start gap-3 border-b px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="text-lg leading-tight font-bold outline-none"
+          >
+            {summary?.name ?? person}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {summary ? lifespan(summary) : "Nothing on file but the name"}
+          </p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {summary?.living && (
+              <Badge variant="outline">
+                <Heart aria-hidden /> Living
+              </Badge>
+            )}
+            {summary && !summary.living && (
+              <Badge variant="outline">
+                {!summary.shareable && <EyeOff aria-hidden />}
+                {summary.shareable
+                  ? "Shareable"
+                  : summary.shareable === null
+                  ? "Not marked for sharing"
+                  : "Private"}
+              </Badge>
+            )}
+          </div>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </header>
+      <div ref={body} className="min-h-0 flex-1 overflow-auto px-4 pb-10">
+        <Section title="In the tree">
+          {places.length === 0 && <p>Not linked to the tree.</p>}
+          {places.slice(0, 6).map((p) => (
+            <p key={p.key}>
+              {relationOf(p.number)}{" "}
+              <span className="text-muted-foreground">
+                (number {p.number}, generation {p.generation})
+              </span>
+              {!p.settled && p.via && (
+                <span className="block text-muted-foreground">
+                  Not settled: a link between here and the start is probable or
+                  a draft.
+                </span>
+              )}
+            </p>
+          ))}
+          {places.length > 6 && <p>And {places.length - 6} more places.</p>}
+          {summary && summary.variants.length > 0 && (
+            <p>
+              <span className="text-muted-foreground">Also written:</span>{" "}
+              {summary.variants.join(", ")}
+            </p>
+          )}
+          <dl className="grid gap-1.5 pt-1">
+            {(["father", "mother"] as const).map((role) => {
+              const links = parentLinks.filter((c) => c.kind === role);
+              return (
+                <Relation key={role} title={upper(role)}>
+                  {links.length === 0 && (
+                    <span className="text-muted-foreground">
+                      Nobody suggested
+                    </span>
+                  )}
+                  {links.map((c) => (
+                    <PersonLink
+                      key={c.claim}
+                      family={family}
+                      page={page}
+                      person={family.idOf(c.object!)}
+                      claim={c}
+                    />
+                  ))}
+                </Relation>
+              );
+            })}
+            {children.length > 0 && (
+              <Relation title={children.length === 1 ? "Child" : "Children"}>
+                {children.map((c) => (
+                  <PersonLink
+                    key={c.claim}
+                    family={family}
+                    page={page}
+                    person={family.idOf(c.subject)}
+                    claim={c}
+                  />
+                ))}
+              </Relation>
+            )}
+          </dl>
+        </Section>
+
+        {deadEnd && (
+          <Section title="Dead end">
+            <DeadEndMark deadEnd={deadEnd} />
+            <p className="whitespace-pre-line">
+              No {deadEnd.missing.join(" or ")} suggested.{" "}
+              {deadEnd.why.replace(/\.?$/, ".")}
+            </p>
+            {deadEnd.investigating && <p>Somebody is looking into it now.</p>}
+            {deadEnd.questions.length > 0 && (
+              <p className="text-muted-foreground">
+                Question: {deadEnd.questions.map(words).join(", ")}
+              </p>
+            )}
+            <p className="text-muted-foreground">
+              {deadEnd.lastTreeCheck
+                ? `Public trees last checked ${dayText(deadEnd.lastTreeCheck)}`
+                : "Public trees never checked"}
+              {deadEnd.treeCheckDue && deadEnd.lastTreeCheck && ", due again"}.
+            </p>
+          </Section>
+        )}
+
+        {(error || detailsError) && (
+          <p role="alert" className="mt-4 text-sm text-destructive">
+            {error ?? detailsError}
+          </p>
+        )}
+        {!data && !error && <Skeleton className="mt-4 h-32" />}
+
+        {events.length > 0 && (
+          <Section title="Events">
+            <ul className="grid gap-2">
+              {events.map((event, i) => (
+                <EventView
+                  key={i}
+                  event={event}
+                  record={event.record
+                    ? details?.records.get(event.record)
+                    : undefined}
+                  problem={event.record
+                    ? known.get(event.record)?.problem
+                    : undefined}
+                  loading={loading}
+                  onScan={onScan}
+                />
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {stories.length > 0 && (
+          <Section title="Story">
+            {stories.map((story, i) => (
+              <p key={i} className="leading-relaxed whitespace-pre-wrap">
+                {story}
+              </p>
+            ))}
+          </Section>
+        )}
+
+        {claims.length > 0 && (
+          <Section title="Claims and evidence">
+            {claims.map((c) => {
+              const detail = details?.claims.get(c.claim);
+              return (
+                <div key={c.claim} className="border-t first:border-t-0">
+                  <Fold
+                    title={
+                      <span className="grid min-w-0 gap-0.5 font-normal">
+                        <span className="font-semibold">{c.says}</span>
+                        <StateMark claim={c} />
+                      </span>
+                    }
+                  >
+                    {c.why.length > 0 && c.status !== "signed_off" && (
+                      <ul className="mb-2 list-disc pl-5 text-sm text-muted-foreground">
+                        {c.why.map((w) => <li key={w}>{w}</li>)}
+                      </ul>
+                    )}
+                    {waiting.has(c.claim) && <ReviewLink />}
+                    {detail
+                      ? (
+                        <ClaimBody
+                          claim={detail}
+                          records={details!.records}
+                          known={known}
+                          onScan={onScan}
+                        />
+                      )
+                      : <Skeleton className="h-20" />}
+                  </Fold>
+                </div>
+              );
+            })}
+          </Section>
+        )}
+
+        {checks.length > 0 && (
+          <Section title={`Public trees, ${count(checks.length, "check")}`}>
+            <p className="text-muted-foreground">
+              Clues only. They never count as evidence.
+            </p>
+            <ul className="grid gap-2">
+              {checks.map((c) => (
+                <li key={`${c.site} ${c.looked}`}>
+                  <b>{c.site}</b>, {dayText(c.at)}: {c.looked}
+                  <span className="block">{c.result}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function Section(
+  { title, children }: { title: string; children: React.ReactNode },
+) {
+  return (
+    <section className="grid gap-2 border-b py-4 text-sm last:border-b-0">
+      <h3 className="text-base font-bold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Relation(
+  { title, children }: { title: string; children: React.ReactNode },
+) {
+  return (
+    <div className="grid grid-cols-[5rem_1fr] gap-2">
+      <dt className="text-muted-foreground">{title}</dt>
+      <dd className="grid gap-1">{children}</dd>
+    </div>
+  );
+}
+
+function PersonLink(
+  { family, page, person, claim }: {
+    family: Family;
+    page: Route["page"];
+    person: string;
+    claim: ViewClaim;
+  },
+) {
+  const link = useAppLink(pathOf({ page, person }));
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      <a
+        {...link}
+        className="cursor-pointer font-semibold text-primary underline underline-offset-4"
+      >
+        {nameOf(family, person)}
+      </a>
+      <StateMark claim={claim} />
+    </span>
+  );
+}
+
+function ReviewLink() {
+  const link = useAppLink("/review");
+  return (
+    <p className="mb-2 text-sm">
+      <a
+        {...link}
+        className="cursor-pointer text-primary underline underline-offset-4"
+      >
+        Review it
+      </a>
+    </p>
+  );
+}
+
+function EventView(
+  { event, record, problem, loading, onScan }: {
+    event: Event;
+    record: RecordDetail | undefined;
+    problem?: string | null;
+    loading: boolean;
+    onScan: (showing: Showing) => void;
+  },
+) {
+  const [open, setOpen] = useState(false);
+  const detail = [event.date, event.place, event.note].filter(Boolean);
+  return (
+    <li>
+      <b>{upper(event.type)}</b>
+      {detail.length > 0 && `: ${detail.join(", ")}`}
+      {event.record && (
+        <>
+          {" "}
+          <button
+            type="button"
+            aria-expanded={open}
+            className="cursor-pointer text-primary underline underline-offset-4"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Hide the record" : "Record"}
+          </button>
+          {open && (
+            <div className="mt-2 rounded-md border p-3">
+              {loading && !record
+                ? <Skeleton className="h-12" />
+                : (
+                  <RecordBody
+                    name={event.record}
+                    record={record}
+                    problem={problem}
+                    onScan={onScan}
+                  />
+                )}
+            </div>
+          )}
+        </>
+      )}
+    </li>
+  );
+}
