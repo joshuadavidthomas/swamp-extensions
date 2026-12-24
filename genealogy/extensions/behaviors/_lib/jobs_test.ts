@@ -144,6 +144,9 @@ Deno.test("urgent jobs go first, and paused downloads don't hold up searches", (
   assertEquals(next([jobs[1]], [done]), undefined);
   const retry = settle(job("first"), null, failed, T);
   assertEquals(next([jobs[1]], [retry]), undefined);
+  // A page that failed waits behind one that hasn't been tried, even if urgent.
+  const tried = { ...settle(job("rush"), null, failed, T), notBefore: null };
+  assertEquals(next(jobs, [tried]), "old");
   // Added again after it finished: it runs again.
   assertEquals(
     next([job("first", { at: "2020-01-01T12:00:01Z" })], [done]),

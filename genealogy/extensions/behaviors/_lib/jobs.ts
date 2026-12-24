@@ -172,18 +172,23 @@ export function dueAt(job: Job, state: State | null, holds: Holds): string {
   return mine > site ? mine : site;
 }
 
-/** What to run now. Urgent first, then first come, first served. */
+/**
+ * What to run now. What has failed least goes first, so one bad page can't use up
+ * every turn after a pause. Then urgent, then first come, first served.
+ */
 export function nextUp(
   jobs: Job[],
   states: Map<string, State>,
   holds: Holds,
   at: Date,
 ): Job | null {
+  const tries = (job: Job) => current(job, states.get(job.id))?.tries ?? 0;
   return jobs.filter((job) => {
     const state = current(job, states.get(job.id));
     return !finished(state) && dueAt(job, state, holds) <= at.toISOString();
   }).sort((a, b) =>
-    Number(b.urgent) - Number(a.urgent) || a.at.localeCompare(b.at) ||
+    tries(a) - tries(b) || Number(b.urgent) - Number(a.urgent) ||
+    a.at.localeCompare(b.at) ||
     a.id.localeCompare(b.id)
   )[0] ?? null;
 }
