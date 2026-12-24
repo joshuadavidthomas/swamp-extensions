@@ -58,7 +58,8 @@ const until = async (test, tries = 25) => {
  * `answersTo(press, site)` for page scripts: press a download button, and say
  * what the site answered. Only the status and the plain address are kept.
  * Headers and queries can hold sign-ins. Not every browser we drive can listen
- * in, and the download still works without.
+ * in, and the download still works without. A file that opens in its own tab
+ * leaves a refusal there, so those tabs are read too, then closed.
  */
 const ANSWERS = `
 const answersTo = async (press, site, wait = 4000) => {
@@ -67,7 +68,25 @@ const answersTo = async (press, site, wait = 4000) => {
   await press();
   await page.waitForTimeout(wait);
   const heard = listening ? await network.stop().catch(() => null) : null;
-  return (heard?.exchanges ?? []).flatMap(({ request, response }) => {
+  const tabs = [];
+  for (const tab of context.pages().slice(1)) {
+    const seen = await tab.evaluate(() => ({
+      status: performance.getEntriesByType("navigation")[0]?.responseStatus || null,
+      host: location.hostname,
+      path: location.pathname,
+      type: document.contentType,
+    })).catch(() => null);
+    // A tab still waiting for its file has no address yet. Closing it would stop the file.
+    if (seen && (seen.host === site || seen.host.endsWith("." + site))) {
+      await tab.close().catch(() => {});
+      tabs.push({
+        status: seen.status,
+        from: (seen.host + seen.path).slice(0, 200),
+        type: seen.type.slice(0, 60),
+      });
+    }
+  }
+  const answers = (heard?.exchanges ?? []).flatMap(({ request, response }) => {
     const { hostname, pathname } = new URL(request.url);
     if (hostname !== site && !hostname.endsWith("." + site)) return [];
     const type = response?.headers?.find((h) => /^content-type$/i.test(h.name));
@@ -76,7 +95,8 @@ const answersTo = async (press, site, wait = 4000) => {
       from: (hostname + pathname).slice(0, 200),
       type: (type?.value ?? "").slice(0, 60),
     }];
-  }).slice(-20);
+  });
+  return [...answers, ...tabs].slice(-20);
 };`;
 
 /** Run a page script in whichever browser is set up. */
