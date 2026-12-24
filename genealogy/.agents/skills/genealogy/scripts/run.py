@@ -6,8 +6,8 @@
     run.py question add_lead parents-of-ann '{"id":"will","what":"..."}'
 
 It finds the repository above the current folder and uses its server, if
-.swamp.yaml names one. When the server is only turning people away because it is
-busy, it waits and tries again.
+.swamp.yaml names one. When the server turns people away because it is busy or
+starting, it waits and tries again.
 """
 
 import json
@@ -17,9 +17,13 @@ import sys
 import time
 from pathlib import Path
 
-WAITS = [5, 10, 20, 30]
+WAITS = [5, 10, 20, 30, 30]
 # The server refuses these before it runs anything, so trying again is safe.
-BUSY = re.compile(r"\b429\b|too many (?:requests|connections)|sign in to the host again", re.I)
+BUSY = re.compile(
+    r"\b429\b|too many (?:requests|connections)|sign in to the host again"
+    r"|HTTP 50[23]\) while connecting",
+    re.I,
+)
 
 
 def documents(text):

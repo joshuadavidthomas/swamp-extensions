@@ -14,26 +14,31 @@ export type Around = {
 /** Most of each kind of thing to list. What is left out is always counted. */
 const MOST = 40;
 
-/** A name's words, without "of Barren County" or "(unknown)" after it. */
-const nameWords = (name: string) =>
-  (name.split(/,|\(| of /)[0].match(/\p{L}[\p{L}'’]+/gu) ?? []).map(soundex);
+/** First and last word of a name, without "of Barren County" or "(unknown)". */
+function firstAndLast(name: string) {
+  const words = name.split(/,|\(| of /)[0].match(/\p{L}[\p{L}'’]+/gu) ?? [];
+  return words.length > 1 ? [words[0], words.at(-1)!] : null;
+}
+/** Old spellings differ, but nearly always start and sound the same. */
+const alike = (a: string, b: string, letters: number) =>
+  a.slice(0, letters).toLowerCase() === b.slice(0, letters).toLowerCase() &&
+  soundex(a) === soundex(b);
 
 /** The words around the first place a text names one of these, or null. */
 export function mention(text: string, names: string[]): string | null {
   const words = [...text.matchAll(/\p{L}[\p{L}'’]*/gu)];
-  const codes = words.map((w) => soundex(w[0]));
-  for (const [given, ...others] of names.map(nameWords)) {
-    if (!given || others.length === 0) continue;
-    const at = codes.findIndex((c, i) =>
-      c === given &&
+  for (const name of names) {
+    const [given, surname] = firstAndLast(name) ?? [];
+    if (!given || !surname) continue;
+    const found = words.find((w, i) =>
+      /^\p{Lu}/u.test(w[0]) && alike(w[0], given, 2) &&
       // "Low, Ann" as well as "Ann B. Low", but not "John Low and Ann Reed".
-      [codes[i - 1], ...codes.slice(i + 1, i + 4)].some((o) =>
-        others.includes(o)
+      [words[i - 1], ...words.slice(i + 1, i + 4)].some((o) =>
+        o && /^\p{Lu}/u.test(o[0]) && alike(o[0], surname, 1)
       )
     );
-    if (at < 0) continue;
-    const start = words[at].index;
-    return text.slice(Math.max(0, start - 60), start + 120)
+    if (!found) continue;
+    return text.slice(Math.max(0, found.index - 60), found.index + 120)
       .replace(/\s+/g, " ").trim();
   }
   return null;
@@ -58,7 +63,7 @@ export function uncited(file: File, claim: Claim) {
     const listed = all(data, "name").map((n) => `${n.name} (${n.role})`);
     const read = one(data, "settlement")?.text ??
       currentReadings(data).map((r) => r.text).join("\n");
-    const places = [listed.join("; "), `${title}. ${note}`, String(read)];
+    const places = [listed.join("; "), title, note, String(read)];
     const found = people.map((names) =>
       places.flatMap((text, i) => {
         const words = mention(text, names);
@@ -67,7 +72,9 @@ export function uncited(file: File, claim: Claim) {
     );
     const hits = found.filter((f) => f !== undefined);
     if (hits.length === 0) return [];
-    const said = [...new Set(hits.map((h) => h.words))].join(" / ");
+    const said = [
+      ...new Set(hits.filter((h) => h.place !== 1).map((h) => h.words)),
+    ].join(" / ");
     const order = -10 * hits.length + Math.min(...hits.map((h) => h.place));
     return [{ record, title, form, said, order }];
   }).sort((a, b) => a.order - b.order);
@@ -200,7 +207,9 @@ export function packet(
     "Records that seem to name either person. The name may belong to somebody else.",
     some(
       mentions.map((m) =>
-        `\`${m.record}\` (${m.form}): ${line(m.title)}. “${m.said}”`
+        `\`${m.record}\` (${m.form}): ${line(m.title)}.${
+          m.said ? ` “${m.said}”` : ""
+        }`
       ),
       "None found by name.",
       "Look for them with `swamp data query`.",
@@ -225,7 +234,13 @@ export function packet(
           s.results ?? "?"
         } results, ${s.ours} marked ours, ${s.notOurs} not ours.${
           s.spelling === "similar" ? " Only a similar name." : ""
-        }${s.gaps.length > 0 ? ` Left out: ${s.gaps.join("; ")}.` : ""}`
+        }${
+          s.gaps.length > 0
+            ? ` Left out: ${
+              s.gaps.map((g) => line(g).slice(0, 90)).join("; ")
+            }.`
+            : ""
+        }`
       ),
       "None saved.",
       "Ask `search-history find`.",
