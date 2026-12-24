@@ -265,6 +265,10 @@ Deno.test("nothing reaches the tree unsigned, and a fallen link detaches the res
   const none = tree();
   assertEquals(show(none.positions), ["1 me"]);
   assertEquals(show(none.drafts), ["2 dad", "5 gran", "10 great"]);
+  // Dead ends follow drafts too, or an imported tree would have none.
+  assertEquals(show(none.deadEnds), ["1 me", "2 dad", "5 gran", "10 great"]);
+  assertEquals(none.deadEnds.map((d) => d.missing.length), [1, 1, 1, 2]);
+  assertEquals(none.deadEnds.some((d) => d.signedOff), true);
   assertEquals(none.toReview.length, 3);
   assertEquals(show(tree(dad[0], gran[0], great[0]).positions), [
     "1 me",

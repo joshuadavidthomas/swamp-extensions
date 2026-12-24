@@ -43,6 +43,14 @@ const Summary = Review.extend({
   resultsIn: z.array(z.string()).default([]).describe(
     "Questions whose results are in, with nobody told. Their investigators can carry on",
   ),
+  nextUp: z.array(z.object({
+    person: z.string(),
+    name: z.string(),
+    rank: z.string(),
+    why: z.string(),
+  })).default([]).describe(
+    "Dead ends most worth investigating next, from the last tree refresh. Ask the owner before opening one",
+  ),
   toHandOut: z.array(z.object({
     reader: z.string(),
     tasks: z.array(z.string()),
@@ -253,6 +261,9 @@ export const behavior = {
             ...unread,
           ],
         };
+        const { maxInvestigations } = DeskSettings.parse(context.globalArgs);
+        const deadEnds = (one(await context.readModelData("tree"), "tree")
+          ?.deadEnds ?? []) as Record<string, string>[];
         const mainThread = args.mainThread ??
           (await context.readResource("desk"))?.mainThread;
         const stored = await context.readResource("summary");
@@ -279,6 +290,16 @@ export const behavior = {
                     told: told !== null && toldTo === mainThread,
                   }))
               ),
+            nextUp: deadEnds.filter((d) =>
+              ["hot", "warm"].includes(d.rank) && !d.investigating
+            ).slice(0, maxInvestigations).map((
+              { person, name, rank, why },
+            ) => ({
+              person,
+              name,
+              rank,
+              why,
+            })),
             toOrder: all(asked, "toGet").filter((t) =>
               !t.outcome && ["order", "in_person"].includes(String(t.access))
             ).map((t) => `${t.what} (${t.where})`),

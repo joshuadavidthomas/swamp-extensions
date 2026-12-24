@@ -8,6 +8,13 @@ import {
 } from "./_lib/runtime.ts";
 import { Confidence } from "./_lib/claim_rules.ts";
 import {
+  Rank,
+  rankLeaf,
+  RECHECK_DAYS,
+  type Work,
+  workLeft,
+} from "./_lib/leads.ts";
+import {
   describe,
   type File,
   identities,
@@ -20,7 +27,7 @@ import {
 
 const GlobalArgs = z.object({
   proband: z.string().describe("Person behavior the tree starts from"),
-  recheckDays: z.number().int().positive().default(90).describe(
+  recheckDays: z.number().int().positive().default(RECHECK_DAYS).describe(
     "How long a dead end can sit before public trees are checked again",
   ),
 });
@@ -44,10 +51,16 @@ const Tree = z.object({
   deadEnds: z.array(z.object({
     person: z.string(),
     name: z.string(),
-    missing: z.array(Role),
+    number: z.string().describe("Nearest place in the tree"),
+    signedOff: z.boolean().describe("False: drafts hold them in the tree"),
+    missing: z.array(Role).describe("Parents nobody has even suggested"),
+    rank: Rank,
+    why: z.string(),
+    questions: z.array(z.string()),
+    investigating: z.boolean(),
     lastTreeCheck: z.string().nullable(),
     treeCheckDue: z.boolean(),
-  })),
+  })).describe("People with a parent missing, most worthwhile first"),
   at: z.string(),
 });
 type Tree = z.infer<typeof Tree>;
@@ -63,6 +76,7 @@ export function buildTree(
   file: File,
   { proband, recheckDays }: GlobalArgs,
   at: string,
+  work: Work[] = [],
 ): Tree {
   if (!file.people.has(proband)) {
     throw new Error(`Nobody on file is called ${proband}. Set proband.`);
@@ -120,28 +134,55 @@ export function buildTree(
 
   const cutoff = new Date(Date.parse(at) - recheckDays * 86_400_000)
     .toISOString();
+  const everyone = walk(links);
+  const signedOff = new Set(inTree.map((p) => p.person));
+  const nearest = new Map<string, bigint>();
+  for (const { person, n } of everyone) {
+    const known = nearest.get(person);
+    if (known === undefined || n < known) nearest.set(person, n);
+  }
   return {
     proband,
     positions: inTree,
-    drafts: walk(links).map((p) => ({
+    drafts: everyone.map((p) => ({
       ...position(p),
       status: p.via?.claim.status ?? "signed_off",
     })).filter((p) => !official.has(key(p))),
     ...reviewLists(file),
-    deadEnds: [...new Set(inTree.map((p) => p.person))].flatMap((person) => {
-      const known = signed.filter((l) => l.child === person).map((l) => l.role);
+    deadEnds: [...nearest].flatMap(([person, n]) => {
+      // Nobody looks into the living.
+      if (one(file.people.get(person), "profile")?.living) return [];
+      const known = links.filter((l) => l.child === person).map((l) => l.role);
       const missing = Role.options.filter((role) => !known.includes(role));
       if (missing.length === 0) return [];
       const lastTreeCheck = treeChecks(file, person)
         .map((c) => String(c.at)).sort().at(-1) ?? null;
+      const treeCheckDue = lastTreeCheck === null || lastTreeCheck < cutoff;
+      const theirs = work.filter((w) =>
+        w.about.some((p) => root(p) === person)
+      );
       return [{
         person,
         name: nameOf(file, person),
+        number: String(n),
+        signedOff: signedOff.has(person),
         missing,
+        ...rankLeaf({
+          work: theirs,
+          generation: n.toString(2).length,
+          treeCheckDue,
+        }),
+        questions: theirs.map((w) => w.question),
+        investigating: theirs.some((w) => w.investigating),
         lastTreeCheck,
-        treeCheckDue: lastTreeCheck === null || lastTreeCheck < cutoff,
+        treeCheckDue,
+        high: theirs.reduce((sum, w) => sum + w.high, 0),
+        n,
       }];
-    }),
+    }).sort((a, b) =>
+      Rank.options.indexOf(a.rank) - Rank.options.indexOf(b.rank) ||
+      b.high - a.high || (a.n < b.n ? -1 : 1)
+    ).map(({ high: _high, n: _n, ...leaf }) => leaf),
     at,
   };
 }
@@ -238,12 +279,23 @@ export const behavior = {
         _args: Record<string, never>,
         context: Context<GlobalArgs>,
       ) => {
-        const file = await loadFile(context);
+        const [file, asked] = await Promise.all([
+          loadFile(context),
+          context.queryData(
+            'modelType == "@josh/genealogy/question" && dataType == "resource"',
+          ),
+        ]);
+        const work = [...new Set(asked.map((d) => d.modelName))].flatMap((
+          name,
+        ) =>
+          workLeft(name, asked.filter((d) => d.modelName === name), now()) ?? []
+        );
         const tree = buildTree(
           file,
           // Swamp doesn't fill in defaults or refuse a missing proband.
           GlobalArgs.parse(context.globalArgs),
           now(),
+          work,
         );
         const handles = [await context.writeResource("tree", "tree", tree)];
         for (const person of file.people.keys()) {

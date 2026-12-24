@@ -18,6 +18,9 @@ any file as a full path.
 ## Each round
 
 1. `question take`, then read the question: candidates, leads, records to get.
+   Work the `high` leads first. Give every lead you add a `promise`: `high` for a
+   known record likely to name the answer, `medium` for a record that might, `low`
+   for a guess or a shared name. Close each one with its `outcome`.
 2. Before any search, ask `search-history find`. Don't repeat one that finished.
 3. Look at what came back. `mark` each result as ours, not ours or unsure.
 4. For a scan that two readers have read, compare the readings and `record
@@ -132,8 +135,16 @@ too. Never edit a public tree.
 
 Stop when a claim is worth judging, or when the leads that are left need the
 owner. Report in a few sentences: what you found, which claim to judge, what
-still goes against it, and what you couldn't get. If you can't get further, run
-`question release` with `blockedBy`.
+still goes against it, and what you couldn't get. If you can't get further:
+
+- **The owner could move it**, by ordering a record or visiting: `question release`
+  with `blockedBy`.
+- **Nobody can, for now:** `question go_cold`, with `why` (a burned courthouse, no
+  records that name parents) and `warmedBy` (what would be worth coming back for).
+  It refuses, with a list, until good leads are closed, online records are fetched,
+  public trees are checked and every site is searched. Give `question` with each
+  search so that it counts. Put a site that can't help in `skipped`, with the reason.
+  "I ran out of ideas" is not cold: just `release` it.
 
 ## Long books and files
 

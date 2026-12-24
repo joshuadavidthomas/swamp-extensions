@@ -110,11 +110,24 @@ investigator look, never edit, at three moments:
 
 1. A new parent is identified, before planning the next search.
 2. A public tree names a parent we can't prove. Find the record it points to.
-3. A dead end has sat for a few months. If this repository has a `tree`, run
-   `tree refresh` and look for `treeCheckDue` in its `deadEnds`. Offer these to
-   the owner, since opening them is new work.
+3. A dead end has sat for a few months: see below.
 
 Each look is saved with `person log_tree_check`, including when nothing was there.
+
+## What to look into next
+
+If this repository has a `tree`, `tree refresh tree` ranks everyone with a parent
+missing, in `deadEnds`:
+
+- `hot`: a good lead or a record to get online, or recent with no question opened.
+- `warm`: older with no question opened, or public trees are due a look.
+- `needs_owner`: only an order, a visit or a decision will move it.
+- `cold`: everything was tried. A new lead, or a public tree check falling due,
+  brings it back by itself.
+
+The desk's summary gives the best few as `nextUp`. Offer them to the owner, with the
+reason. Opening one is new work. `signedOff` false means the line down from that
+person isn't proven yet, so say so: the link below may be worth settling first.
 
 ## Lists from every record
 

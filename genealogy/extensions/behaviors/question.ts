@@ -1,5 +1,6 @@
 import { z } from "npm:zod@4";
 import {
+  all,
   type Context,
   KEEP_EVERYTHING,
   now,
@@ -15,12 +16,17 @@ import {
 import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
 import { notifierFor } from "./_lib/notifier.ts";
 import { loadJobs } from "./_lib/queue_data.ts";
+import { Likely, notColdYet, RECHECK_DAYS, workLeft } from "./_lib/leads.ts";
+import { SITES } from "./_lib/sites.ts";
 
 const Question = z.object({
   asks: z.string(),
   about: z.array(z.string()).default([]).describe("People it is about"),
-  status: z.enum(["open", "in_progress", "blocked", "answered"]),
-  note: z.string().default("").describe("What blocks it, or the answer"),
+  status: z.enum(["open", "in_progress", "blocked", "cold", "answered"])
+    .describe("blocked: the owner can move it. cold: nobody can, for now"),
+  note: z.string().default("").describe(
+    "What blocks it, why it is cold, or the answer",
+  ),
   claims: z.array(z.string()).default([]).describe("Claims that answer it"),
   takenBy: z.string().nullable(),
   takenUntil: z.string().nullable(),
@@ -38,8 +44,16 @@ const Lead = z.object({
   id: z.string(),
   what: z.string(),
   from: z.string().describe("Where the lead came from"),
+  promise: Likely.default("medium").describe(
+    "high: a known record likely to name the answer. low: a guess, or only a shared name",
+  ),
   outcome: z.string().default("").describe("Empty while still open"),
   at: z.string(),
+});
+const AddLead = Lead.omit({ at: true }).extend({
+  promise: Lead.shape.promise.unwrap().optional().describe(
+    "high: a known record likely to name the answer. medium, if left out. low: a guess, or only a shared name",
+  ),
 });
 const ToGet = z.object({
   id: z.string(),
@@ -59,7 +73,22 @@ const Take = z.object({
 });
 const Release = z.object({
   by: z.string(),
-  blockedBy: z.string().optional().describe("Leave out if anyone can carry on"),
+  blockedBy: z.string().optional().describe(
+    "What only the owner can do. Leave out if anyone can carry on",
+  ),
+});
+const GoCold = z.object({
+  by: z.string(),
+  why: z.string().min(1).describe(
+    "e.g. the courthouse burned in 1864, and no later record names parents",
+  ),
+  warmedBy: z.string().min(1).describe("What would be worth coming back for"),
+  skipped: z.array(z.object({
+    site: z.string(),
+    why: z.string().min(1).describe(
+      "e.g. it starts in 1850, and they died in 1823",
+    ),
+  })).default([]).describe("Sites not searched, because they can't help"),
 });
 const Answer = z.object({
   by: z.string(),
@@ -200,6 +229,60 @@ export const behavior = {
           ...await stop(context, args.blockedBy ?? "Released"),
         ],
       }),
+    },
+    go_cold: {
+      kind: "update",
+      description:
+        "Park a question nobody can move for now. Refused while there is a lead, a record, a site or a public tree left to try",
+      arguments: GoCold,
+      execute: async (args: z.infer<typeof GoCold>, context: Context) => {
+        const question = await load(context, args.by);
+        const name = context.definition.name;
+        const cutoff = new Date(Date.now() - RECHECK_DAYS * 86_400_000)
+          .toISOString();
+        const trees = [];
+        for (const person of question.about) {
+          const checks = all(await context.readModelData(person), "treeCheck");
+          if (!checks.some((c) => String(c.at) > cutoff)) trees.push(person);
+        }
+        const searches = (await context.queryData('specName == "search"'))
+          .filter(({ attributes: s }) =>
+            s.question === name &&
+            !["blocked", "failed"].includes(String(s.status))
+          );
+        const problems = notColdYet({
+          work: workLeft(name, await context.readModelData(name), now())!,
+          trees,
+          searched: new Set(
+            searches.map((s) => String(s.attributes.site ?? s.modelName)),
+          ),
+          skipped: args.skipped.map((s) => s.site),
+          sites: Object.keys(SITES),
+        });
+        if (problems.length > 0) {
+          throw new Error(
+            `Not cold yet:\n${problems.map((p) => `- ${p}`).join("\n")}`,
+          );
+        }
+        const skipped = args.skipped.map((s) => `${s.site} (${s.why})`);
+        const note = [
+          args.why,
+          `Come back for: ${args.warmedBy}`,
+          ...skipped.length ? [`Not searched: ${skipped.join(", ")}`] : [],
+        ].join(" ");
+        return {
+          dataHandles: [
+            await save(context, {
+              ...question,
+              status: "cold",
+              note,
+              takenBy: null,
+              takenUntil: null,
+            }),
+            ...await stop(context, "Gone cold"),
+          ],
+        };
+      },
     },
     answer: {
       kind: "update",
@@ -395,18 +478,21 @@ export const behavior = {
     add_lead: {
       kind: "update",
       description: "Add a lead, or close it by giving the outcome",
-      arguments: Lead.omit({ at: true }),
-      execute: async (
-        args: Omit<z.infer<typeof Lead>, "at">,
-        context: Context,
-      ) => ({
-        dataHandles: [
-          await context.writeResource("lead", `lead-${slug(args.id)}`, {
-            ...args,
-            at: now(),
-          }),
-        ],
-      }),
+      arguments: AddLead,
+      execute: async (args: z.infer<typeof AddLead>, context: Context) => {
+        const name = `lead-${slug(args.id)}`;
+        const saved = await context.readResource(name);
+        return {
+          dataHandles: [
+            await context.writeResource("lead", name, {
+              ...args,
+              // Closing a lead shouldn't lose how good it looked.
+              promise: args.promise ?? saved?.promise ?? "medium",
+              at: now(),
+            }),
+          ],
+        };
+      },
     },
     add_to_get: {
       kind: "update",
