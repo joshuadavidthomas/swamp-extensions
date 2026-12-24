@@ -3,6 +3,7 @@ import { describe, type File, nameOf } from "./file.ts";
 import { pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
 import { Citation, currentReadings } from "./record_rules.ts";
+import { beforeProven } from "./panel.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
 import { SITES } from "./sites.ts";
 
@@ -106,6 +107,34 @@ export function questionsAbout(claim: Claim, questions: StoredRecord[]) {
     });
 }
 
+/** Saved searches that touch anyone in the claim, newest first. */
+export function searchesFor(
+  file: File,
+  claim: Claim,
+  { searches, verdicts }: Pick<Around, "searches" | "verdicts">,
+) {
+  const tried = new Map(
+    peopleOf(claim).flatMap((p) => {
+      const [first, ...spellings] = namesOf(file, p).map((n) =>
+        n.split(/,|\(| of /)[0].trim()
+      );
+      return pastSearches({ name: first, spellings }, searches, verdicts);
+    }).map((s) => [`${s.site} ${JSON.stringify(s.fields)} ${s.at}`, s]),
+  );
+  return [...tried.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Nobody has looked for anyone in it. The living aren't searched for. */
+export const neverSearched = (
+  file: File,
+  claim: Claim,
+  around: Pick<Around, "searches" | "verdicts">,
+): boolean =>
+  !peopleOf(claim).some((p) =>
+    one(file.people.get(p), "profile")?.living === true
+  ) &&
+  !searchesFor(file, claim, around).some((s) => s.spelling === "same");
+
 /** Everything needed to judge a claim, as one page to read. */
 export function packet(
   file: File,
@@ -126,18 +155,12 @@ export function packet(
     c.statement.kind === claim.statement.kind &&
     c.statement.subject === claim.statement.subject;
   const asked = questionsAbout(claim, questions);
-  const tried = new Map(
-    people.flatMap((p) => {
-      const [first, ...spellings] = namesOf(file, p).map((n) =>
-        n.split(/,|\(| of /)[0].trim()
-      );
-      return pastSearches({ name: first, spellings }, searches, verdicts);
-    }).map((s) => [`${s.site} ${JSON.stringify(s.fields)} ${s.at}`, s]),
-  );
-  const searched = [...tried.values()]
-    .sort((a, b) => b.at.localeCompare(a.at));
+  const searched = searchesFor(file, claim, { searches, verdicts });
   const sites = new Set(searched.map((s) => s.site));
   const mentions = uncited(file, claim);
+  const gaps = claim.status === "signed_off"
+    ? []
+    : beforeProven(claim, neverSearched(file, claim, { searches, verdicts }));
 
   return [
     `# ${describe(file, claim.statement)}`,
@@ -146,6 +169,9 @@ export function packet(
       : `Claim \`${name}\`. Status: **${claim.status}**.`,
     claim.why.length > 0 && !forJudge
       ? `What stands in the way:\n${some(claim.why)}`
+      : "",
+    gaps.length > 0
+      ? `**This can't be called proven yet.**\n${some(gaps)}`
       : "",
     `Why it was suggested: ${claim.reason}`,
     claim.ruling && !forJudge
@@ -199,7 +225,9 @@ export function packet(
         `What the claim says it says: ${e.says}`,
         `Marked ${e.direct ? "direct" : "indirect"}, from someone ${
           e.informed ? "" : "not known to be "
-        }likely to know.${e.answer ? ` Answer to it: ${e.answer}` : ""}`,
+        }likely to know.${e.informant ? ` Who that was: ${e.informant}` : ""}${
+          e.answer ? ` Answer to it: ${e.answer}` : ""
+        }`,
         c
           ? `**${c.title}.** ${
             [c.form, c.date, c.place, c.repository, c.locator, c.url, c.note]

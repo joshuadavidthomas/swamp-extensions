@@ -90,7 +90,9 @@ export function ClaimBody(
                   <b>{speaks ? "For" : "Against"}:</b> {e.says}{" "}
                   <span className="text-muted-foreground">
                     ({e.direct ? "says so outright" : "indirect"}
-                    {e.informed ? ", by someone likely to know" : ""})
+                    {e.informed
+                      ? `, by ${e.informant ?? "someone likely to know"}`
+                      : ""})
                   </span>
                   {e.answer && (
                     <span className="block">

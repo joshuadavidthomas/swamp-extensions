@@ -79,6 +79,8 @@ export function readingsLeft(data: StoredRecord[]): number {
 export type Standing = {
   form: Form;
   copyOf: string | null;
+  /** The citation says where someone else could find it. */
+  findable: boolean;
   /** What still has to happen before this record can carry a claim. */
   problem: string | null;
   /** When what we think it says last changed. */
@@ -125,6 +127,8 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
   return {
     form: citation.form,
     copyOf: citation.copyOf ?? null,
+    findable: [citation.repository, citation.locator, citation.url]
+      .some((s) => !!s?.trim()),
     problem: problemWith(),
     changedAt: [latest, String(settlement?.at ?? ""), String(dispute?.at ?? "")]
       .sort().at(-1)!,

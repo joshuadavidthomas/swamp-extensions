@@ -22,6 +22,7 @@ const items = (owner: string, specs: Spec[]): StoredRecord[] =>
 const cite = (over = {}): Spec => ["citation", {
   title: "t",
   form: "image",
+  locator: "book 1, page 2",
   ...over,
 }];
 const scan: Spec = ["scanInfo", {}];
@@ -151,31 +152,40 @@ const refusals = (f: ReturnType<typeof file>, ...names: string[]) =>
 const statusOf = (f: ReturnType<typeof file>, name: string) =>
   f.claims.find((c) => c.name === name)?.status;
 
-Deno.test("proven needs an informed direct record, or a finished argument", () => {
+Deno.test("proven needs an informed direct record or two originals, that can be found, and a note of what was searched", () => {
   const check = (e: Spec[], over = {}) => {
-    const f = file({
-      claims: [
-        claim(
-          "father",
-          "c",
-          "p",
-          ...e,
-          argued({ confidence: "proven", ...over }),
-        ),
-      ],
-    }, records([["letter", [cite({ form: "family_testimony" }), read("a")]]]));
+    const f = file(
+      {
+        claims: [
+          claim(
+            "father",
+            "c",
+            "p",
+            ...e,
+            argued({ confidence: "proven", ...over }),
+          ),
+        ],
+      },
+      records([
+        ["letter", [cite({ form: "family_testimony" }), read("a")]],
+        ["lost", [cite({ locator: " " }), ...good.slice(1)]],
+      ]),
+    );
     return problemsWith(f.claims[0], f.records).length === 0;
   };
   const two = [evidence("r1"), evidence("r2")];
-  assertEquals(check([evidence("r1", { direct: true, informed: true })]), true);
   const outright = [evidence("r1", { direct: true, informed: true })];
-  assertEquals(check(outright, { rivals: [{ who: "j" }] }), false);
-  assertEquals(check(outright, { unread: ["will"] }), false);
-  assertEquals(check([evidence("r1", { direct: true })]), false);
-  assertEquals(
-    check([evidence("letter", { direct: true, informed: true })]),
-    false,
-  );
+  const searched = "x";
+  assertEquals(check(outright, { searched }), true);
+  assertEquals(check(outright), false);
+  assertEquals(check(outright, { searched, rivals: [{ who: "j" }] }), false);
+  assertEquals(check(outright, { searched, unread: ["will"] }), false);
+  assertEquals(check([evidence("r1", { direct: true })], { searched }), false);
+  for (const record of ["letter", "lost"]) {
+    const told = [evidence(record, { direct: true, informed: true })];
+    assertEquals(check(told, { searched }), false, record);
+  }
+  assertEquals(check([evidence("r1"), evidence("lost")], { searched }), false);
   assertEquals(check(two, { searched: "x" }), true);
   assertEquals(check(two), false);
   assertEquals(check(two, { searched: "x", unread: ["warrant file"] }), false);

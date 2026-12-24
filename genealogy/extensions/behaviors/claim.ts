@@ -18,7 +18,7 @@ import {
 } from "./_lib/claim_rules.ts";
 import { describe, identities, loadFile } from "./_lib/file.ts";
 import { loadSearches } from "./_lib/history.ts";
-import { packet, questionsAbout } from "./_lib/packet.ts";
+import { neverSearched, packet, questionsAbout } from "./_lib/packet.ts";
 import { cannotVote, hear } from "./_lib/panel.ts";
 import { makerOf } from "./_lib/reader_backends.ts";
 import { evidenceNow } from "./_lib/trial.ts";
@@ -58,7 +58,7 @@ const SetAsideArgs = SetAside.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.24.3",
+  version: "2026.12.24.4",
   description:
     "One statement, with the evidence for and against it. It counts once the judges all find it proven, or the owner signs it off.",
   globalArguments: z.object({}),
@@ -221,6 +221,11 @@ export const behavior = {
       description: "Add or update what one record says about the claim",
       arguments: Cite,
       execute: async (args: z.infer<typeof Cite>, context: Context) => {
+        if (args.informed && !args.informant?.trim()) {
+          throw new Error(
+            "Say who gave the information and how they knew, as informant. If nobody can tell, it isn't informed.",
+          );
+        }
         const names = all(await context.readModelData(args.record), "name")
           .map((n) => n.id);
         const missing = args.names.filter((n) => !names.includes(n));
@@ -285,7 +290,9 @@ export const behavior = {
           basis: evidenceNow(claim, file.records),
           at: now(),
         });
-        const refused = cannotVote(file, claim, verdict);
+        const unsearched = verdict.vote === "proven" &&
+          neverSearched(file, claim, await loadSearches(context));
+        const refused = cannotVote(file, claim, verdict, unsearched);
         if (refused) throw new Error(refused);
         const { ruling, case: agreed, admission, leads } = hear(
           file,

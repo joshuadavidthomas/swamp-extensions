@@ -3,6 +3,7 @@ import {
   type Decision,
   problemsWith,
   type Ruling,
+  unnamedInformants,
   type Verdict,
 } from "./claim_rules.ts";
 import { decide } from "./decide.ts";
@@ -10,11 +11,25 @@ import { type File, type JudgedClaim, withClaim } from "./file.ts";
 import { makerOf } from "./reader_backends.ts";
 import { tally, votesOn } from "./trial.ts";
 
+/**
+ * What a new trial needs before anyone may call it proven. Kept out of
+ * `problemsWith`, so that links settled before these rules stay settled.
+ */
+export const beforeProven = (claim: JudgedClaim, unsearched: boolean) => [
+  ...unnamedInformants(claim),
+  ...unsearched
+    ? [
+      "No saved search looks for these names. Search for records that could go against it first.",
+    ]
+    : [],
+];
+
 /** Why this judge can't vote now, or null. */
 export function cannotVote(
   file: File,
   claim: JudgedClaim,
   verdict: Verdict,
+  unsearched = false,
 ): string | null {
   if (claim.status === "signed_off") return "It is already in the tree.";
   if (claim.status === "set_aside") {
@@ -29,11 +44,14 @@ export function cannotVote(
     return `A ${maker} model has already judged this. The next judge must come from another company.`;
   }
   if (verdict.vote === "reject") return null;
-  const problems = problemsWith(
-    { ...claim, case: caseFrom([verdict], verdict.vote, verdict.at) },
-    file.records,
-    file.ruledOut,
-  );
+  const problems = [
+    ...problemsWith(
+      { ...claim, case: caseFrom([verdict], verdict.vote, verdict.at) },
+      file.records,
+      file.ruledOut,
+    ),
+    ...verdict.vote === "proven" ? beforeProven(claim, unsearched) : [],
+  ];
   return problems.length > 0
     ? `This can't be called ${verdict.vote} yet:\n${
       problems.map((p) => `- ${p}`).join("\n")

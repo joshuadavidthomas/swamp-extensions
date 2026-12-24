@@ -76,8 +76,9 @@ Run `claim verdict <claim>` once, with:
 
 Swamp refuses a vote that its proof rules don't allow. Don't argue with it, and
 don't pick a lower vote only to get past it. If it refuses because a record is still
-being read, or its readings aren't compared, don't vote: say so in your report. That
-is waiting, not a problem with the claim.
+being read, its readings aren't compared, an informant isn't named or nobody has
+searched, don't vote: say so in your report. That is waiting, not a problem with the
+claim.
 
 Don't change the claim, its evidence or the question. New evidence starts the trial
 over. The one exception is a word both readers got wrong: run `record dispute` on the

@@ -39,6 +39,9 @@ export const Evidence = z.object({
   informed: z.boolean().default(false).describe(
     "Made near the event by someone likely to know. Not a guess about later copies or informants",
   ),
+  informant: z.string().optional().describe(
+    "Who gave the information, and how they knew. Needed with informed",
+  ),
   names: z.array(z.string()).default([]).describe(
     "IDs of the names in the record this leans on, like barren-1820#m1",
   ),
@@ -201,9 +204,10 @@ function provenProblems(
   records: Records,
 ): string[] {
   // What a relative told us reaches probable at most.
-  const documents = usable.filter((e) =>
+  const written = usable.filter((e) =>
     records.get(e.record)?.form !== "family_testimony"
   );
+  const documents = written.filter((e) => records.get(e.record)?.findable);
   const stated = documents.some((e) => e.direct && e.informed);
   const originals = new Set(
     documents.map((e) => records.get(e.record)?.copyOf ?? e.record),
@@ -212,9 +216,13 @@ function provenProblems(
   if (!stated && originals.size < 2) {
     problems.push(
       "Proven needs a record that states this outright, made by someone likely to know, or at least two independent originals.",
+      ...written.filter((e) => !documents.includes(e)).map((e) =>
+        `${e.record}: its citation doesn't say where to find it, so it can't count here. Add a repository, locator or url.`
+      ),
     );
   }
-  if (!stated && !searched) {
+  // Even a record that says so outright may have others against it.
+  if (!searched.trim()) {
     problems.push("Proven needs a note of what was searched.");
   }
   // Even a record that states it outright may be about someone else.
@@ -224,6 +232,14 @@ function provenProblems(
   for (const record of unread) problems.push(`Not read yet: ${record}`);
   return problems.length > 0 ? [...problems, "It can still be probable."] : [];
 }
+
+/** Evidence that leans on someone knowing, without saying who they were. */
+export const unnamedInformants = (claim: Claim): string[] =>
+  claim.evidence.filter((e) =>
+    e.effect === "supports" && e.informed && !e.informant?.trim()
+  ).map((e) =>
+    `${e.record}: marked informed, without saying who gave the information and how they knew. Cite it again with informant.`
+  );
 
 /** What a sign-off covers. If any of it changes, the sign-off lapses. */
 export function basisOf(

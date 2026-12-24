@@ -35,6 +35,7 @@ export type Evidence = {
   effect: "supports" | "contradicts";
   direct: boolean;
   informed?: boolean;
+  informant?: string;
   names?: string[];
   says: string;
   answer?: string;

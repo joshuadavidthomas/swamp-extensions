@@ -20,7 +20,12 @@ const items = (owner: string, specs: Spec[]): StoredRecord[] =>
 const record = (name: string): [string, StoredRecord[]] => [
   name,
   items(name, [
-    ["citation", { title: name, form: "image", legibility: "clear_print" }],
+    ["citation", {
+      title: name,
+      form: "image",
+      legibility: "clear_print",
+      locator: "p. 1",
+    }],
     ["scanInfo", {}],
     ["reading", { reader: "a", text: "x", blind: true, at: day(1) }],
   ]),
@@ -30,6 +35,7 @@ const evidence = (name: string, at = 2): Spec => ["evidence", {
   effect: "supports",
   direct: true,
   informed: true,
+  informant: "her mother, who was there",
   says: "s",
   at: day(at),
 }];
@@ -70,7 +76,7 @@ const verdict = (
   vote: vote as Verdict["vote"],
   argument: `argument ${judge}`,
   weakestPoint: `weak ${judge}`,
-  searched: "",
+  searched: "s",
   rivals: [],
   unread: [],
   leads: [{ what: `look ${judge}`, promise: "high" }],
@@ -198,11 +204,28 @@ Deno.test("a judge can't call it proven past the rules", () => {
   assertStringIncludes(check("proven", { unread: ["will"] })!, "will");
   assertStringIncludes(check("proven", { rivals: [{ who: "j" }] })!, "j is");
   assertEquals(check("probable", { unread: ["will"] }), null);
+  assertStringIncludes(check("proven", { searched: "" })!, "what was searched");
+  const vague = build({ dad: [evidence("r1")] });
+  delete vague.claims[0].evidence[0].informant;
+  const on = (file: File, vote: string, unsearched = false) =>
+    cannotVote(file, file.claims[0], verdict(file, vote, 0, 10), unsearched);
+  assertStringIncludes(on(vague, "proven")!, "without saying who");
+  assertEquals(on(vague, "probable"), null);
+  assertStringIncludes(on(file, "proven", true)!, "No saved search");
+  assertEquals(on(file, "proven"), null);
   const bare = build({ dad: [] });
   const vote = (v: string) =>
     cannotVote(bare, bare.claims[0], verdict(bare, v, 0, 10));
   assertStringIncludes(vote("probable")!, "No supporting evidence");
   assertEquals(vote("reject"), null);
+});
+
+Deno.test("a link settled before informants were asked for stays settled", () => {
+  const { specs } = trial(["proven", "proven"]);
+  const old = specs.map(([spec, a]): Spec =>
+    spec === "evidence" ? [spec, { ...a, informant: undefined }] : [spec, a]
+  );
+  assertEquals(build({ dad: old }).claims[0].status, "signed_off");
 });
 
 Deno.test("dissent is kept, and rejected claims pass on the judges' leads", () => {

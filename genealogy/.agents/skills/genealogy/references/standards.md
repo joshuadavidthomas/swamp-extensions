@@ -10,9 +10,9 @@ A conclusion is proven only when all five are met.
 
 | What it asks | What Swamp does | What is left to you |
 |---|---|---|
-| Reasonably exhaustive research | Saves every search, and won't let a question go cold while leads or sites are left | Deciding which records could answer this, for this place and time |
-| Complete, accurate citations | Keeps the citation with the scan | Giving enough for a stranger to find the same page |
-| Analysis and correlation | Compares two blind readings of handwriting, and counts copies of one record once | Asking who gave the information, and comparing records with each other |
+| Reasonably exhaustive research | Saves every search, won't let a question go cold while leads or sites are left, and wants a search and a note of it before anything is proven | Deciding which records could answer this, for this place and time |
+| Complete, accurate citations | Keeps the citation with the scan, and won't count a record nobody could find again | Giving enough for a stranger to find the same page |
+| Analysis and correlation | Compares two blind readings of handwriting, and counts copies of one record once | Checking the named informant really could know, and comparing records with each other |
 | Conflicts resolved | Won't prove a claim with an unanswered contradiction, a possible rival or an unread record that is listed | Finding the conflicts and rivals, and listing them |
 | A written conclusion | Keeps the argument with the claim | Reasoning that someone else could follow and check |
 

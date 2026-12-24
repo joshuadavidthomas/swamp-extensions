@@ -33,7 +33,10 @@ weigh a record.
    in the claim instead of choosing. Then `record list_names`.
 5. Save what you learn as you go: `question add_lead`, `add_candidate`,
    `add_to_get`, `person draft`, `claim propose` and `claim cite`. Cite what goes
-   against a claim as carefully as what supports it.
+   against a claim as carefully as what supports it. When you mark evidence
+   `informed`, give the `informant`: who said it, and how they knew. If the record
+   doesn't show that, it isn't informed. Every original or scan needs a repository,
+   locator or url, or it can't help prove anything.
 6. Search and open pages yourself, one after another, until you have found the
    exact pages that matter: see Looking around. Don't stop between steps.
 7. Queue the downloads of those pages together with `queue add`, and always give
