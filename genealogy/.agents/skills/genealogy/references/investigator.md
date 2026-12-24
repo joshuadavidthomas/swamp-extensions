@@ -95,7 +95,7 @@ Their traps are in [archives.md](archives.md).
   `open_memorial` for what looks right. That lists every photo and its kind. Queue
   `download` for the stone and for anything marked Other, which can be a death
   certificate or an obituary, with `fileAs`. What members typed is a clue.
-- `fold3`: a result called `file/…` is a whole service or pension file. Give its
+- `fold3`: `search` by `name`, and `war` when there are too many. A result called `file/…` is a whole service or pension file. Give its
   number to `open_file`, which lists the images, then queue a `download` of each.
 - `census-1950`: `search` by `name`, `state` and `county`, then `download` the page
   with `fileAs`. Put the line numbers in `part`.

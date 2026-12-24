@@ -16,15 +16,32 @@ import {
   writeHold,
 } from "./_lib/site.ts";
 
-const Search = z.object({
-  text: z.string().min(2).refine((s) => !/["(),]/.test(s), {
-    message: "Leave out quotes, brackets and commas.",
-  }).describe(
-    "Words that must all appear: a name, a regiment or a file number",
+const Words = z.string().min(2).refine((s) => !/["(),!]/.test(s), {
+  message: "Leave out quotes, brackets, commas and exclamation marks.",
+});
+/** The site's own labels. It has many more, spelled as each clerk wrote them. */
+const War = z.enum([
+  "US Revolutionary War",
+  "War of 1812",
+  "US Indian Wars",
+  "Mexican-American War",
+  "US Civil War",
+  "Spanish-American War",
+  "World War I",
+  "World War II",
+  "Korean War",
+]);
+export const Search = z.object({
+  name: Words.optional().describe(
+    "Given name, then surname. Better than text for a person",
   ),
+  text: Words.optional().describe(
+    "Words that must all appear, such as a state, a regiment or a file number",
+  ),
+  war: War.optional().describe("Leaves out files the site has not labelled"),
   ...asking,
   limit: upTo(200),
-});
+}).refine((s) => s.name || s.text, { message: "Give a name or text." });
 const GetPage = z.object({
   id: z.string().regex(/^\d+$/).describe(
     "The number in an /image/ address. Files and index records have none",
@@ -50,17 +67,32 @@ const File = z.object({
 });
 
 const PER_PAGE = 50;
-const address = (text: string, offset = 0) =>
-  `https://www.fold3.com/search?docQuery=(keywords:${
-    encodeURIComponent(`"${text}"`)
-  }${offset ? `,offset:${offset}` : ""})`;
+export function address(
+  { name, text, war }: Pick<z.infer<typeof Search>, "name" | "text" | "war">,
+  offset = 0,
+): string {
+  const value = (s: string) => encodeURIComponent(s).replaceAll("%20", "+");
+  const query = [
+    name && `fieldedKeywords:!((texts:!(${value(name)}),type:full-name))`,
+    war &&
+    `filters:!((type:military.conflict,values:!((label:${value(war)},value:${
+      value(war)
+    }))))`,
+    text && `keywords:${encodeURIComponent(`"${text}"`)}`,
+    offset && `offset:${offset}`,
+  ].filter(Boolean).join(",");
+  return `https://www.fold3.com/search?docQuery=(${query})`;
+}
 
-const searchScript = (text: string, limit: number) => `
+const searchScript = (
+  args: Parameters<typeof address>[0],
+  limit: number,
+) => `
 const pages = ${
   JSON.stringify(
     Array.from(
       { length: Math.ceil(limit / PER_PAGE) },
-      (_, i) => address(text, i * PER_PAGE),
+      (_, i) => address(args, i * PER_PAGE),
     ),
   )
 };
@@ -159,7 +191,7 @@ return { loaded, title, text: (await text()).slice(0, 3000) };`;
 
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -184,9 +216,9 @@ export const behavior = {
         search(
           context,
           args,
-          { text: args.text },
-          new URL(address(args.text)),
-          () => browse(searchScript(args.text, args.limit), context.signal),
+          { text: args.text, name: args.name, war: args.war },
+          new URL(address(args)),
+          () => browse(searchScript(args, args.limit), context.signal),
         ),
     },
     open_file: {

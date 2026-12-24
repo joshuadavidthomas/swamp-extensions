@@ -13,6 +13,7 @@ import { isUncollected } from "./_lib/investigation.ts";
 import { Job, settle } from "./_lib/jobs.ts";
 import { notifierFor } from "./_lib/notifier.ts";
 import { visit } from "./_lib/site.ts";
+import { SITES } from "./_lib/sites.ts";
 import {
   type BackendContext,
   backendFor,
@@ -21,6 +22,7 @@ import {
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
+import { address as fold3Address } from "./fold3.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader, choicesFor } from "./reader.ts";
 
@@ -805,4 +807,16 @@ Deno.test("opening a page directly leaves the site its rest", async () => {
     if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
     else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
   }
+});
+
+Deno.test("a Fold3 search can ask for a person and a war", () => {
+  assertEquals(
+    fold3Address({ name: "Ann Example", war: "US Civil War" }),
+    "https://www.fold3.com/search?docQuery=(fieldedKeywords:!((texts:!(Ann+Example),type:full-name)),filters:!((type:military.conflict,values:!((label:US+Civil+War,value:US+Civil+War)))))",
+  );
+  assertEquals(
+    fold3Address({ text: "Ann Example" }, 50),
+    "https://www.fold3.com/search?docQuery=(keywords:%22Ann%20Example%22,offset:50)",
+  );
+  assertEquals(SITES.fold3.jobs.search.safeParse({ by: "a" }).success, false);
 });
