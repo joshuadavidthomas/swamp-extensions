@@ -10,13 +10,18 @@ It finds the repository above the current folder and uses its server, if
 starting, it waits and tries again.
 """
 
+import fcntl
 import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+# Swamp takes 50 new connections a minute from one computer, then turns everyone
+# away, the owner's app included. All agents here share this many.
+CALLS_A_MINUTE = 44
 WAITS = [5, 10, 20, 30, 30]
 # The server refuses these before it runs anything, so trying again is safe.
 BUSY = re.compile(
@@ -36,6 +41,23 @@ def documents(text):
         except json.JSONDecodeError:
             at += 1
     return found
+
+
+def wait_for_a_turn():
+    with open(Path(tempfile.gettempdir()) / "genealogy-calls", "a+") as shared:
+        while True:
+            fcntl.flock(shared, fcntl.LOCK_EX)
+            shared.seek(0)
+            now = time.time()
+            recent = [t for t in map(float, shared.read().split()) if now - 60 < t <= now]
+            if len(recent) < CALLS_A_MINUTE:
+                shared.seek(0)
+                shared.truncate()
+                shared.write("\n".join(map(str, [*recent, now])))
+                shared.flush()
+                return
+            fcntl.flock(shared, fcntl.LOCK_UN)
+            time.sleep(recent[0] + 60 - now + 0.1)
 
 
 def main():
@@ -61,6 +83,7 @@ def main():
         *(["--server", server[1]] if server else []),
     ]
     for wait in [*WAITS, None]:
+        wait_for_a_turn()
         done = subprocess.run(command, cwd=repo, capture_output=True, text=True)
         said = done.stdout + done.stderr
         if done.returncode == 0 or wait is None or not BUSY.search(said):

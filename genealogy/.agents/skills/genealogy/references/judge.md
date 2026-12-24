@@ -69,7 +69,10 @@ Run `claim verdict <claim>` once, with:
 - `weakestPoint`: the best reason to doubt your vote.
 - `searched`: what was looked for, and where.
 - `rivals`: each as `who`, and `ruledOutBy` if something rules them out.
-- `unread`: known records that could settle it.
+- `unread`: known records that could change the answer. A record that could only
+  agree isn't one: name it in your argument and say why it can't change anything.
+  Decide which it is before you vote. If Swamp refuses `proven` because of this list,
+  the vote is `probable`. Never drop a record from the list to get a vote through.
 - `leads`: for `reject`, each exact record to get and what it would settle, as `what`
   and `promise`. First check in the packet that nobody has already tried it. If they
   have, say what they missed. These reach the investigator if the panel agrees.
