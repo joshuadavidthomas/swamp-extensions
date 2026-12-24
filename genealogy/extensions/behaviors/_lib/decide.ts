@@ -1,14 +1,20 @@
-import { basisOf, type Decision, problemsWith } from "./claim_rules.ts";
+import {
+  basisOf,
+  confidenceOf,
+  type Decision,
+  problemsWith,
+} from "./claim_rules.ts";
 import { contradictions, type File, withDecisions } from "./file.ts";
 
 /** Judge a batch by how the whole file would stand with all of it approved. */
 export function decide(
   file: File,
-  { claims, by, note, from = "owner" }: {
+  { claims, by, note, from = "owner", certain = false }: {
     claims: string[];
     by: string;
     note: string;
     from?: Decision["from"];
+    certain?: boolean;
   },
   at: string,
 ): { decisions: Decision[]; problems: string[] } {
@@ -20,7 +26,11 @@ export function decide(
       problems.push(`${name}: no such claim.`);
       continue;
     }
-    const waiting = claim.status === "ready" ||
+    // The owner can be certain of anything still open, drafts included.
+    const open = certain && claim.status !== "set_aside" &&
+      !(claim.status === "signed_off" && claim.decision?.from === "owner" &&
+        confidenceOf(claim) === "proven");
+    const waiting = open || claim.status === "ready" ||
       claim.status === "changed" &&
         problemsWith(claim, file.records, file.ruledOut).length === 0;
     if (!waiting) {
@@ -37,6 +47,7 @@ export function decide(
       by,
       reason: note,
       basis: basisOf(claim, file.records),
+      ...certain ? { certain } : {},
       at,
     });
   }

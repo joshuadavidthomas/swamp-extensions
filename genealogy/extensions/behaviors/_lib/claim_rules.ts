@@ -107,6 +107,9 @@ export const Decision = z.object({
   basis: z.record(z.string(), z.string()).describe(
     "When each thing they saw last changed",
   ),
+  certain: z.boolean().optional().describe(
+    "The owner knows this is right, whatever the records can show",
+  ),
   at: z.string(),
 });
 export type Decision = z.infer<typeof Decision>;
@@ -236,6 +239,16 @@ export function basisOf(
   ]);
 }
 
+/** How sure the tree is: the owner's own word first, then the argument. */
+export function confidenceOf(
+  claim: Claim & { decision: Decision | null },
+): Case["confidence"] | undefined {
+  const { decision } = claim;
+  return decision?.decision === "approved" && decision.certain
+    ? "proven"
+    : claim.case?.confidence;
+}
+
 /** What a person was looking at when they decided, by claim, as basisOf gives it. */
 export const Seen = z.record(z.string(), Decision.shape.basis);
 export type Seen = z.infer<typeof Seen>;
@@ -259,6 +272,18 @@ export function notAsSeen(
       : [];
   });
 }
+
+/** Records that speak against a claim, and didn't when it was decided. */
+const againstSince = (
+  signed: Record<string, string>,
+  current: Record<string, string>,
+) =>
+  Object.keys(current)
+    .filter((k) =>
+      current[k].startsWith("contradicts") &&
+      !signed[k]?.startsWith("contradicts")
+    )
+    .map((k) => `${k} now speaks against it.`);
 
 /** Extra support leaves a sign-off alone. Anything else reopens it. */
 export function changesSince(
@@ -291,6 +316,15 @@ export function statusOf(
   ruledOut: RuledOut = new Set(),
 ): { status: Status; why: string[] } {
   const readyAt = claim.case?.at ?? "";
+  if (decision?.decision === "approved" && decision.certain) {
+    if (claim.setAside && claim.setAside.at >= decision.at) {
+      return { status: "set_aside", why: [claim.setAside.reason] };
+    }
+    // The owner's word doesn't rest on the records, so only new evidence
+    // against it brings it back.
+    const why = againstSince(decision.basis, basisOf(claim, records));
+    return { status: why.length > 0 ? "changed" : "signed_off", why };
+  }
   if (claim.setAside && claim.setAside.at >= readyAt) {
     return { status: "set_aside", why: [claim.setAside.reason] };
   }

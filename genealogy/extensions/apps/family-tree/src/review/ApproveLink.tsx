@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { BadgeCheck } from "lucide-react";
+import { useSwamp } from "@swamp-club/app-sdk/react";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  Spinner,
+  toast,
+} from "@swamp-club/ui";
+import type { useMethods } from "../data/hooks.ts";
+import type { ViewClaim } from "../data/view.ts";
+import { linkState } from "../tree/pedigree.ts";
+import { type Basis, readRefusal } from "./seen.ts";
+
+export type Deciding = {
+  signOff: ReturnType<typeof useMethods>["signOff"];
+  onDecided: () => Promise<void>;
+};
+
+/** Settles one claim where it is shown. Nothing to press once it's approved. */
+export function ApproveLink(
+  { claim, seen, signOff, onDecided }: Deciding & {
+    claim: ViewClaim;
+    /** The claim as this page shows it. Undefined until it has loaded. */
+    seen: Basis | undefined;
+  },
+) {
+  const { app } = useSwamp();
+  /** Taken when the question was asked, so nothing can slip in under it. */
+  const [asked, setAsked] = useState<Basis | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (linkState(claim) === "owner" || claim.status === "set_aside") return null;
+  const asProbable = claim.status === "ready" &&
+    claim.confidence === "probable";
+
+  const approve = async (certain: boolean) => {
+    setBusy(true);
+    setProblem("");
+    try {
+      await signOff("approve", {
+        claims: [claim.claim],
+        certain,
+        seen: { [claim.claim]: asked },
+      });
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      const { byClaim, rest } = readRefusal(message, [claim.claim]);
+      setProblem([...byClaim.values(), ...rest].join(" "));
+      setBusy(false);
+      return;
+    }
+    toast.success(`Approved: ${claim.says}`);
+    // The button goes when the rebuilt tree arrives.
+    setAsked(null);
+    await onDecided();
+    setBusy(false);
+  };
+
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!seen || busy || app.local}
+        aria-label={`Approve: ${claim.says}`}
+        onClick={() => {
+          setProblem("");
+          setAsked(seen ?? null);
+        }}
+      >
+        {busy ? <Spinner /> : <BadgeCheck aria-hidden />} Approve
+      </Button>
+      <AlertDialog
+        open={asked !== null}
+        onOpenChange={(now) => !now && !busy && setAsked(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{claim.says}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              If you're certain, it counts as settled on your word. Only new
+              evidence against it can bring it back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {problem && (
+            <p role="alert" className="text-sm text-destructive">{problem}</p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            {asProbable && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void approve(false)}
+              >
+                Only probable
+              </Button>
+            )}
+            <Button disabled={busy} onClick={() => void approve(true)}>
+              {busy && <Spinner />} I'm certain
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}

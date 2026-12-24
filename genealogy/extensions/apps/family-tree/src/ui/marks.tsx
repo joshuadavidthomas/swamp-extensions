@@ -27,7 +27,7 @@ type Look = {
 export const STATES: Record<LinkState, Look> = {
   owner: {
     label: "Approved",
-    means: "Proven, and approved by the owner",
+    means: "Approved by the owner, and settled",
     Icon: BadgeCheck,
     color: "var(--swamp-success)",
     width: 3.5,

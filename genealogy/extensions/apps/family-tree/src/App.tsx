@@ -221,6 +221,8 @@ function Shell(
             known={known}
             onScan={setShowing}
             onClose={close}
+            signOff={signOff}
+            onDecided={rebuild}
           />
         )}
       </main>

@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
-import type { Decision, Seen } from "./_lib/claim_rules.ts";
+import { confidenceOf, type Decision, type Seen } from "./_lib/claim_rules.ts";
+import { loadFile } from "./_lib/file.ts";
 import { behavior } from "./sign_off.ts";
 
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
@@ -143,4 +144,42 @@ Deno.test("sending back needs no reason, but must be what was shown", async () =
     "one: changed since it was shown (the argument).",
   );
   assertEquals(saved.length, 2);
+});
+
+Deno.test("the owner's certainty settles a claim, even a draft, until something new speaks against it", async () => {
+  const draft = claim("three", "cole");
+  const file = [...FILE, ...draft.filter((d) => d.specName !== "case")];
+  await assertRejects(() => run(file).approve({ claims: ["three"] }));
+
+  const { approve, saved } = run(file);
+  await approve({ claims: ["one", "three"], certain: true });
+  const stand = async (...later: StoredRecord[]) => {
+    const context = {
+      queryData: (predicate: string) =>
+        Promise.resolve(
+          [
+            ...file,
+            ...saved.map((d) =>
+              item("sign-off", "sign-off", "decision", { ...d, at: day(5) })
+            ),
+            ...later,
+          ].filter((d) => predicate.includes(`"${d.modelType}"`)),
+        ),
+    } as unknown as Context;
+    return (await loadFile(context)).claims
+      .filter((c) => c.name !== "two")
+      .map((c) => `${c.name} ${c.status} ${confidenceOf(c)}`);
+  };
+  const settled = ["one signed_off proven", "three signed_off proven"];
+  assertEquals(await stand(), settled);
+  const evidence = claim("one", "abel", "bible")[1];
+  assertEquals(await stand(evidence), settled);
+  const against = {
+    ...evidence,
+    attributes: { ...evidence.attributes, effect: "contradicts" },
+  };
+  assertEquals(await stand(against), [
+    "one changed proven",
+    "three signed_off proven",
+  ]);
 });

@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4";
 import { all, one } from "./runtime.ts";
-import { Confidence, Kind } from "./claim_rules.ts";
+import { Confidence, confidenceOf, Kind } from "./claim_rules.ts";
 import { describe, type File, identities, nameOf, Review } from "./file.ts";
 import { Rank } from "./leads.ts";
 
@@ -139,7 +139,7 @@ export function buildView(
       object: c.statement.object,
       status: c.status,
       approvedBy: c.status === "signed_off" ? c.decision?.from : undefined,
-      confidence: c.case?.confidence,
+      confidence: confidenceOf(c),
       votes: c.ruling?.votes,
       why: c.why.slice(0, MOST_REASONS),
       supports: cited("supports"),

@@ -13,6 +13,9 @@ const Approve = z.object({
   ),
   by: z.string(),
   note: z.string().default(""),
+  certain: z.boolean().default(false).describe(
+    "The owner knows these are right, such as their own parents. They count as proven whatever the records show, and drafts can be approved too",
+  ),
   seen: SeenArg,
 });
 const SendBack = z.object({
@@ -24,7 +27,7 @@ const SendBack = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/sign-off",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "The family's decisions on claims. For the person who owns the tree, never for agents.",
   globalArguments: z.object({}),

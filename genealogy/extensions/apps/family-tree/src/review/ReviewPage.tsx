@@ -149,7 +149,7 @@ export function ReviewPage(
     });
   };
 
-  const decide = async () => {
+  const decide = async (certain = false) => {
     if (!pending) return;
     const { act, claims, seen } = pending;
     const names = claims.map((c) => c.claim);
@@ -165,7 +165,7 @@ export function ReviewPage(
         await signOff(
           act,
           act === "approve"
-            ? { claims: batch, note, seen: theirs }
+            ? { claims: batch, note, certain, seen: theirs }
             : { claim: batch[0], reason: note, seen: theirs },
         );
         settled.push(...batch);
@@ -500,6 +500,16 @@ export function ReviewPage(
             </div>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+              {pending.act === "approve" &&
+                pending.claims.some((c) => c.probable) && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void decide(true)}
+                >
+                  I'm certain of {pending.claims.length > 1 ? "them all" : "it"}
+                </Button>
+              )}
               <Button disabled={busy} onClick={() => void decide()}>
                 {busy && <Spinner />}
                 {pending.act === "approve" ? "Approve" : "Send back"}

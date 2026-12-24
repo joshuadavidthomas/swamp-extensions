@@ -53,7 +53,10 @@ function latest(owner: Decision | undefined, data: StoredRecord[]) {
   const stored = one(data, "admission");
   const panel = stored ? Decision.parse(stored) : null;
   if (!owner || !panel) return owner ?? panel;
-  return owner.decision === "sent_back" || owner.at >= panel.at ? owner : panel;
+  return owner.decision === "sent_back" || owner.certain ||
+      owner.at >= panel.at
+    ? owner
+    : panel;
 }
 
 type Decided = Claim & { decision: Decision | null };
@@ -208,7 +211,8 @@ export function reviewLists(file: File): z.infer<typeof Review> {
     if (status === "set_aside") continue;
     const says = describe(file, claim.statement);
     const votes = votesOn(claim, file.records);
-    if (votes.length > 0 && !tally(votes)) {
+    const settled = status === "signed_off" && claim.decision?.certain;
+    if (votes.length > 0 && !tally(votes) && !settled) {
       const judged = votes.map((v) => makerOf(v.model));
       lists.onTrial.push({ claim: name, says, judged });
     }
@@ -222,8 +226,10 @@ export function reviewLists(file: File): z.infer<typeof Review> {
       status === "changed" &&
         problemsWith(claim, file.records, file.ruledOut).length === 0;
     if (waiting) {
-      const { confidence } = claim.case!;
-      const ruling = claim.ruling?.at === claim.case!.at ? claim.ruling : null;
+      const confidence = claim.case?.confidence ?? "probable";
+      const ruling = claim.case && claim.ruling?.at === claim.case.at
+        ? claim.ruling
+        : null;
       lists.toReview.push({
         claim: name,
         says,

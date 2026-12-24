@@ -6,7 +6,7 @@ import {
   now,
   one,
 } from "./_lib/runtime.ts";
-import { Confidence } from "./_lib/claim_rules.ts";
+import { Confidence, confidenceOf } from "./_lib/claim_rules.ts";
 import {
   Rank,
   rankLeaf,
@@ -131,7 +131,7 @@ export function buildTree(
     person,
     name: nameOf(file, person),
     via: via?.claim.name ?? null,
-    confidence: via?.claim.case?.confidence ?? null,
+    confidence: via ? confidenceOf(via.claim) ?? null : null,
     approvedBy: via?.claim.status === "signed_off"
       ? via.claim.decision!.from
       : null,
@@ -226,7 +226,7 @@ export function personPage(file: File, person: string): string {
         claim.status === "signed_off" && claim.decision?.from === "panel"
           ? "approved by the judges, not yet by the owner"
           : claim.status.replace("_", " ")
-      }${claim.case ? `, ${claim.case.confidence}` : ""}.** ${
+      }${confidenceOf(claim) ? `, ${confidenceOf(claim)}` : ""}.** ${
         claim.case?.argument ?? claim.reason
       }`,
       "",
@@ -267,7 +267,7 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "The tree, worked out from approved claims, with drafts and the review list beside it.",
   globalArguments: GlobalArgs,

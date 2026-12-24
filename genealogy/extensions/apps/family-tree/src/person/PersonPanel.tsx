@@ -15,6 +15,8 @@ import type { View, ViewClaim, ViewRecord } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
 import { RecordBody } from "../record/RecordBody.tsx";
 import { pathOf, type Route } from "../routes.ts";
+import { ApproveLink, type Deciding } from "../review/ApproveLink.tsx";
+import { basisShown } from "../review/seen.ts";
 import type { Showing } from "../scan/ScanViewer.tsx";
 import {
   childrenOf,
@@ -28,7 +30,7 @@ import { Fold } from "../ui/Fold.tsx";
 import { DeadEndMark, StateMark } from "../ui/marks.tsx";
 import { count, dayText, lifespan, upper, words } from "../ui/text.ts";
 
-type Props = {
+type Props = Deciding & {
   view: View;
   family: Family;
   person: string;
@@ -39,7 +41,8 @@ type Props = {
 };
 
 export function PersonPanel(
-  { view, family, person, page, known, onScan, onClose }: Props,
+  { view, family, person, page, known, onScan, onClose, signOff, onDecided }:
+    Props,
 ) {
   const summary = family.people.get(person);
   const ids = idsOf(family, person);
@@ -60,9 +63,9 @@ export function PersonPanel(
   const events = profiles.flatMap((p) => p.events ?? []);
   const checks = readTreeChecks([...saved.values()].flat());
   const stories = profiles.map((p) => p.story).filter(Boolean);
-  const names = claims.map((c) => c.claim);
+  const children = childrenOf(family, person);
   const { details, error: detailsError, loading } = useDetails(
-    names,
+    [...new Set([...claims, ...children].map((c) => c.claim))],
     events.flatMap((e) => e.record ?? []),
   );
 
@@ -79,7 +82,17 @@ export function PersonPanel(
   const parentLinks = claims.filter((c) =>
     (c.kind === "father" || c.kind === "mother") && c.status !== "set_aside"
   );
-  const children = childrenOf(family, person);
+  const approve = (c: ViewClaim) => {
+    const detail = details?.claims.get(c.claim);
+    return (
+      <ApproveLink
+        claim={c}
+        seen={detail && basisShown(detail, details!.records)}
+        signOff={signOff}
+        onDecided={onDecided}
+      />
+    );
+  };
   const waiting = new Set(view.toReview.map((c) => c.claim));
 
   return (
@@ -167,6 +180,7 @@ export function PersonPanel(
                       page={page}
                       person={family.idOf(c.object!)}
                       claim={c}
+                      action={approve(c)}
                     />
                   ))}
                 </Relation>
@@ -181,6 +195,7 @@ export function PersonPanel(
                     page={page}
                     person={family.idOf(c.subject)}
                     claim={c}
+                    action={approve(c)}
                   />
                 ))}
               </Relation>
@@ -267,6 +282,7 @@ export function PersonPanel(
                         {c.why.map((w) => <li key={w}>{w}</li>)}
                       </ul>
                     )}
+                    <div className="mb-3 empty:hidden">{approve(c)}</div>
                     {waiting.has(c.claim) && <ReviewLink />}
                     {detail
                       ? (
@@ -328,16 +344,17 @@ function Relation(
 }
 
 function PersonLink(
-  { family, page, person, claim }: {
+  { family, page, person, claim, action }: {
     family: Family;
     page: Route["page"];
     person: string;
     claim: ViewClaim;
+    action: React.ReactNode;
   },
 ) {
   const link = useAppLink(pathOf({ page, person }));
   return (
-    <span className="flex flex-wrap items-baseline gap-x-2">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <a
         {...link}
         className="cursor-pointer font-semibold text-primary underline underline-offset-4"
@@ -345,6 +362,7 @@ function PersonLink(
         {nameOf(family, person)}
       </a>
       <StateMark claim={claim} />
+      {action}
     </span>
   );
 }
