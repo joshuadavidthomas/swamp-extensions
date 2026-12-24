@@ -143,7 +143,8 @@ investigator look, never edit, at three moments:
 Each look is saved with `person log_tree_check`, including when nothing was there.
 
 Mistakes on other websites are kept with `person note_correction`, and listed on the
-app's Corrections page. The owner reports them. When they say one was reported, fixed
+app's Corrections page. Save one only when the owner says a page is wrong, never from
+research: a page that disagrees may be about somebody else. The owner reports them. When they say one was reported, fixed
 or left alone, save that with `person mark_correction`.
 
 ## What to look into next

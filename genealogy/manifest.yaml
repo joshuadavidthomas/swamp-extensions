@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@josh/genealogy"
-version: "2026.12.24.21"
+version: "2026.12.24.22"
 license: MIT
 minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions

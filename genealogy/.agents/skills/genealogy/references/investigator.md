@@ -140,10 +140,9 @@ Save each look with `person log_tree_check`: the profile, the parents it claims,
 the records attached, and the next record to read. Save it when nothing was there
 too. Never edit a public tree.
 
-When a record on file, or a relative, shows that a website is wrong about someone who
-has died, save it with `person note_correction`: the page, what it says, what it should
-say, and how we know. A site that only disagrees with an unproven idea of ours isn't
-wrong. The owner reports these.
+A page that disagrees with what is on file may be about somebody else. Treat that as a
+question about who the page is for, and never as the website's mistake. Don't use
+`person note_correction`.
 
 ## Finish
 

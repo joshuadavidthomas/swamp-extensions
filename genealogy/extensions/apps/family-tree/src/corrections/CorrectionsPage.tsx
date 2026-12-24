@@ -92,7 +92,7 @@ export function CorrectionsPage(
             <EmptyHeader>
               <EmptyTitle>No mistakes noted yet</EmptyTitle>
               <EmptyDescription>
-                When a website has something wrong about one of your people, it
+                When you say a website is wrong about one of your people, it
                 goes here.
               </EmptyDescription>
             </EmptyHeader>
