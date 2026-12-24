@@ -5,7 +5,7 @@ import { Likely } from "./leads.ts";
 import { Citation, currentReadings } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
-import { SITES } from "./sites.ts";
+import { PLACES } from "./sites.ts";
 
 export type Around = {
   questions: StoredRecord[];
@@ -274,7 +274,7 @@ export function packet(
     ),
     "## What has been tried",
     `Searches for these names, newest first. ${
-      Object.keys(SITES).filter((s) => !sites.has(s)).join(", ") || "No site"
+      PLACES.filter((s) => !sites.has(s)).join(", ") || "No site"
     } not searched for them.`,
     some(
       searched.map((s) =>

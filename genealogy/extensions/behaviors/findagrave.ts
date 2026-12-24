@@ -293,7 +293,7 @@ export function searchUrl(
 
 export const behavior = {
   type: "@josh/genealogy/findagrave",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Search Find a Grave, open memorials and save photos, in your own browser.",
   globalArguments: z.object({}),

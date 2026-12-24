@@ -55,7 +55,7 @@ export type Page = z.infer<typeof Page>;
 /** What the site said, if it sent a sign-in page or a limit instead. */
 export function blockIn(text: string): string | null {
   const words =
-    /sign in|too many|rate limit|come back later|verify you are|captcha|just a moment|incident id/i
+    /sign in|too many|rate limit|come back later|verify you are|captcha|just a moment|incident id|not a bot|human verification|you are human|security check|access (?:blocked|denied)|request rejected|refused with \d+/i
       .exec(text)?.[0];
   return words ? `The site said: ${words}` : null;
 }

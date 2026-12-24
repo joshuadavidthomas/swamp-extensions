@@ -3,7 +3,7 @@ import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
 import { loadSearches, pastSearches } from "./_lib/history.ts";
 import { SavedSearch } from "./_lib/saved_search.ts";
 import { Year } from "./_lib/site.ts";
-import { SITES } from "./_lib/sites.ts";
+import { PLACES } from "./_lib/sites.ts";
 
 const Find = z.object({
   name: z.string().min(2).describe("Surname, or given name and surname"),
@@ -52,7 +52,7 @@ const Log = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/search-history",
-  version: "2026.12.23.4",
+  version: "2026.12.24.1",
   description: "What have we already tried? Across every site and spelling.",
   globalArguments: z.object({}),
   resources: {
@@ -94,7 +94,7 @@ export const behavior = {
                 answered: same.filter((f) => f.gaps.length === 0),
                 partly: same.filter((f) => f.gaps.length > 0),
                 similar: found.filter((f) => f.spelling === "similar"),
-                notTried: Object.keys(SITES).filter((s) => !sites.has(s)),
+                notTried: PLACES.filter((s) => !sites.has(s)),
                 at: now(),
               },
             ),

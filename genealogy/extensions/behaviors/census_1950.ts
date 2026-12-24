@@ -87,7 +87,7 @@ const imageUrl = (id: string) => {
 
 export const behavior = {
   type: "@josh/genealogy/census-1950",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
@@ -172,8 +172,7 @@ export const behavior = {
         fetchScan(
           context,
           args,
-          imageUrl(args.id),
-          `1950 census, ${args.id}`,
+          { url: imageUrl(args.id), title: `1950 census, ${args.id}` },
         ),
     },
   },

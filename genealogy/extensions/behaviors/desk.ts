@@ -153,7 +153,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.5",
+  version: "2026.12.24.6",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,

@@ -37,7 +37,9 @@ Do this only for a question the owner has agreed to.
 1. Open it if it is new: `question open <name>` with `asks` and `about`.
 2. Start one investigator as a separate agent that can be sent messages later. Its
    task is [references/investigator.md](references/investigator.md) in full, plus
-   the question's name and the repository's path.
+   the question's name and the repository's path. It points to
+   [references/free-archives.md](references/free-archives.md), which lists free
+   archives by state and country.
 3. Straight away, run `question assign <name>` with `mainThread`, `childThread` (how
    to reach the investigator) and `maxRounds` (6 unless the owner says otherwise).
 

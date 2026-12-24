@@ -17,7 +17,7 @@ import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
 import { notifierFor } from "./_lib/notifier.ts";
 import { loadJobs } from "./_lib/queue_data.ts";
 import { Likely, notColdYet, RECHECK_DAYS, workLeft } from "./_lib/leads.ts";
-import { SITES } from "./_lib/sites.ts";
+import { PLACES } from "./_lib/sites.ts";
 
 const Question = z.object({
   asks: z.string(),
@@ -137,7 +137,7 @@ async function stop(context: Context, why: string) {
 
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
@@ -257,7 +257,7 @@ export const behavior = {
             searches.map((s) => String(s.attributes.site ?? s.modelName)),
           ),
           skipped: args.skipped.map((s) => s.site),
-          sites: Object.keys(SITES),
+          sites: PLACES,
         });
         if (problems.length > 0) {
           throw new Error(

@@ -1,0 +1,70 @@
+<title>NARA - AAD - Display Full Records - Application (SS-5) Files</title><table><tr><th width="165">Field Title</th><th>Value</th><th>Meaning</th></tr><tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31439&dt=3446','column_detail','400','400')">REFERENCE NUMBER</a></td>
+	                           <td>
+											000000000
+	                           </td>
+	                           <td>
+									000000000
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31504&dt=3446','column_detail','400','400')">SOCIAL SECURITY NUMBER</a></td>
+	                           <td>
+											000000000
+	                           </td>
+	                           <td>
+									000000000
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31432&dt=3446','column_detail','400','400')">FIRST NAME</a></td>
+	                           <td>
+											EXAMPLE
+	                           </td>
+	                           <td>
+									EXAMPLE
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31445&dt=3446&cl_id=6422','column_detail','400','400')">DATE OF BIRTH (MONTH)</a></td>
+	                           <td>
+											12
+	                           </td>
+	                           <td>
+									December
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31461&dt=3446','column_detail','400','400')">MOTHER'S FIRST NAME</a></td>
+	                           <td>
+											MOTHER
+	                           </td>
+	                           <td>
+									MOTHER
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31480&dt=3446','column_detail','400','400')">FATHER'S LAST NAME</a></td>
+	                           <td>
+											PERSON
+	                           </td>
+	                           <td>
+									PERSON
+										</td>
+	                        </tr>
+<tr>
+	                           <td width="165">
+	                           <a href="javascript:popup('popup-column-detail.jsp?c_id=31466&dt=3446&cl_id=6423','column_detail','400','400')">STATE OR FOREIGN COUNTRY OF BIRTH</a></td>
+	                           <td>
+											MD
+	                           </td>
+	                           <td>
+									Maryland
+										</td>
+	                        </tr></table>

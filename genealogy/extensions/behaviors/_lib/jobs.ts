@@ -2,6 +2,7 @@ import { z } from "npm:zod@4";
 import { OFFLINE } from "./browse.ts";
 import { Citation } from "./record_rules.ts";
 import type { StoredRecord } from "./runtime.ts";
+import { SITES } from "./sites.ts";
 
 /** Turn a finished download into a record. Leave out what we don't know. */
 export const FileAs = Citation.omit({ form: true }).extend({
@@ -44,9 +45,15 @@ const OFFLINE_MINUTES = 10;
 /** 2, 4, 8, then 16 minutes. */
 export const backoffMinutes = (tries: number) => 2 ** tries;
 
-/** Downloads can be paused while searches carry on, and the reverse. */
-export const heldBy = ({ method }: Job) =>
-  method === "download" ? "download" : "search";
+/**
+ * Downloads can be paused while searches carry on, and the reverse. A site that
+ * covers several hosts pauses each by itself.
+ */
+export function heldBy(job: Job): string {
+  const what = job.method === "download" ? "download" : "search";
+  const lane = SITES[job.site]?.lane?.(job);
+  return lane ? `${what}-${lane}` : what;
+}
 
 /**
  * What makes two jobs the same. Who asked, for which question, and how many
@@ -166,7 +173,8 @@ export const current = (job: Job, state: State | undefined) =>
 export const finished = (state: State | null) =>
   state !== null && state.status !== "waiting";
 
-export type Holds = Partial<Record<"search" | "download", string>>;
+/** Until when each is paused: search, download, or either at one host. */
+export type Holds = Record<string, string>;
 
 /** When this job may run: its own wait, or the site's pause if that is longer. */
 export function dueAt(job: Job, state: State | null, holds: Holds): string {

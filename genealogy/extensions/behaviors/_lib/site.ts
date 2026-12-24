@@ -2,6 +2,14 @@ import { basename, extname, join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { browse, downloadsFolder } from "./browse.ts";
 import {
+  type Ask,
+  laneOf,
+  publicAddresses,
+  publicUrl,
+  refusal,
+  session,
+} from "./http.ts";
+import {
   type Context,
   type Handle,
   KEEP_EVERYTHING,
@@ -10,6 +18,7 @@ import {
   slug,
 } from "./runtime.ts";
 import { scanType } from "./scan.ts";
+import { guardOn } from "./html.ts";
 import { blockIn, judge, Page, reusable, SavedSearch } from "./saved_search.ts";
 
 /** Arguments every site's search takes. */
@@ -45,6 +54,11 @@ const Hold = z.object({
 type Hold = z.infer<typeof Hold>;
 /** A site can limit downloads while its search still works. */
 type Held = "search" | "download";
+/**
+ * Some behaviors cover more than one host. Each host is a lane with its own rests
+ * and holds, so one that refuses us doesn't stop the others.
+ */
+const inLane = (name: string, lane?: string) => lane ? `${name}-${lane}` : name;
 
 /**
  * Start short. Double it each time the site still says no, up to 4 hours. Once
@@ -62,6 +76,9 @@ export function holdMinutes(
 
 const ClearHold = z.object({
   what: z.enum(["search", "download"]),
+  host: z.string().optional().describe(
+    "For a behavior that covers several hosts: the one named in the hold",
+  ),
   reason: z.string().min(1).describe("What was fixed"),
 });
 
@@ -84,6 +101,9 @@ const Download = z.object({
   reason: z.string().optional(),
   path: z.string().optional().describe("Give this to a record's attach"),
   sha256: z.string().optional(),
+  sameAs: z.string().optional().describe(
+    "The ID of an earlier download that is the very same file",
+  ),
   answers: z.array(Answer).optional().describe(
     "What the site answered after the button was pressed, when no file came",
   ),
@@ -140,7 +160,7 @@ type Pace = Record<Held, number>;
 export const BROWSER: Pace = { search: 2, download: 8 };
 export const API: Pace = { search: 2, download: 5 };
 
-const sleep = (ms: number, signal: AbortSignal) =>
+export const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done, stop) => {
     signal.throwIfAborted();
     const timer = setTimeout(done, Math.max(0, ms));
@@ -149,6 +169,36 @@ const sleep = (ms: number, signal: AbortSignal) =>
       stop(signal.reason);
     }, { once: true });
   });
+
+/** Wait until a host has had its rest. */
+async function rested<G>(context: Context<G>, lane?: string) {
+  const last = await context.readResource(inLane("visit", lane));
+  if (!last) return;
+  const { until } = Visit.parse(last);
+  await sleep(Date.parse(until) - Date.now(), context.signal);
+}
+
+/** Any page on the web, with every host's own holds and rests kept to. */
+export type Web = {
+  ask: Ask;
+  /** Hosts that redirects led to. They get their rest too. */
+  others: Set<string>;
+};
+export function anyHost<G>(
+  context: Context<G>,
+  what: Held,
+  allowed: (url: URL) => void,
+): Web {
+  const others = new Set<string>();
+  const ask = session(context.signal, async (url) => {
+    allowed(url);
+    const lane = laneOf(url);
+    await checkHold(context, what, lane);
+    await rested(context, lane);
+    others.add(lane);
+  });
+  return { ask, others };
+}
 
 /**
  * Ask the site for something once it has had its rest. Swamp runs one method of
@@ -159,13 +209,14 @@ export async function visit<G, T>(
   context: Context<G>,
   what: Held,
   ask: () => Promise<T>,
-  { pace = BROWSER, another = false } = {},
+  { pace = BROWSER, another = false, lane, others = new Set() }: {
+    pace?: Pace;
+    another?: boolean;
+    lane?: string;
+    others?: Set<string>;
+  } = {},
 ): Promise<{ found: T; handles: Handle[] }> {
-  const last = await context.readResource("visit");
-  if (last) {
-    const { until } = Visit.parse(last);
-    await sleep(Date.parse(until) - Date.now(), context.signal);
-  }
+  await rested(context, lane);
   // Uneven gaps are kinder to a site than a steady drumbeat.
   const rest = pace[what] * (1 + Math.random()) * 1000;
   let found: T;
@@ -183,7 +234,11 @@ export async function visit<G, T>(
   const until = new Date(Date.now() + rest).toISOString();
   return {
     found,
-    handles: [await context.writeResource("visit", "visit", { until })],
+    handles: await Promise.all(
+      [...new Set([lane, ...others])].map((l) =>
+        context.writeResource("visit", inLane("visit", l), { until })
+      ),
+    ),
   };
 }
 
@@ -202,15 +257,21 @@ export function nextAllowed(
   return until > at.getTime() ? new Date(until).toISOString() : null;
 }
 
-async function readHold<G>(context: Context<G>, what: Held) {
-  const stored = await context.readResource(`hold-${what}`);
+async function readHold<G>(context: Context<G>, what: Held, lane?: string) {
+  const stored = await context.readResource(inLane(`hold-${what}`, lane));
   return stored ? Hold.parse(stored) : null;
 }
-export async function checkHold<G>(context: Context<G>, what: Held) {
-  const hold = await readHold(context, what);
+export async function checkHold<G>(
+  context: Context<G>,
+  what: Held,
+  lane?: string,
+) {
+  const hold = await readHold(context, what, lane);
   if (hold && hold.until > now()) {
     throw new Error(
-      `No ${what} here until ${hold.until}. ${hold.reason}. If that is fixed, run clear_hold.`,
+      `No ${what} here until ${hold.until}. ${hold.reason}. If that is fixed, run clear_hold${
+        lane ? ` with host ${lane}` : ""
+      }.`,
     );
   }
   const rest = await context.readResource(`rest-${what}`);
@@ -226,10 +287,11 @@ export async function writeHold<G>(
   reason: string,
   told = true,
   lastSaved = "",
+  lane?: string,
 ) {
-  const last = await readHold(context, what);
+  const last = await readHold(context, what, lane);
   const minutes = holdMinutes(last, new Date(), lastSaved);
-  return await context.writeResource("hold", `hold-${what}`, {
+  return await context.writeResource("hold", inLane(`hold-${what}`, lane), {
     until: new Date(Date.now() + minutes * 60_000).toISOString(),
     minutes,
     reason,
@@ -238,66 +300,106 @@ export async function writeHold<G>(
   });
 }
 
-/** Save a scan the site hands out by plain address, with no browser. */
-export async function fetchScan(
-  context: Context,
+/** The earlier download that turned out to be this very file, if any. */
+async function twin<G>(context: Context<G>, id: string, digest: string) {
+  const all = await context.readModelData(context.definition.name, "download");
+  return all.map((d) => d.attributes).find((d) =>
+    d.id !== id && d.status === "saved" && d.sha256 === digest
+  )?.id as string | undefined;
+}
+
+/**
+ * Save a scan the site hands out by plain address, with no browser. `find` is for
+ * a site whose record has to be opened first to learn where its picture is.
+ */
+export async function fetchScan<G>(
+  context: Context<G>,
   { id, by }: { id: string; by: string },
-  url: string,
-  title: string,
+  { url, title, find }: {
+    url: string;
+    title: string;
+    find?: (ask: Ask) => Promise<{ url: string | URL; title: string }>;
+  },
+  { lane, web }: { lane?: string; web?: Web } = {},
 ) {
   const name = `download-${slug(id)}`;
   if ((await context.readResource(name))?.status === "saved") {
     return { dataHandles: [] };
   }
-  await checkHold(context, "download");
+  await checkHold(context, "download", lane);
+  const { found, handles } = await visit(
+    context,
+    "download",
+    async () => {
+      const ask = web?.ask ?? session(context.signal);
+      let file: { url: string | URL; title: string } = { url, title };
+      try {
+        if (find) file = await find(ask);
+      } catch (error) {
+        const blocked = blockIn(String(error));
+        // Anything else is a mistake or a bad connection, not an answer.
+        if (!blocked) throw error;
+        return { file, blocked };
+      }
+      return { file, reply: await ask(file.url, { seconds: 120 }) };
+    },
+    { pace: API, lane, others: web?.others },
+  );
   const save = (rest: Partial<Download>) =>
     context.writeResource("download", name, {
       id,
-      url,
-      title,
+      url: String(found.file.url),
+      title: found.file.title,
       by,
       at: now(),
       ...rest,
     });
-  const { found: { response, bytes }, handles } = await visit(
-    context,
-    "download",
-    async () => {
-      const response = await fetch(url, {
-        signal: AbortSignal.any([context.signal, AbortSignal.timeout(120_000)]),
-      });
-      return { response, bytes: new Uint8Array(await response.arrayBuffer()) };
-    },
-    { pace: API },
-  );
-  const kind = response.ok ? scanType(bytes) : null;
-  if (kind) {
+  const { reply } = found;
+  const kind = reply?.status === 200 ? scanType(reply.bytes) : null;
+  if (reply && kind) {
+    const digest = await sha256(reply.bytes);
     return {
       dataHandles: [
         await context.createFileWriter("scan", `scan-${slug(id)}`, {
           contentType: kind.contentType,
-        }).writeAll(bytes),
-        await save({ status: "saved", sha256: await sha256(bytes) }),
+        }).writeAll(reply.bytes),
+        await save({
+          status: "saved",
+          sha256: digest,
+          sameAs: await twin(context, id, digest),
+        }),
         ...handles,
       ],
     };
   }
-  const reason = response.ok
-    ? "What arrived was not a picture or PDF"
-    : `The site answered ${response.status}`;
+  // A page that asks for a check or a sign-in can come with a good status.
+  const refused = found.blocked ?? (reply && (refusal(reply) ??
+    (/html/i.test(reply.type)
+      ? guardOn(new TextDecoder().decode(reply.bytes))
+      : null)));
+  const reason = refused ??
+    (reply!.status === 200
+      ? `What arrived was not a picture or PDF, but ${
+        reply!.type || "something unnamed"
+      }`
+      : `The site answered ${reply!.status}`);
+  // Whoever refused is the one to leave alone, even after a redirect.
+  const refuser = web && reply ? laneOf(reply.url) : lane;
   return {
     dataHandles: [
       await save({ status: "refused", reason }),
       ...handles,
-      ...([403, 429].includes(response.status)
-        ? [await writeHold(context, "download", reason)]
+      ...(refused
+        ? [await writeHold(context, "download", refused, true, "", refuser)]
         : []),
     ],
   };
 }
 
 /** Different filters or quote marks make a different search. */
-async function searchName(fields: SavedSearch["fields"]): Promise<string> {
+export async function searchName(
+  fields: SavedSearch["fields"],
+): Promise<string> {
   const text = JSON.stringify(Object.entries(fields).sort());
   const digest = await sha256(new TextEncoder().encode(text));
   return `search-${slug(Object.values(fields).join(" "))}-${
@@ -318,6 +420,7 @@ export async function search<G>(
   url: URL,
   fetchPage: () => Promise<unknown>,
   pace?: Pace,
+  lane?: string,
 ) {
   const fields = Object.fromEntries(
     Object.entries(filters).filter(([, v]) => v !== undefined),
@@ -326,12 +429,13 @@ export async function search<G>(
   const stored = await context.readResource(name);
   const last = stored ? SavedSearch.parse(stored) : null;
   if (!again && reusable(last, new Date(), limit)) return { dataHandles: [] };
-  await checkHold(context, "search");
+  await checkHold(context, "search", lane);
   let page: Page;
   let visited: Handle[] = [];
   try {
     const { found, handles } = await visit(context, "search", fetchPage, {
       pace,
+      lane,
     });
     visited = handles;
     page = Page.parse(found);
@@ -352,7 +456,9 @@ export async function search<G>(
     }),
   ];
   if (outcome.status === "blocked") {
-    handles.push(await writeHold(context, "search", outcome.reason!));
+    handles.push(
+      await writeHold(context, "search", outcome.reason!, true, "", lane),
+    );
   }
   return { dataHandles: handles };
 }
@@ -377,12 +483,19 @@ export const siteMethods = {
     arguments: ClearHold,
     execute: async (args: z.infer<typeof ClearHold>, context: Context) => ({
       dataHandles: [
-        await context.writeResource("hold", `hold-${args.what}`, {
-          until: now(),
-          minutes: 0,
-          reason: args.reason,
-          at: now(),
-        }),
+        await context.writeResource(
+          "hold",
+          inLane(
+            `hold-${args.what}`,
+            args.host?.replaceAll(".", "_").replaceAll(":", "__"),
+          ),
+          {
+            until: now(),
+            minutes: 0,
+            reason: args.reason,
+            at: now(),
+          },
+        ),
       ],
     }),
   },
@@ -466,8 +579,9 @@ export async function download(
   url: string,
   script: string,
   named: RegExp,
-  { pace, gap, perHour, fits = () => true }: {
+  { pace, lane, gap, perHour, fits = () => true }: {
     pace?: Pace;
+    lane?: string;
     gap?: number;
     perHour?: number;
     /** Whether a file's name goes with the page's title. */
@@ -478,7 +592,7 @@ export async function download(
   if ((await context.readResource(name))?.status === "saved") {
     return { dataHandles: [] };
   }
-  await checkHold(context, "download");
+  await checkHold(context, "download", lane);
   let started = 0;
   let files: string[] = [];
   const { found, handles } = await visit(context, "download", () => {
@@ -487,19 +601,23 @@ export async function download(
     return browse(script, context.signal, async () => {
       files = await waitForFile(started, named);
     });
-  }, { pace });
-  const { loaded, title, text, answers, locked } = z.object({
+  }, { pace, lane });
+  const { loaded, title, text, answers, locked, address } = z.object({
     loaded: z.boolean().describe("The page and its download button appeared"),
     title: z.string(),
     text: z.string(),
     answers: z.array(Answer).default([]),
     locked: z.string().nullable().default(null),
+    address: z.string().optional().describe("Where the browser ended up"),
   }).parse(found);
+  if (address) await publicAddresses(publicUrl(address).hostname);
   files = files.filter((file) => fits(basename(file), title));
   const earlier = (await context.readModelData(
     context.definition.name,
     "download",
-  )).map((d) => Download.parse(d.attributes));
+  )).map((d) => Download.parse(d.attributes)).filter((d) =>
+    !lane || laneOf(d.url) === laneOf(url)
+  );
   const until = gap
     ? new Date(Date.now() + gap * 60_000).toISOString()
     : perHour
@@ -571,6 +689,7 @@ export async function download(
             !silent,
             earlier.filter((d) => d.status === "saved").map((d) => d.at).sort()
               .at(-1),
+            lane,
           ),
         ]
         : []),

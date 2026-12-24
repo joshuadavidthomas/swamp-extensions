@@ -1,0 +1,4 @@
+<select name="LOC" multiple="multiple" size="4" id="LOC"><option Value="All" >All Localities</option>
+<Option Value="ACCOMACK CO">ACCOMACK CO</option>
+<Option Value="ALBEMARLE CO"selected="selected">ALBEMARLE CO</option>
+<Option Value="ALEXANDRIA CITY">ALEXANDRIA CITY</option></select>

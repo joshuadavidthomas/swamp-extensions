@@ -49,7 +49,7 @@ const Board = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.24.7",
+  version: "2026.12.24.8",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),

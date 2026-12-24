@@ -72,15 +72,20 @@ name:
 
 ## Sites without a behavior
 
-There are behaviors for FamilySearch, Newspapers.com, Fold3, Find a Grave, the 1950 census,
-Archive.org and the Library of Congress. For anything else, read [archives.md](archives.md) first. You may
-use a site's free public pages and search services, slowly and one at a time.
-Then save what you did, or the next agent will repeat it:
+[free-archives.md](free-archives.md) lists free archives by state and country, and which
+have a behavior: the National Archives, the BLM's land patents, Missouri and Virginia,
+besides the sites below. [archives.md](archives.md) has their traps.
 
-- The search, with `search-history log`, even when it found nothing.
-- A scan, with `record cite` and then `record attach`. The readers pick it up.
-- A record that needs a sign-in, a fee, a letter or a visit, with
-  `question add_to_get`. The owner gets those.
+For any other public archive, use `web-archive`. It takes any address, and each host has
+its own rests and holds:
+
+- `open_page` keeps what a page says and its links.
+- `log_search` writes down a search, even one that found nothing. Always do it, or the
+  next agent will repeat it. For a search you ran somewhere else, `search-history log`.
+- Queue `download` for a picture or PDF, with the file's address, an `id` you make up
+  and `fileAs`.
+- When a record needs a sign-in, a fee, a letter or a visit, use `question add_to_get`.
+  The owner gets those.
 
 ## FamilySearch, Find a Grave, Fold3 and the 1950 census
 

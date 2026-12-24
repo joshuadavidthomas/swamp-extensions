@@ -1,5 +1,8 @@
 # Archives and their traps
 
+What each archive holds, and what to run for it, is in
+[free-archives.md](free-archives.md). This is what goes wrong.
+
 Carried over from earlier research. Sites change, so check anything that behaves
 oddly. If a site refuses, limits or blocks us, stop there and save the record with
 `question add_to_get`. Never search for a living person, and never type the
@@ -47,13 +50,19 @@ owner's details into a form.
 
 **Deaths and military graves.**
 
-- The public NUMIDENT file stops at deaths in 2007.
+- The public NUMIDENT file stops at deaths in 2007. Married women are under the last
+  name they gave, so try each surname. Not everyone who died is in it.
+- Missouri's death certificates are matched on the name as an index typed it. Try
+  `relative` with the father's name when a child or a wife can't be found.
 - The VA grave locator covers private cemeteries only from about 1997.
 
 **Land, state and local.**
 
-- Federal land patents (BLM General Land Office) and Missouri's state archive have
-  refused scripts. Ask the owner to open those pages.
+- `blm-land` wants the name's words standing together, so a middle initial hides a
+  patent. Try with and without one before you turn to `loose`.
+- A patent is dated when Washington signed it, often a year or more after the sale.
+- Virginia's chancery index matches surnames exactly. Try spellings, or `match`. The
+  year is when the cause ended, and it can have run for decades.
 - County histories on Archive.org give moves and family stories, and get dates
   wrong by a year to five. Books on loan can't be searched inside.
 - FamilySearch full-text search reads many deeds, wills and court books that have
