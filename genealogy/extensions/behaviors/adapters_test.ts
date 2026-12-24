@@ -22,7 +22,7 @@ import {
 import type { Context, StoredRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
-import { address as fold3Address } from "./fold3.ts";
+import { address as fold3Address, namedAfter } from "./fold3.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader, choicesFor } from "./reader.ts";
 
@@ -819,4 +819,15 @@ Deno.test("a Fold3 search can ask for a person and a war", () => {
     "https://www.fold3.com/search?docQuery=(keywords:%22Ann%20Example%22,offset:50)",
   );
   assertEquals(SITES.fold3.jobs.search.safeParse({ by: "a" }).success, false);
+});
+
+Deno.test("a Fold3 file is known by the title of its page", () => {
+  const card =
+    "Company C,B - Example, Ann - US, Civil War Pensions Index - Fold3";
+  assertEquals(namedAfter("Company C B - Example Ann.jpg", card), true);
+  assertEquals(namedAfter("Company C B - Example Ann (1).jpg", card), true);
+  assertEquals(namedAfter("Example Ann - Page 1.jpg", card), false);
+  assertEquals(namedAfter("image - 2026-12-24T051209.735.jpg", card), false);
+  const page = "Example, Ann - Page 1 - US, Civil War Service Records - Fold3";
+  assertEquals(namedAfter("Example Ann - Page 1.jpg", page), true);
 });

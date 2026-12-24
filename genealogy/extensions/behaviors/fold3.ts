@@ -189,9 +189,20 @@ await page.getByRole("button", { name: "JPG", exact: true }).click();
 await page.waitForTimeout(4000);
 return { loaded, title, text: (await text()).slice(0, 3000) };`;
 
+/**
+ * Files are named after the start of the page's title: "Example Ann - Page 1.jpg"
+ * in a file, but "Company F - Example Ann.jpg" for a card on its own.
+ */
+export function namedAfter(file: string, title: string): boolean {
+  const plain = (s: string) =>
+    s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const name = plain(file.replace(/( \(\d+\))?\.\w+$/, ""));
+  return name.length > 0 && plain(title).startsWith(name);
+}
+
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.24.3",
+  version: "2026.12.24.4",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -270,9 +281,9 @@ export const behavior = {
       arguments: GetPage,
       execute: (args: z.infer<typeof GetPage>, context: Context) => {
         const url = `https://www.fold3.com/image/${args.id}`;
-        // Such as Example Ann - Page 1.jpg
-        const named = / - Page \d+/;
-        return download(context, args, url, downloadScript(url), named);
+        return download(context, args, url, downloadScript(url), /./, {
+          fits: namedAfter,
+        });
       },
     },
   },

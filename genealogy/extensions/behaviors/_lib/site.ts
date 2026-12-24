@@ -1,4 +1,4 @@
-import { extname, join } from "jsr:@std/path@1.1.2";
+import { basename, extname, join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { browse, downloadsFolder } from "./browse.ts";
 import {
@@ -440,7 +440,12 @@ export async function download(
   url: string,
   script: string,
   named: RegExp,
-  { pace, gap }: { pace?: Pace; gap?: number } = {},
+  { pace, gap, fits = () => true }: {
+    pace?: Pace;
+    gap?: number;
+    /** Whether a file's name goes with the page's title. */
+    fits?: (file: string, title: string) => boolean;
+  } = {},
 ) {
   const name = `download-${slug(id)}`;
   if ((await context.readResource(name))?.status === "saved") {
@@ -463,6 +468,7 @@ export async function download(
     answers: z.array(Answer).default([]),
     locked: z.string().nullable().default(null),
   }).parse(found);
+  files = files.filter((file) => fits(basename(file), title));
   if (gap) {
     const until = new Date(Date.now() + gap * 60_000).toISOString();
     handles.push(
