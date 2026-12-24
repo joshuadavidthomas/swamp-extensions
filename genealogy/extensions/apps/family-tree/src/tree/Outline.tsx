@@ -1,11 +1,17 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useAppLink } from "@swamp-club/app-sdk/react";
 import { cn } from "@swamp-club/ui";
 import type { LinkTo } from "../routes.ts";
 import { DeadEndMark, StateMark } from "../ui/marks.tsx";
 import { count, lifespan } from "../ui/text.ts";
-import { type Family, nameOf, type Place, relationOf } from "./pedigree.ts";
+import {
+  type Family,
+  nameOf,
+  type Place,
+  relationOf,
+  unlinked,
+} from "./pedigree.ts";
 
 type Shared = {
   family: Family;
@@ -102,7 +108,9 @@ function Branch({ place, ...shared }: Shared & { place: Place }) {
   );
 }
 
-export function Outline(shared: Shared) {
+export function Outline(
+  { roots, ...shared }: Shared & { roots: string[] },
+) {
   const { family, person, linkTo } = shared;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -110,9 +118,10 @@ export function Outline(shared: Shared) {
     box.current?.querySelector("[data-current]")
       ?.scrollIntoView({ block: "nearest" });
   }, [person]);
-  const rest = [...family.people.values()]
-    .filter((p) => !p.sameAs && !family.whereIs.has(p.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const rest = useMemo(
+    () => unlinked(family, [family.root.person, ...roots]),
+    [family, roots],
+  );
   return (
     <div ref={box} className="size-full overflow-auto p-3 pb-10">
       <ul>
@@ -121,7 +130,7 @@ export function Outline(shared: Shared) {
       {rest.length > 0 && (
         <section className="mt-6 max-w-3xl">
           <h2 className="mb-2 text-sm font-semibold">
-            {count(rest.length, "person", "people")} on file, not in this tree
+            {count(rest.length, "person", "people")} on file, not linked to any tree
           </h2>
           <ul className="grid gap-1 text-sm sm:grid-cols-2">
             {rest.map((p) => (

@@ -166,6 +166,28 @@ export function buildFamily(view: View, rootId = view.proband): Family {
   };
 }
 
+/**
+ * People no chain of parents, children and spouses ties to any of the trees.
+ * Someone in another person's tree isn't lost, so they aren't here.
+ */
+export function unlinked(family: Family, roots: string[]): ViewPerson[] {
+  const next = new Map<string, string[]>();
+  for (const { kind, subject, object, status } of family.claims.values()) {
+    if (!object || status === "set_aside") continue;
+    if (kind !== "father" && kind !== "mother" && kind !== "spouse") continue;
+    const [a, b] = [family.idOf(subject), family.idOf(object)];
+    next.set(a, [...next.get(a) ?? [], b]);
+    next.set(b, [...next.get(b) ?? [], a]);
+  }
+  const linked = new Set(roots.map(family.idOf));
+  for (const id of linked) {
+    for (const other of next.get(id) ?? []) linked.add(other);
+  }
+  return [...family.people.values()]
+    .filter((p) => !p.sameAs && !linked.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export const nameOf = (family: Family, id: string) =>
   family.people.get(id)?.name ?? id;
 

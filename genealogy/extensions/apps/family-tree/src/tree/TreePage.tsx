@@ -22,7 +22,7 @@ import { type Filter, FILTERS, passes } from "./filter.ts";
 import { layOut } from "./layout.ts";
 import { Outline } from "./Outline.tsx";
 import { Pedigree, type PedigreeHandle } from "./Pedigree.tsx";
-import { type Family, lineBelow, type Place } from "./pedigree.ts";
+import { type Family, lineBelow, type Place, rootsOf } from "./pedigree.ts";
 import type { LinkTo } from "../routes.ts";
 import { SearchBox } from "./SearchBox.tsx";
 
@@ -129,6 +129,7 @@ export function TreePage(
       ]),
     );
   }, [view, family]);
+  const roots = useMemo(() => rootsOf(view), [view]);
   const scansOf = useCallback((id: string) => scans.get(id) ?? 0, [scans]);
   const onFold = useCallback((key: string) => {
     const place = family.places.get(key)!;
@@ -228,6 +229,7 @@ export function TreePage(
           ? (
             <Outline
               family={family}
+              roots={roots}
               person={person}
               isOpen={isOpen}
               dims={dims}

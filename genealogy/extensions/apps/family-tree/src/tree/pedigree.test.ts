@@ -11,6 +11,7 @@ import {
   rootFor,
   rootsOf,
   search,
+  unlinked,
 } from "./pedigree.ts";
 
 test("only a proven, approved link is settled", () => {
@@ -150,4 +151,20 @@ test("relations by number", () => {
   expect(relationOf("5")).toBe("Grandmother (father's mother)");
   expect(relationOf("8")).toBe("Great-grandfather (father's father's father)");
   expect(relationOf("65")).toBe("4× great-grandmother");
+});
+
+test("someone in another tree isn't called unlinked", () => {
+  const family = buildFamily(viewOf(
+    "me",
+    ["me", "wife", "dad", "sister", "stray", "gone"].map((id) => person(id)),
+    [
+      link("me", "spouse", "wife"),
+      link("me", "father", "dad"),
+      link("sister", "father", "dad"),
+      link("me", "father", "gone", { status: "set_aside" }),
+    ],
+  ), "wife");
+  const ids = (roots: string[]) => unlinked(family, roots).map((p) => p.id);
+  expect(ids(["wife"])).toEqual(["gone", "stray"]);
+  expect(ids(["wife", "stray"])).toEqual(["gone"]);
 });
