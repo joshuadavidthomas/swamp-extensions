@@ -1,6 +1,6 @@
 import { ExternalLink, ScanText, TriangleAlert } from "lucide-react";
 import { Button } from "@swamp-club/ui";
-import type { Reading, RecordDetail } from "../data/stored.ts";
+import type { Reading, RecordDetail, Scan } from "../data/stored.ts";
 import type { Showing } from "../scan/ScanViewer.tsx";
 import { sizeText } from "../scan/decode.ts";
 import { Fold } from "../ui/Fold.tsx";
@@ -60,25 +60,7 @@ export function RecordBody(
       )}
       {scans.length > 0
         ? (
-          <div className="flex flex-wrap gap-2">
-            {scans.map((scan, at) => (
-              <Button
-                key={scan.data}
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  onScan({ record: name, title: c.title, scans, at })}
-              >
-                <ScanText aria-hidden />
-                {scan.copy ? "Working copy" : scans.filter((s) => !s.copy).length > 1
-                  ? `Scan ${at + 1}`
-                  : "Scan"}
-                <span className="font-normal text-muted-foreground">
-                  {sizeText(scan.bytes)}
-                </span>
-              </Button>
-            ))}
-          </div>
+          <ScanButtons record={name} title={c.title} scans={scans} onScan={onScan} />
         )
         : <p className="text-muted-foreground">No scan is stored.</p>}
       {(readings.length > 0 || settlement) && (
@@ -118,6 +100,36 @@ export function RecordBody(
           </ul>
         </Fold>
       )}
+    </div>
+  );
+}
+
+/** Each scan is fetched only when its button is pressed. */
+export function ScanButtons(
+  { record, title, scans, onScan }: Omit<Showing, "at"> & {
+    onScan: (showing: Showing) => void;
+  },
+) {
+  const several = scans.filter((s) => !s.copy).length > 1;
+  const label = (scan: Scan, at: number) =>
+    scan.copy ? "Working copy" : several ? `Scan ${at + 1}` : "Scan";
+  return (
+    <div className="flex flex-wrap gap-2">
+      {scans.map((scan, at) => (
+        <Button
+          key={scan.data}
+          variant="outline"
+          size="sm"
+          aria-label={`${label(scan, at)} of ${title}, ${sizeText(scan.bytes)}`}
+          onClick={() => onScan({ record, title, scans, at })}
+        >
+          <ScanText aria-hidden />
+          {label(scan, at)}
+          <span className="font-normal text-muted-foreground">
+            {sizeText(scan.bytes)}
+          </span>
+        </Button>
+      ))}
     </div>
   );
 }

@@ -33,6 +33,9 @@ const shown = (format: Intl.DateTimeFormat, at: string) => {
 export const dayText = (at: string) => shown(day, at);
 export const timeText = (at: string) => shown(moment, at);
 
+/** For comparing: no capitals and no accents. */
+export const plain = (text: string) =>
+  text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 export const words = (text: string) => text.replaceAll("_", " ");
 export const upper = (text: string) =>
   text ? text[0].toUpperCase() + text.slice(1) : text;

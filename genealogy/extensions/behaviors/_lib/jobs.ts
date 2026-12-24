@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4";
 import { OFFLINE } from "./browse.ts";
-import { Citation } from "./record_rules.ts";
+import { Citation, MayBeAbout } from "./record_rules.ts";
 import type { StoredRecord } from "./runtime.ts";
 import { SITES } from "./sites.ts";
 
@@ -8,6 +8,9 @@ import { SITES } from "./sites.ts";
 export const FileAs = Citation.omit({ form: true }).extend({
   record: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe(
     "Name for the new record, such as barren-1820",
+  ),
+  mayBeAbout: MayBeAbout.shape.people.optional().describe(
+    "IDs of the people it may be about, so it shows on their pages. Never evidence",
   ),
   read: z.boolean().optional().describe(
     "Give false to only store it. Then it is read once a claim cites it",

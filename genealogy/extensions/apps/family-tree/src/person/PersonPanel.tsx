@@ -14,6 +14,8 @@ import {
 import type { View, ViewClaim, ViewRecord } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
 import { RecordBody } from "../record/RecordBody.tsx";
+import { OnFile } from "../records/OnFile.tsx";
+import type { RecordList } from "../records/useRecordList.ts";
 import type { LinkTo } from "../routes.ts";
 import { ApproveLink, type Deciding } from "../review/ApproveLink.tsx";
 import { basisShown } from "../review/seen.ts";
@@ -37,13 +39,24 @@ type Props = Deciding & {
   person: string;
   linkTo: LinkTo;
   known: Map<string, ViewRecord>;
+  records: RecordList;
   onScan: (showing: Showing) => void;
   onClose: () => void;
 };
 
 export function PersonPanel(
-  { view, family, person, linkTo, known, onScan, onClose, signOff, onDecided }:
-    Props,
+  {
+    view,
+    family,
+    person,
+    linkTo,
+    known,
+    records,
+    onScan,
+    onClose,
+    signOff,
+    onDecided,
+  }: Props,
 ) {
   const summary = family.people.get(person);
   const ids = idsOf(family, person);
@@ -338,6 +351,13 @@ export function PersonPanel(
             })}
           </Section>
         )}
+
+        <OnFile
+          person={person}
+          records={records}
+          linkTo={linkTo}
+          onScan={onScan}
+        />
 
         {checks.length > 0 && (
           <Section title={`Public trees, ${count(checks.length, "check")}`}>

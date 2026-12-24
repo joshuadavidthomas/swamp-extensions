@@ -12,6 +12,7 @@ import { scanType } from "./_lib/scan.ts";
 import {
   Citation,
   currentReadings,
+  MayBeAbout,
   Reading,
   Settlement,
 } from "./_lib/record_rules.ts";
@@ -58,6 +59,7 @@ const Attach = z.object({
 const Read = Reading.omit({ at: true });
 const Settle = Settlement.omit({ at: true });
 const DisputeArgs = Dispute.omit({ at: true });
+const MayBeAboutArgs = MayBeAbout.omit({ at: true });
 const ListNames = z.object({
   names: z.array(Name.omit({ id: true })).min(1),
 });
@@ -100,7 +102,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
@@ -108,6 +110,11 @@ export const behavior = {
     citation: {
       description: "What the document is and where it is held",
       schema: Citation,
+      ...KEEP_EVERYTHING,
+    },
+    mayBeAbout: {
+      description: "Who it may be about. For finding it, never evidence",
+      schema: MayBeAbout,
       ...KEEP_EVERYTHING,
     },
     scanInfo: {
@@ -164,6 +171,29 @@ export const behavior = {
         return {
           dataHandles: [
             await context.writeResource("citation", "citation", args),
+          ],
+        };
+      },
+    },
+    may_be_about: {
+      kind: "update",
+      description:
+        "Say who the record may be about, so it shows on their page. Never counts as evidence. The new list replaces the last one",
+      arguments: MayBeAboutArgs,
+      execute: async (
+        args: z.infer<typeof MayBeAboutArgs>,
+        context: Context,
+      ) => {
+        if (!await context.readResource("citation")) {
+          throw new Error("Cite the record before saying who it may be about.");
+        }
+        return {
+          dataHandles: [
+            await context.writeResource("mayBeAbout", "may-be-about", {
+              people: [...new Set(args.people)],
+              by: args.by,
+              at: now(),
+            }),
           ],
         };
       },

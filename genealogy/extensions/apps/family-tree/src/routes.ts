@@ -1,6 +1,8 @@
 export type Route = {
-  page: "tree" | "outline" | "review" | "corrections";
+  page: "tree" | "outline" | "review" | "corrections" | "records";
   person: string | null;
+  /** The record that is open on the Records page. */
+  record: string | null;
   /** Whose tree it is. Null for the default. */
   root: string | null;
 };
@@ -8,9 +10,10 @@ export type Route = {
 export type LinkTo = (to: Partial<Route>) => string;
 
 /**
- * `/`, `/people/<id>`, `/outline`, `/outline/people/<id>`, `/review` and
- * `/corrections`. Any of them can follow `/from/<id>`, for a tree that starts from someone else. The
- * dashboard drops a query on reload, so it has to be in the path.
+ * `/`, `/people/<id>`, `/outline`, `/outline/people/<id>`, `/review`,
+ * `/corrections`, `/records` and `/records/<id>`. Any of them can follow
+ * `/from/<id>`, for a tree that starts from someone else. The dashboard drops a
+ * query on reload, so it has to be in the path.
  */
 export function readPath(path: string): Route {
   let parts = path.split("/").filter(Boolean);
@@ -20,11 +23,20 @@ export function readPath(path: string): Route {
     parts = parts.slice(2);
   }
   if (parts[0] === "review" || parts[0] === "corrections") {
-    return { page: parts[0], person: null, root };
+    return { page: parts[0], person: null, record: null, root };
+  }
+  if (parts[0] === "records") {
+    const record = parts[1] ? decode(parts[1]) : null;
+    return { page: "records", person: null, record, root };
   }
   const page = parts[0] === "outline" ? "outline" : "tree";
   const [people, id] = page === "outline" ? parts.slice(1) : parts;
-  return { page, person: people === "people" && id ? decode(id) : null, root };
+  return {
+    page,
+    person: people === "people" && id ? decode(id) : null,
+    record: null,
+    root,
+  };
 }
 
 function decode(id: string): string {
@@ -35,11 +47,13 @@ function decode(id: string): string {
   }
 }
 
-export function pathOf({ page, person, root }: Route): string {
+export function pathOf({ page, person, record, root }: Route): string {
   const from = root ? `/from/${encodeURIComponent(root)}` : "";
   const where = page === "tree" ? "" : `/${page}`;
   const who = person && (page === "tree" || page === "outline")
     ? `/people/${encodeURIComponent(person)}`
+    : record && page === "records"
+    ? `/${encodeURIComponent(record)}`
     : "";
   return `${from}${where}${who}` || "/";
 }

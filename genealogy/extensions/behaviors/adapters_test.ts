@@ -566,6 +566,30 @@ Deno.test("a scan nobody could be told about is still saved, once", () =>
     }, { waiting: deed, sends: false })
   ));
 
+Deno.test("a reader is never told who a record may be about", () =>
+  withCloseUps(() =>
+    handedOut(async ({ run, calls, saved, set }) => {
+      set({ closed: hoursAgo(1) });
+      await run();
+      const { tasks, folder } = saved[0] as { tasks: string[]; folder: string };
+      const told = await Deno.readTextFile(tasks[0]) +
+        JSON.stringify([calls, saved]);
+      for (const word of ["ann-example", "somebody-1", "mayBeAbout"]) {
+        assertEquals(told.includes(word), false, word);
+      }
+      await Deno.remove(folder, { recursive: true });
+    }, {
+      waiting: [
+        ...deed,
+        item("deed", "mayBeAbout", {
+          people: ["ann-example"],
+          by: "somebody-1",
+          at: hoursAgo(0),
+        }),
+      ],
+    })
+  ));
+
 Deno.test("a late answer still counts", () =>
   handedOut(async ({ folder, run, calls, saved, set }) => {
     set({ told: hoursAgo(3), toldTo: "main-1" });

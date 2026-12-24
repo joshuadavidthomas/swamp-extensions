@@ -1,4 +1,5 @@
 import type { DeadEnd, View, ViewClaim, ViewPerson } from "../data/view.ts";
+import { plain } from "../ui/text.ts";
 
 /** How far a link can be trusted. Only the first two are settled. */
 export type LinkState = "owner" | "judges" | "probable" | "draft";
@@ -220,9 +221,6 @@ export function relationOf(number: string): string {
     ? `${named} (${path.join("'s ")})`
     : named;
 }
-
-const plain = (text: string) =>
-  text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 
 /** People matching every word, best first: names, then places, then stories. */
 export function search(family: Family, text: string, most = 30): ViewPerson[] {

@@ -35,6 +35,20 @@ export const Citation = z.object({
   note: z.string().optional(),
 });
 
+/**
+ * Who a record may be about, so that it can be found again. It is never
+ * evidence: no claim, trial, reader or judge looks at it.
+ */
+export const MayBeAbout = z.object({
+  people: z.array(
+    z.string().regex(/^[^\s#]+$/, "Give person IDs, not names."),
+  ).describe(
+    "Person IDs, such as ann-example. Empty when it is about nobody we know of",
+  ),
+  by: z.string().describe("Who thinks so"),
+  at: z.string(),
+});
+
 export const Reading = z.object({
   reader: z.string().describe("Who read it: a person, or a model and run"),
   text: z.string().min(1).describe("Word for word, with doubts in [brackets]"),

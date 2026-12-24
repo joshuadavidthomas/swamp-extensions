@@ -31,7 +31,12 @@ function fake(downloads: Record<string, Uint8Array> = {}) {
       behavior.methods.attach.arguments.parse(args),
       context,
     );
-  return { attach, stored, files };
+  const mayBeAbout = (args: Record<string, unknown>) =>
+    behavior.methods.may_be_about.execute(
+      behavior.methods.may_be_about.arguments.parse(args),
+      context,
+    );
+  return { attach, mayBeAbout, stored, files };
 }
 
 Deno.test("a working copy never replaces the scan it came from", async () => {
@@ -70,5 +75,26 @@ Deno.test("a download is filed from Swamp's copy, not the Downloads folder", asy
     () => attach({ download: { site: "fold3", id: "9" } }),
     Error,
     "no saved file",
+  );
+});
+
+Deno.test("who a record may be about is kept beside the citation, with who said so", async () => {
+  const { mayBeAbout, stored } = fake();
+  const said = { people: ["ann-example", "ann-example"], by: "me" };
+  await assertRejects(() => mayBeAbout(said), Error, "Cite the record");
+  const citation = { title: "A will", form: "image" };
+  stored.set("citation", citation);
+  await mayBeAbout(said);
+  const { at, ...rest } = stored.get("may-be-about")!;
+  assertEquals(rest, { people: ["ann-example"], by: "me" });
+  assertEquals(typeof at, "string");
+  assertEquals(stored.get("citation"), citation);
+  // A later answer stands instead, even that it is nobody.
+  await mayBeAbout({ people: [], by: "me" });
+  assertEquals(stored.get("may-be-about")!.people, []);
+  assertEquals(
+    behavior.methods.may_be_about.arguments
+      .safeParse({ people: ["Ann Example"], by: "me" }).success,
+    false,
   );
 });

@@ -120,7 +120,7 @@ async function file<G>(
   job: Job,
   record: StoredRecord[],
 ): Promise<string | null> {
-  const { record: name, read, ...citation } = job.fileAs!;
+  const { record: name, read, mayBeAbout, ...citation } = job.fileAs!;
   const id = String(job.arguments.id);
   const run = async (method: string, args: Record<string, unknown>) => {
     const result = await context.runModel({
@@ -138,6 +138,11 @@ async function file<G>(
     const error = await run("cite", { ...citation, url, form: "image" });
     if (error) return error;
   }
+  // What was said before stands, since somebody may have corrected it.
+  if (mayBeAbout && !one(record, "mayBeAbout")) {
+    const error = await run("may_be_about", { people: mayBeAbout, by: job.by });
+    if (error) return error;
+  }
   return await run("attach", { download: { site: job.site, id }, read });
 }
 
@@ -153,7 +158,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.6",
+  version: "2026.12.24.7",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -356,7 +361,7 @@ export const behavior = {
           loadFilings(context),
         ]);
         const handles = await saveSettings(context);
-        // Swamp allows 100 nested runs, and filing takes two.
+        // Swamp allows 100 nested runs, and filing takes up to three.
         let filed = 0;
         for (const job of jobs) {
           const name = job.fileAs?.record;

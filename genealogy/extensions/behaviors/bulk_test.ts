@@ -38,11 +38,17 @@ Deno.test("a bulk save goes on past a failure, but not for the same record", asy
     step("record", "bad", "cite"),
     step("record", "bad", "attach"),
     step("record", "good", "cite"),
+    step("record", "good", "may_be_about"),
     step("record", "good", "attach"),
   ]);
-  assertEquals(ran.toSorted(), ["bad cite", "good attach", "good cite"]);
+  assertEquals(ran.toSorted(), [
+    "bad cite",
+    "good attach",
+    "good cite",
+    "good may_be_about",
+  ]);
   assertEquals(result(), {
-    saved: 2,
+    saved: 3,
     failed: [{ name: "bad", error: "cite: no" }],
   });
 });

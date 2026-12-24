@@ -5,7 +5,7 @@ import type { Context } from "./_lib/runtime.ts";
 const ALLOWED: Record<string, string[]> = {
   person: ["draft"],
   claim: ["propose"],
-  record: ["cite", "attach"],
+  record: ["cite", "may_be_about", "attach"],
   question: ["open", "add_candidate", "add_lead", "add_to_get"],
 };
 const Step = z.object({
@@ -30,7 +30,7 @@ const Save = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/bulk",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "Save many drafts in one run, to bring in research done elsewhere.",
   globalArguments: z.object({}),

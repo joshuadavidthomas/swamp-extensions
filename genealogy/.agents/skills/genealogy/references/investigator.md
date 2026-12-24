@@ -45,7 +45,9 @@ weigh a record.
    someone else. Two pages of one document share one record name. In `part`, say
    where on the page to read, never what you expect it to say: the readers see it. To
    store a page for later, put `"read":false` in `fileAs`. It is read once a claim
-   cites it.
+   cites it. Say who a page may be about with `"mayBeAbout":["<person ID>"]` in
+   `fileAs`, or `record may_be_about` for one you save by hand, so the owner finds
+   it on their page. It is never evidence, and neither readers nor judges see it.
 8. Carry on with other leads while those are read. When nothing is left to do
    without them, run `question wait`, then **end your turn**. Don't sleep or poll.
    You will get a message here when the results are in.

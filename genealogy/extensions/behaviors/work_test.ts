@@ -236,6 +236,51 @@ Deno.test("a queued download can be stored without being read", async () => {
   ]);
 });
 
+Deno.test("a filed download says who it may be about, apart from its citation", async () => {
+  const file = async (record: StoredRecord[]) => {
+    const ran: [string, Record<string, unknown>][] = [];
+    const fileAs = { record: "p", title: "A page", mayBeAbout: ["ann"] };
+    const context = {
+      definition: { name: "desk" },
+      globalArgs: {},
+      readResource: () => Promise.resolve(null),
+      writeResource: (_: string, name: string) => Promise.resolve({ name }),
+      readModelData: (name: string) =>
+        Promise.resolve(name === "p" ? record : []),
+      queryData: (q: string) =>
+        Promise.resolve(
+          q.includes('"job"')
+            ? [item("queue", "job", job("1", { fileAs }), "queue")]
+            : q.includes('"state"')
+            ? [item("runner-fold3", "state", state("1"), "runner")]
+            : [],
+        ),
+      runModel: (
+        run: { method: string; arguments: Record<string, unknown> },
+      ) => {
+        ran.push([run.method, run.arguments]);
+        return Promise.resolve({ ok: true, resources: [] });
+      },
+    } as unknown as Context<DeskSettings>;
+    await desk.methods.run_errands.execute({}, context);
+    return ran;
+  };
+  const ran = await file([]);
+  assertEquals(ran.map(([method]) => method), [
+    "cite",
+    "may_be_about",
+    "attach",
+  ]);
+  assertEquals("mayBeAbout" in ran[0][1], false);
+  assertEquals(ran[1][1], { people: ["ann"], by: "a" });
+  // The next page of it doesn't undo a correction.
+  const corrected = [
+    cited(),
+    item("p", "mayBeAbout", { people: ["mary"], by: "b" }),
+  ];
+  assertEquals((await file(corrected)).map(([method]) => method), ["attach"]);
+});
+
 Deno.test("a download that can't be filed is tried a few times, then left", async () => {
   const saved: Record<string, Record<string, unknown>> = {};
   let runs = 0;

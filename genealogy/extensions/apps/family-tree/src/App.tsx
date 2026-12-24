@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardCheck, ListTree, Network, PencilLine, RefreshCw } from "lucide-react";
+import {
+  ClipboardCheck,
+  FileStack,
+  ListTree,
+  Network,
+  PencilLine,
+  RefreshCw,
+} from "lucide-react";
 import { useAppLink, useSwamp } from "@swamp-club/app-sdk/react";
 import {
   Badge,
@@ -18,6 +25,10 @@ import type { View } from "./data/view.ts";
 import { CorrectionsPage } from "./corrections/CorrectionsPage.tsx";
 import { ExportDialog } from "./export/ExportDialog.tsx";
 import { PersonPanel } from "./person/PersonPanel.tsx";
+import type { Sought } from "./records/list.ts";
+import { RecordPanel } from "./records/RecordPanel.tsx";
+import { EVERYTHING, RecordsPage } from "./records/RecordsPage.tsx";
+import { useRecordList } from "./records/useRecordList.ts";
 import { ReviewPage } from "./review/ReviewPage.tsx";
 import { type LinkTo, pathOf, readPath } from "./routes.ts";
 import { ScanViewer, type Showing } from "./scan/ScanViewer.tsx";
@@ -126,6 +137,10 @@ function Shell(
   }, [root]);
   const [showing, setShowing] = useState<Showing | null>(null);
   const person = route.person && family.idOf(route.person);
+  const { record } = route;
+  const records = useRecordList(view);
+  /** Kept here, so that looking at someone doesn't lose the search. */
+  const [sought, setSought] = useState<Sought>(EVERYTHING);
 
   const page = route.page;
   const linkTo: LinkTo = useCallback((to) => {
@@ -133,6 +148,7 @@ function Shell(
     return pathOf({
       page,
       person: null,
+      record: null,
       ...to,
       root: start === roots[0] ? null : start,
     });
@@ -153,20 +169,23 @@ function Shell(
     if (!at || at === document.body) main.current?.focus();
   }, [root]);
   useEffect(() => {
-    if (!person || showing) return;
+    if (!person && !record || showing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) close();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [person, showing, close]);
+  }, [person, record, showing, close]);
 
   const wide = useWide();
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5 sm:gap-2 sm:px-3">
         <span className="mr-2 hidden font-bold md:inline">{app.title}</span>
-        <nav aria-label="Pages" className="flex gap-1">
+        <nav
+          aria-label="Pages"
+          className="flex max-w-full gap-0.5 overflow-x-auto sm:gap-1"
+        >
           <Tab
             to={linkTo({
               page: "tree",
@@ -174,7 +193,11 @@ function Shell(
             })}
             current={page === "tree"}
           >
-            <Network aria-hidden className="size-4 -rotate-90" /> Tree
+            <Network
+              aria-hidden
+              className="hidden size-4 -rotate-90 sm:block"
+            />{" "}
+            Tree
           </Tab>
           <Tab
             to={linkTo({
@@ -183,10 +206,12 @@ function Shell(
             })}
             current={page === "outline"}
           >
-            <ListTree aria-hidden className="size-4" /> Outline
+            <ListTree aria-hidden className="hidden size-4 sm:block" /> Outline
           </Tab>
           <Tab to={linkTo({ page: "review" })} current={page === "review"}>
-            <ClipboardCheck aria-hidden className="size-4" /> Review
+            <ClipboardCheck aria-hidden className="hidden size-4 sm:block" />
+            {" "}
+            Review
             {view.toReview.length > 0 && (
               <Badge className="tabular-nums">{view.toReview.length}</Badge>
             )}
@@ -197,6 +222,9 @@ function Shell(
           >
             <PencilLine aria-hidden className="size-4" />
             <span className="sr-only sm:not-sr-only">Corrections</span>
+          </Tab>
+          <Tab to={linkTo({ page: "records" })} current={page === "records"}>
+            <FileStack aria-hidden className="hidden size-4 sm:block" /> Records
           </Tab>
         </nav>
         <RootPicker
@@ -251,6 +279,8 @@ function Shell(
           ? "Review"
           : page === "corrections"
           ? "Corrections"
+          : page === "records"
+          ? "Records"
           : `Tree for ${nameOf(family, root)}`}
         className="relative min-h-0 flex-1 overflow-hidden outline-none"
       >
@@ -271,6 +301,17 @@ function Shell(
               family={family}
               linkTo={linkTo}
               mark={markCorrection}
+            />
+          )
+          : page === "records"
+          ? (
+            <RecordsPage
+              records={records}
+              family={family}
+              linkTo={linkTo}
+              open={record}
+              sought={sought}
+              setSought={setSought}
             />
           )
           : (
@@ -296,10 +337,23 @@ function Shell(
             person={person}
             linkTo={linkTo}
             known={known}
+            records={records}
             onScan={setShowing}
             onClose={close}
             signOff={signOff}
             onDecided={rebuild}
+          />
+        )}
+        {record && (
+          <RecordPanel
+            key={record}
+            record={record}
+            records={records}
+            family={family}
+            known={known}
+            linkTo={linkTo}
+            onScan={setShowing}
+            onClose={close}
           />
         )}
       </main>
@@ -325,7 +379,7 @@ function Tab(
       {...link}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold sm:px-3",
+        "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold sm:px-3",
         current
           ? "bg-secondary text-secondary-foreground"
           : "text-muted-foreground hover:bg-accent",
