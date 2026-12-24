@@ -24,6 +24,7 @@ import {
   Review,
   reviewLists,
 } from "./_lib/file.ts";
+import { buildView, View } from "./_lib/view.ts";
 
 const GlobalArgs = z.object({
   proband: z.string().describe("Person behavior the tree starts from"),
@@ -266,7 +267,7 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "The tree, worked out from approved claims, with drafts and the review list beside it.",
   globalArguments: GlobalArgs,
@@ -275,6 +276,12 @@ export const behavior = {
       description: "Signed-off positions, drafts, claims to review, dead ends",
       schema: Tree,
       ...KEEP_EVERYTHING,
+    },
+    view: {
+      description: "The same, made small for the family tree app",
+      schema: View,
+      lifetime: "infinite" as const,
+      garbageCollection: 3,
     },
   },
   files: {
@@ -312,7 +319,10 @@ export const behavior = {
           now(),
           work,
         );
-        const handles = [await context.writeResource("tree", "tree", tree)];
+        const handles = [
+          await context.writeResource("tree", "tree", tree),
+          await context.writeResource("view", "view", buildView(file, tree)),
+        ];
         for (const person of file.people.keys()) {
           handles.push(
             await context.createFileWriter("page", `page-${person}`)

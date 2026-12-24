@@ -173,7 +173,9 @@ export function packet(
       ].join("\n\n")
       : "",
     claim.decision && (!forJudge || claim.decision.from === "owner")
-      ? `**Last decision**, by the ${claim.decision.from}: ${claim.decision.decision} on ${claim.decision.at}. ${claim.decision.reason}`
+      ? `**Last decision**, by the ${claim.decision.from}: ${
+        claim.decision.decision.replace("_", " ")
+      } on ${claim.decision.at}. ${claim.decision.reason}`.trim()
       : "",
     "## The people",
     ...people.map((p) => {

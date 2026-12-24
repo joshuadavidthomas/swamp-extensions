@@ -236,6 +236,30 @@ export function basisOf(
   ]);
 }
 
+/** What a person was looking at when they decided, by claim, as basisOf gives it. */
+export const Seen = z.record(z.string(), Decision.shape.basis);
+export type Seen = z.infer<typeof Seen>;
+
+/** Claims that aren't as they were shown. Even new support counts: nobody saw it. */
+export function notAsSeen(
+  claims: Claim[],
+  records: Records,
+  seen: Seen,
+): string[] {
+  return claims.flatMap((claim) => {
+    const [then, current] = [seen[claim.name], basisOf(claim, records)];
+    if (!then) return [`${claim.name}: it wasn't shown.`];
+    const changed = [
+      ...new Set([...Object.keys(then), ...Object.keys(current)]),
+    ]
+      .filter((k) => then[k] !== current[k])
+      .map((k) => k === "case" ? "the argument" : k);
+    return changed.length > 0
+      ? [`${claim.name}: changed since it was shown (${changed.join(", ")}).`]
+      : [];
+  });
+}
+
 /** Extra support leaves a sign-off alone. Anything else reopens it. */
 export function changesSince(
   signed: Record<string, string>,
@@ -271,7 +295,10 @@ export function statusOf(
     return { status: "set_aside", why: [claim.setAside.reason] };
   }
   if (decision?.decision === "sent_back" && decision.at >= readyAt) {
-    return { status: "sent_back", why: [decision.reason] };
+    return {
+      status: "sent_back",
+      why: [decision.reason || "Sent back by the owner."],
+    };
   }
   const { ruling } = claim;
   if (ruling?.outcome === "reject" && ruling.at >= readyAt) {

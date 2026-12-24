@@ -1,25 +1,30 @@
 import { z } from "npm:zod@4";
 import { type Context, KEEP_EVERYTHING, now } from "./_lib/runtime.ts";
-import { basisOf, Decision } from "./_lib/claim_rules.ts";
+import { basisOf, Decision, notAsSeen, Seen } from "./_lib/claim_rules.ts";
 import { decide } from "./_lib/decide.ts";
 import { loadFile } from "./_lib/file.ts";
 
+const SeenArg = Seen.optional().describe(
+  "What the person was shown of each claim, as `basis` in a decision holds it. A claim that has changed since is refused",
+);
 const Approve = z.object({
   claims: z.array(z.string()).min(1).describe(
     "Claims to approve together. If one can't be, none are",
   ),
   by: z.string(),
   note: z.string().default(""),
+  seen: SeenArg,
 });
 const SendBack = z.object({
   claim: z.string(),
   by: z.string(),
-  reason: z.string().min(1),
+  reason: z.string().default(""),
+  seen: SeenArg,
 });
 
 export const behavior = {
   type: "@josh/genealogy/sign-off",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "The family's decisions on claims. For the person who owns the tree, never for agents.",
   globalArguments: z.object({}),
@@ -36,11 +41,14 @@ export const behavior = {
       description: "Let claims count in the tree. Owner only, never an agent",
       arguments: Approve,
       execute: async (args: z.infer<typeof Approve>, context: Context) => {
-        const { decisions, problems } = decide(
-          await loadFile(context),
-          args,
-          now(),
-        );
+        const file = await loadFile(context);
+        const { decisions, problems } = decide(file, args, now());
+        if (args.seen) {
+          const claims = file.claims.filter((c) =>
+            args.claims.includes(c.name)
+          );
+          problems.unshift(...notAsSeen(claims, file.records, args.seen));
+        }
         if (problems.length > 0) {
           throw new Error(
             `Nothing was approved.\n${
@@ -59,12 +67,19 @@ export const behavior = {
     },
     send_back: {
       kind: "update",
-      description: "Return a claim with the reason. Owner only, never an agent",
+      description:
+        "Return a claim, with a reason if there is one. Owner only, never an agent",
       arguments: SendBack,
       execute: async (args: z.infer<typeof SendBack>, context: Context) => {
         const file = await loadFile(context);
         const claim = file.claims.find((c) => c.name === args.claim);
         if (!claim) throw new Error(`No claim called ${args.claim}.`);
+        const changed = args.seen
+          ? notAsSeen([claim], file.records, args.seen)
+          : [];
+        if (changed.length > 0) {
+          throw new Error(`Nothing was sent back.\n- ${changed.join("\n- ")}`);
+        }
         return {
           dataHandles: [
             await context.writeResource("decision", `decision-${args.claim}`, {

@@ -358,6 +358,18 @@ Deno.test("a ruling holds for every ID a person is known by", () => {
   assertEquals(refusals(named, same[0]).length, 1);
 });
 
+Deno.test("a claim sent back without a reason still says why it waits", () => {
+  const c = claim("father", "c", "p");
+  const why = (reason: string) =>
+    file({
+      claims: [c],
+      decisions: [{ ...approve(c[0]), decision: "sent_back", reason }],
+    }).claims[0];
+  assertEquals(why("").status, "sent_back");
+  assertEquals(why("").why, ["Sent back by the owner."]);
+  assertEquals(why("Wrong Amos").why, ["Wrong Amos"]);
+});
+
 Deno.test("a batch is judged as a whole, in any order", () => {
   const no = claim("is_not", "r1#m1", "amos");
   const father = claim(
