@@ -15,6 +15,9 @@ data with `swamp data list <name>` and `swamp data get <name> <data name> --json
 Use your question's name with `-investigator` after it wherever a method asks `by`.
 Give any file as a full path.
 
+Read `standards.md`, beside this file, first. It says what counts as proof and how to
+weigh a record.
+
 ## Each round
 
 1. `question take`, then read the question: candidates, leads, records to get.

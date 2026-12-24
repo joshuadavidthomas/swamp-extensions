@@ -195,6 +195,8 @@ the judges can't put it back.
 
 ## Always
 
+- Follow `references/standards.md`: the Genealogical Proof Standard, and how to weigh a
+  source, who gave the information, and what it proves.
 - Research runs backward only: from a person to their parents. Children are listed
   from their parents' own records and not followed forward.
 - Say what the records show and what they don't. Never round "probable" up.

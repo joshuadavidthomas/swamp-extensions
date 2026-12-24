@@ -11,6 +11,9 @@ If whoever sent you raised some points, those are only points already raised. Th
 aren't a full list. Look at everything fresh, and look hardest for what nobody has
 mentioned.
 
+The bar is in `standards.md`, beside this file. Read it first: passing Swamp's checks
+doesn't mean the standard is met.
+
 ## Start with the packet
 
 From the repository, run:
