@@ -59,6 +59,13 @@ const ClearHold = z.object({
 
 const Visit = z.object({ until: z.string() });
 
+const Answer = z.object({
+  status: z.number().nullable().describe("Null when no answer came"),
+  from: z.string().describe("Host and path, without the query"),
+  type: z.string().default(""),
+});
+export type Answer = z.infer<typeof Answer>;
+
 const Download = z.object({
   id: z.string(),
   url: z.string(),
@@ -69,6 +76,9 @@ const Download = z.object({
   reason: z.string().optional(),
   path: z.string().optional().describe("Give this to a record's attach"),
   sha256: z.string().optional(),
+  answers: z.array(Answer).optional().describe(
+    "What the site answered after the button was pressed, when no file came",
+  ),
 });
 type Download = z.infer<typeof Download>;
 
@@ -101,6 +111,12 @@ export const downloadResources = {
     description: "One download, or the refusal we got",
     schema: Download,
     ...KEEP_EVERYTHING,
+  },
+  rest: {
+    description: "Our own gap between downloads. The site refused nothing",
+    schema: Visit,
+    lifetime: "infinite" as const,
+    garbageCollection: 5,
   },
 };
 export const downloadFiles = {
@@ -172,6 +188,12 @@ export async function checkHold<G>(context: Context<G>, what: Held) {
   if (hold && hold.until > now()) {
     throw new Error(
       `No ${what} here until ${hold.until}. ${hold.reason}. If that is fixed, run clear_hold.`,
+    );
+  }
+  const rest = await context.readResource(`rest-${what}`);
+  if (rest && Visit.parse(rest).until > now()) {
+    throw new Error(
+      `No ${what} here until ${rest.until}. We space them out. The queue waits for you.`,
     );
   }
 }
@@ -391,10 +413,26 @@ export function silentRefusal(id: string, earlier: Download[]): boolean {
   return last?.reason === NOTHING;
 }
 
+/** Why the site sent no file, when its answers say so. */
+export function refusalIn(answers: Answer[]): string | null {
+  const said = (...codes: number[]) =>
+    answers.find((a) => a.status !== null && codes.includes(a.status));
+  const signedOut = said(401);
+  if (signedOut) {
+    return `The site wants a new sign-in: 401 from ${signedOut.from}`;
+  }
+  const refused = said(429, 403);
+  return refused
+    ? `The site refused with ${refused.status} from ${refused.from}`
+    : null;
+}
+
 /**
  * Press the site's own download button once. It counts only if a real file
  * arrives, whatever the site says. The script returns
- * { loaded, title, text }.
+ * { loaded, title, text }, and can add `answers` and `locked`, the site's words
+ * for a page it lets nobody download here. `gap` is how many minutes to leave
+ * between downloads, without holding up searches.
  */
 export async function download(
   context: Context,
@@ -402,7 +440,7 @@ export async function download(
   url: string,
   script: string,
   named: RegExp,
-  pace?: Pace,
+  { pace, gap }: { pace?: Pace; gap?: number } = {},
 ) {
   const name = `download-${slug(id)}`;
   if ((await context.readResource(name))?.status === "saved") {
@@ -418,11 +456,19 @@ export async function download(
       files = await waitForFile(started, named);
     });
   }, { pace });
-  const { loaded, title, text } = z.object({
+  const { loaded, title, text, answers, locked } = z.object({
     loaded: z.boolean().describe("The page and its download button appeared"),
     title: z.string(),
     text: z.string(),
+    answers: z.array(Answer).default([]),
+    locked: z.string().nullable().default(null),
   }).parse(found);
+  if (gap) {
+    const until = new Date(Date.now() + gap * 60_000).toISOString();
+    handles.push(
+      await context.writeResource("rest", "rest-download", { until }),
+    );
+  }
   const save = (rest: Partial<Download>) =>
     context.writeResource("download", name, {
       id,
@@ -452,16 +498,19 @@ export async function download(
     }
   }
   // A page that loaded shows old newsprint, which can say anything.
-  const limit = files.length > 0
+  const limit = files.length > 0 || locked
     ? null
     : loaded
-    ? /rate limit|too many (?:requests|downloads)/i.exec(text)?.[0] ?? null
+    ? /rate limit|too many (?:requests|downloads)/i.exec(text)?.[0] ??
+      refusalIn(answers)
     : blockIn(text);
   const reason = limit ??
     (files.length > 1
       ? `${files.length} files arrived at once. Look in ${downloadsFolder()}`
       : files.length === 1
       ? "What arrived was not a picture or PDF"
+      : locked
+      ? `This page can't be downloaded here: ${locked}`
       : NOTHING);
   const silent = reason === NOTHING && silentRefusal(
     id,
@@ -470,7 +519,11 @@ export async function download(
   );
   return {
     dataHandles: [
-      await save({ status: "refused", reason }),
+      await save({
+        status: "refused",
+        reason,
+        ...(answers.length > 0 ? { answers } : {}),
+      }),
       ...handles,
       ...(limit || silent
         ? [

@@ -63,6 +63,17 @@ Deno.test("a site's limit pauses the job without using up a try", () => {
   ]);
 });
 
+Deno.test("our own gap between downloads isn't a refusal", () => {
+  const spaced: Ran = {
+    ok: true,
+    saved: [
+      saved("rest", { until: FAR }),
+      saved("download", { status: "saved" }),
+    ],
+  };
+  assertEquals(settle(job("a"), null, spaced, T).status, "done");
+});
+
 Deno.test("a pause we only guessed at still costs a try, so a bad page ends", () => {
   const guessed: Ran = {
     ok: true,

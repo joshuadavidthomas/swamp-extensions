@@ -71,8 +71,15 @@ export async function loadHolds<G>(
   context: Context<G>,
   site: string,
 ): Promise<Holds> {
-  const held: StoredRecord[] = await load(context, site, "hold");
-  return Object.fromEntries(
-    held.map((h) => [h.name.replace("hold-", ""), String(h.attributes.until)]),
-  );
+  const holds: Record<string, string> = {};
+  // The site's own pauses, and the gaps we leave between downloads.
+  for (const spec of ["hold", "rest"]) {
+    const found: StoredRecord[] = await load(context, site, spec);
+    for (const { name, attributes } of found) {
+      const what = name.replace(`${spec}-`, "");
+      const until = String(attributes.until);
+      if (until > (holds[what] ?? "")) holds[what] = until;
+    }
+  }
+  return holds;
 }

@@ -48,7 +48,7 @@ const Matches = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/archive-org",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "Find books, films and county histories on archive.org, and search their text.",
   globalArguments: z.object({}),

@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { type Asked, compare, type Past, soundex } from "./history.ts";
-import { arrivals, holdMinutes, silentRefusal } from "./site.ts";
+import { arrivals, holdMinutes, refusalIn, silentRefusal } from "./site.ts";
 import { scanType } from "./scan.ts";
 
 const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
@@ -125,6 +125,25 @@ Deno.test("two different pages that never arrive look like a refusal, one doesn'
   assertEquals(silentRefusal("a", [got("a", 1, none)]), false);
   assertEquals(silentRefusal("b", [got("a", 1, none)]), true);
   assertEquals(silentRefusal("c", [got("a", 1, none), got("b", 2)]), false);
+});
+
+Deno.test("a missing file is explained by what the site answered", () => {
+  const got = (status: number | null) => ({
+    status,
+    from: "www.example.org/image",
+    type: "",
+  });
+  assertEquals(refusalIn([]), null);
+  assertEquals(refusalIn([got(200), got(null), got(404)]), null);
+  assertEquals(
+    refusalIn([got(200), got(403)]),
+    "The site refused with 403 from www.example.org/image",
+  );
+  // A sign-in fixes this one, however long we wait.
+  assertEquals(
+    refusalIn([got(403), got(401)]),
+    "The site wants a new sign-in: 401 from www.example.org/image",
+  );
 });
 
 Deno.test("a pause starts at 5 minutes and doubles while the site says no", () => {

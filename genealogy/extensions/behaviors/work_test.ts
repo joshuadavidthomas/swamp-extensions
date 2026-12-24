@@ -380,4 +380,9 @@ Deno.test("a FamilySearch image is saved once, and waits while downloads are pau
     Error,
     "No download here until",
   );
+  await assertRejects(
+    () => get({ "rest-download": { until: minutes(3) } }),
+    Error,
+    "We space them out",
+  );
 });

@@ -107,7 +107,7 @@ return { loaded, title, text: (await text()).slice(0, 3000) };`;
 
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),

@@ -123,7 +123,7 @@ export function settle(
   const hold = ran.saved.find((r) => r.specName === "hold");
   // A place looked up on the way isn't what the job was for.
   const main = ran.saved.find((r) =>
-    !["hold", "place", "visit"].includes(r.specName)
+    !["hold", "place", "rest", "visit"].includes(r.specName)
   );
   const { status, reason, hits, total } = main?.attributes ?? {};
   if (hold?.attributes.told === false) {

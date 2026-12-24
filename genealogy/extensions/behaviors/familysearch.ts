@@ -4,7 +4,6 @@ import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
-  BROWSER,
   checkHold,
   download,
   downloadFiles,
@@ -133,8 +132,11 @@ const result = {
 };
 return result;`;
 
-/** Its firewall is quick to shut out an account that downloads fast. */
-const DOWNLOADS = { ...BROWSER, download: 18 };
+/**
+ * Its firewall is quick to shut out an account that downloads fast, so leave
+ * five minutes between them. That is twelve an hour at most.
+ */
+const DOWNLOAD_GAP = 5;
 
 const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
@@ -148,12 +150,38 @@ if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
 await page.waitForTimeout(500);
 await page.locator("button[data-testid=full-text-download]").first().click();
 await until(() => /JPG Only/.test(document.body.innerText), 10);
+const before = await text();
 const dialog = page.getByRole("dialog");
 await dialog.getByText("JPG Only").first().click();
+// Not every browser we drive can listen in. The download still works without.
+const listening = typeof network !== "undefined" &&
+  await network.start().then(() => true, () => false);
 await dialog.getByRole("button", { name: "Download", exact: true }).click();
 // Long enough for a refusal to show. The file itself is waited for later.
-await page.waitForTimeout(2000);
-return { loaded, title, text: (await text()).slice(-3000) };`;
+await page.waitForTimeout(4000);
+const heard = listening ? await network.stop().catch(() => null) : null;
+// Only the status and the plain address. Headers and queries can hold sign-ins.
+const answers = (heard?.exchanges ?? []).flatMap(({ request, response }) => {
+  const { hostname, pathname } = new URL(request.url);
+  if (!/(^|\\.)familysearch\\.org$/.test(hostname)) return [];
+  const type = response?.headers?.find((h) => /^content-type$/i.test(h.name));
+  return [{
+    status: response?.status ?? null,
+    from: (hostname + pathname).slice(0, 200),
+    type: (type?.value ?? "").slice(0, 60),
+  }];
+}).slice(-20);
+const said = (await text()).slice(-3000);
+const locked = /[^.\\n]*(?:only (?:be )?(?:available|downloaded|viewed) (?:at|in)|visit) an? (?:FamilySearch|family search|affiliate)[^.\\n]*/i
+  .exec(said)?.[0].trim() ?? null;
+return {
+  loaded,
+  title,
+  text: said,
+  answers,
+  // The page's own footer can say the same.
+  locked: locked && !before.includes(locked) ? locked : null,
+};`;
 
 async function openAndSave(context: Context, from: string, number?: number) {
   await checkHold(context, "search");
@@ -210,7 +238,7 @@ async function openAndSave(context: Context, from: string, number?: number) {
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.24.4",
+  version: "2026.12.24.5",
   description:
     "Search FamilySearch's full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -284,7 +312,7 @@ export const behavior = {
           url,
           downloadScript(`${url}?view=fullText&lang=en`),
           named,
-          DOWNLOADS,
+          { gap: DOWNLOAD_GAP },
         );
       },
     },
