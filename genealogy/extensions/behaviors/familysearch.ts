@@ -4,6 +4,7 @@ import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
+  BROWSER,
   checkHold,
   download,
   downloadFiles,
@@ -132,6 +133,9 @@ const result = {
 };
 return result;`;
 
+/** Its firewall is quick to shut out an account that downloads fast. */
+const DOWNLOADS = { ...BROWSER, download: 18 };
+
 const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
 const loaded = await until(() =>
@@ -206,7 +210,7 @@ async function openAndSave(context: Context, from: string, number?: number) {
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.23.6",
+  version: "2026.12.24.4",
   description:
     "Search FamilySearch's full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -280,6 +284,7 @@ export const behavior = {
           url,
           downloadScript(`${url}?view=fullText&lang=en`),
           named,
+          DOWNLOADS,
         );
       },
     },

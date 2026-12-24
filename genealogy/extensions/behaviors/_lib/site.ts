@@ -113,7 +113,7 @@ export const downloadFiles = {
 
 /** Seconds to leave a site alone after each request. */
 type Pace = Record<Held, number>;
-const BROWSER: Pace = { search: 2, download: 8 };
+export const BROWSER: Pace = { search: 2, download: 8 };
 export const API: Pace = { search: 2, download: 5 };
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -402,6 +402,7 @@ export async function download(
   url: string,
   script: string,
   named: RegExp,
+  pace?: Pace,
 ) {
   const name = `download-${slug(id)}`;
   if ((await context.readResource(name))?.status === "saved") {
@@ -416,7 +417,7 @@ export async function download(
     return browse(script, context.signal, async () => {
       files = await waitForFile(started, named);
     });
-  });
+  }, { pace });
   const { loaded, title, text } = z.object({
     loaded: z.boolean().describe("The page and its download button appeared"),
     title: z.string(),
