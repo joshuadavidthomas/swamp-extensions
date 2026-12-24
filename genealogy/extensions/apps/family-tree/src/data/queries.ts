@@ -25,10 +25,12 @@ export const ownedBy = (
   }]`;
 export const allProfiles =
   `modelType == ${quote(TYPE.person)} && specName == "profile"`;
+export const allCorrections =
+  `modelType == ${quote(TYPE.person)} && specName == "correction"`;
 export const changedSince = (at: string) =>
   `modelType in [${
     [TYPE.person, TYPE.claim, TYPE.record, TYPE.signOff].map(quote).join(", ")
-  }] && dataType == "resource" && specName != "packet" && createdAt > ${
+  }] && dataType == "resource" && !(specName in ["packet", "correction"]) && createdAt > ${
     quote(at)
   }`;
 export const scanQuery = (record: string, data: string) =>

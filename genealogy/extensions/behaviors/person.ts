@@ -1,5 +1,11 @@
 import { z } from "npm:zod@4";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  now,
+  sha256,
+  slug,
+} from "./_lib/runtime.ts";
 
 const Event = z.object({
   type: z.string().describe("birth, marriage, residence, death, burial, ..."),
@@ -79,9 +85,44 @@ const TreeCheck = z.object({
 });
 const LogTreeCheck = TreeCheck.omit({ at: true });
 
+const Correction = z.object({
+  site: z.string().min(1).describe("Such as Find a Grave"),
+  url: z.string().url().describe("The page to correct"),
+  about: z.string().min(1).describe("What is wrong, such as first name"),
+  says: z.string().min(1).describe("What the site has now"),
+  shouldSay: z.string().min(1),
+  because: z.string().min(1).describe(
+    "How we know: the record, or the relative who said so",
+  ),
+  by: z.string(),
+  at: z.string(),
+  status: z.enum(["open", "reported", "fixed", "declined"]).describe(
+    "reported: the owner has told the site. declined: the site or the owner said no",
+  ),
+  statusAt: z.string(),
+});
+type Correction = z.infer<typeof Correction>;
+const NoteCorrection = Correction.omit({
+  at: true,
+  status: true,
+  statusAt: true,
+});
+const MarkCorrection = z.object({
+  correction: z.string().describe("Its data name"),
+  status: Correction.shape.status,
+});
+/** The same mistake noted twice is one correction. */
+async function correctionName(
+  { url, about }: Pick<Correction, "url" | "about">,
+) {
+  const what = slug(about);
+  const key = await sha256(new TextEncoder().encode(`${url} ${what}`));
+  return `correction-${what.slice(0, 40)}-${key.slice(0, 8)}`;
+}
+
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
@@ -94,6 +135,11 @@ export const behavior = {
     treeCheck: {
       description: "A look at public trees. Clues only",
       schema: TreeCheck,
+      ...KEEP_EVERYTHING,
+    },
+    correction: {
+      description: "A mistake about this person on somebody else's website",
+      schema: Correction,
       ...KEEP_EVERYTHING,
     },
   },
@@ -133,6 +179,54 @@ export const behavior = {
           ),
         ],
       }),
+    },
+    note_correction: {
+      kind: "update",
+      description:
+        "Note a mistake about this person on a website, for the owner to report. Changes nothing there",
+      arguments: NoteCorrection,
+      execute: async (
+        args: z.infer<typeof NoteCorrection>,
+        context: Context,
+      ) => {
+        const name = await correctionName(args);
+        const saved = await context.readResource(name);
+        const at = now();
+        return {
+          dataHandles: [
+            await context.writeResource("correction", name, {
+              status: "open",
+              statusAt: at,
+              ...saved,
+              ...args,
+              at,
+            }),
+          ],
+        };
+      },
+    },
+    mark_correction: {
+      kind: "update",
+      description: "Say a correction was reported, fixed or declined",
+      arguments: MarkCorrection,
+      execute: async (
+        { correction, status }: z.infer<typeof MarkCorrection>,
+        context: Context,
+      ) => {
+        const saved = correction.startsWith("correction-")
+          ? await context.readResource(correction)
+          : null;
+        if (!saved) throw new Error(`There is no ${correction} here.`);
+        return {
+          dataHandles: [
+            await context.writeResource("correction", correction, {
+              ...saved,
+              status,
+              statusAt: now(),
+            }),
+          ],
+        };
+      },
     },
   },
 };

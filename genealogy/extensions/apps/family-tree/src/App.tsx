@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardCheck, ListTree, Network, RefreshCw } from "lucide-react";
+import { ClipboardCheck, ListTree, Network, PencilLine, RefreshCw } from "lucide-react";
 import { useAppLink, useSwamp } from "@swamp-club/app-sdk/react";
 import {
   Badge,
@@ -15,6 +15,7 @@ import {
 } from "@swamp-club/ui";
 import { useMethods, useTree } from "./data/hooks.ts";
 import type { View } from "./data/view.ts";
+import { CorrectionsPage } from "./corrections/CorrectionsPage.tsx";
 import { ExportDialog } from "./export/ExportDialog.tsx";
 import { PersonPanel } from "./person/PersonPanel.tsx";
 import { ReviewPage } from "./review/ReviewPage.tsx";
@@ -32,7 +33,7 @@ const NO_FOLDS: Folds = new Map();
 export function App() {
   const { app } = useSwamp();
   const { view, name, loading, error, retry, stale } = useTree();
-  const { refresh, signOff } = useMethods(name);
+  const { refresh, signOff, markCorrection } = useMethods(name);
   const [building, setBuilding] = useState(false);
   const rebuild = useCallback(async () => {
     setBuilding(true);
@@ -55,6 +56,7 @@ export function App() {
         building={building}
         rebuild={rebuild}
         signOff={signOff}
+        markCorrection={markCorrection}
       />
     );
   }
@@ -93,12 +95,13 @@ export function App() {
 }
 
 function Shell(
-  { view, stale, building, rebuild, signOff }: {
+  { view, stale, building, rebuild, signOff, markCorrection }: {
     view: View;
     stale: boolean;
     building: boolean;
     rebuild: () => Promise<void>;
     signOff: ReturnType<typeof useMethods>["signOff"];
+    markCorrection: ReturnType<typeof useMethods>["markCorrection"];
   },
 ) {
   const { app, path, navigate } = useSwamp();
@@ -188,6 +191,13 @@ function Shell(
               <Badge className="tabular-nums">{view.toReview.length}</Badge>
             )}
           </Tab>
+          <Tab
+            to={linkTo({ page: "corrections" })}
+            current={page === "corrections"}
+          >
+            <PencilLine aria-hidden className="size-4" />
+            <span className="sr-only sm:not-sr-only">Corrections</span>
+          </Tab>
         </nav>
         <RootPicker
           family={family}
@@ -239,6 +249,8 @@ function Shell(
         tabIndex={-1}
         aria-label={page === "review"
           ? "Review"
+          : page === "corrections"
+          ? "Corrections"
           : `Tree for ${nameOf(family, root)}`}
         className="relative min-h-0 flex-1 overflow-hidden outline-none"
       >
@@ -251,6 +263,14 @@ function Shell(
               onScan={setShowing}
               signOff={signOff}
               onDecided={rebuild}
+            />
+          )
+          : page === "corrections"
+          ? (
+            <CorrectionsPage
+              family={family}
+              linkTo={linkTo}
+              mark={markCorrection}
             />
           )
           : (
@@ -268,7 +288,7 @@ function Shell(
               onOpen={open}
             />
           )}
-        {person && page !== "review" && (
+        {person && (page === "tree" || page === "outline") && (
           <PersonPanel
             key={person}
             view={view}

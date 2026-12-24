@@ -11,6 +11,7 @@ test("every view has an address that leads back to it", () => {
         { page: "outline", person: null },
         { page: "outline", person: "ann-example" },
         { page: "review", person: null },
+        { page: "corrections", person: null },
       ] as const
     ) {
       const whole = { ...route, root };

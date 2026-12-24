@@ -11,3 +11,5 @@ methods:
     methods: [approve, send_back]
   - type: "@josh/genealogy/tree"
     methods: [refresh]
+  - type: "@josh/genealogy/person"
+    methods: [mark_correction]

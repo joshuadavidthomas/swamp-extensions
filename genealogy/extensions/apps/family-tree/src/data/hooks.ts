@@ -18,6 +18,7 @@ import {
   readClaim,
   readRecord,
   type RecordDetail,
+  type SavedCorrection,
   type Stored,
 } from "./stored.ts";
 import { readView, type View } from "./view.ts";
@@ -230,5 +231,19 @@ export function useMethods(treeName: string) {
     },
     [client, run],
   );
-  return { refresh, signOff };
+  const markCorrection = useCallback(
+    (
+      { person, name }: SavedCorrection,
+      status: SavedCorrection["status"],
+    ) =>
+      run({
+        modelIdOrName: TYPE.person,
+        typeArg: TYPE.person,
+        definitionName: person,
+        methodName: "mark_correction",
+        inputs: { correction: name, status },
+      }),
+    [run],
+  );
+  return { refresh, signOff, markCorrection };
 }

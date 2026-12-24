@@ -93,6 +93,19 @@ export type Citation = {
 };
 export type Scan = { data: string; bytes: number; copy: boolean; made?: string };
 
+export type Correction = {
+  site: string;
+  url: string;
+  about: string;
+  says: string;
+  shouldSay: string;
+  because: string;
+  by: string;
+  at: string;
+  status: "open" | "reported" | "fixed" | "declined";
+  statusAt: string;
+};
+
 export type ClaimDetail = {
   name: string;
   reason: string;
@@ -132,6 +145,19 @@ export function byOwner(data: Stored[]): Map<string, Stored[]> {
 export const readProfile = (data: Stored[]) => one<Profile>(data, "profile");
 export const readTreeChecks = (data: Stored[]) =>
   all<TreeCheck>(data, "treeCheck").sort((a, b) => b.at.localeCompare(a.at));
+
+/** Each with whose it is and its own name, by site and then by person. */
+export const readCorrections = (data: Stored[]) =>
+  data.filter((d) => d.specName === "correction" && d.content !== null &&
+    typeof d.content === "object").map((d) => ({
+      ...d.content as Correction,
+      person: d.modelName,
+      name: d.name,
+    })).sort((a, b) =>
+      a.site.localeCompare(b.site) || a.person.localeCompare(b.person) ||
+      a.about.localeCompare(b.about)
+    );
+export type SavedCorrection = ReturnType<typeof readCorrections>[number];
 
 export function readClaim(name: string, data: Stored[]): ClaimDetail {
   const proposal = one<Fields>(data, "proposal");
