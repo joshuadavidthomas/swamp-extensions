@@ -1,4 +1,5 @@
-import type { SavedSearch } from "./saved_search.ts";
+import type { Context, StoredRecord } from "./runtime.ts";
+import { SavedSearch } from "./saved_search.ts";
 
 /**
  * Soundex, the code census indexes use for names that sound alike. It ignores
@@ -97,4 +98,50 @@ function unfinished({ status, hits, total, reason }: Past): string[] {
     default:
       return [`${status}: ${reason ?? "no reason given"}`];
   }
+}
+
+/** Every saved search that touches this name, with what came of it. Newest first. */
+export function pastSearches(
+  asked: Asked,
+  searches: StoredRecord[],
+  verdicts: StoredRecord[],
+) {
+  const verdictOn = new Map(
+    verdicts.map((
+      v,
+    ) => [`${v.modelType} ${v.attributes.id}`, v.attributes.verdict]),
+  );
+  return searches.flatMap((stored) => {
+    const past = SavedSearch.parse(stored.attributes);
+    const match = compare(asked, past);
+    if (!match) return [];
+    const count = (verdict: string) =>
+      past.hits.filter((h) =>
+        verdictOn.get(`${stored.modelType} ${h.id}`) === verdict
+      ).length;
+    return [{
+      spelling: match.spelling,
+      site: past.site ?? stored.modelType.split("/").at(-1)!,
+      fields: past.fields,
+      at: past.at,
+      by: past.by,
+      results: past.total,
+      ours: count("ours"),
+      notOurs: count("not_ours"),
+      gaps: match.gaps,
+      url: past.url,
+    }];
+  }).sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Every site's saved searches, and what was said about their results. */
+export async function loadSearches<G>(context: Context<G>) {
+  const [searches, verdicts] = await Promise.all(
+    ["search", "verdict"].map((spec) =>
+      context.queryData(
+        `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
+      )
+    ),
+  );
+  return { searches, verdicts };
 }

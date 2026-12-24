@@ -31,6 +31,9 @@ const Desk = z.object({
 /** Tries before a download that can't be filed is left for a person. */
 const MOST_FILINGS = 4;
 const Summary = Review.extend({
+  notStarted: z.number().default(0).describe(
+    "Claims with no evidence cited yet, such as an imported tree. Not listed",
+  ),
   questions: z.array(z.object({
     question: z.string(),
     asks: z.string(),
@@ -144,7 +147,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.23.5",
+  version: "2026.12.24.1",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -245,8 +248,15 @@ export const behavior = {
           return a.gaveUp && String(a.at) > since &&
             !(data && one(data, "citation") && readingsLeft(data) === 0);
         }).map((a) => `${a.record} couldn't be read: ${a.error}`);
+        const lists = reviewLists(tree);
+        const bare = new Set(
+          tree.claims.filter((c) => c.evidence.length === 0).map((c) => c.name),
+        );
+        const started = lists.needsWork.filter((c) => !bare.has(c.claim));
         const board = {
-          ...reviewLists(tree),
+          toReview: lists.toReview,
+          needsWork: started,
+          notStarted: lists.needsWork.length - started.length,
           questions,
           jobs: {
             waiting: open.size,

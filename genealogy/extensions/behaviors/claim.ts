@@ -1,3 +1,4 @@
+import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import {
   all,
@@ -8,6 +9,8 @@ import {
 } from "./_lib/runtime.ts";
 import { Case, Evidence, problemsWith, Statement } from "./_lib/claim_rules.ts";
 import { describe, identities, loadFile } from "./_lib/file.ts";
+import { loadSearches } from "./_lib/history.ts";
+import { packet } from "./_lib/packet.ts";
 
 const Proposal = z.object({
   statement: Statement,
@@ -21,6 +24,16 @@ const SetAside = z.object({
   at: z.string(),
 });
 
+const Packet = z.object({
+  page: z.string().describe(
+    "Read this. It is on the computer that runs Swamp, and made again each time",
+  ),
+  scans: z.array(z.string()).describe("Pictures of the cited records"),
+  status: z.string(),
+  why: z.array(z.string()).describe("What stands in the way"),
+  at: z.string(),
+});
+
 const Propose = Proposal.omit({ at: true });
 const Cite = Evidence.omit({ at: true });
 const MarkReady = Case.omit({ at: true });
@@ -28,7 +41,7 @@ const SetAsideArgs = SetAside.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.23.4",
+  version: "2026.12.24.1",
   description:
     "One statement, with the evidence for and against it. It counts only once signed off.",
   globalArguments: z.object({}),
@@ -48,6 +61,12 @@ export const behavior = {
       schema: Case,
       ...KEEP_EVERYTHING,
     },
+    packet: {
+      description: "Where the last review packet was put",
+      schema: Packet,
+      lifetime: "infinite" as const,
+      garbageCollection: 1,
+    },
     setAside: {
       description: "Why nobody should work on this",
       schema: SetAside,
@@ -55,6 +74,72 @@ export const behavior = {
     },
   },
   methods: {
+    packet: {
+      kind: "update",
+      description:
+        "Lay out everything needed to judge or sign off this claim: readings, scans, uncited records that name them, and what was already tried",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => {
+        const name = context.definition.name;
+        const [file, questions, searches] = await Promise.all([
+          loadFile(context),
+          context.queryData(
+            `modelType == "@josh/genealogy/question" && dataType == "resource"`,
+          ),
+          loadSearches(context),
+        ]);
+        const claim = file.claims.find((c) => c.name === name);
+        if (!claim) throw new Error("Propose the claim first.");
+        const folder = join(
+          Deno.env.get("TMPDIR") ?? "/tmp",
+          "genealogy-packets",
+          name,
+        );
+        await Deno.mkdir(folder, { recursive: true, mode: 0o700 });
+        const scans = new Map<string, string[]>();
+        for (const { record } of claim.evidence) {
+          const data = file.recordData.get(record);
+          const files = [
+            ...all(data, "scanInfo").map((s) => ["scan", String(s.file)]),
+            ...all(data, "workingCopy").map((
+              s,
+            ) => ["working-scan", String(s.file)]),
+          ];
+          const paths = [];
+          for (const [kind, scan] of files) {
+            const bytes = await context.dataRepository.getContent(
+              "@josh/genealogy/record",
+              record,
+              `${kind}-${scan}`,
+            );
+            if (!bytes) continue;
+            const path = join(
+              folder,
+              `${record}--${kind === "scan" ? "" : "working-copy-"}${scan}`,
+            );
+            await Deno.writeFile(path, bytes);
+            paths.push(path);
+          }
+          scans.set(record, paths);
+        }
+        const page = join(folder, "packet.md");
+        await Deno.writeTextFile(
+          page,
+          packet(file, name, { questions, ...searches }, scans),
+        );
+        return {
+          dataHandles: [
+            await context.writeResource("packet", "packet", {
+              page,
+              scans: [...scans.values()].flat(),
+              status: claim.status,
+              why: claim.why,
+              at: now(),
+            }),
+          ],
+        };
+      },
+    },
     propose: {
       kind: "update",
       description: "State the claim. Refused if it has already been ruled out",

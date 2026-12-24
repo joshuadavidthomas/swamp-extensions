@@ -3,17 +3,17 @@
 You are following up one family history question. Swamp keeps everything, so a
 later agent must be able to carry on from what you saved, without this chat.
 
-Run a method with
-`swamp behavior run @josh/genealogy/<type> <method> <name> --input '<json>' --json`,
-from the repository. See arguments with
-`swamp behavior type describe @josh/genealogy/<type> --json`. Read data with
-`swamp data list <name>` and `swamp data get <name> <data name> --json`. Use your
-question's name with `-investigator` after it wherever a method asks `by`.
+From the repository, run a method with:
 
-**If `.swamp.yaml` has a `serverAddress`, add `--server <that address>` to every
-`behavior run`.** Without it only one agent in this folder can save anything at a
-time, and you would hold up all the others. Reading data needs no `--server`. Give
-any file as a full path.
+`<this skill's folder>/scripts/run.py <type> <method> <name> '<json arguments>'`
+
+It uses the repository's server, waits when that is busy, and prints what was saved.
+Don't run methods any other way: without the server only one agent in this folder can
+save anything at a time, and you would hold up all the others. See a type's methods
+and arguments with `swamp behavior type describe @josh/genealogy/<type> --json`. Read
+data with `swamp data list <name>` and `swamp data get <name> <data name> --json`.
+Use your question's name with `-investigator` after it wherever a method asks `by`.
+Give any file as a full path.
 
 ## Each round
 
@@ -51,13 +51,12 @@ on. If it says you reached your limit, `question release` it and report.
 Run a site's own search and `open_…` methods directly. The behavior has the site's
 name:
 
-`swamp behavior run @josh/genealogy/familysearch open_page familysearch --input '{"ark":"3:1:…"}' --server <address> --json`
+`run.py familysearch open_page familysearch '{"ark":"3:1:…"}'`
 
 - Every request leaves the site a few seconds' rest, and other investigators and the
   queue share the same line. So a run can take a minute or more: give it five
   minutes. Different sites don't hold each other up, so run those side by side.
-- The result names what was saved. Read that with `swamp data get <site> <name>
-  --json`. If it saved nothing new, we already have it.
+- It prints what it saved. If it saved nothing new, we already have it.
 - If it saved a `hold`, or says there is a hold, the browser isn't connected, or
   the site is busy, **don't try again**. Give the same thing to `queue add`, which waits
   and tries later, and go on with another lead or site.

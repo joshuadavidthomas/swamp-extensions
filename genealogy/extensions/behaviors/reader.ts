@@ -190,8 +190,11 @@ async function layOut(
   data: StoredRecord[],
   folder: string,
 ) {
+  // A page held back is usually the same page again, from the import.
+  const pages = all(data, "scanInfo");
+  const wanted = pages.filter((s) => s.read !== false);
   const scans = await Promise.all(
-    all(data, "scanInfo").map((s) => String(s.file)).sort().map(
+    (wanted.length > 0 ? wanted : pages).map((s) => String(s.file)).sort().map(
       async (file) => {
         const bytes = await context.dataRepository.getContent(
           "@josh/genealogy/record",
@@ -323,7 +326,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.23.7",
+  version: "2026.12.24.1",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,

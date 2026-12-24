@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4";
 import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
-import { compare } from "./_lib/history.ts";
+import { loadSearches, pastSearches } from "./_lib/history.ts";
 import { SavedSearch } from "./_lib/saved_search.ts";
 import { Year } from "./_lib/site.ts";
 import { SITES } from "./_lib/sites.ts";
@@ -75,40 +75,8 @@ export const behavior = {
       description: "Ask before searching. Shows past searches and their gaps",
       arguments: Find,
       execute: async (args: z.infer<typeof Find>, context: Context) => {
-        const load = (spec: string) =>
-          context.queryData(
-            `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
-          );
-        const [searches, verdicts] = await Promise.all([
-          load("search"),
-          load("verdict"),
-        ]);
-        const verdictOn = new Map(
-          verdicts.map((
-            v,
-          ) => [`${v.modelType} ${v.attributes.id}`, v.attributes.verdict]),
-        );
-        const found = searches.flatMap((stored) => {
-          const past = SavedSearch.parse(stored.attributes);
-          const match = compare(args, past);
-          if (!match) return [];
-          const count = (verdict: string) =>
-            past.hits.filter((h) =>
-              verdictOn.get(`${stored.modelType} ${h.id}`) === verdict
-            ).length;
-          return [{
-            spelling: match.spelling,
-            site: past.site ?? stored.modelType.split("/").at(-1)!,
-            fields: past.fields,
-            at: past.at,
-            by: past.by,
-            results: past.total,
-            ours: count("ours"),
-            notOurs: count("not_ours"),
-            gaps: match.gaps,
-            url: past.url,
-          }];
-        }).sort((a, b) => b.at.localeCompare(a.at));
+        const { searches, verdicts } = await loadSearches(context);
+        const found = pastSearches(args, searches, verdicts);
         const same = found.filter((f) => f.spelling === "same");
         const sites = new Set(found.map((f) => f.site));
         return {
