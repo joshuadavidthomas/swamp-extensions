@@ -122,7 +122,7 @@ async function correctionName(
 
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
@@ -183,7 +183,7 @@ export const behavior = {
     note_correction: {
       kind: "update",
       description:
-        "Note a mistake on a website that the owner pointed out. Never for one an agent thinks it found: the page may be about somebody else",
+        "Note a mistake on a website that the family pointed out, or that a proven claim shows. Otherwise the page may be about somebody else",
       arguments: NoteCorrection,
       execute: async (
         args: z.infer<typeof NoteCorrection>,

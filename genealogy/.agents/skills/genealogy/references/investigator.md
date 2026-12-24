@@ -141,8 +141,14 @@ the records attached, and the next record to read. Save it when nothing was ther
 too. Never edit a public tree.
 
 A page that disagrees with what is on file may be about somebody else. Treat that as a
-question about who the page is for, and never as the website's mistake. Don't use
-`person note_correction`.
+question about who the page is for, not as the website's mistake. Use
+`person note_correction` only when both of these hold:
+
+- What the page gets wrong is already proven here: a claim that has been signed off or
+  that the judges let in. Probable isn't enough, and neither is your own new finding.
+- The page is plainly about the same person, by details other than the one in dispute.
+
+Name the claim and the records in `because`.
 
 ## Finish
 
