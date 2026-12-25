@@ -6,6 +6,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
+| [`@josh/land-maps`](land-maps/) | Old land descriptions on a modern map: reads a deed's sections or measured sides, works out where the land lies and its acres, and draws it over a street, topographic, or aerial map. |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 

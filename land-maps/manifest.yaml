@@ -1,0 +1,48 @@
+manifestVersion: 1
+name: "@josh/land-maps"
+version: "2026.12.24.1"
+license: MIT
+minSwampVersion: "20261026.182207.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+
+description: |
+  Puts old land descriptions on a modern map. Give it the words of a deed or a
+  land patent, such as "S1/2 NE1/4 Sec 11" or "N 45 W 12 chains 44 links", and it
+  works out where the land lies, how many acres it holds, and whether the deed's
+  numbers close. Then it draws the land over a street, topographic or aerial map.
+
+  Uses free public services, with no key: the Bureau of Land Management's survey
+  grid, the U.S. Geological Survey's place names and maps, and OpenStreetMap.
+
+  ## Usage
+
+  ```sh
+  swamp extension pull @josh/land-maps
+  swamp behavior create @josh/land-maps/map land
+  swamp behavior run land locate --input name=home-place --input label="Home place" \
+    --input state=IA --input township=83N --input range=24W \
+    --input parts:json='["S1/2 NE1/4 Sec 11"]'
+  swamp behavior run land draw --input name=home-place --input title="The home place" \
+    --input tracts:json='["home-place"]'
+  ```
+
+  ## Behaviors
+
+  | Type | Methods |
+  | --- | --- |
+  | `@josh/land-maps/map` | `find_place`, `section_at`, `locate`, `draw` |
+
+behaviors:
+  - extensions/behaviors/map.ts
+
+additionalFiles:
+  - LICENSE.md
+  - README.md
+
+platforms: []
+labels:
+  - maps
+  - land
+  - history
