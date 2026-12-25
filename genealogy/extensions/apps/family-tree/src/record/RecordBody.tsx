@@ -112,7 +112,13 @@ export function ScanButtons(
 ) {
   const several = scans.filter((s) => !s.copy).length > 1;
   const label = (scan: Scan, at: number) =>
-    scan.copy ? "Working copy" : several ? `Scan ${at + 1}` : "Scan";
+    /\.mp3$/i.test(scan.data)
+      ? scan.copy ? "Recording, one part" : "Recording"
+      : scan.copy
+      ? "Working copy"
+      : several
+      ? `Scan ${at + 1}`
+      : "Scan";
   return (
     <div className="flex flex-wrap gap-2">
       {scans.map((scan, at) => (

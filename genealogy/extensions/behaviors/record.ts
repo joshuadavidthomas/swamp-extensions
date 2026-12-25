@@ -8,7 +8,7 @@ import {
   sha256,
   slug,
 } from "./_lib/runtime.ts";
-import { scanType } from "./_lib/scan.ts";
+import { isRecording, scanType } from "./_lib/scan.ts";
 import {
   Citation,
   currentReadings,
@@ -102,7 +102,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
@@ -200,20 +200,23 @@ export const behavior = {
     },
     attach: {
       kind: "update",
-      description: "Store a scan with its checksum. Never changes the original",
+      description:
+        "Store a scan or an MP3 recording with its checksum. Never changes the original",
       arguments: Attach,
       execute: async (args: z.infer<typeof Attach>, context: Context) => {
         const { file, bytes, from } = await load(args, context);
         const kind = scanType(bytes);
         if (!kind) {
-          throw new Error(`${file} is not a picture or a PDF, so not a scan.`);
+          throw new Error(
+            `${file} is not a picture, a PDF or an MP3 recording.`,
+          );
         }
         const info = {
           file,
           sha256: await sha256(bytes),
           bytes: bytes.length,
           addedFrom: from,
-          read: args.read,
+          read: args.read && !isRecording(kind.contentType),
           at: now(),
         };
         const store = (name: string) =>

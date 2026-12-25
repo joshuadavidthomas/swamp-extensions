@@ -12,6 +12,8 @@ test("a file is what its first bytes say", () => {
   expect(kindOf(new TextEncoder().encode("%PDF-1.4"))).toBe("pdf");
   expect(kindOf(jp2)).toBe("jp2");
   expect(kindOf(new Uint8Array([0x49, 0x49, 0x2a, 0]))).toBe("tiff");
+  expect(kindOf(new TextEncoder().encode("ID3\u0004"))).toBe("sound");
+  expect(kindOf(new Uint8Array([0xff, 0xfb, 0x90, 0]))).toBe("sound");
   expect(kindOf(new TextEncoder().encode("<html>"))).toBe("unknown");
   expect([...fromBase64("AP+A")]).toEqual([0, 255, 128]);
 });

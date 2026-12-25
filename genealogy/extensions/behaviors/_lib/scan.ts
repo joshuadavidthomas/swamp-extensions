@@ -13,7 +13,18 @@ const KINDS: [string, string, number[][]][] = [
     [0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20],
     [0xff, 0x4f, 0xff, 0x51],
   ]],
+  ["mp3", "audio/mpeg", [
+    [0x49, 0x44, 0x33],
+    [0xff, 0xfb],
+    [0xff, 0xfa],
+    [0xff, 0xf3],
+    [0xff, 0xf2],
+  ]],
 ];
+
+/** Swamp's readers look at pictures. Somebody has to write down a recording. */
+export const isRecording = (contentType: string) =>
+  contentType.startsWith("audio/");
 
 /**
  * What a file is, going by its first bytes. A web page or an error message saved

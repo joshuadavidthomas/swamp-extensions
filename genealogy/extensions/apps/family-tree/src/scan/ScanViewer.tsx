@@ -166,13 +166,25 @@ function Viewer(
           )
           : (
             <>
-              {(!opened || !drawn) && (
+              {opened?.kind === "sound" && (
+                <div className="absolute inset-0 flex items-center justify-center p-6">
+                  <audio
+                    controls
+                    src={opened.src}
+                    aria-label={title}
+                    className="w-full max-w-xl"
+                    onError={() =>
+                      setError("This browser can't play this recording.")}
+                  />
+                </div>
+              )}
+              {(!opened || opened.kind !== "sound" && !drawn) && (
                 <p className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm">
                   <Spinner />
-                  {opened ? "Drawing the page…" : "Fetching the scan…"}
+                  {opened ? "Drawing the page…" : "Fetching the file…"}
                 </p>
               )}
-              {opened && (
+              {opened && opened.kind !== "sound" && (
                 <Sheet
                   opened={opened}
                   page={page}
@@ -224,7 +236,7 @@ function Steps(
 /** One picture or page, to drag about and look at closely. */
 function Sheet(
   { opened, page, label, onDrawn, onError }: {
-    opened: Opened;
+    opened: Exclude<Opened, { kind: "sound" }>;
     page: number;
     label: string;
     onDrawn: (drawn: boolean) => void;

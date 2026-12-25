@@ -3,6 +3,7 @@ import { fromBase64, jp2AsPdf, kindOf } from "./decode.ts";
 /** A scan ready to look at. Pages are drawn one at a time, when asked for. */
 export type Opened =
   | { kind: "picture"; src: string }
+  | { kind: "sound"; src: string }
   | {
     kind: "pages";
     count: number;
@@ -22,8 +23,11 @@ export async function openScan(base64: string): Promise<Opened> {
     // The frame's rules allow data: pictures and not blob: ones.
     return { kind: "picture", src: `data:${type};base64,${base64}` };
   }
+  if (kind === "sound") {
+    return { kind, src: `data:audio/mpeg;base64,${base64}` };
+  }
   if (kind === "unknown") {
-    throw new Error("This file isn't a picture or a PDF.");
+    throw new Error("This file isn't a picture, a PDF or a recording.");
   }
   const bytes = fromBase64(base64);
   if (kind === "tiff") return await openTiff(bytes);

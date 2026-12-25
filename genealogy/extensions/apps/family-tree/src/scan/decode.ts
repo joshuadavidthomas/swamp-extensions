@@ -1,7 +1,7 @@
 /** A file grows by a third on the way, and a phone has to hold all of it. */
 export const LARGEST_SCAN = 128 * 1024 * 1024;
 
-export type ScanKind = "picture" | "pdf" | "jp2" | "tiff" | "unknown";
+export type ScanKind = "picture" | "pdf" | "jp2" | "tiff" | "sound" | "unknown";
 
 const starts = (bytes: Uint8Array, ...want: number[]) =>
   want.every((b, i) => bytes[i] === b);
@@ -19,6 +19,10 @@ export function kindOf(bytes: Uint8Array): ScanKind {
   if (
     starts(bytes, 0x49, 0x49, 0x2a, 0) || starts(bytes, 0x4d, 0x4d, 0, 0x2a)
   ) return "tiff";
+  if (
+    starts(bytes, 0x49, 0x44, 0x33) ||
+    bytes[0] === 0xff && [0xfb, 0xfa, 0xf3, 0xf2].includes(bytes[1])
+  ) return "sound";
   return "unknown";
 }
 
