@@ -15,7 +15,8 @@ import {
 import { tilesOf, viewOf } from "./_lib/drawing.ts";
 import { behavior, type Context } from "./map.ts";
 
-const { locate, draw, find_place, section_at } = behavior.methods;
+const { locate, draw, find_place, section_at, how_far, remember_place } =
+  behavior.methods;
 const CORNER: Point = [-93.6, 42];
 const { toPoint } = plane(CORNER);
 const MILE = 5280;
@@ -321,4 +322,98 @@ Deno.test("section_at names the quarter of the quarter", async () => {
   });
   const spot = data.get("spot-stone")!.attributes;
   assertEquals([spot.section, spot.part], [11, "NE1/4 NW1/4"]);
+});
+
+const named = (name: string, lon: number, lat: number, county = "Story") => ({
+  properties: {
+    gaz_id: 1,
+    gaz_name: name,
+    gaz_featureclass: "Populated Place",
+    state_alpha: "IA",
+    county_name: county,
+  },
+  geometry: { type: "MultiPoint", coordinates: [[lon, lat]] },
+});
+
+Deno.test("a name no map has is explained, then known once somebody says where it was", async () => {
+  const { context, data } = fakeContext();
+  const args = how_far.arguments.parse({
+    name: "store",
+    from: { name: "Miller's Store", state: "IA" },
+    to: { name: "Ames", state: "IA" },
+  });
+  await withServices({
+    "geonames/MapServer/3/query?outSR=4326&f=geojson&where=UPPER%28gaz_name%29+LIKE+%27%25AMES":
+      {
+        features: [
+          named("Ames", -93.62, 42.03),
+          named("Ames Junction", -93, 42),
+        ],
+      },
+    geonames: { features: [] },
+    "nominatim.openstreetmap.org": [],
+  }, async () => {
+    await assertRejects(
+      () => how_far.execute(args, context),
+      Error,
+      "That doesn't make it wrong",
+    );
+    await remember_place.execute(
+      remember_place.arguments.parse({
+        name: "Miller's Store",
+        state: "IA",
+        lat: 42.03,
+        lon: -93.6,
+        now: "part of Ames",
+        source: "A grandchild who lived there",
+      }),
+      context,
+    );
+    await how_far.execute(args, context);
+    await find_place.execute(
+      find_place.arguments.parse({ name: "miller's store", state: "IA" }),
+      context,
+    );
+  });
+  const { miles, from, warnings } = data.get("distance-store")!.attributes as {
+    miles: number;
+    from: { kind: string };
+    warnings: string[];
+  };
+  assertEquals([miles, from.kind, warnings], [
+    1,
+    "Local name, now part of Ames",
+    [],
+  ]);
+  const { places } = data.get("places-miller-s-store-ia")!.attributes as {
+    places: { source: string }[];
+  };
+  assertEquals(places.map((p) => p.source), ["Remembered"]);
+});
+
+Deno.test("how_far warns when a name belongs to two places", async () => {
+  const { context, data } = fakeContext();
+  await withServices({
+    "geonames/MapServer/3/": {
+      features: [
+        named("Union", -93.6, 42),
+        named("Union", -95.6, 42, "Shelby"),
+      ],
+    },
+    geonames: { features: [] },
+  }, async () => {
+    await how_far.execute(
+      how_far.arguments.parse({
+        name: "union",
+        from: { name: "Union", state: "IA" },
+        to: { lat: 42.1, lon: -93.6 },
+      }),
+      context,
+    );
+  });
+  const { miles, warnings } = data.get("distance-union")!.attributes as {
+    miles: number;
+    warnings: string[];
+  };
+  assertEquals([miles, warnings.length], [6.9, 1]);
 });

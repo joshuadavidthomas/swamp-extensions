@@ -21,9 +21,31 @@ The extension needs Swamp 20261026.182207.0 or newer.
 | Method | What it does | Saves |
 | --- | --- | --- |
 | `find_place` | Looks up a place name, including places that are gone | `places-<name>` |
+| `how_far` | Measures the straight line between two places | `distance-<name>` |
+| `remember_place` | Saves a name people used that maps don't have | `remembered-<name>` |
 | `section_at` | Says which township, section and quarter of a quarter a point is in | `spot-<name>` |
 | `locate` | Works out where a tract lies, with its shape and acres | `tract-<name>` |
 | `draw` | Draws saved tracts and places over a map | `drawing-<name>` and `map-<name>`, an SVG file |
+
+### Nearby places and lost names
+
+One record gives the hamlet, another the nearest town. `how_far` says whether they
+are the same neighborhood:
+
+```sh
+swamp behavior run land how_far --input name=birthplace \
+  --input from:json='{"name": "Fernald", "state": "IA"}' \
+  --input to:json='{"name": "Nevada", "state": "IA"}'
+```
+
+Some names were never on a map. Save one with who told you, and `find_place` and
+`how_far` know it from then on:
+
+```sh
+swamp behavior run land remember_place --input name="Miller's Store" --input state=IA \
+  --input lat=42.03 --input lon=-93.6 --input now="part of Ames" \
+  --input source="A grandchild who lived there"
+```
 
 ### Land described by section
 

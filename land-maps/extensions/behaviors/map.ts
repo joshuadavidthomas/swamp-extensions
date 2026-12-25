@@ -13,6 +13,7 @@ import {
   centerOf,
   cornersOf,
   crossesItself,
+  feetApart,
   feetBetween,
   type Point,
   within,
@@ -23,6 +24,7 @@ import {
   findSections,
   findTownship,
   osmPlaces,
+  type Place,
   sectionAt,
   SURVEY_CREDIT,
   tile,
@@ -72,6 +74,30 @@ const FindPlace = z.strictObject({
   ),
   county: z.string().optional(),
   limit: z.number().int().min(1).max(40).default(10),
+});
+
+const Somewhere = z.union([
+  LatLon,
+  z.strictObject({
+    name: z.string().min(2),
+    state: State,
+    county: z.string().optional(),
+  }),
+]);
+const HowFar = z.strictObject({
+  name: Name.describe("What to save this as"),
+  from: Somewhere.describe("A place name with its state, or a point"),
+  to: Somewhere,
+});
+
+const RememberPlace = z.strictObject({
+  name: z.string().min(2).describe("What people called it"),
+  state: State,
+  county: z.string().optional(),
+  ...LatLon.shape,
+  now: z.string().optional().describe("What it is called today, or is part of"),
+  source: z.string().min(2).describe("Who says so, or which record"),
+  note: z.string().optional(),
 });
 
 const SectionAt = z.strictObject({
@@ -154,6 +180,15 @@ const Draw = z.strictObject({
   message: "Give at least one tract or place.",
 });
 
+const End = z.object({
+  name: z.string(),
+  kind: z.string(),
+  ...LatLon.shape,
+  source: z.string(),
+});
+
+const Remembered = z.object({ ...RememberPlace.shape, savedAt: z.string() });
+
 const now = () => new Date().toISOString();
 const round = (n: number) => Math.round(n * 10) / 10;
 const latLon = ([lon, lat]: Point) => ({ lat, lon });
@@ -161,9 +196,129 @@ const slug = (text: string) =>
   text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "").slice(0, 80);
 
+const same = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Names somebody told us, which no public map may have. */
+async function remembered(
+  { name, state, county }: { name: string; state?: string; county?: string },
+  context: Context,
+): Promise<Place[]> {
+  const rows = await context.readModelData(
+    context.definition.name,
+    "remembered",
+  );
+  return rows.map((row) => Remembered.parse(row.attributes)).filter((p) =>
+    same(p.name, name) && (!state || p.state === state) &&
+    (!county || !p.county || same(p.county, county))
+  ).map((p) => ({
+    name: p.name,
+    kind: p.now ? `Local name, now ${p.now}` : "Local name",
+    county: p.county,
+    state: p.state,
+    lat: p.lat,
+    lon: p.lon,
+    source: "Remembered",
+    id: p.source,
+  }));
+}
+
+async function rememberPlace(
+  args: z.infer<typeof RememberPlace>,
+  context: Context,
+) {
+  const handle = await context.writeResource(
+    "remembered",
+    `remembered-${
+      slug([args.name, args.county, args.state].filter(Boolean).join(" "))
+    }`,
+    { ...args, savedAt: now() },
+  );
+  return { dataHandles: [handle] };
+}
+
+/** Every place that has exactly this name. */
+async function exactly(
+  where: z.infer<typeof Somewhere>,
+  context: Context,
+): Promise<z.infer<typeof End>[]> {
+  if (!("name" in where)) {
+    return [{
+      ...where,
+      name: "The point given",
+      kind: "Point",
+      source: "Given",
+    }];
+  }
+  const told = await remembered(where, context);
+  if (told.length) return told;
+  const { name, state, county } = where;
+  const usgs = (await usgsPlaces(name, state, county, context.signal))
+    .filter((p) => same(p.name, name));
+  // A town beats a creek or a hill of the same name.
+  const towns = usgs.filter((p) =>
+    /populated place|civil|census/i.test(p.kind)
+  );
+  if (towns.length) return towns;
+  if (usgs.length) return usgs;
+  const osm = (await osmPlaces(
+    [name, county && `${county} County`, state, "USA"].filter(Boolean)
+      .join(", "),
+    10,
+    context.signal,
+  )).filter((p) => same(p.name, name));
+  if (osm.length) return osm;
+  throw new Error(
+    `No map we use has ${name}, ${state}. That doesn't make it wrong: small places often had only a local name. ` +
+      "If somebody knows where it was, save it with remember_place.",
+  );
+}
+
+async function howFar(args: z.infer<typeof HowFar>, context: Context) {
+  const [from, to] = await Promise.all([
+    exactly(args.from, context),
+    exactly(args.to, context),
+  ]);
+  const pairs = from.flatMap((a) =>
+    to.map((b) => ({
+      from: a,
+      to: b,
+      miles: round(feetApart([a.lon, a.lat], [b.lon, b.lat]) / 5280),
+    }))
+  ).sort((a, b) => a.miles - b.miles);
+  const [nearest] = pairs;
+  const warnings = [from, to].flatMap((found) => {
+    // Two services' points for one town are not two towns.
+    const apart = found.filter((p) =>
+      feetApart([p.lon, p.lat], [found[0].lon, found[0].lat]) > 5 * 5280
+    );
+    return apart.length
+      ? [
+        `More than one place is called ${
+          found[0].name
+        }. The nearest pair is used, so give the county to be sure.`,
+      ]
+      : [];
+  });
+  const handle = await context.writeResource(
+    "distance",
+    `distance-${args.name}`,
+    {
+      name: args.name,
+      from: End.parse(nearest.from),
+      to: End.parse(nearest.to),
+      miles: nearest.miles,
+      warnings,
+      savedAt: now(),
+    },
+  );
+  return { dataHandles: [handle] };
+}
+
 async function findPlace(args: z.infer<typeof FindPlace>, context: Context) {
   const { name, state, county, limit } = args;
-  const asked = [
+  const asked: Promise<Place[]>[] = [
+    remembered(args, context),
     ...(state ? [usgsPlaces(name, state, county, context.signal)] : []),
     osmPlaces(
       [name, county && `${county} County`, state, "USA"].filter(Boolean)
@@ -176,7 +331,13 @@ async function findPlace(args: z.infer<typeof FindPlace>, context: Context) {
   const failed = answers.flatMap((a) =>
     a.status === "rejected" ? [String(a.reason?.message ?? a.reason)] : []
   );
-  if (failed.length === answers.length) throw new Error(failed.join("; "));
+  // Our own saved names always answer.
+  if (failed.length === answers.length - 1) {
+    const [told] = answers;
+    if (told.status === "rejected" || !told.value.length) {
+      throw new Error(failed.join("; "));
+    }
+  }
   const exact = (place: { name: string }) =>
     place.name.toLowerCase() === name.toLowerCase() ? 0 : 1;
   const places = answers.flatMap((a) =>
@@ -408,7 +569,7 @@ const keep = { lifetime: "infinite" as const, garbageCollection: 100 };
 
 export const behavior = {
   type: "@josh/land-maps/map",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Old land descriptions on a modern map: finds places, works out where a tract lies from its sections or measured sides, and draws it. Free, with no key.",
   globalArguments: z.object({}),
@@ -426,9 +587,26 @@ export const behavior = {
           state: z.string().optional(),
           lat: z.number(),
           lon: z.number(),
-          source: z.enum(["USGS", "OpenStreetMap"]),
+          source: z.enum(["USGS", "OpenStreetMap", "Remembered"]),
           id: z.string(),
         })),
+        warnings: z.array(z.string()),
+        savedAt: z.string(),
+      }),
+      ...keep,
+    },
+    remembered: {
+      description: "A name people used that maps may not have",
+      schema: Remembered,
+      ...keep,
+    },
+    distance: {
+      description: "How far apart two places are",
+      schema: z.object({
+        name: z.string(),
+        from: End,
+        to: End,
+        miles: z.number().describe("In a straight line, not by road"),
         warnings: z.array(z.string()),
         savedAt: z.string(),
       }),
@@ -477,9 +655,23 @@ export const behavior = {
     find_place: {
       kind: "read",
       description:
-        "Look up a place by name in the USGS names, which include places that are gone, and in OpenStreetMap",
+        "Look up a place by name: names you saved, the USGS names, which include places that are gone, and OpenStreetMap",
       arguments: FindPlace,
       execute: findPlace,
+    },
+    how_far: {
+      kind: "read",
+      description:
+        "Measure the straight line between two places, to tell two names for one neighborhood from two different places",
+      arguments: HowFar,
+      execute: howFar,
+    },
+    remember_place: {
+      kind: "update",
+      description:
+        "Save a name people used that maps don't have, with where it was and who says so. find_place and how_far then know it",
+      arguments: RememberPlace,
+      execute: rememberPlace,
     },
     section_at: {
       kind: "read",

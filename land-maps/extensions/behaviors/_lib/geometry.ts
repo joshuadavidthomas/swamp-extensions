@@ -60,6 +60,15 @@ export function feetBetween(a: Point, b: Point): number {
   return Math.hypot(...plane(a).toFeet(b));
 }
 
+/** Along the globe, so it holds at any distance. */
+export function feetApart([lonA, latA]: Point, [lonB, latB]: Point): number {
+  const turn = Math.PI / 180;
+  const half = Math.sin((latB - latA) * turn / 2) ** 2 +
+    Math.cos(latA * turn) * Math.cos(latB * turn) *
+      Math.sin((lonB - lonA) * turn / 2) ** 2;
+  return 2 * 6_371_008.8 * FEET_PER_METER * Math.asin(Math.sqrt(half));
+}
+
 /** True when two sides that are not neighbors cross. */
 export function crossesItself(ring: Ring): boolean {
   const feet = ring.map(plane(ring[0]).toFeet);

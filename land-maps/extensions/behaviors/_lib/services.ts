@@ -196,7 +196,7 @@ export type Place = {
   state?: string;
   lat: number;
   lon: number;
-  source: "USGS" | "OpenStreetMap";
+  source: "USGS" | "OpenStreetMap" | "Remembered";
   id: string;
 };
 
