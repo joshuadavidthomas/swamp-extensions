@@ -42,10 +42,11 @@ weigh a record.
 7. Queue the downloads of those pages together with `queue add`, and always give
    `question`, and `fileAs` so that each is filed and read. Two readers read every
    page you file, so don't file an index, or a page the transcript shows is about
-   someone else. Two pages of one document share one record name. In `part`, say
+   someone else. Two pages of one document share one record name. If they are already two
+   records, cite the later one again with `partOf`, so that they count once. In `part`, say
    where on the page to read, never what you expect it to say: the readers see it. To
-   store a page for later, put `"read":false` in `fileAs`. It is read once a claim
-   cites it. Say who a page may be about with `"mayBeAbout":["<person ID>"]` in
+   store a page for later, put `"read":false` in `fileAs`. Print is then read when the
+   readers have nothing else to do, and handwriting once a claim cites it. Say who a page may be about with `"mayBeAbout":["<person ID>"]` in
    `fileAs`, or `record may_be_about` for one you save by hand, so the owner finds
    it on their page. It is never evidence, and neither readers nor judges see it.
 8. Carry on with other leads while those are read. When nothing is left to do

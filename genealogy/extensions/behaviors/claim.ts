@@ -5,6 +5,7 @@ import {
   type Context,
   KEEP_EVERYTHING,
   now,
+  one,
   slug,
 } from "./_lib/runtime.ts";
 import {
@@ -58,7 +59,7 @@ const SetAsideArgs = SetAside.omit({ at: true });
 
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.24.5",
+  version: "2026.12.25.1",
   description:
     "One statement, with the evidence for and against it. It counts once the judges all find it proven, or the owner signs it off.",
   globalArguments: z.object({}),
@@ -226,8 +227,17 @@ export const behavior = {
             "Say who gave the information and how they knew, as informant. If nobody can tell, it isn't informed.",
           );
         }
-        const names = all(await context.readModelData(args.record), "name")
-          .map((n) => n.id);
+        const data = await context.readModelData(args.record);
+        if (
+          args.knewThem &&
+          (one(data, "citation")?.form !== "family_testimony" ||
+            !args.informant?.trim())
+        ) {
+          throw new Error(
+            "knewThem is for family testimony. Say in informant who it was, and how they knew these people.",
+          );
+        }
+        const names = all(data, "name").map((n) => n.id);
         const missing = args.names.filter((n) => !names.includes(n));
         if (missing.length > 0) {
           throw new Error(`${args.record} has no name ${missing.join(", ")}.`);

@@ -47,6 +47,9 @@ export const Citation = z.object({
   copyOf: z.string().optional().describe(
     "Another record this was copied from. Copies count once",
   ),
+  partOf: z.string().optional().describe(
+    "Another record holding an earlier page of the same document, such as a household that runs onto the next census page. They count once",
+  ),
   visibility: z.enum(["private", "shareable"]).default("private"),
   date: StoredDate.optional(),
   place: StoredPlace.optional(),
@@ -127,6 +130,7 @@ export function readingsLeft(data: StoredRecord[]): number {
 export type Standing = {
   form: Form;
   copyOf: string | null;
+  partOf: string | null;
   /** The citation says where someone else could find it. */
   findable: boolean;
   /** What still has to happen before this record can carry a claim. */
@@ -175,6 +179,7 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
   return {
     form: citation.form,
     copyOf: citation.copyOf ?? null,
+    partOf: citation.partOf ?? null,
     findable: [citation.repository, citation.locator, citation.url]
       .some((s) => !!s?.trim()),
     problem: problemWith(),

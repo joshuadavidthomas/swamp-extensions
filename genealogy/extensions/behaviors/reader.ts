@@ -19,7 +19,7 @@ import {
   openHandouts,
   writeTask,
 } from "./_lib/handouts.ts";
-import { backoffMinutes, type Job } from "./_lib/jobs.ts";
+import { backoffMinutes } from "./_lib/jobs.ts";
 import { notifierFor } from "./_lib/notifier.ts";
 import {
   allPagesIn,
@@ -40,6 +40,7 @@ import {
   makerOf,
   ReaderSettings,
 } from "./_lib/reader_backends.ts";
+import { worthReading } from "./_lib/to_read.ts";
 
 const GlobalArgs = z.object({
   pass: z.union([z.literal(1), z.literal(2)]).describe(
@@ -51,6 +52,9 @@ type GlobalArgs = z.infer<typeof GlobalArgs>;
 
 const Work = z.object({
   most: z.number().int().min(1).max(20).default(2),
+  atOnce: z.number().int().min(1).max(6).default(1).describe(
+    "How many to read side by side. A handout reader ignores it",
+  ),
   records: z.array(z.string()).optional().describe(
     "Read these. Otherwise, whatever is waiting to be read",
   ),
@@ -126,26 +130,6 @@ export function shouldRead(
   }
   return readersNeeded(data) >= pass && readingsLeft(data) > 0 &&
     !currentReadings(data).some((r) => r.blind && nameOf(r.reader) === reader);
-}
-
-/**
- * Records to look at, most wanted first: ones the queue filed, ones a claim
- * leans on, then ones attached by hand. A bulk import is left until a claim
- * cites it.
- */
-export function worthReading(
-  jobs: Job[],
-  cited: string[],
-  records: Map<string, StoredRecord[]>,
-): string[] {
-  const attached = [...records].filter(([, data]) =>
-    all(data, "scanInfo").some((s) => s.read !== false)
-  ).map(([name]) => name);
-  const filed = jobs.flatMap(({ fileAs }) =>
-    fileAs && fileAs.read !== false ? fileAs.record : []
-  );
-  return [...new Set([...filed, ...cited, ...attached])]
-    .filter((name) => records.has(name));
 }
 
 async function closeUps(folder: string, scans: Uint8Array[], context: {
@@ -328,7 +312,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.24.4",
+  version: "2026.12.25.1",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
@@ -480,58 +464,65 @@ export const behavior = {
         );
         const fresh = new Set<Handout>();
         let read = out.length;
-        for (
-          const record of new Set(
-            args.records ?? worthReading(jobs, cited, records),
-          )
-        ) {
-          if (read >= args.most) break;
-          const data = records.get(record) ?? [];
-          if (!allPagesIn(record, jobs, states, filings, data)) continue;
-          // What we loaded doesn't show what was saved a moment ago.
-          if (justDone.has(record) || out.some((h) => h.record === record)) {
-            continue;
-          }
-          const last = await lastTry(record);
-          if (!shouldRead(data, reader, settings.pass, last, now())) continue;
-          read++;
-          try {
-            if (!handsOut) {
-              let said = "Everyone who may read this is out of usage";
-              let done = false;
-              while (!done) {
-                // Read again, as the other reader may have finished meanwhile.
-                const latest = await context.readModelData(record);
-                const [choice] = choicesFor(settings, latest, reader, spent);
-                if (!choice) throw new OutOfUsage(said);
-                const backend = backends.get(choice.model)!;
-                try {
-                  const seen = await readScan(context, backend, record, data);
-                  const allowed = choicesFor(
-                    settings,
-                    await context.readModelData(record),
-                    reader,
-                    spent,
-                  );
-                  // The other reader fell back to the same company first.
-                  if (!allowed.includes(choice)) continue;
-                  await save(record, seen, backend.sealed, choice.model);
-                  done = true;
-                } catch (error) {
-                  if (!(error instanceof OutOfUsage)) throw error;
-                  spent.add(choice.model);
-                  said = error.message;
-                }
-              }
-            } else {
-              const handout = await handOut(context, settings, record, data);
-              fresh.add(handout);
-              out.push(handout);
+        const queue = new Set(
+          args.records ?? worthReading(jobs, cited, records),
+        ).values();
+        let stopped = false;
+        const readOn = async () => {
+          for (const record of queue) {
+            if (stopped || read >= args.most) return;
+            const data = records.get(record) ?? [];
+            if (!allPagesIn(record, jobs, states, filings, data)) continue;
+            // What we loaded doesn't show what was saved a moment ago.
+            if (justDone.has(record) || out.some((h) => h.record === record)) {
+              continue;
             }
-          } catch (error) {
-            if (await saveFailure(record, error)) break;
+            const last = await lastTry(record);
+            if (!shouldRead(data, reader, settings.pass, last, now())) continue;
+            // Someone beside us may have taken the last place meanwhile.
+            if (stopped || read >= args.most) return;
+            read++;
+            try {
+              if (handsOut) {
+                const handout = await handOut(context, settings, record, data);
+                fresh.add(handout);
+                out.push(handout);
+              } else await readNow(record, data);
+            } catch (error) {
+              if (await saveFailure(record, error)) stopped = true;
+            }
           }
-        }
+        };
+        const readNow = async (record: string, data: StoredRecord[]) => {
+          let said = "Everyone who may read this is out of usage";
+          while (true) {
+            // Read again, as the other reader may have finished meanwhile.
+            const latest = await context.readModelData(record);
+            const [choice] = choicesFor(settings, latest, reader, spent);
+            if (!choice) throw new OutOfUsage(said);
+            const backend = backends.get(choice.model)!;
+            try {
+              const seen = await readScan(context, backend, record, data);
+              const makers = choicesFor(
+                settings,
+                await context.readModelData(record),
+                reader,
+                // Usage that ran out beside us doesn't spoil what we have.
+                new Set(),
+              );
+              // The other reader fell back to the same company first.
+              if (!makers.includes(choice)) continue;
+              return await save(record, seen, backend.sealed, choice.model);
+            } catch (error) {
+              if (!(error instanceof OutOfUsage)) throw error;
+              spent.add(choice.model);
+              said = error.message;
+            }
+          }
+        };
+        await Promise.all(
+          Array.from({ length: handsOut ? 1 : args.atOnce }, readOn),
+        );
         const untold = out.filter((h) => !h.told || h.toldTo !== mainThread);
         let told = false;
         try {

@@ -15,7 +15,8 @@ import {
 import { evidenceNow, votesOn } from "./_lib/trial.ts";
 import { buildView } from "./_lib/view.ts";
 import { behavior as person } from "./person.ts";
-import { shouldRead, worthReading } from "./reader.ts";
+import { worthReading } from "./_lib/to_read.ts";
+import { shouldRead } from "./reader.ts";
 import { behavior as record } from "./record.ts";
 import { buildTree, personPage } from "./tree.ts";
 

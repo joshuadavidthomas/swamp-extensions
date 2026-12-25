@@ -8,7 +8,8 @@ import { problemsIn } from "./_lib/codex.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
 import { behavior as question } from "./question.ts";
-import { type Attempt, shouldRead, worthReading } from "./reader.ts";
+import { stillToRead, worthReading } from "./_lib/to_read.ts";
+import { type Attempt, shouldRead } from "./reader.ts";
 
 const NOW = new Date();
 const minutes = (n: number) => new Date(+NOW + n * 60_000).toISOString();
@@ -195,6 +196,19 @@ Deno.test("readers find scans attached by hand, but leave a bulk import alone", 
   });
   assertEquals(worthReading([kept], [], records), ["attached", "will"]);
   assertEquals(worthReading([kept], ["cited"], records)[0], "cited");
+  // Print stored for later is read when there is time. Handwriting is not.
+  const print = item("cited", "citation", {
+    title: "A page",
+    form: "image",
+    legibility: "clear_print",
+  });
+  records.get("cited")!.push(print);
+  assertEquals(worthReading([kept], [], records), [
+    "attached",
+    "will",
+    "cited",
+  ]);
+  assertEquals(stillToRead([kept], [], records), ["cited"]);
 });
 
 Deno.test("a queued download can be stored without being read", async () => {

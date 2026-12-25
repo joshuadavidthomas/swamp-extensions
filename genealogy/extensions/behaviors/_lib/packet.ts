@@ -227,8 +227,8 @@ export function packet(
         `Marked ${e.direct ? "direct" : "indirect"}, from someone ${
           e.informed ? "" : "not known to be "
         }likely to know.${e.informant ? ` Who that was: ${e.informant}` : ""}${
-          e.answer ? ` Answer to it: ${e.answer}` : ""
-        }`,
+          e.knewThem ? " Marked as having known these people personally." : ""
+        }${e.answer ? ` Answer to it: ${e.answer}` : ""}`,
         c
           ? `**${c.title}.** ${
             [
@@ -242,8 +242,8 @@ export function packet(
             ]
               .filter(Boolean).join(". ")
           }${c.copyOf ? ` A copy of \`${c.copyOf}\`.` : ""}${
-            c.part ? ` The readers were asked for: ${c.part}.` : ""
-          }`
+            c.partOf ? ` Another page of \`${c.partOf}\`.` : ""
+          }${c.part ? ` The readers were asked for: ${c.part}.` : ""}`
           : "This record is not on file.",
         `State: ${file.records.get(e.record)?.problem ?? "read and compared"}`,
         `Scans to open: ${scans.get(e.record)?.join(", ") || "none"}`,

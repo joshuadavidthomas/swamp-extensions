@@ -42,6 +42,9 @@ export const Evidence = z.object({
   informant: z.string().optional().describe(
     "Who gave the information, and how they knew. Needed with informed",
   ),
+  knewThem: z.boolean().optional().describe(
+    "Family testimony only: whoever said it knew these people personally. Leave it out for a story passed down",
+  ),
   names: z.array(z.string()).default([]).describe(
     "IDs of the names in the record this leans on, like will-1820#m1",
   ),
@@ -198,25 +201,39 @@ export function problemsWith(
   return problems;
 }
 
+/** The document a record belongs to. Copies and further pages aren't new ones. */
+export function wholeOf(record: string, records: Records): string {
+  const seen = new Set<string>();
+  for (let at = record;;) {
+    seen.add(at);
+    const standing = records.get(at);
+    const next = standing?.copyOf ?? standing?.partOf;
+    if (!next || seen.has(next)) return at;
+    at = next;
+  }
+}
+
 function provenProblems(
   { searched, rivals, unread }: Case,
   usable: Evidence[],
   records: Records,
 ): string[] {
-  // What a relative told us reaches probable at most.
-  const written = usable.filter((e) =>
-    records.get(e.record)?.form !== "family_testimony"
+  const told = (e: Evidence) =>
+    records.get(e.record)?.form === "family_testimony";
+  // A relative who knew the people counts. A story passed down reaches probable.
+  const weighed = usable.filter((e) => !told(e) || e.knewThem);
+  const documents = weighed.filter((e) => records.get(e.record)?.findable);
+  const stated = documents.some((e) =>
+    e.direct && e.informed && (!told(e) || !!e.informant?.trim())
   );
-  const documents = written.filter((e) => records.get(e.record)?.findable);
-  const stated = documents.some((e) => e.direct && e.informed);
   const originals = new Set(
-    documents.map((e) => records.get(e.record)?.copyOf ?? e.record),
+    documents.filter((e) => !told(e)).map((e) => wholeOf(e.record, records)),
   );
   const problems: string[] = [];
   if (!stated && originals.size < 2) {
     problems.push(
       "Proven needs a record that states this outright, made by someone likely to know, or at least two independent originals.",
-      ...written.filter((e) => !documents.includes(e)).map((e) =>
+      ...weighed.filter((e) => !documents.includes(e)).map((e) =>
         `${e.record}: its citation doesn't say where to find it, so it can't count here. Add a repository, locator or url.`
       ),
     );

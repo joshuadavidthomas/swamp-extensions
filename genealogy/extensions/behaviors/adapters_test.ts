@@ -426,7 +426,8 @@ async function handedOut(
       );
     },
   } as unknown as Parameters<typeof reader.methods.work.execute>[1];
-  const run = () => reader.methods.work.execute({ most: 1 }, context);
+  const run = () =>
+    reader.methods.work.execute({ most: 1, atOnce: 1 }, context);
   try {
     await work({
       folder,
@@ -890,4 +891,47 @@ Deno.test("a Fold3 file is known by the title of its page", () => {
   assertEquals(namedAfter("image - 2026-12-24T051209.735.jpg", card), false);
   const page = "Example, Ann - Page 1 - US, Civil War Service Records - Fold3";
   assertEquals(namedAfter("Example Ann - Page 1.jpg", page), true);
+});
+
+Deno.test("a reader reads several scans side by side, each once, and no more than asked", async () => {
+  const names = ["a", "b", "c", "d", "e"];
+  const failed: string[] = [];
+  let [now, most] = [0, 0];
+  const context = {
+    globalArgs: { pass: 1, provider: "command", command: ["x"], model: "m-1" },
+    definition: { name: "reader-1" },
+    signal,
+    repoDir: "/family",
+    queryData: (predicate: string) =>
+      Promise.resolve(
+        predicate.includes("/record")
+          ? names.flatMap((n) => [
+            item(n, "citation", { title: "A page", form: "image" }),
+            item(n, "scanInfo", { file: "a.jpg" }),
+          ])
+          : [],
+      ),
+    extensionFile: (path: string) => path,
+    dataRepository: {
+      // A scan that has gone missing, so nothing has to be really read.
+      getContent: async () => {
+        most = Math.max(most, ++now);
+        await new Promise((done) => setTimeout(done, 5));
+        now--;
+        return null;
+      },
+    },
+    readResource: () => Promise.resolve(null),
+    readModelData: () => Promise.resolve([]),
+    writeResource: (_: string, name: string) => {
+      failed.push(name);
+      return Promise.resolve({ name });
+    },
+  } as unknown as Parameters<typeof reader.methods.work.execute>[1];
+  await reader.methods.work.execute({ most: 4, atOnce: 3 }, context);
+  assertEquals(most, 3);
+  assertEquals(
+    failed.sort(),
+    ["attempt-a", "attempt-b", "attempt-c", "attempt-d"],
+  );
 });

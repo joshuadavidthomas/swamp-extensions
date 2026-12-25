@@ -191,6 +191,24 @@ Deno.test("proven needs an informed direct record or two originals, that can be 
     const told = [evidence(record, { direct: true, informed: true })];
     assertEquals(check(told, { searched }), false, record);
   }
+  // A letter counts when its writer knew the people, and we know who wrote it.
+  const letter = (over = {}) => [
+    evidence("letter", {
+      direct: true,
+      informed: true,
+      knewThem: true,
+      informant: "A brother, who grew up with them",
+      ...over,
+    }),
+  ];
+  assertEquals(check(letter(), { searched }), true);
+  assertEquals(check(letter(), { searched, unread: ["will"] }), false);
+  assertEquals(check(letter({ informant: " " }), { searched }), false);
+  assertEquals(check(letter({ direct: false }), { searched }), false);
+  assertEquals(
+    check([...letter({ direct: false }), evidence("r1")], { searched }),
+    false,
+  );
   assertEquals(check([evidence("r1"), evidence("lost")], { searched }), false);
   assertEquals(check(two, { searched: "x" }), true);
   assertEquals(check(two), false);
@@ -202,21 +220,27 @@ Deno.test("proven needs an informed direct record or two originals, that can be 
   );
 });
 
-Deno.test("copies of one record count once", () => {
-  const f = file(
-    {
-      claims: [claim(
-        "father",
-        "c",
-        "p",
-        evidence("r1"),
-        evidence("copy"),
-        argued({ confidence: "proven", searched: "x" }),
-      )],
-    },
-    records([["copy", [cite({ copyOf: "r1" }), ...good.slice(1)]]]),
-  );
-  assertEquals(problemsWith(f.claims[0], f.records).length > 0, true);
+Deno.test("copies of one record, or two pages of it, count once", () => {
+  const holds = (over: Record<string, unknown>) => {
+    const f = file(
+      {
+        claims: [claim(
+          "father",
+          "c",
+          "p",
+          evidence("r1"),
+          evidence("other"),
+          argued({ confidence: "proven", searched: "x" }),
+        )],
+      },
+      records([["other", [cite(over), ...good.slice(1)]]]),
+    );
+    return problemsWith(f.claims[0], f.records).length === 0;
+  };
+  assertEquals(holds({}), true);
+  assertEquals(holds({ copyOf: "r1" }), false);
+  assertEquals(holds({ partOf: "r1" }), false);
+  assertEquals(holds({ partOf: "other" }), true);
 });
 
 Deno.test("a name that was ruled out can't support a claim about that person", () => {

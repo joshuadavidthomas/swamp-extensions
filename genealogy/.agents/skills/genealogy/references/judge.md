@@ -43,7 +43,10 @@ To look further into what we hold, use:
 
 - Does each record really say what the claim says it says?
 - Is this the same person, or only the same name? Who else could it be?
-- Are two of the records copies of one another?
+- Are two of the records copies of one another, or two pages of one document? A
+  household that runs onto the next census page is one record.
+- Is a relative's letter marked `knewThem`? It can prove a link on its own, so check
+  that the writer really knew these people, and wasn't passing on a story.
 - Was each reader sealed? One that could have looked elsewhere was only told not to.
   Check its reading against the scan yourself.
 - Who gave the information, and could they have known? Be strict about evidence

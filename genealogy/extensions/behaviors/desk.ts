@@ -1,3 +1,4 @@
+import { stillToRead } from "./_lib/to_read.ts";
 import { z } from "npm:zod@4";
 import {
   all,
@@ -65,6 +66,9 @@ const Summary = Review.extend({
     "Scans waiting for an agent. Start one for each task file, unless one is already on it",
   ),
   toOrder: z.array(z.string()).describe("Records only a person can get"),
+  toRead: z.number().default(0).describe(
+    "Scans no reader has got to, or that need a second one",
+  ),
   toSettle: z.array(z.string()).describe("Records with readings to compare"),
   problems: z.array(z.string()),
   pauses: z.array(z.string()),
@@ -85,6 +89,9 @@ const query = <G>(context: Context<G>, type: string) =>
   context.queryData(
     `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
   );
+
+/** This many unread scans means the readers aren't keeping up. */
+const PILE = 40;
 
 /** What to tell someone who has been away. */
 export function newsSince(
@@ -162,7 +169,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.8",
+  version: "2026.12.25.1",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -263,6 +270,15 @@ export const behavior = {
           return a.gaveUp && String(a.at) > since &&
             !(data && one(data, "citation") && readingsLeft(data) === 0);
         }).map((a) => `${a.record} couldn't be read: ${a.error}`);
+        const toRead = stillToRead(
+          jobs,
+          tree.claims.flatMap((c) => c.evidence.map((e) => e.record)),
+          tree.recordData,
+        ).length;
+        // Worded without the number, or every look would count as news.
+        const pileUp = toRead > PILE
+          ? [`More than ${PILE} scans are waiting to be read. See toRead.`]
+          : [];
         const lists = reviewLists(tree);
         const bare = new Set(
           tree.claims.filter((c) => c.evidence.length === 0).map((c) => c.name),
@@ -286,6 +302,7 @@ export const behavior = {
             ),
             ...unfiled,
             ...unread,
+            ...pileUp,
           ],
         };
         const { maxInvestigations } = DeskSettings.parse(context.globalArgs);
@@ -330,6 +347,7 @@ export const behavior = {
             toOrder: all(asked, "toGet").filter((t) =>
               !t.outcome && ["order", "in_person"].includes(String(t.access))
             ).map((t) => `${t.what} (${t.where})`),
+            toRead,
             toSettle: [...tree.records].filter(([, r]) =>
               r?.problem === UNCOMPARED
             ).map(([name]) => name),

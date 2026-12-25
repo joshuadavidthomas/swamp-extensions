@@ -12,7 +12,7 @@ A conclusion is proven only when all five are met.
 |---|---|---|
 | Reasonably exhaustive research | Saves every search, won't let a question go cold while leads or sites are left, and wants a search and a note of it before anything is proven | Deciding which records could answer this, for this place and time |
 | Complete, accurate citations | Keeps the citation with the scan, and won't count a record nobody could find again | Giving enough for a stranger to find the same page |
-| Analysis and correlation | Compares two blind readings of handwriting, and counts copies of one record once | Checking the named informant really could know, and comparing records with each other |
+| Analysis and correlation | Compares two blind readings of handwriting, and counts copies and pages of one record once | Checking the named informant really could know, and comparing records with each other |
 | Conflicts resolved | Won't prove a claim with an unanswered contradiction, a possible rival or an unread record that is listed | Finding the conflicts and rivals, and listing them |
 | A written conclusion | Keeps the argument with the claim | Reasoning that someone else could follow and check |
 
@@ -37,7 +37,10 @@ Judge each layer by itself. A good answer to one says nothing about the others.
 
 Family testimony is sorted the same way. A person's own knowledge of their parents is
 firsthand, like a will naming a son. What they were told about people nobody living knew
-is secondary, and needs records.
+is secondary, and needs records. A letter by a relative who knew the people counts as a
+direct statement even after everyone in it has died: cite it with `informed`, `knewThem`
+and an `informant` that says how they knew. A story that was passed down reaches
+`probable` at most.
 
 Look at neighbors, witnesses, bondsmen and in-laws too. They often tell apart two people
 with one name, and lead to the record that names a parent.
