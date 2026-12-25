@@ -92,6 +92,11 @@ return await page.evaluate(() => {
 
 /** The site refuses the 31st in an hour. A few are left for the owner. */
 const DOWNLOADS_AN_HOUR = 27;
+/**
+ * One to two minutes between requests. Hundreds of searches a few seconds apart
+ * got us refused for the rest of the day.
+ */
+const PACE = { search: 60, download: 60 };
 
 const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
@@ -113,7 +118,7 @@ return { loaded, title, text: (await text()).slice(-3000), answers };`;
 
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
-  version: "2026.12.24.5",
+  version: "2026.12.25.1",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),
@@ -139,6 +144,7 @@ export const behavior = {
           { text, place, from, to },
           url,
           () => browse(searchScript(url.href, args.limit), context.signal),
+          PACE,
         );
       },
     },
@@ -151,6 +157,7 @@ export const behavior = {
         // Such as Example_Times_1910_03_10_7.jpg
         const named = /_\d{4}_\d{2}_\d{2}_/;
         return download(context, args, url, downloadScript(url), named, {
+          pace: PACE,
           perHour: DOWNLOADS_AN_HOUR,
         });
       },
