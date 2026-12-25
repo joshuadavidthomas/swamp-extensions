@@ -750,6 +750,42 @@ Deno.test("sites use whichever browser is named, and a closed one costs no try",
   }
 });
 
+Deno.test("a site that sends the browser off to sign in is paused, not tried again", async () => {
+  const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  let error = "";
+  DRIVERS.fake = {
+    downloadsFolder: () => join("/", "fake"),
+    isOffline: () => false,
+    run: () => Promise.reject(new Error(error)),
+  };
+  const saved: Record<string, Data> = {};
+  try {
+    Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
+    error =
+      "The page navigated to https://ident.example.org/en/identity/login/?state=https://example.org/a while eval ran";
+    await familysearch.methods.open_page.execute(
+      { ark: "3:1:AAAA-BBBB", again: false },
+      {
+        signal,
+        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+        writeResource: (_: string, name: string, data: Data) => {
+          saved[name] = data;
+          return Promise.resolve({ name });
+        },
+      } as unknown as Context,
+    );
+    assertEquals(saved["hold-search"].reason, "The site said: Sign in");
+    // An address that only mentions a login elsewhere is an ordinary mistake.
+    error =
+      "The page navigated to https://example.org/a?next=/login while eval ran";
+    await assertRejects(() => browse("", signal), Error, "navigated");
+  } finally {
+    delete DRIVERS.fake;
+    if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
+  }
+});
+
 Deno.test("everyone who asks a site for something waits out the same rest", async () => {
   const saved: Record<string, Data> = {};
   const context = {

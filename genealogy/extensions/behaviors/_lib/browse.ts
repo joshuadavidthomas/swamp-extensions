@@ -99,6 +99,24 @@ const answersTo = async (press, site, wait = 4000) => {
   return [...answers, ...tabs].slice(-20);
 };`;
 
+/**
+ * What a page script returns when the site sends the browser off to sign in. The
+ * script is lost with its page, so without this it looks like a broken page.
+ */
+const SIGNED_OUT = {
+  loaded: false,
+  total: null,
+  hits: [],
+  ark: "",
+  image: "",
+  title: "",
+  text: "Sign in",
+};
+const sentToSignIn = (error: string) =>
+  /navigated to https?:\/\/[^\s?]*\/(?:login|log-in|signin|sign-in)\b/i.test(
+    error,
+  );
+
 /** Run a page script in whichever browser is set up. */
 export async function browse(
   code: string,
@@ -111,6 +129,7 @@ export async function browse(
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error);
     if (isOffline(said)) throw new Error(`The ${OFFLINE}: ${said}`);
+    if (sentToSignIn(said)) return SIGNED_OUT;
     throw error;
   }
 }
