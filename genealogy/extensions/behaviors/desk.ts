@@ -140,7 +140,11 @@ async function file<G>(
   }
   // What was said before stands, since somebody may have corrected it.
   if (mayBeAbout && !one(record, "mayBeAbout")) {
-    const error = await run("may_be_about", { people: mayBeAbout, by: job.by });
+    const error = await run("may_be_about", {
+      people: mayBeAbout,
+      by: job.by,
+      evenIfUnknown: true,
+    });
     if (error) return error;
   }
   return await run("attach", { download: { site: job.site, id }, read });
@@ -158,7 +162,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.24.7",
+  version: "2026.12.24.8",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,

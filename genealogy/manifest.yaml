@@ -1,6 +1,6 @@
 manifestVersion: 1
 name: "@josh/genealogy"
-version: "2026.12.24.28"
+version: "2026.12.24.29"
 license: MIT
 minSwampVersion: "20261026.182207.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
@@ -9,7 +9,8 @@ paths:
 description: |
   Genealogy with proof. Agents draft people, records and claims. A claim joins
   the tree only when its evidence passes the rules, and either judges from
-  different companies all find it proven or the family signs it off.
+  different companies all find it proven or the family signs it off. Stories
+  are kept beside them, and are never evidence.
 
   One repository holds the whole family, and its tree can start from anyone.
   The Family Tree app shows it, the evidence behind every link and the
@@ -43,6 +44,7 @@ behaviors:
   - extensions/behaviors/reader.ts
   - extensions/behaviors/desk.ts
   - extensions/behaviors/bulk.ts
+  - extensions/behaviors/chronicle.ts
 apps:
   - extensions/apps/family-tree
 skills:

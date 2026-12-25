@@ -15,7 +15,7 @@ export const Kind = z.enum([
 export const Statement = z.object({
   kind: Kind,
   subject: z.string().describe(
-    'A person, such as "ann-example". For is and is_not, a name in a record, such as "barren-1820#m1"',
+    'A person, such as "ann-example". For is and is_not, a name in a record, such as "will-1820#m1"',
   ),
   object: z.string().optional().describe("The other person"),
   fact: z.string().optional().describe('e.g. "died November 1849"'),
@@ -27,7 +27,7 @@ export const Statement = z.object({
   else need(!!s.object, "This claim needs the other person.");
   need(
     /#m\d+$/.test(s.subject) === (s.kind === "is" || s.kind === "is_not"),
-    "Only is and is_not start from a name in a record, like barren-1820#m1.",
+    "Only is and is_not start from a name in a record, like will-1820#m1.",
   );
 });
 export type Statement = z.infer<typeof Statement>;
@@ -43,7 +43,7 @@ export const Evidence = z.object({
     "Who gave the information, and how they knew. Needed with informed",
   ),
   names: z.array(z.string()).default([]).describe(
-    "IDs of the names in the record this leans on, like barren-1820#m1",
+    "IDs of the names in the record this leans on, like will-1820#m1",
   ),
   says: z.string().min(1).describe("What the record says about this"),
   answer: z.string().optional().describe(

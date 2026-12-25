@@ -77,9 +77,9 @@ Deno.test("a name is found in either order and old spellings, not by surname alo
   assertEquals(mention("Lowe, Anne, widow", ["Ann Low"]) !== null, true);
   assertEquals(mention("John Low and Ann Reed", ["Ann Low"]), null);
   assertEquals(mention("Ruth Carter", ["Ruth"]), null);
-  assertEquals(mention("Lydia, who had one", ["Lettie Huitt"]), null);
+  assertEquals(mention("Nada, who had one", ["Nettie Hadow"]), null);
   assertEquals(
-    mention("aunt Letty B. Hewitt", ["Lettie Huitt"]) !== null,
+    mention("aunt Netty B. Hatto", ["Nettie Hadow"]) !== null,
     true,
   );
 });

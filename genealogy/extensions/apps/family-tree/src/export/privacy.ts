@@ -4,24 +4,18 @@ import type { Event, Profile } from "../data/stored.ts";
 const LONGEST_LIFE = 110;
 export type Why = "living" | "private" | "unclear";
 
-const years = (date = "") =>
-  [...date.matchAll(/(?<!\d)(1[0-9]{3}|20[0-9]{2})(?!\d)/g)].map((m) =>
-    Number(m[0])
-  );
-
 /** Flags can be left at their default, so the dates have to agree with them. */
 function surelyDead(events: Event[], now: Date): boolean {
   const of = (...types: string[]) =>
     events.filter((e) => types.includes(e.type.toLowerCase().trim()));
   if (of("death", "burial").some((e) => e.date || e.place)) return true;
   const long = now.getFullYear() - LONGEST_LIFE;
-  const born = of("birth", "baptism").flatMap((e) => years(e.date));
+  const born = of("birth", "baptism").flatMap((e) => e.years);
   if (born.length > 0) return Math.max(...born) < long;
   // The latest year in a date such as "between 1840 and 1950" is what counts.
-  return events.some((e) => {
-    const found = years(e.date);
-    return found.length > 0 && Math.max(...found) < long;
-  });
+  return events.some(({ years }) =>
+    years.length > 0 && Math.max(...years) < long
+  );
 }
 
 /**
@@ -45,7 +39,9 @@ export function whyHidden(
 }
 
 const words = (text: string) =>
-  text.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
+  // "Ann's" is Ann, and "O'Neil" is one word.
+  text.normalize("NFKD").replace(/['’]s\b/gi, "")
+    .replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
     .match(/\p{L}+/gu) ?? [];
 const NOT_NAMES = new Set(
   "mr mrs miss ms dr rev col capt jr sr ii iii iv the of unknown wife husband widow son daughter child mother father".split(" "),

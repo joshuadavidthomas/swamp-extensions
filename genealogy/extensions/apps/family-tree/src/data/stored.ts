@@ -7,12 +7,35 @@ export type Stored = {
 };
 type Fields = Record<string, unknown>;
 
+export type Participant = { person?: string; nameRef?: string; role: string };
+/** As the app shows it, whether it was saved in the old shape or the new. */
 export type Event = {
   type: string;
+  /** What sort: a draft card, say. */
+  label?: string;
+  /** In the words it was given in. */
   date?: string;
+  /** Where it goes on a timeline: YYYY, YYYY-MM or YYYY-MM-DD. */
+  sort?: string;
+  /** Every year the date mentions or stands for. */
+  years: number[];
   place?: string;
   note?: string;
-  record?: string;
+  records: string[];
+  participants: Participant[];
+};
+export type Story = {
+  name: string;
+  title: string;
+  kind: string;
+  date?: string;
+  sort?: string;
+  place?: string;
+  people: string[];
+  records: string[];
+  visibility: string;
+  body: string;
+  by: string;
 };
 export type Profile = {
   name: string;
@@ -84,6 +107,10 @@ export type Citation = {
   visibility?: string;
   date?: string;
   place?: string;
+  /** What the document is, and what else it holds. */
+  category?: string;
+  tags?: string[];
+  summary?: string;
   repository?: string;
   locator?: string;
   url?: string;
@@ -142,7 +169,92 @@ export function byOwner(data: Stored[]): Map<string, Stored[]> {
   return owners;
 }
 
-export const readProfile = (data: Stored[]) => one<Profile>(data, "profile");
+const text = (value: unknown) =>
+  typeof value === "string" && value ? value : undefined;
+const texts = (value: unknown) =>
+  Array.isArray(value) ? value.flatMap((v) => text(v) ?? []) : [];
+
+/** A date or place in its own words. It used to be only the words. */
+export const rawOf = (stored: unknown): string | undefined =>
+  text(stored) ?? text((stored as Fields | null | undefined)?.raw);
+
+const YEAR = /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/g;
+function readDate(stored: unknown): Pick<Event, "date" | "sort" | "years"> {
+  const date = rawOf(stored);
+  const { sort, start, end } = (stored ?? {}) as Record<string, unknown>;
+  const said = (date?.match(YEAR) ?? []).map(Number);
+  const meant = [start, end].flatMap((part) => {
+    const year = (part as Fields | undefined)?.year;
+    return typeof year === "number" ? [year] : [];
+  });
+  return {
+    date,
+    sort: text(sort) ??
+      (date && /^\d{4}(-\d\d){0,2}$/.test(date) ? date : said[0]?.toString()),
+    years: [...new Set([...said, ...meant])],
+  };
+}
+
+export function readEvent(stored: unknown): Event {
+  const e = (stored ?? {}) as Fields;
+  return {
+    type: text(e.type) ?? "event",
+    label: text(e.label),
+    ...readDate(e.date),
+    place: rawOf(e.place),
+    note: text(e.note),
+    records: [...new Set([...texts(e.records), ...texts([e.record])])],
+    participants: Array.isArray(e.participants)
+      ? e.participants as Participant[]
+      : [],
+  };
+}
+
+/** Earliest first. What has no date goes last. */
+export const inOrder = <T extends { sort?: string }>(items: T[]): T[] =>
+  [...items].sort((a, b) =>
+    (a.sort ?? "9999").localeCompare(b.sort ?? "9999")
+  );
+
+export function readProfile(data: Stored[]): Profile | null {
+  const profile = one<Fields>(data, "profile");
+  return profile && {
+    ...profile as Profile,
+    events: Array.isArray(profile.events) ? profile.events.map(readEvent) : [],
+  };
+}
+
+export const readStories = (data: Stored[]): Story[] =>
+  inOrder(
+    data.filter((d) => d.specName === "story" && d.content !== null &&
+      typeof d.content === "object").map((d): Story => {
+        const s = d.content as Fields;
+        const { date, sort } = readDate(s.date);
+        return {
+          name: d.name,
+          title: text(s.title) ?? d.name,
+          kind: text(s.kind) ?? "",
+          date,
+          sort,
+          place: rawOf(s.place),
+          people: texts(s.people),
+          records: texts(s.records),
+          visibility: text(s.visibility) ?? "private",
+          body: text(s.body) ?? "",
+          by: text(s.by) ?? "",
+        };
+      }),
+  );
+
+function readCitation(data: Stored[]): Citation | null {
+  const citation = one<Fields>(data, "citation");
+  return citation && {
+    ...citation as Citation,
+    date: rawOf(citation.date),
+    place: rawOf(citation.place),
+  };
+}
+
 export const readTreeChecks = (data: Stored[]) =>
   all<TreeCheck>(data, "treeCheck").sort((a, b) => b.at.localeCompare(a.at));
 
@@ -187,7 +299,7 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
     }));
   return {
     name,
-    citation: one<Citation>(data, "citation"),
+    citation: readCitation(data),
     scans: [
       ...scans("scanInfo", "scan", false),
       ...scans("workingCopy", "working-scan", true),

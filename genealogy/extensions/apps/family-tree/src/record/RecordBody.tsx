@@ -23,6 +23,7 @@ export function RecordBody(
     );
   }
   const { citation: c, scans, readings, settlement, dispute, people } = record;
+  const holds = [c.category, ...c.tags ?? []].filter((w) => w !== undefined);
   const where = [c.date, c.place, c.repository, c.locator].filter(Boolean);
   return (
     <div className="grid gap-2 text-sm">
@@ -44,6 +45,12 @@ export function RecordBody(
           {[upper(words(c.form)), ...where].join(", ")}
           {c.copyOf && <>. A copy of <code>{c.copyOf}</code></>}
         </p>
+        {holds.length > 0 && (
+          <p className="text-muted-foreground">
+            {upper([...new Set(holds)].map(words).join(", "))}
+          </p>
+        )}
+        {c.summary && <p>{c.summary}</p>}
         {c.note && <p>{c.note}</p>}
       </div>
       {(problem || dispute) && (

@@ -24,6 +24,7 @@ import {
   Review,
   reviewLists,
 } from "./_lib/file.ts";
+import { eventsOf, inOrder, titleOf } from "./_lib/domain/events.ts";
 import { buildView, View } from "./_lib/view.ts";
 
 const GlobalArgs = z.object({
@@ -247,9 +248,18 @@ export function personPage(file: File, person: string): string {
   const profile = one(data, "profile") ?? { name: person };
   const lines = [`# ${profile.name}`, ""];
   if (profile.story) lines.push(String(profile.story), "");
-  for (const e of (profile.events ?? []) as Record<string, string>[]) {
-    const detail = [e.date, e.place, e.note].filter(Boolean).join(" · ");
-    lines.push(`- **${e.type}:** ${detail}${e.record ? ` (${e.record})` : ""}`);
+  for (const e of inOrder(eventsOf(profile))) {
+    const others = e.participants.map((p) =>
+      `${p.person ? nameOf(file, p.person) : p.nameRef}, ${p.role}`
+    );
+    const detail = [
+      e.date?.raw,
+      e.place?.raw,
+      e.note,
+      others.length > 0 && `With ${others.join("; ")}`,
+    ].filter(Boolean).join(" · ");
+    const from = e.records.length > 0 ? ` (${e.records.join(", ")})` : "";
+    lines.push(`- **${titleOf(e)}:** ${detail}${from}`);
   }
   for (const claim of file.claims) {
     const { subject, object, kind } = claim.statement;
@@ -304,7 +314,7 @@ export function personPage(file: File, person: string): string {
 
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.24.6",
+  version: "2026.12.24.7",
   description:
     "The tree, worked out from approved claims, with drafts, the review list and the dead ends of every root.",
   globalArguments: GlobalArgs,

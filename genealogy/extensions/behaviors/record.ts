@@ -8,9 +8,12 @@ import {
   sha256,
   slug,
 } from "./_lib/runtime.ts";
+import { upgradeCitation } from "./_lib/domain/upgrade.ts";
+import { checkNamed } from "./_lib/on_file.ts";
 import { isRecording, scanType } from "./_lib/scan.ts";
 import {
   Citation,
+  Cite,
   currentReadings,
   MayBeAbout,
   Reading,
@@ -28,7 +31,7 @@ const Scan = z.object({
   at: z.string(),
 });
 const Name = z.object({
-  id: z.string().describe("Permanent, such as barren-1820#m1"),
+  id: z.string().describe("Permanent, such as will-1820#m1"),
   name: z.string().describe("As written"),
   role: z.string().describe("head of household, witness, enslaved, heir, ..."),
   details: z.string().default("").describe("Age, place, relationship given"),
@@ -59,7 +62,11 @@ const Attach = z.object({
 const Read = Reading.omit({ at: true });
 const Settle = Settlement.omit({ at: true });
 const DisputeArgs = Dispute.omit({ at: true });
-const MayBeAboutArgs = MayBeAbout.omit({ at: true });
+const MayBeAboutArgs = MayBeAbout.omit({ at: true }).extend({
+  evenIfUnknown: z.boolean().default(false).describe(
+    "Keep IDs that nobody on file has yet. The desk gives this, so that a wrong one never holds up a download",
+  ),
+});
 const ListNames = z.object({
   names: z.array(Name.omit({ id: true })).min(1),
 });
@@ -102,7 +109,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
@@ -160,8 +167,8 @@ export const behavior = {
     cite: {
       kind: "update",
       description: "Record what the document is and where it is held",
-      arguments: Citation,
-      execute: async (args: z.infer<typeof Citation>, context: Context) => {
+      arguments: Cite,
+      execute: async (args: z.infer<typeof Cite>, context: Context) => {
         const data = await context.readModelData(context.definition.name);
         refuseToShareTheLiving(
           context,
@@ -172,6 +179,21 @@ export const behavior = {
           dataHandles: [
             await context.writeResource("citation", "citation", args),
           ],
+        };
+      },
+    },
+    upgrade: {
+      kind: "update",
+      description:
+        "Save an old date and place in today's shape. Changes nothing else, and does nothing the second time",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => {
+        const stored = await context.readResource("citation");
+        const better = stored && upgradeCitation(stored);
+        return {
+          dataHandles: better
+            ? [await context.writeResource("citation", "citation", better)]
+            : [],
         };
       },
     },
@@ -186,6 +208,9 @@ export const behavior = {
       ) => {
         if (!await context.readResource("citation")) {
           throw new Error("Cite the record before saying who it may be about.");
+        }
+        if (!args.evenIfUnknown) {
+          await checkNamed(context, { people: args.people });
         }
         return {
           dataHandles: [

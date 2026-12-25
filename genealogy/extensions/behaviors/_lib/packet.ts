@@ -2,6 +2,7 @@ import { type Claim } from "./claim_rules.ts";
 import { describe, type File, nameOf } from "./file.ts";
 import { pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
+import { rawOf } from "./domain/raw.ts";
 import { Citation, currentReadings } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
@@ -230,7 +231,15 @@ export function packet(
         }`,
         c
           ? `**${c.title}.** ${
-            [c.form, c.date, c.place, c.repository, c.locator, c.url, c.note]
+            [
+              c.form,
+              rawOf(c.date),
+              rawOf(c.place),
+              c.repository,
+              c.locator,
+              c.url,
+              c.note,
+            ]
               .filter(Boolean).join(". ")
           }${c.copyOf ? ` A copy of \`${c.copyOf}\`.` : ""}${
             c.part ? ` The readers were asked for: ${c.part}.` : ""

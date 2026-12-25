@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { siteDate } from "./_lib/domain/dates.ts";
 import { count, page, words } from "./_lib/html.ts";
 import { type Ask, session, textOf } from "./_lib/http.ts";
 import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
@@ -150,10 +151,15 @@ async function catalog(
   };
 }
 
+/** The Catalog writes a year as its first or last day. It rarely knows more. */
+const dateOf = (span: string) =>
+  siteDate(span, span.replace(/-(?:01-01|12-31)\b/g, ""));
+
 export const catalogHit = (r: CatalogRecord) => ({
   id: r.naId,
   title: r.title,
   url: recordUrl(r.naId),
+  date: dateOf(spanOf(r)),
   preview: [
     r.levelOfDescription,
     spanOf(r),
@@ -457,7 +463,7 @@ function searchPeople(
 
 export const behavior = {
   type: "@josh/genealogy/national-archives",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "The United States National Archives: its Catalog, and its databases of people such as NUMIDENT and army enlistments.",
   globalArguments: Settings,

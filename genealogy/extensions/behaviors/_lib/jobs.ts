@@ -1,13 +1,19 @@
 import { z } from "npm:zod@4";
 import { OFFLINE } from "./browse.ts";
+import { readDate } from "./domain/dates.ts";
+import { readPlace } from "./domain/places.ts";
 import { Citation, MayBeAbout } from "./record_rules.ts";
 import type { StoredRecord } from "./runtime.ts";
 import { SITES } from "./sites.ts";
 
+/** As they were given. What can't be read is kept as words, and holds up nothing. */
+const Words = z.union([z.string(), z.looseObject({ raw: z.string() })]);
 /** Turn a finished download into a record. Leave out what we don't know. */
 export const FileAs = Citation.omit({ form: true }).extend({
+  date: Words.transform(readDate).optional(),
+  place: Words.transform(readPlace).optional(),
   record: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe(
-    "Name for the new record, such as barren-1820",
+    "Name for the new record, such as will-1820",
   ),
   mayBeAbout: MayBeAbout.shape.people.optional().describe(
     "IDs of the people it may be about, so it shows on their pages. Never evidence",

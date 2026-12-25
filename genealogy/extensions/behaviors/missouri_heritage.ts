@@ -1,4 +1,6 @@
 import { z } from "npm:zod@4";
+import { readDate, siteDate } from "./_lib/domain/dates.ts";
+import { readPlace } from "./_lib/domain/places.ts";
 import { choose, count, labelled, lines, page, words } from "./_lib/html.ts";
 import { type Ask, type Form, session, textOf } from "./_lib/http.ts";
 import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
@@ -114,6 +116,13 @@ const names = (s: Search): Form => ({
 });
 const years = (value?: number) => value === undefined ? "" : String(value);
 
+/** "May _, 1941" is a day nobody could read. */
+const dateOn = (said = "") => siteDate(said, said.replace(/ _+,/, ""));
+const placeOn = (county = "") =>
+  !county || /^(none given|unknown)\b/i.test(county)
+    ? undefined
+    : readPlace(`${county}, Missouri`);
+
 /** The register of a birth or death before the state kept certificates. */
 const early = (what: "Birth" | "Death"): Collection => ({
   path: "BirthDeath",
@@ -158,6 +167,8 @@ const COLLECTIONS: Record<
         id: `deaths/${picture ?? `${number}-${row["Date of Death"]}`}`,
         title: row.Name,
         url: link?.href ?? `${HOST}/DeathCertificates`,
+        date: dateOn(row["Date of Death"]),
+        place: placeOn(row.County),
         preview: plain([
           row["Date of Death"],
           row.County,
@@ -215,6 +226,8 @@ const COLLECTIONS: Record<
         people.length > 3 ? ` and ${people.length - 3} more` : ""
       }`,
       url: link?.href ?? HOST,
+      date: readDate(row.Year),
+      place: placeOn(row.County),
       preview: plain([
         row.County,
         row.Year,
@@ -363,7 +376,7 @@ async function pictureOf(ask: Ask, id: string, signal: AbortSignal) {
 
 export const behavior = {
   type: "@josh/genealogy/missouri-heritage",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "The Missouri State Archives online: death certificates, earlier births and deaths, soldiers and land.",
   globalArguments: z.object({}),

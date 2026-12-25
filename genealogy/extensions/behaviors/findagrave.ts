@@ -1,5 +1,7 @@
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
+import { readDate, siteDate } from "./_lib/domain/dates.ts";
+import { StoredPlace } from "./_lib/domain/places.ts";
 import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
@@ -53,14 +55,20 @@ const GetPhoto = z.object({
 });
 
 const Place = z.object({ asked: z.string(), id: z.string(), name: z.string() });
+/** An age may follow: "4 Jul 1899 (aged 72)". It stays in the words. */
+const DateOn = z.unknown().transform((said) =>
+  typeof said === "string"
+    ? siteDate(said, said.replace(/ \(aged .*\)$/, ""))
+    : readDate(said)
+).optional();
 const Memorial = z.object({
   id: z.string(),
   url: z.string(),
   name: z.string(),
-  born: z.string(),
-  bornAt: z.string(),
-  died: z.string(),
-  diedAt: z.string(),
+  born: DateOn,
+  bornAt: StoredPlace.optional(),
+  died: DateOn,
+  diedAt: StoredPlace.optional(),
   cemetery: z.string(),
   cemeteryUrl: z.string(),
   plot: z.string(),
@@ -293,7 +301,7 @@ export function searchUrl(
 
 export const behavior = {
   type: "@josh/genealogy/findagrave",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "Search Find a Grave, open memorials and save photos, in your own browser.",
   globalArguments: z.object({}),

@@ -1,4 +1,4 @@
-import type { Event, Profile } from "../data/stored.ts";
+import { inOrder, type Participant, type Profile } from "../data/stored.ts";
 import type { View } from "../data/view.ts";
 import {
   buildFamily,
@@ -11,6 +11,15 @@ import {
 import { type Hidden, revealer, whyHidden, type Why } from "./privacy.ts";
 
 export type Audience = "family" | "public";
+type Happened = {
+  type: string;
+  label?: string;
+  date?: string;
+  place?: string;
+  note?: string;
+  records?: string[];
+  participants?: Participant[];
+};
 type Row = {
   id: string;
   name: string;
@@ -23,7 +32,7 @@ type Row = {
   generation: number | null;
   relation: string;
   link: string;
-  events: Event[];
+  events: Happened[];
   story: string;
   children: string[];
   parents: string[];
@@ -193,18 +202,21 @@ export function buildExport(
     const saved = idsOf(family, person).flatMap((id) => profiles.get(id) ?? []);
     const profile = profiles.get(person);
     const places = family.whereIs.get(person) ?? [];
-    const events = saved.flatMap((p) => p.events ?? []).map((e): Event => {
-      const record = e.record && shared.get(e.record);
-      if (record) cited.add(e.record!);
+    const events = inOrder(saved.flatMap((p) => p.events ?? [])).map((e) => {
+      const records = e.records.filter((r) => shared.has(r));
+      for (const record of records) cited.add(record);
       return Object.fromEntries(
         Object.entries({
           type: clean(e.type),
+          label: clean(e.label),
           date: clean(e.date),
           place: clean(e.place),
           note: clean(e.note),
-          record,
-        }).filter(([, value]) => value),
-      ) as Event;
+          records: records.map((r) => shared.get(r)!),
+          // Nobody asked them whether they may be named.
+          participants: audience === "family" ? e.participants : [],
+        }).filter(([, value]) => value.length > 0),
+      ) as Happened;
     }).filter((e) => e.type);
     const id = idFor(person)!;
     const deadEnd = family.deadEnds.get(person);

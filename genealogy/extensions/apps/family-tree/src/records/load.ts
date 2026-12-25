@@ -63,7 +63,8 @@ const PARTS: Record<Part, { where: string; select: Record<string, string> }> = {
     where: specs(TYPE.person, "profile"),
     select: {
       records:
-        "has(attributes.events) ? attributes.events.filter(e, has(e.record)).map(e, e.record) : []",
+        // One name in the old shape, and a list in the new.
+        "has(attributes.events) ? attributes.events.map(e, has(e.records) ? e.records : has(e.record) ? [e.record] : []) : []",
     },
   },
 };

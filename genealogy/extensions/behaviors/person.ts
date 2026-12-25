@@ -1,4 +1,7 @@
 import { z } from "npm:zod@4";
+import { addEvent, EventInput, StoredEvent } from "./_lib/domain/events.ts";
+import { upgradeProfile } from "./_lib/domain/upgrade.ts";
+import { checkNamed, livingAmong } from "./_lib/on_file.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
@@ -7,22 +10,13 @@ import {
   slug,
 } from "./_lib/runtime.ts";
 
-const Event = z.object({
-  type: z.string().describe("birth, marriage, residence, death, burial, ..."),
-  date: z.string().optional(),
-  place: z.string().optional(),
-  note: z.string().optional(),
-  record: z.string().optional().describe("Name of the record it rests on"),
-});
-type Event = z.infer<typeof Event>;
-
 const Profile = z.object({
   name: z.string(),
   variants: z.array(z.string()).default([]).describe("Other spellings"),
   sex: z.enum(["male", "female", "unknown"]).default("unknown"),
   living: z.boolean().default(false),
   visibility: z.enum(["private", "shareable"]).default("private"),
-  events: z.array(Event).default([]).describe(
+  events: z.array(StoredEvent).default([]).describe(
     "Undisputed facts. When records disagree, make a fact claim instead",
   ),
   story: z.string().default(""),
@@ -38,41 +32,45 @@ const Draft = z.object({
   sex: Profile.shape.sex.unwrap().optional(),
   living: Profile.shape.living.unwrap().optional(),
   visibility: Profile.shape.visibility.unwrap().optional(),
-  events: Profile.shape.events.unwrap().optional(),
+  events: z.array(EventInput).optional(),
   story: Profile.shape.story.unwrap().optional(),
   replace: z.boolean().default(false).describe(
     "Throw away everything saved and keep only this. For correcting a mistake",
   ),
 });
 
-/** Whether `more` says everything `less` does. */
-const covers = (more: Event, less: Event) =>
-  Object.entries(less).every(([key, value]) =>
-    value === undefined || more[key as keyof Event] === value
-  );
-
 /** Add to what is saved, so two agents can work on the same person. */
 export function addTo(
   saved: Profile | null,
-  { replace, ...draft }: z.input<typeof Draft>,
+  given: z.input<typeof Draft>,
 ): Profile {
+  const { replace, ...draft } = Draft.parse(given);
   if (!saved || replace) return Profile.parse(draft);
-  const { variants = [], events = [], ...given } = draft;
-  const names = [...saved.variants, saved.name, ...variants];
-  const kept = [...saved.events];
-  for (const event of events) {
-    if (kept.some((e) => covers(e, event))) continue;
-    const vaguer = kept.findIndex((e) => covers(event, e));
-    if (vaguer < 0) kept.push(event);
-    else kept[vaguer] = event;
+  const { variants = [], events = [], story, ...rest } = draft;
+  if (story?.trim() && saved.story.trim() && story !== saved.story) {
+    throw new Error(
+      "Nothing was saved. They have a different story already, which this would have replaced. Leave story out to add the rest. Save another story with chronicle write, or give everything worth keeping with replace.",
+    );
   }
+  const names = [...saved.variants, saved.name, ...variants];
   return Profile.parse({
     ...saved,
-    ...given,
+    ...rest,
+    story: story?.trim() ? story : saved.story,
     variants: [...new Set(names)].filter((n) => n !== draft.name),
-    events: kept,
+    events: events.reduce(addEvent, saved.events),
   });
 }
+
+/** Everyone and everything these events point to. */
+const namedIn = (events: Profile["events"]) => {
+  const others = events.flatMap((e) => e.participants);
+  return {
+    people: others.flatMap((p) => p.person ?? []),
+    nameRefs: others.flatMap((p) => p.nameRef ?? []),
+    records: events.flatMap((e) => e.records),
+  };
+};
 
 const TreeCheck = z.object({
   site: z.string(),
@@ -122,7 +120,7 @@ async function correctionName(
 
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.24.3",
+  version: "2026.12.24.4",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
@@ -147,19 +145,44 @@ export const behavior = {
     draft: {
       kind: "update",
       description:
-        "Add details. What is saved already stays, and a name or story given again takes over",
+        "Add details. What is saved already stays, and a name given again takes over. A second story is refused",
       arguments: Draft,
       execute: async (args: z.infer<typeof Draft>, context: Context) => {
         const stored = await context.readResource("profile");
-        const saved = stored ? Profile.parse(stored) : null;
+        const profile = addTo(stored ? Profile.parse(stored) : null, args);
+        const own = context.definition.name;
+        // Only what is new. An old link that went wrong shouldn't stop work.
+        await checkNamed(context, namedIn(args.events ?? []), own);
+        if (profile.visibility === "shareable") {
+          const living = (await livingAmong(context, namedIn(profile.events)))
+            .filter((p) => p !== own);
+          if (living.length > 0) {
+            throw new Error(
+              `Nothing was saved. Their events name ${
+                living.join(", ")
+              }, who may be living, so they stay private.`,
+            );
+          }
+        }
         return {
           dataHandles: [
-            await context.writeResource(
-              "profile",
-              "profile",
-              addTo(saved, args),
-            ),
+            await context.writeResource("profile", "profile", profile),
           ],
+        };
+      },
+    },
+    upgrade: {
+      kind: "update",
+      description:
+        "Save old dates, places and event types in today's shape. Changes nothing else, and does nothing the second time",
+      arguments: z.object({}),
+      execute: async (_args: Record<string, never>, context: Context) => {
+        const stored = await context.readResource("profile");
+        const better = stored && upgradeProfile(stored);
+        return {
+          dataHandles: better
+            ? [await context.writeResource("profile", "profile", better)]
+            : [],
         };
       },
     },

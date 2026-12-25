@@ -581,6 +581,13 @@ Deno.test("drafting a person again adds to them and loses nothing", () => {
       { type: "residence" },
     ],
   });
+  const nobody = { records: [], participants: [] };
+  const year = (n: number) => ({
+    raw: `${n}`,
+    kind: "exact" as const,
+    start: { year: n },
+    sort: `${n}`,
+  });
   assertEquals(more, {
     name: "Ann Sample",
     variants: ["Ann Example", "Anne"],
@@ -590,10 +597,10 @@ Deno.test("drafting a person again adds to them and loses nothing", () => {
     story: "Kept",
     events: [
       // The same fact with its record. Nothing else is close enough to join up.
-      { type: "birth", date: "1790", record: "bible" },
-      { type: "residence", note: "in Ohio" },
-      { type: "birth", date: "1792" },
-      { type: "residence", date: "1820" },
+      { type: "birth", date: year(1790), records: ["bible"], participants: [] },
+      { type: "residence", note: "in Ohio", ...nobody },
+      { type: "birth", date: year(1792), ...nobody },
+      { type: "residence", date: year(1820), ...nobody },
     ],
   });
   assertEquals(addTo(more, { name: "Ann", replace: true }).events, []);

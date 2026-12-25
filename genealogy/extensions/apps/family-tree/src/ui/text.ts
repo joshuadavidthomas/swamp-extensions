@@ -8,7 +8,7 @@ export function lifespan(person: ViewPerson): string {
   const one = (moment: ViewPerson["born"], stand: string, sign: string) => {
     const found = year(moment?.date);
     if (!found) return "";
-    const about = /about|circa|\bc\.|before|after|between|\?/i
+    const about = /\b(about|abt|circa|ca?\.|before|bef|by|after|aft|between|bet|or)\b|\bca?\.|\?/i
         .test(moment!.date!)
       ? "c. "
       : "";

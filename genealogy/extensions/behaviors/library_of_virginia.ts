@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { readDate } from "./_lib/domain/dates.ts";
 import { choose, count, lines, page, words } from "./_lib/html.ts";
 import { type Ask, session, textOf } from "./_lib/http.ts";
 import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
@@ -206,6 +207,7 @@ export const landHit = ({ pnx }: Land) => {
     id: `land/${id}`,
     title: pnx.display.title.join(" "),
     url: landUrl(id),
+    date: readDate(pnx.display.creationdate[0]),
     preview: [
       ...pnx.display.creationdate,
       ...pnx.display.description,
@@ -283,7 +285,7 @@ async function landScan(ask: Ask, id: string, n: number) {
 
 export const behavior = {
   type: "@josh/genealogy/library-of-virginia",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "The Library of Virginia: chancery causes, land patents and grants, and the Northern Neck.",
   globalArguments: z.object({}),

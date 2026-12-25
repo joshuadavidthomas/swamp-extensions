@@ -1,4 +1,6 @@
 import { z } from "npm:zod@4";
+import { readDate } from "./_lib/domain/dates.ts";
+import { readPlace } from "./_lib/domain/places.ts";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
   API,
@@ -87,7 +89,7 @@ const imageUrl = (id: string) => {
 
 export const behavior = {
   type: "@josh/genealogy/census-1950",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
@@ -153,6 +155,8 @@ export const behavior = {
                 id,
                 title: `${lines[0]}: ${p.county}, ${p.state}`,
                 url: imageUrl(id),
+                date: readDate("1950"),
+                place: readPlace(`${p.county}, ${STATES[state] ?? p.state}`),
                 preview: [`District ${p.ed}`, ...lines].join(" | "),
               }];
             });

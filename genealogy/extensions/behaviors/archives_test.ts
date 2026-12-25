@@ -553,6 +553,12 @@ Deno.test("National Archives: the Catalog is searched, opened and saved from", a
         id: "111",
         title: "Pension File of Example Person",
         url: "https://catalog.archives.gov/id/111",
+        date: {
+          raw: "1800-01-01",
+          kind: "exact",
+          start: { year: 1800 },
+          sort: "1800",
+        },
         preview:
           "fileUnit | 1800-01-01 | 1 online | Record Group 15: Records of an Office | Pension Files",
         isNew: true,

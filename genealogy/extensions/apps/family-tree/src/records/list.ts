@@ -1,4 +1,4 @@
-import type { Scan } from "../data/stored.ts";
+import { rawOf, type Scan } from "../data/stored.ts";
 import { plain } from "../ui/text.ts";
 import type { Kept, Row } from "./load.ts";
 
@@ -110,7 +110,7 @@ export function buildList(
   const evidence = byOwner(kept.evidence.values(), (e) => text(e.record));
   const events = new Map<string, Set<string>>();
   for (const { owner, records } of kept.event.values()) {
-    for (const record of texts(records)) {
+    for (const record of texts(Array.isArray(records) ? records.flat() : [])) {
       events.set(record, (events.get(record) ?? new Set()).add(idOf(owner)));
     }
   }
@@ -128,7 +128,7 @@ export function buildList(
       record,
       title: text(c.title) || record,
       form: text(c.form),
-      date: text(c.date),
+      date: rawOf(c.date) ?? "",
       // Citing it again makes a new version, and its first scan does not.
       added: [c.at, ...originals.map((p) => text(p.added))].filter(Boolean)
         .sort()[0],

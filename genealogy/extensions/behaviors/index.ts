@@ -1,4 +1,6 @@
 import { z } from "npm:zod@4";
+import { readDate } from "./_lib/domain/dates.ts";
+import { rawOf } from "./_lib/domain/raw.ts";
 import { type File, identities, loadFile } from "./_lib/file.ts";
 import { couldBeSameName, nameWords } from "./_lib/names.ts";
 import {
@@ -93,8 +95,10 @@ const namesIn = (file: File, record: string) =>
     .sort((a, b) =>
       text(a.id).localeCompare(text(b.id), "en", { numeric: true })
     );
-const byDate = (a: { date: string }, b: { date: string }) =>
-  (a.date || "9").localeCompare(b.date || "9");
+const byDate = (a: { date: string }, b: { date: string }) => {
+  const sort = ({ date }: { date: string }) => readDate(date)?.sort ?? "9999";
+  return sort(a).localeCompare(sort(b));
+};
 
 export function enslavedPeople(file: File, at: string): Enslaved {
   const records = [...file.recordData].flatMap(([record, data]) => {
@@ -111,8 +115,8 @@ export function enslavedPeople(file: File, at: string): Enslaved {
     return [{
       record,
       title: text(c?.title ?? record),
-      date: text(c?.date),
-      place: text(c?.place),
+      date: rawOf(c?.date),
+      place: rawOf(c?.place),
       repository: text(c?.repository),
       locator: text(c?.locator),
       url: text(c?.url),
@@ -244,8 +248,8 @@ export function sharedNames(
         role: text(n.role),
         details: text(n.details),
         record,
-        date: text(citation?.date),
-        place: text(citation?.place),
+        date: rawOf(citation?.date),
+        place: rawOf(citation?.place),
       });
     }
   }
@@ -293,11 +297,11 @@ export function sharedNames(
   const byCounty = new Map<string, { record: string; date: string }[]>();
   for (const [record, data] of file.recordData) {
     const c = one(data, "citation");
-    const county = countyOf(text(c?.place));
+    const county = countyOf(rawOf(c?.place));
     if (!county || original(record) !== record) continue;
     if (theirs && !theirs.has(record)) continue;
     const list = byCounty.get(county) ?? [];
-    byCounty.set(county, [...list, { record, date: text(c?.date) }]);
+    byCounty.set(county, [...list, { record, date: rawOf(c?.date) }]);
   }
 
   const most = (a: { seen: Seen[] }, b: { seen: Seen[] }) =>
@@ -391,7 +395,7 @@ const page = {
 
 export const behavior = {
   type: "@josh/genealogy/index",
-  version: "2026.12.23.4",
+  version: "2026.12.24.1",
   description:
     'Lists drawn from every record: enslaved people, and names that keep turning up. Make one, called "index".',
   globalArguments: z.object({}),

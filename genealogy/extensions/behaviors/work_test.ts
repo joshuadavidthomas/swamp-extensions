@@ -272,7 +272,7 @@ Deno.test("a filed download says who it may be about, apart from its citation", 
     "attach",
   ]);
   assertEquals("mayBeAbout" in ran[0][1], false);
-  assertEquals(ran[1][1], { people: ["ann"], by: "a" });
+  assertEquals(ran[1][1], { people: ["ann"], by: "a", evenIfUnknown: true });
   // The next page of it doesn't undo a correction.
   const corrected = [
     cited(),

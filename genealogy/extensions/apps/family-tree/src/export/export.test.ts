@@ -1,21 +1,29 @@
 import { expect, test } from "bun:test";
-import type { Profile } from "../data/stored.ts";
+import { type Profile, readProfile } from "../data/stored.ts";
 import type { View, ViewRecord } from "../data/view.ts";
 import { APPROVED, link, person, viewOf } from "../testing.ts";
 import { buildExport } from "./export.ts";
 import { revealer, whyHidden } from "./privacy.ts";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
-const profile = (name: string, over: Partial<Profile> = {}): Profile => ({
-  name,
-  variants: [],
-  sex: "unknown",
-  living: false,
-  visibility: "shareable",
-  events: [{ type: "death", date: "1880" }],
-  story: "",
-  ...over,
-});
+/** Read as the app does. Most of these are in the shape events used to have. */
+type Saved = Omit<Partial<Profile>, "events"> & { events?: unknown };
+const profile = (name: string, over: Saved = {}): Profile =>
+  readProfile([{
+    name: "profile",
+    modelName: name,
+    specName: "profile",
+    content: {
+      name,
+      variants: [],
+      sex: "unknown",
+      living: false,
+      visibility: "shareable",
+      events: [{ type: "death", date: "1880" }],
+      story: "",
+      ...over,
+    },
+  }])!;
 const record = (id: string, over: Partial<ViewRecord> = {}): ViewRecord => ({
   record: id,
   title: id,
@@ -27,7 +35,7 @@ const record = (id: string, over: Partial<ViewRecord> = {}): ViewRecord => ({
 });
 
 test("anyone who might be living, or isn't clearly shareable, stays out", () => {
-  const why = (over: Partial<Profile>) => whyHidden([profile("A B", over)], NOW);
+  const why = (over: Saved) => whyHidden([profile("A B", over)], NOW);
   expect(why({})).toBe(null);
   expect(why({ living: true })).toBe("living");
   expect(why({ visibility: "private" })).toBe("private");
@@ -52,7 +60,12 @@ test("anyone who might be living, or isn't clearly shareable, stays out", () => 
         date: "1850",
       }] },
       { events: [{ type: "death" }] },
-    ] as Partial<Profile>[]
+      // The words don't say it, but what they stand for does.
+      { events: [{
+        type: "birth",
+        date: { raw: "that May", kind: "exact", start: { year: 1950, month: 5 } },
+      }, { type: "other", date: "1850" }] },
+    ] as Saved[]
   ) expect(why(over)).toBe("unclear");
   for (
     const over of [
@@ -62,7 +75,11 @@ test("anyone who might be living, or isn't clearly shareable, stays out", () => 
         type: "Death",
         place: "Ohio",
       }] },
-    ] as Partial<Profile>[]
+      { events: [{
+        type: "birth",
+        date: { raw: "about 1840", kind: "about", start: { year: 1840 } },
+      }] },
+    ] as Saved[]
   ) expect(why(over)).toBe(null);
   expect(whyHidden([], NOW)).toBe("unclear");
   expect(whyHidden([profile("A B"), undefined], NOW)).toBe("unclear");
@@ -81,6 +98,7 @@ test("texts that give someone away", () => {
       "Told by Ann Example in 1990",
       "EXAMPLE, Ann M.",
       "his granddaughter Annie kept it",
+      "Annie's wedding",
       "https://example.org/people/ann-example",
       "https://example.org/people/AnnExample",
       "https://example.org/people/ann%20example",
@@ -105,7 +123,7 @@ function family(): { view: View; profiles: Map<string, Profile> } {
     ["robin-secretto", profile("Robin Secretto", { living: true })],
     ["pat-hushwell", profile("Pat Hushwell", { visibility: "private" })],
     ["lee-maybe", profile("Lee Maybe", { events: [] })],
-    ["no-flags", { name: "Flagless Quietly" }],
+    ["no-flags", { name: "Flagless Quietly", events: [] }],
     ["abel-marlowe", profile("Abel Marlowe", {
       variants: ["Abe Marlow", "Grandpa of Robin Secretto"],
       story: "Remembered by his grandson Robin.",
@@ -214,7 +232,7 @@ test("the public version gives nobody away", () => {
   expect(abel.story).toBe("");
   expect(ruth.story).toBe("She kept bees.");
   expect(abel.events).toEqual([
-    { type: "birth", date: "1801", place: "Elder County", record: "R1" },
+    { type: "birth", date: "1801", place: "Elder County", records: ["R1"] },
     { type: "residence", date: "1850" },
     { type: "death", date: "1880" },
   ]);
@@ -269,7 +287,7 @@ test("the family version has everything about the line, and nobody else", () => 
 /** Two people who married, each with a line, and each with a sibling. */
 function couple(): { view: View; profiles: Map<string, Profile> } {
   const living = { living: true, visibility: "private" };
-  const all: [string, string, Partial<Profile>?][] = [
+  const all: [string, string, Saved?][] = [
     ["ada", "Ada Quillfeather", living],
     ["ben", "Ben Osgood", living],
     // Marked shareable by mistake.
@@ -387,7 +405,7 @@ test("a public copy names no living root, spouse or sibling, from any root", () 
   const { tree } = buildExport(view, profiles, "public", NOW);
   expect(tree.people[0].story).toBe("");
   expect(tree.people[0].events).toEqual([
-    { type: "birth", date: "1840", place: "Tarn", record: "R1" },
+    { type: "birth", date: "1840", place: "Tarn", records: ["R1"] },
     { type: "census", date: "1850" },
     { type: "gift", date: "1860" },
     { type: "death", date: "1890" },
@@ -407,6 +425,42 @@ test("a public file is named for someone who may be named", () => {
   profiles.set("hugh-2", profile("Hugh Quillfeather", { living: true }));
   expect(name("ada")).toBe("tree-public.json");
   expect(name("hugh")).toBe("tree-public.json");
+});
+
+test("who else was at an event is only in the family's copy", () => {
+  const { view, profiles } = family();
+  profiles.set("abel-marlowe", profile("Abel Marlowe", {
+    events: [
+      { type: "death", date: { raw: "by 1880", kind: "before", sort: "1880" } },
+      {
+        type: "marriage",
+        label: "Robin's wedding",
+        date: "1830",
+        records: ["bible", "secret"],
+        participants: [
+          { person: "robin-secretto", role: "witness" },
+          { nameRef: "bible#m2", role: "bride" },
+        ],
+      },
+    ],
+  }));
+  const abel = (audience: "public" | "family") =>
+    buildExport(view, profiles, audience, NOW).tree.people
+      .find((p) => p.name === "Abel Marlowe")!.events;
+  expect(abel("public")).toEqual([
+    { type: "marriage", date: "1830", records: ["R1"] },
+    { type: "death", date: "by 1880" },
+  ]);
+  expect(abel("family")[0]).toEqual({
+    type: "marriage",
+    label: "Robin's wedding",
+    date: "1830",
+    records: ["bible", "secret"],
+    participants: [
+      { person: "robin-secretto", role: "witness" },
+      { nameRef: "bible#m2", role: "bride" },
+    ],
+  });
 });
 
 test("a CSV cell can hold anything, and never runs as a formula", () => {

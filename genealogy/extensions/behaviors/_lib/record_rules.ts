@@ -1,4 +1,7 @@
 import { z } from "npm:zod@4";
+import { DateInput, StoredDate } from "./domain/dates.ts";
+import { PersonId } from "./domain/events.ts";
+import { PlaceInput, StoredPlace } from "./domain/places.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
 
 export const Form = z.enum([
@@ -12,6 +15,27 @@ export const Form = z.enum([
 ]);
 export type Form = z.infer<typeof Form>;
 
+/** What a document is. Its `form` says how we have it: a will can be an image. */
+export const Category = z.enum([
+  "obituary",
+  "article",
+  "census",
+  "will",
+  "probate",
+  "deed",
+  "marriage",
+  "death_cert",
+  "military",
+  "pension",
+  "photo",
+  "letter",
+  "audio",
+  "poem",
+  "heirloom",
+  "other",
+]);
+
+/** A citation as it is saved, in the old shape or the new. */
 export const Citation = z.object({
   title: z.string(),
   form: Form.describe("What we hold or can reach, not what we wish we had"),
@@ -24,8 +48,15 @@ export const Citation = z.object({
     "Another record this was copied from. Copies count once",
   ),
   visibility: z.enum(["private", "shareable"]).default("private"),
-  date: z.string().optional(),
-  place: z.string().optional(),
+  date: StoredDate.optional(),
+  place: StoredPlace.optional(),
+  category: Category.optional().describe("What the document is"),
+  tags: z.array(Category).optional().describe(
+    "What else it is or holds: an article with a photo and a poem",
+  ),
+  summary: z.string().max(300).optional().describe(
+    "What it says, in a sentence or two, for lists and books. Never evidence",
+  ),
   repository: z.string().optional(),
   locator: z.string().optional().describe("Reel, book, page, column, line"),
   url: z.string().optional(),
@@ -34,15 +65,18 @@ export const Citation = z.object({
   ),
   note: z.string().optional(),
 });
+/** A citation as a person or an agent gives it. Unclear dates are refused. */
+export const Cite = Citation.extend({
+  date: DateInput.optional().describe("As the record has it: by 2 May 1952"),
+  place: PlaceInput.optional().describe("Smallest part first"),
+});
 
 /**
  * Who a record may be about, so that it can be found again. It is never
  * evidence: no claim, trial, reader or judge looks at it.
  */
 export const MayBeAbout = z.object({
-  people: z.array(
-    z.string().regex(/^[^\s#]+$/, "Give person IDs, not names."),
-  ).describe(
+  people: z.array(PersonId).describe(
     "Person IDs, such as ann-example. Empty when it is about nobody we know of",
   ),
   by: z.string().describe("Who thinks so"),

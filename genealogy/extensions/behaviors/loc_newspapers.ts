@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { readDate } from "./_lib/domain/dates.ts";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
   API,
@@ -32,7 +33,7 @@ const Response = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/loc-newspapers",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "Search American newspapers to 1963 at the Library of Congress (Chronicling America).",
   globalArguments: z.object({}),
@@ -71,6 +72,7 @@ export const behavior = {
                 id: r.id,
                 title: r.title,
                 url: r.id.replace(/^http:/, "https:"),
+                date: readDate(r.date),
                 preview: `${r.date}. ${
                   (r.description?.[0] ?? "").slice(0, 400)
                 }`,

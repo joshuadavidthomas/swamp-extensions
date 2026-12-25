@@ -114,11 +114,19 @@ give. Drafting them again adds to what is saved. Only use `replace` to correct a
 mistake, and then give everything worth keeping: another agent may have added it. Leave out what you don't know, and never fill it with a guess.
 
 - Name, and every spelling the records use, in `variants`.
-- `events`: birth, marriages, moves and homes, work, military service, church and
-  civic roles, land and court, death, and burial with cemetery, plot and memorial
-  number. Give the `record` each rests on.
-- Their children, as `child` events, from this person's own records. They help
-  tell two people of the same name apart.
+- `events`: birth, marriages, moves and homes, work, military service, land,
+  probate, death, and burial with cemetery, plot and memorial number. Church, civic
+  roles and court are `"type":"other"` with a `label`. Give the `records` each rests on.
+- `date` in the record's own words: `about 1820`, `by 2 October 1952`, `between 1840 and
+  1845`. Words that aren't a date are refused unless you mark them:
+  `{"raw":"1913 or 1915","kind":"phrase"}`. Never make a date more exact than the record.
+- Their children, as `"type":"other","label":"child"`, from this person's own records.
+  They help tell two people of the same name apart.
+- Who else was at an event, in `participants`, each with a `role`: a `person` ID, or a
+  `nameRef` such as `will-1820#m2` when you don't know who it is. It proves nothing,
+  so a parent still needs a claim.
+- `story`, their life in a few lines, only if they have none. A longer one, or one
+  about several people, is `chronicle write chronicle`.
 - What would settle a missing parent, with `question add_to_get`.
 
 **Work backward only.** Don't research a child, brother, sister or cousin for

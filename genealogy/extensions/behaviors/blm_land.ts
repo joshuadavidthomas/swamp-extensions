@@ -1,5 +1,7 @@
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
+import { siteDate } from "./_lib/domain/dates.ts";
+import { readPlace } from "./_lib/domain/places.ts";
 import type { Context } from "./_lib/runtime.ts";
 import {
   asking,
@@ -133,6 +135,12 @@ export function cardsOn(body: string): Record<string, string>[] {
   });
 }
 
+/** Months come first here: 11-01-1859. Dashes alone mean there is no date. */
+const dateOn = (said = "") =>
+  /\d/.test(said)
+    ? siteDate(said, said.replace(/^(\d\d)-(\d\d)-(\d{4})$/, "$3-$1-$2"))
+    : undefined;
+
 export function hitsOn({ body, ids }: { body: string; ids: string[] }) {
   const cards = cardsOn(body);
   if (cards.length !== ids.length) {
@@ -152,6 +160,8 @@ export function hitsOn({ body, ids }: { body: string; ids: string[] }) {
         ? `${card["Document Type"] ?? "Record"}: ${land || place}`
         : names,
       url: `${HOST}#/searchresults?documentid=${ids[i]}`,
+      date: dateOn(card.Date ?? card["Approved/Accepted Date"]),
+      place: readPlace(place),
       preview: [
         card.Date ?? card["Approved/Accepted Date"],
         place,
@@ -210,7 +220,7 @@ return {
 
 export const behavior = {
   type: "@josh/genealogy/blm-land",
-  version: "2026.12.24.1",
+  version: "2026.12.24.2",
   description:
     "Federal land patents and township survey plats at the Bureau of Land Management, in your own browser.",
   globalArguments: z.object({}),

@@ -9,6 +9,8 @@ import {
   nameOf,
   Review,
 } from "./file.ts";
+import { eventsOf } from "./domain/events.ts";
+import { rawOf } from "./domain/raw.ts";
 import { Rank } from "./leads.ts";
 
 /**
@@ -120,17 +122,17 @@ export function buildView(
   const people = [...new Set([...file.people.keys(), ...mentioned])].map(
     (id): View["people"][number] => {
       const profile = one(file.people.get(id), "profile");
-      const events = (profile?.events ?? []) as Record<string, string>[];
+      const events = eventsOf(profile);
       const first = (...types: string[]) => {
         const found = types.map((t) =>
           events.find((e) => e.type === t && (e.date || e.place))
         ).find((e) => e);
-        return found &&
-          { type: found.type, date: found.date, place: found.place };
+        return found && {
+          type: found.type,
+          date: found.date?.raw,
+          place: found.place?.raw,
+        };
       };
-      const texts = (key: string) => [
-        ...new Set(events.map((e) => e[key]).filter(Boolean)),
-      ];
       return {
         id,
         name: nameOf(file, id),
@@ -141,9 +143,9 @@ export function buildView(
         shareable: shareable(profile?.visibility),
         born: first("birth", "baptism"),
         died: first("death", "burial"),
-        places: texts("place"),
+        places: [...new Set(events.flatMap((e) => e.place?.raw ?? []))],
         story: shorten(String(profile?.story ?? "")),
-        records: texts("record"),
+        records: [...new Set(events.flatMap((e) => e.records))],
       };
     },
   );
@@ -187,7 +189,7 @@ export function buildView(
       record,
       title: String(citation?.title ?? record),
       form: String(citation?.form ?? "unknown"),
-      date: citation?.date as string | undefined,
+      date: rawOf(citation?.date) || undefined,
       shareable: shareable(citation?.visibility),
       problem: file.records.get(record)?.problem ?? null,
       scans: [

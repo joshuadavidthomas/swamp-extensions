@@ -1,10 +1,14 @@
 import { z } from "npm:zod@4";
+import { StoredDate } from "./domain/dates.ts";
+import { StoredPlace } from "./domain/places.ts";
 
 export const Hit = z.object({
   id: z.string().describe("The site's permanent ID for the page or record"),
   title: z.string(),
   url: z.string(),
   preview: z.string().default("").describe("Date, place or text shown with it"),
+  date: StoredDate.optional().describe("When the site gives one by itself"),
+  place: StoredPlace.optional(),
   isNew: z.boolean().describe("Not in the last search that returned results"),
 });
 export type Hit = z.infer<typeof Hit>;

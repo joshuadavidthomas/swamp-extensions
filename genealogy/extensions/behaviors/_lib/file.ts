@@ -13,6 +13,7 @@ import {
   type Status,
   statusOf,
 } from "./claim_rules.ts";
+import { eventsOf } from "./domain/events.ts";
 import { tally, votesOn } from "./trial.ts";
 import { makerOf } from "./reader_backends.ts";
 import { type Standing, standingOf } from "./record_rules.ts";
@@ -175,10 +176,9 @@ export function canKnowFirsthand(
   return stated || peopleIn(claim.statement).every((person) => {
     const profile = one(file.people.get(person), "profile");
     if (profile?.living === true) return true;
-    const events = (profile?.events ?? []) as Record<string, string>[];
-    return events.some((e) =>
+    return eventsOf(profile).some((e) =>
       (e.type === "death" || e.type === "burial") &&
-      Number(/\b\d{4}\b/.exec(e.date ?? "")?.[0] ?? 0) >= oldest
+      Number(/\b\d{4}\b/.exec(e.date?.raw ?? "")?.[0] ?? 0) >= oldest
     );
   });
 }

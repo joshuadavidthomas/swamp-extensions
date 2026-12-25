@@ -8,6 +8,7 @@ export const TYPE = {
   claim: "@josh/genealogy/claim",
   record: "@josh/genealogy/record",
   signOff: "@josh/genealogy/sign-off",
+  chronicle: "@josh/genealogy/chronicle",
 } as const;
 
 /** A string in a CEL predicate. */
@@ -23,6 +24,13 @@ export const ownedBy = (
   `modelType == ${quote(TYPE[type])} && dataType == "resource" && modelName in [${
     [...new Set(names)].sort().map(quote).join(", ")
   }]`;
+/** Stories that any of these people are in. */
+export const storiesOf = (people: readonly string[]) =>
+  `modelType == ${
+    quote(TYPE.chronicle)
+  } && specName == "story" && dataType == "resource" && attributes.people.exists(p, p in [${
+    [...new Set(people)].sort().map(quote).join(", ")
+  }])`;
 export const allProfiles =
   `modelType == ${quote(TYPE.person)} && specName == "profile"`;
 export const allCorrections =

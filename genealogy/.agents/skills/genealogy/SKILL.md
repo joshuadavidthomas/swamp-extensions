@@ -133,6 +133,36 @@ is stored once.
 Never search online for a living person. Research starts with the first ancestor who
 has died.
 
+## Where things go
+
+| What you have | Where it goes |
+| --- | --- |
+| One fact for a timeline | An event on the `person`, with `person draft` |
+| A clipping, photo, letter or tape | A `record`, with `record cite` and `attach`, or `fileAs` on a download |
+| A story somebody wrote or told | `chronicle write chronicle`, naming the `people` in it and the `records` it draws on |
+
+None of the three is proof of who anyone's parents were. Only a claim is.
+
+- **Dates** are words that also mean a date: `1892`, `December 1958`, `27 April 1912`,
+  `about 1820`, `by 2 October 1952`, `after 1910`, `between 1840 and 1845` (one unknown
+  day), `Nov 1863 to Jun 1865` (it lasted). Use the record's own words, and never make
+  them more exact than it does. Anything else is refused, unless you say it is only
+  words: `{"raw":"1913 or 1915","kind":"phrase"}`.
+- **Places** go from the smallest part to the largest, with commas: `Exampleville,
+  Example County, Ohio`. Two places are two events.
+- **Events** have a `type` from a short list, which the error gives, and a `label` for
+  what sort: `military` with `draft card`, or `other` with `church`. `records` names every
+  record the event rests on. `participants` says who else was there and their `role`,
+  by `person` ID, or by `nameRef` (`will-1820#m2`) when nobody has worked out who
+  that is.
+- **Records** take a `category` for what the document is, `tags` for what else it holds,
+  and a `summary` of a sentence or two.
+- A second `story` for someone is refused. `story` on a person is their life in short.
+  Anything longer, or about more than one person, is a chronicle entry.
+- People and records must be on file before anything names them. `bulk save` sorts that
+  out by itself: records first, then people, then what names them.
+- A story stays private if anyone in it may be living.
+
 ## Public trees
 
 A gap in our tree can hide a branch someone else has already worked out. Have an

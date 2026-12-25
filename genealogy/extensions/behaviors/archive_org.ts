@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { readDate } from "./_lib/domain/dates.ts";
 import { type Context, getJson } from "./_lib/runtime.ts";
 import {
   API,
@@ -48,7 +49,7 @@ const Matches = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/archive-org",
-  version: "2026.12.24.2",
+  version: "2026.12.24.3",
   description:
     "Find books, films and county histories on archive.org, and search their text.",
   globalArguments: z.object({}),
@@ -76,6 +77,7 @@ export const behavior = {
               title: [d.title ?? d.identifier].flat().join("; "),
               url: `https://archive.org/details/${d.identifier}`,
               preview: String(d.year ?? ""),
+              date: readDate(String(d.year ?? "")),
             })),
           };
         }, API);

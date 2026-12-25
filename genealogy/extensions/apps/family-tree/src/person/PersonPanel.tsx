@@ -2,14 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { EyeOff, Heart, Network, X } from "lucide-react";
 import { useDataChanges, useRequest, useAppLink } from "@swamp-club/app-sdk/react";
 import { Badge, Button, Skeleton } from "@swamp-club/ui";
-import { useDetails } from "../data/hooks.ts";
-import { ownedBy, TYPE } from "../data/queries.ts";
+import { type LoadedDetails, useDetails } from "../data/hooks.ts";
+import { ownedBy, storiesOf, TYPE } from "../data/queries.ts";
 import {
   byOwner,
   type Event,
+  inOrder,
   readProfile,
+  readStories,
   readTreeChecks,
-  type RecordDetail,
+  type Story,
 } from "../data/stored.ts";
 import type { View, ViewClaim, ViewRecord } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
@@ -74,16 +76,40 @@ export function PersonPanel(
     [data],
   );
   const profiles = ids.flatMap((id) => readProfile(saved.get(id) ?? []) ?? []);
-  const events = profiles.flatMap((p) => p.events ?? []);
+  const events = inOrder(profiles.flatMap((p) => p.events ?? []));
   const checks = readTreeChecks([...saved.values()].flat());
-  const stories = profiles.map((p) => p.story).filter(Boolean);
+  const life = profiles.map((p) => p.story).filter(Boolean);
+  const told = useRequest("data.query", {
+    predicate: storiesOf(ids),
+    limit: 500,
+  });
+  const chronicle = useDataChanges({ types: [TYPE.chronicle] });
+  const { refetch: askForStories } = told;
+  useEffect(() => {
+    if (chronicle.version > 0) askForStories();
+  }, [chronicle.version, askForStories]);
+  const stories = useMemo(
+    () => readStories(told.data?.data.results ?? []),
+    [told.data],
+  );
   const children = childrenOf(family, person);
   const spouses = useMemo(() => spousesOf(family, person), [family, person]);
   const siblings = useMemo(() => siblingsOf(family, person), [family, person]);
-  const { details, error: detailsError, loading } = useDetails(
+  const loaded = useDetails(
     [...new Set([...claims, ...children].map((c) => c.claim))],
-    events.flatMap((e) => e.record ?? []),
+    [
+      ...new Set([
+        ...events.flatMap((e) => [
+          ...e.records,
+          // A name in a record is looked up there.
+          ...e.participants.flatMap((p) => p.nameRef?.split("#")[0] ?? []),
+        ]),
+        ...stories.flatMap((s) => s.records),
+      ]),
+    ],
   );
+  const { details, error: detailsError } = loaded;
+  const shared = { family, linkTo, loaded, known, onScan };
 
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -274,9 +300,9 @@ export function PersonPanel(
           </Section>
         )}
 
-        {(error || detailsError) && (
+        {(error || detailsError || told.error) && (
           <p role="alert" className="mt-4 text-sm text-destructive">
-            {error ?? detailsError}
+            {error ?? detailsError ?? told.error}
           </p>
         )}
         {!data && !error && <Skeleton className="mt-4 h-32" />}
@@ -285,29 +311,26 @@ export function PersonPanel(
           <Section title="Events">
             <ul className="grid gap-2">
               {events.map((event, i) => (
-                <EventView
-                  key={i}
-                  event={event}
-                  record={event.record
-                    ? details?.records.get(event.record)
-                    : undefined}
-                  problem={event.record
-                    ? known.get(event.record)?.problem
-                    : undefined}
-                  loading={loading}
-                  onScan={onScan}
-                />
+                <EventView key={i} event={event} {...shared} />
               ))}
             </ul>
           </Section>
         )}
 
-        {stories.length > 0 && (
+        {life.length > 0 && (
           <Section title="Story">
-            {stories.map((story, i) => (
+            {life.map((story, i) => (
               <p key={i} className="leading-relaxed whitespace-pre-wrap">
                 {story}
               </p>
+            ))}
+          </Section>
+        )}
+
+        {stories.length > 0 && (
+          <Section title="Stories they are in">
+            {stories.map((story) => (
+              <StoryView key={story.name} story={story} {...shared} />
             ))}
           </Section>
         )}
@@ -452,48 +475,118 @@ function ReviewLink({ to }: { to: string }) {
   );
 }
 
-function EventView(
-  { event, record, problem, loading, onScan }: {
-    event: Event;
-    record: RecordDetail | undefined;
-    problem?: string | null;
-    loading: boolean;
-    onScan: (showing: Showing) => void;
-  },
-) {
-  const [open, setOpen] = useState(false);
+type Shared = {
+  family: Family;
+  linkTo: LinkTo;
+  loaded: LoadedDetails;
+  known: Map<string, ViewRecord>;
+  onScan: (showing: Showing) => void;
+};
+
+function EventView({ event, ...shared }: Shared & { event: Event }) {
+  const { family, linkTo, loaded } = shared;
   const detail = [event.date, event.place, event.note].filter(Boolean);
+  const nameIn = (ref: string) =>
+    loaded.details?.records.get(ref.split("#")[0])?.people
+      .find((p) => p.id === ref)?.name ?? "somebody";
   return (
     <li>
-      <b>{upper(event.type)}</b>
+      <b>{upper(event.label ?? event.type)}</b>
       {detail.length > 0 && `: ${detail.join(", ")}`}
-      {event.record && (
-        <>
-          {" "}
-          <button
-            type="button"
-            aria-expanded={open}
-            className="cursor-pointer text-primary underline underline-offset-4"
-            onClick={() => setOpen(!open)}
-          >
-            {open ? "Hide the record" : "Record"}
-          </button>
-          {open && (
-            <div className="mt-2 rounded-md border p-3">
-              {loading && !record
-                ? <Skeleton className="h-12" />
-                : (
-                  <RecordBody
-                    name={event.record}
-                    record={record}
-                    problem={problem}
-                    onScan={onScan}
-                  />
-                )}
-            </div>
-          )}
-        </>
+      {event.participants.length > 0 && (
+        <span className="block text-muted-foreground">
+          With {event.participants.map((p, i) => (
+            <span key={i}>
+              {i > 0 && "; "}
+              {p.person
+                ? <Name family={family} linkTo={linkTo} person={p.person} />
+                : nameIn(p.nameRef ?? "")}
+              , {p.role}
+            </span>
+          ))}
+        </span>
       )}
+      <Records names={event.records} {...shared} />
     </li>
+  );
+}
+
+function StoryView({ story, ...shared }: Shared & { story: Story }) {
+  const about = [words(story.kind), story.date, story.place].filter(Boolean);
+  return (
+    <Fold
+      title={
+        <span className="grid min-w-0 gap-0.5 font-normal">
+          <span className="font-semibold">{story.title}</span>
+          <span className="text-muted-foreground">
+            {upper(about.join(", "))}
+          </span>
+        </span>
+      }
+    >
+      <p className="leading-relaxed whitespace-pre-wrap">{story.body}</p>
+      <p className="mt-1 text-muted-foreground">
+        By {story.by}.{" "}
+        {story.visibility === "shareable" ? "Shareable" : "Private"}
+      </p>
+      <Records names={story.records} {...shared} />
+    </Fold>
+  );
+}
+
+function Name(
+  { family, linkTo, person }: Pick<Shared, "family" | "linkTo"> & {
+    person: string;
+  },
+) {
+  const link = useAppLink(linkTo({ person: family.idOf(person) }));
+  return (
+    <a
+      {...link}
+      className="cursor-pointer text-primary underline underline-offset-4"
+    >
+      {nameOf(family, family.idOf(person))}
+    </a>
+  );
+}
+
+/** A button for each record something rests on, which opens it below. */
+function Records({ names, loaded, known, onScan }: Shared & { names: string[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const titleOf = (name: string) =>
+    loaded.details?.records.get(name)?.citation?.title ?? name;
+  return (
+    <>
+      {names.map((name, i) => (
+        <button
+          key={name}
+          type="button"
+          aria-expanded={open === name}
+          aria-label={`Record: ${titleOf(name)}`}
+          className="mr-3 ml-1 cursor-pointer text-primary underline underline-offset-4"
+          onClick={() => setOpen(open === name ? null : name)}
+        >
+          {open === name
+            ? "Hide the record"
+            : names.length > 1
+            ? `Record ${i + 1}`
+            : "Record"}
+        </button>
+      ))}
+      {open && (
+        <div className="mt-2 rounded-md border p-3">
+          {loaded.loading && !loaded.details?.records.has(open)
+            ? <Skeleton className="h-12" />
+            : (
+              <RecordBody
+                name={open}
+                record={loaded.details?.records.get(open)}
+                problem={known.get(open)?.problem}
+                onScan={onScan}
+              />
+            )}
+        </div>
+      )}
+    </>
   );
 }

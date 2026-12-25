@@ -87,7 +87,7 @@ test("what rests on a record is kept apart from who it may be about", () => {
   const found = list({
     citation: [["a", 1], ["b", 2], ["c", 3], ["d", 4], ["e", 5]],
     evidence: [["claim-1", 1, { record: "a" }], ["claim-1", 1, { record: "a" }]],
-    event: [["old-ann", 1, { records: ["b"] }]],
+    event: [["old-ann", 1, { records: [["b"], [], ["e", "b"]] }]],
     mayBe: [
       ["a", 1, { people: ["ann"], by: "x" }],
       ["c", 1, { people: ["old-ann", "ann"], by: "x" }],
@@ -99,8 +99,9 @@ test("what rests on a record is kept apart from who it may be about", () => {
   expect(by.c.mayBe).toEqual({ people: ["ann"], from: "said", by: "x" });
   // Somebody said it is about nobody, which beats the note.
   expect(by.d.mayBe).toEqual({ people: [], from: "said", by: "x" });
+  expect(by.e.events).toEqual(["ann"]);
   expect(by.e.mayBe).toEqual({ people: ["ann"], from: "note", by: "" });
-  expect(names(onFileFor(found, "ann"))).toEqual(["e", "c"]);
+  expect(names(onFileFor(found, "ann"))).toEqual(["c"]);
 });
 
 test("a site is where the scan came from, or else where the link goes", () => {
