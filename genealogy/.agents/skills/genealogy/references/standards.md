@@ -42,6 +42,28 @@ is secondary, and needs records.
 Look at neighbors, witnesses, bondsmen and in-laws too. They often tell apart two people
 with one name, and lead to the record that names a parent.
 
+## Places
+
+People name the place their listener will know. One paper gives the farm, another the
+post office, and another the nearest town of any size. Two names for the same few miles
+agree with each other. They aren't a conflict, and they are no reason for a lower vote.
+
+- **Find out how far apart they are before calling two places different.** Land Maps
+  does it, if it is installed: `how_far` on `@josh/land-maps/map`. Think about how
+  people lived then: where was the nearest store, doctor, church or courthouse?
+- **A name missing from the map isn't a mistake.** Plenty of settlements were never
+  incorporated, went by a family's or a store's name, or were renamed later. A
+  relative who lived there knows what it was called. Save the name with
+  `remember_place`, and who says so.
+- **Check the date.** County lines moved, post offices opened and closed, and a town
+  may be younger than the person born "in" it.
+- **Say it once and move on.** Use the most exact place in the tree, with the other
+  name in a note.
+
+It is a real conflict when the places are too far apart for one to stand for the other,
+or when the claim depends on the exact spot, as it does when two people share a name
+and only the place tells them apart. Being near each other doesn't make two people one.
+
 ## People
 
 - Keep the living private, and don't research them.

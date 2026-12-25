@@ -49,6 +49,8 @@ To look further into what we hold, use:
 - Who gave the information, and could they have known? Be strict about evidence
   marked `informed`. The person who filled in a death certificate often never met
   the dead person's parents, and a gravestone may be decades late.
+- Do two records name different places? Find out how far apart they are first. A
+  hamlet in one and its nearest town in another agree. See "Places" in `standards.md`.
 - What known record hasn't been read, and could it change the answer?
 - Does anything uncited in the packet go against it?
 - Was each rival really looked for, or only assumed away? Check the searches and
