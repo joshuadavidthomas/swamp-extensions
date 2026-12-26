@@ -93,10 +93,10 @@ return await page.evaluate(() => {
 /** The site refuses the 31st in an hour. A few are left for the owner. */
 const DOWNLOADS_AN_HOUR = 27;
 /**
- * One to two minutes between requests. Hundreds of searches a few seconds apart
- * got us refused for the rest of the day.
+ * Two to four minutes between searches (average ~3 minutes) to stay well under
+ * Newspapers.com's rolling daily/burst limit; one to two minutes between downloads.
  */
-const PACE = { search: 60, download: 60 };
+const PACE = { search: 120, download: 60 };
 
 const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
@@ -118,7 +118,7 @@ return { loaded, title, text: (await text()).slice(-3000), answers };`;
 
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
-  version: "2026.12.25.1",
+  version: "2026.12.26.1",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),

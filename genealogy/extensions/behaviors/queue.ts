@@ -28,6 +28,10 @@ const Add = z.object({
   question: z.string().optional().describe("Question behavior this is for"),
   by: z.string(),
 });
+const Reprioritize = z.object({
+  ids: z.array(z.string().min(1)).min(1).describe("Waiting job IDs to update"),
+  urgent: z.boolean().describe("Set urgent flag on those waiting jobs"),
+});
 const Board = z.object({
   waiting: z.number(),
   done: z.number(),
@@ -49,7 +53,7 @@ const Board = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.24.10",
+  version: "2026.12.26.1",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),
@@ -134,6 +138,35 @@ export const behavior = {
             ),
           ),
         };
+      },
+    },
+    reprioritize: {
+      kind: "update",
+      description:
+        "Set urgent true or false on waiting jobs so priority searches run first",
+      arguments: Reprioritize,
+      execute: async (
+        args: z.infer<typeof Reprioritize>,
+        context: Context,
+      ) => {
+        const [known, states] = await Promise.all([
+          loadJobs(context),
+          loadStates(context),
+        ]);
+        const board = new Map(known.map((j) => [j.id, j]));
+        const handles = [];
+        for (const id of new Set(args.ids)) {
+          const before = board.get(id);
+          if (!before || finished(current(before, states.get(id)))) continue;
+          if (before.urgent === args.urgent) continue;
+          handles.push(
+            await context.writeResource("job", `job-${id}`, {
+              ...before,
+              urgent: args.urgent,
+            }),
+          );
+        }
+        return { dataHandles: handles };
       },
     },
     status: {

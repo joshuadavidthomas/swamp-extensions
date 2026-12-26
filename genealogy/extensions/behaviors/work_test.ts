@@ -7,6 +7,7 @@ import { allPagesIn, Filing } from "./_lib/queue_data.ts";
 import { problemsIn } from "./_lib/codex.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
+import { behavior as queue } from "./queue.ts";
 import { behavior as question } from "./question.ts";
 import { stillToRead, worthReading } from "./_lib/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
@@ -541,4 +542,35 @@ Deno.test("a FamilySearch image is saved once, and waits while downloads are pau
     Error,
     "We space them out",
   );
+});
+
+Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
+  const saved: Record<string, Record<string, unknown>> = {};
+  const waitingJob = job("w1", { urgent: true });
+  const doneJob = job("d1", { urgent: true });
+  const context = {
+    definition: { name: "queue" },
+    globalArgs: {},
+    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('"job"')
+          ? [
+            item("queue", "job", waitingJob, "queue"),
+            item("queue", "job", doneJob, "queue"),
+          ]
+          : q.includes('"state"')
+          ? [item("runner-fold3", "state", state("d1"), "runner")]
+          : [],
+      ),
+  } as unknown as Context;
+  const res = await queue.methods.reprioritize.execute(
+    { ids: ["w1", "d1", "missing"], urgent: false },
+    context,
+  );
+  assertEquals(res.dataHandles.map((h) => h.name), ["job-w1"]);
+  assertEquals(saved["job-w1"].urgent, false);
 });
