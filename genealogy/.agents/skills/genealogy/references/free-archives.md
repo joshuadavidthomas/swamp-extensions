@@ -67,7 +67,12 @@ and Virginia granted their own.
 
 **Alabama**
 - [Department of Archives and History](https://digital.archives.alabama.gov/): soldiers,
-  Confederate pensions and censuses, voter registration of 1867, and state newspapers.
+  Confederate pensions and censuses, voter registration of 1867, and state newspapers
+  (public CONTENTdm JSON API at `/digital/api/search/collection/all/searchterm/<q>/field/all/mode/exact/conn/and/maxRecords/<n>`).
+- [University of Alabama Libraries Digital Collections / Hoole Special Collections](https://digitalcollections.libraries.ua.edu/digital/)
+  (formerly Acumen): 237 public CONTENTdm collections covering Hoole manuscripts, family
+  papers, diaries, West Alabama / Tuscaloosa records, photos, and yearbooks (public JSON
+  API at `/digital/api/collections` and `/digital/api/search/...`, no auth/WAF).
 - [AlabamaMosaic](https://www.alabamamosaic.org/) (browser): one search over the state's
   libraries.
 - [Samford University](https://digitalcollections.samford.edu/): Baptist church minutes.
@@ -101,6 +106,10 @@ and Virginia granted their own.
 **Mississippi**
 - [Department of Archives and History](https://da.mdah.ms.gov/): Confederate pensions,
   tax rolls and state censuses.
+- [Itawamba Historical Society](https://itawambahistory.org/index2.html) (browser):
+  volunteers' indexes. Marriage Books 1 to 4 and 6, chancery cases 1836 to 1900, early
+  deeds, 1880 and 1900 censuses, stock marks and veterans. Typed copies, so look for the
+  original of anything you use.
 
 **Missouri**
 - State Archives. Behavior: `missouri-heritage`. `search` takes `collection`:
