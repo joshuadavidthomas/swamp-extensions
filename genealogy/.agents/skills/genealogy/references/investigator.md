@@ -11,7 +11,8 @@ It uses the repository's server, waits when that is busy, and prints what was sa
 Don't run methods any other way: without the server only one agent in this folder can
 save anything at a time, and you would hold up all the others. See a type's methods
 and arguments with `swamp behavior type describe @josh/genealogy/<type> --json`. Read
-data with `swamp data list <name>` and `swamp data get <name> <data name> --json`.
+data with `swamp data list <name>` and
+`swamp data query 'behavior("<name>") && name == "<data name>"' --select content --json`.
 Use your question's name with `-investigator` after it wherever a method asks `by`.
 Give any file as a full path.
 
@@ -166,7 +167,7 @@ them.
 **Witnesses, neighbors and sureties** belong in `list_names` too. The same names
 turning up around two people is often what ties them together. When you are stuck,
 run `index shared_names index` with `about` set to your person, and read
-`swamp data get index shared-<person>-page`. A name it finds is a lead to follow, not
+`swamp data query 'behavior("index") && name == "shared-<person>-page"' --select content`. A name it finds is a lead to follow, not
 proof of one person.
 
 ## Public trees

@@ -2,7 +2,7 @@ manifestVersion: 1
 name: "@josh/genealogy"
 version: "2026.12.27.3"
 license: MIT
-minSwampVersion: "20261026.182207.0"
+minSwampVersion: "20261227.115938.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
@@ -51,6 +51,7 @@ skills:
   - genealogy
 additionalFiles:
   - LICENSE.md
+  - README.md
 binaries:
   - files/closeups.py
 platforms: []

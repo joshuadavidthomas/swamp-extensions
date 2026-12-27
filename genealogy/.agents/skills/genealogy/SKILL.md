@@ -204,10 +204,11 @@ person isn't proven yet, so say so: the link below may be worth settling first.
 Rebuild these when records have been added, or when the owner asks:
 
 - `index enslaved_people index` lists every enslaved person our records name, with
-  who held them. Read it with `swamp data get index enslaved-page`.
+  who held them. Read it with
+  `swamp data query 'behavior("index") && name == "enslaved-page"' --select content`.
 - `index shared_names index` finds witnesses, sureties, neighbors and surnames that
   turn up in more than one record, and the counties records share. Read it with
-  `swamp data get index shared-page`. Give `about` for one person's records. These
+  `swamp data query 'behavior("index") && name == "shared-page"' --select content`. Give `about` for one person's records. These
   are clues, never proof.
 
 Both hold only people saved with `record list_names`, and leave out the living.
