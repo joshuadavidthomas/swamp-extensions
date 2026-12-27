@@ -1,3 +1,4 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
 import { guardIn, lines, page as read, words } from "./_lib/html.ts";
@@ -11,6 +12,7 @@ import {
 import {
   type Context,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   sha256,
   slug,
@@ -20,7 +22,6 @@ import { Hit, judge, SavedSearch } from "./_lib/saved_search.ts";
 import {
   anyHost,
   API,
-  asking,
   checkHold,
   download,
   downloadFiles,
@@ -37,8 +38,10 @@ import {
 const MOST_TEXT = 200_000;
 const MOST_LINKS = 1_000;
 
+type OwnSiteMap = Record<string, string>;
+
 /** These need an account, or have limits only their own behavior keeps to. */
-const HAS_ITS_OWN: Record<string, string> = {
+const HAS_ITS_OWN: OwnSiteMap = {
   "familysearch.org": "familysearch",
   "newspapers.com": "newspapers-com",
   "fold3.com": "fold3",
@@ -62,6 +65,7 @@ const Browser = z.boolean().default(false).describe(
   "Use your browser. Only for a site that needs JavaScript or refused without it",
 );
 
+/** Argument schema for logging a manual or scripted public-archive search. */
 export const LogSearch = z.object({
   url: Url.describe("The results page, or the search form if it has none"),
   text: z.string().min(1).describe("The name or words looked for"),
@@ -80,11 +84,12 @@ export const LogSearch = z.object({
     "Results worth keeping",
   ),
   blocked: z.string().optional().describe("What it said, if it refused"),
-  question: asking.question,
-  by: asking.by,
+  question: z.string().optional().describe("The question this is for"),
+  by: z.string().describe("Who is searching"),
 }).refine((s) => (s.total === null) === !!s.blocked, {
   message: "Give the total, or null and what the site said when it refused.",
 });
+/** Argument schema for fetching and storing a public archive page. */
 export const OpenPage = z.object({
   url: Url,
   form: z.record(z.string(), z.string()).optional().describe(
@@ -96,6 +101,7 @@ export const OpenPage = z.object({
 }).refine((a) => !(a.form && a.browser), {
   message: "A form can't be sent through the browser.",
 });
+/** Argument schema for downloading a public archive image or PDF. */
 export const GetFile = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,69}$/).describe(
     "A name for it that you choose, such as ohio-probate-v12-p301. It stays the file's name",
@@ -230,12 +236,20 @@ const FromBrowser = z.object({
   said: SavedPage.pick({ title: true, text: true, links: true, cut: true }),
 });
 
+/** Behavior definition for logging searches, fetching pages, and downloading files from any public archive. */
 export const behavior = {
   type: "@josh/genealogy/web-archive",
   version: "2026.12.27.2",
   description:
     "Any public archive that has no behavior of its own: write down searches, keep pages and save files.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,

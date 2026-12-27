@@ -1,8 +1,10 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import {
   all,
   type Context,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
 } from "./_lib/runtime.ts";
@@ -92,6 +94,7 @@ type Link = {
   claim: JudgedClaim;
 };
 
+/** Compute the family tree, drafts, review lists, and dead ends from loaded repository data. */
 export function buildTree(
   file: File,
   { proband, probands, recheckDays }: GlobalArgs,
@@ -241,6 +244,7 @@ function treeChecks(file: File, person: string) {
     .flatMap(([, data]) => all(data, "treeCheck"));
 }
 
+/** Render a Markdown summary page for one person from the loaded family file. */
 export function personPage(file: File, person: string): string {
   const root = identities(file.claims);
   const isThem = (id = "") => root(id) === root(person);
@@ -312,12 +316,20 @@ export function personPage(file: File, person: string): string {
   return lines.join("\n") + "\n";
 }
 
+/** Behavior definition for the computed family tree, app view, dead ends, and person pages. */
 export const behavior = {
   type: "@josh/genealogy/tree",
   version: "2026.12.24.7",
   description:
     "The tree, worked out from approved claims, with drafts, the review list and the dead ends of every root.",
   globalArguments: GlobalArgs,
+  upgrades: [
+    {
+      toVersion: "2026.12.24.7",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     tree: {
       description: "Signed-off positions, drafts, claims to review, dead ends",

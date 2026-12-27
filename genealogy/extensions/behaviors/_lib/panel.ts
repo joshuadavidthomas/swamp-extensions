@@ -79,13 +79,15 @@ function caseFrom(
   };
 }
 
-/** Add a verdict, and settle the claim if that decides it. */
-export function hear(file: File, name: string, verdict: Verdict): {
+export type Hearing = {
   ruling: Ruling | null;
   case: Case | null;
   admission: Decision | null;
   leads: Verdict["leads"];
-} {
+};
+
+/** Add a verdict, and settle the claim if that decides it. */
+export function hear(file: File, name: string, verdict: Verdict): Hearing {
   const claim = file.claims.find((c) => c.name === name)!;
   const votes = [...votesOn(claim, file.records), verdict];
   const result = tally(votes);

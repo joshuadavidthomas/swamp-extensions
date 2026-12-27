@@ -8,9 +8,9 @@ const of = (claims: ViewClaim[], people: ViewPerson[] = []) =>
   buildFamily(viewOf("me", [person("me"), ...people], claims));
 const siblings = (claims: ViewClaim[], people?: ViewPerson[], who = "me") =>
   siblingsOf(of(claims, people), who).map((s) => `${s.person}: ${s.shares}`);
-const father = (child: string, parent: string, over = {}) =>
+const father = (child: string, parent: string, over: Partial<ViewClaim> = {}) =>
   link(child, "father", parent, over);
-const mother = (child: string, parent: string, over = {}) =>
+const mother = (child: string, parent: string, over: Partial<ViewClaim> = {}) =>
   link(child, "mother", parent, over);
 
 test("a marriage counts from either side, once, by its surest claim", () => {
@@ -103,7 +103,7 @@ test("one person under two IDs is not their own sibling", () => {
 });
 
 test("a sibling is only as sure as the weakest link between them", () => {
-  const state = (over: object) =>
+  const state = (over: Partial<ViewClaim>) =>
     siblingsOf(
       of([father("me", "dad", APPROVED), father("sib", "dad", over)]),
       "me",

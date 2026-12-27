@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals } from "jsr:@std/assert@1.0.15";
 import { judge, reusable, type SavedSearch } from "./saved_search.ts";
 
 const saved = (over: Partial<SavedSearch> = {}): SavedSearch => ({

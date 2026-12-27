@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { all, one, type StoredRecord } from "./runtime.ts";
+import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
 
 export const Likely = z.enum(["high", "medium", "low"]);
 /** Days before public trees are worth another look. */
@@ -31,12 +31,12 @@ export function workLeft(
 ): Work | null {
   const q = one(data, "question");
   if (!q) return null;
-  const promise = (l: Record<string, unknown>) =>
+  const promise = (l: JsonRecord) =>
     Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
   const leads = all(data, "lead").filter((l) => !l.outcome && promise(l) < 2)
     .sort((a, b) => promise(a) - promise(b));
   const wanted = all(data, "toGet").filter((t) => !t.outcome);
-  const forOwner = (t: Record<string, unknown>) =>
+  const forOwner = (t: JsonRecord) =>
     t.access === "order" || t.access === "in_person";
   const investigation = one(data, "investigation");
   return {
@@ -86,6 +86,8 @@ const plural = (n: number, one: string, many: string) =>
 /** Records from this close usually name someone's parents. */
 const RECENT = 6;
 
+export type LeafRank = { rank: Rank; why: string };
+
 /** How worthwhile it is to look for someone's parents next, and why. */
 export function rankLeaf(
   { work, generation, treeCheckDue }: {
@@ -93,7 +95,7 @@ export function rankLeaf(
     generation: number;
     treeCheckDue: boolean;
   },
-): { rank: Rank; why: string } {
+): LeafRank {
   const sum = (of: (w: Work) => number) => work.reduce((n, w) => n + of(w), 0);
   const [leads, high, online, owner] = [
     sum((w) => w.leads.length),

@@ -9,7 +9,7 @@ import { pastSearches } from "./_lib/history.ts";
 import { wire } from "./_lib/http.ts";
 import { dueAt, heldBy, type Job, nextUp, settle } from "./_lib/jobs.ts";
 import { page } from "./_lib/html.ts";
-import type { Context, StoredRecord } from "./_lib/runtime.ts";
+import type { Context, JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { SavedSearch } from "./_lib/saved_search.ts";
 import { PLACES, SITES } from "./_lib/sites.ts";
 import { behavior as blm, cardsOn, hitsOn, searchUrl } from "./blm_land.ts";
@@ -48,7 +48,27 @@ const JPG = "\xff\xd8\xff a picture";
 const bytes = (text: string) =>
   Uint8Array.from(text, (c) => c.charCodeAt(0) & 255);
 
-type Data = Record<string, unknown>;
+type Data = JsonRecord;
+function mockContext(overrides: Partial<Context> = {}): Context {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs: {},
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
 type Answer = {
   status?: number;
   type?: string;
@@ -76,13 +96,11 @@ async function trying(
   const waits: number[] = [];
   const stored = (spec: string) =>
     [...store.values()].filter((d) => d.specName === spec);
-  const context = {
-    globalArgs: {},
+  const context = mockContext({
     definition: { name: "site" },
-    signal: new AbortController().signal,
-    readResource: (name: string) =>
+    readResource: (name) =>
       Promise.resolve(store.get(name)?.attributes ?? null),
-    writeResource: (specName: string, name: string, attributes: Data) => {
+    writeResource: (specName, name, attributes) => {
       store.set(name, {
         name,
         specName,
@@ -92,14 +110,18 @@ async function trying(
       });
       return Promise.resolve({ name });
     },
-    readModelData: (_: string, spec: string) => Promise.resolve(stored(spec)),
-    createFileWriter: (_: string, name: string) => ({
-      writeAll: (content: Uint8Array) => {
+    readModelData: (_, spec) =>
+      Promise.resolve(spec ? stored(spec) : [...store.values()]),
+    createFileWriter: (_, name) => ({
+      writeAll: (content) => {
         files.set(name, content);
         return Promise.resolve({ name });
       },
+      writeText: () => {
+        throw new Error("unused in test");
+      },
     }),
-  } as unknown as Context;
+  });
   const send = wire.send;
   const timer = globalThis.setTimeout;
   wire.send = ({ url, body }) => {
@@ -433,7 +455,7 @@ Deno.test("web_archive: a search that found nothing is remembered under its host
 const job = (
   site: string,
   method: string,
-  args: Record<string, unknown>,
+  args: Data,
 ): Job => ({
   id: `${site}-${method}-${Object.values(args).join()}`,
   site,

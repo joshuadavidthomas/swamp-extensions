@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.15";
-import type { StoredRecord } from "./_lib/runtime.ts";
+import type { JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { standingOf } from "./_lib/record_rules.ts";
 import { type Decision, problemsWith, Statement } from "./_lib/claim_rules.ts";
 import {
@@ -14,7 +14,7 @@ import { buildTree, personPage } from "./tree.ts";
 import { holder } from "./question.ts";
 import { addTo } from "./person.ts";
 
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
 const items = (owner: string, specs: Spec[]): StoredRecord[] =>
   specs.map(([specName, attributes], i) => ({
@@ -221,7 +221,7 @@ Deno.test("proven needs an informed direct record or two originals, that can be 
 });
 
 Deno.test("copies of one record, or two pages of it, count once", () => {
-  const holds = (over: Record<string, unknown>) => {
+  const holds = (over: JsonRecord) => {
     const f = file(
       {
         claims: [claim(
@@ -423,14 +423,14 @@ Deno.test("someone close to any root counts as recent", () => {
 });
 
 Deno.test("what can be known firsthand depends on dates and testimony, not on the tree", () => {
-  const people = (about: Record<string, unknown>) =>
+  const people = (about: JsonRecord) =>
     new Map(
       ["child", "parent"].map((id) => [
         id,
         items(id, [["profile", { name: id, ...about }]]),
       ]),
     );
-  const knows = (about: Record<string, unknown>, ...cited: Spec[]) => {
+  const knows = (about: JsonRecord, ...cited: Spec[]) => {
     const f = buildFile(
       people(about),
       records([
@@ -563,7 +563,7 @@ Deno.test("refuses a signed-off person who is their own ancestor", () => {
 });
 
 Deno.test("statements must fit their kind", () => {
-  const ok = (s: unknown) => Statement.safeParse(s).success;
+  const ok = (s: JsonRecord) => Statement.safeParse(s).success;
   assertEquals(ok({ kind: "is", subject: "r#m1", object: "p" }), true);
   assertEquals(ok({ kind: "is", subject: "p", object: "q" }), false);
   assertEquals(ok({ kind: "father", subject: "p" }), false);

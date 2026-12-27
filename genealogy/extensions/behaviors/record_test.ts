@@ -3,55 +3,86 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.15";
+import { z } from "npm:zod@4";
 import { behavior } from "./record.ts";
 import { autoSettlement } from "./_lib/record_rules.ts";
-import type { Context } from "./_lib/runtime.ts";
+import type { Context, JsonRecord } from "./_lib/runtime.ts";
+
+function mockContext(overrides: Partial<Context> = {}): Context {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs: {},
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
 
 const JPG = [0xff, 0xd8, 0xff];
 const bytes = (...rest: number[]) => new Uint8Array([...JPG, ...rest]);
 
 /** A record that remembers what was written to it. */
 function fake(
-  downloads: Record<string, Uint8Array> = {},
+  downloads: Record<string, Uint8Array<ArrayBuffer>> = {},
   people = ["ann-example"],
 ) {
-  const stored = new Map<string, Record<string, unknown>>();
+  const stored = new Map<string, JsonRecord>();
   const files = new Map<string, Uint8Array>();
-  const context = {
-    readResource: (name: string) => Promise.resolve(stored.get(name) ?? null),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+  const context = mockContext({
+    readResource: (name) => Promise.resolve(stored.get(name) ?? null),
+    writeResource: (_, name, data) => {
       stored.set(name, data);
       return Promise.resolve({ name });
     },
     definition: { name: "will" },
     readModelData: () => Promise.resolve([]),
-    createFileWriter: (_: string, name: string) => ({
-      writeAll: (content: Uint8Array) => {
+    createFileWriter: (_, name) => ({
+      writeAll: (content) => {
         files.set(name, content);
         return Promise.resolve({ name });
       },
+      writeText: () => {
+        throw new Error("unused in test");
+      },
     }),
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         people.filter((p) => q.includes(`"${p}"`))
-          .map((modelName) => ({ modelName, specName: "profile" })),
+          .map((modelName) => ({
+            name: "profile",
+            modelType: "@josh/genealogy/person",
+            modelName,
+            specName: "profile",
+            attributes: {},
+          })),
       ),
     dataRepository: {
-      getContent: (type: string, _: string, name: string) =>
+      getContent: (type, _, name) =>
         Promise.resolve(downloads[`${type} ${name}`] ?? null),
     },
-  } as unknown as Context;
-  const attach = (args: Record<string, unknown>) =>
+  });
+  const attach = (args: JsonRecord) =>
     behavior.methods.attach.execute(
       behavior.methods.attach.arguments.parse(args),
       context,
     );
-  const mayBeAbout = (args: Record<string, unknown>) =>
+  const mayBeAbout = (args: JsonRecord) =>
     behavior.methods.may_be_about.execute(
       behavior.methods.may_be_about.arguments.parse(args),
       context,
     );
-  const cite = (args: Record<string, unknown>) =>
+  const cite = (args: JsonRecord) =>
     behavior.methods.cite.execute(
       behavior.methods.cite.arguments.parse(args),
       context,
@@ -107,7 +138,7 @@ Deno.test("who a record may be about is kept beside the citation, with who said 
   await mayBeAbout(said);
   const { at, ...rest } = stored.get("may-be-about")!;
   assertEquals(rest, { people: ["ann-example"], by: "me" });
-  assertEquals(typeof at, "string");
+  assertEquals(z.string().safeParse(at).success, true);
   assertEquals(stored.get("citation"), citation);
   // A later answer stands instead, even that it is nobody.
   await mayBeAbout({ people: [], by: "me" });
@@ -145,10 +176,12 @@ Deno.test("a citation keeps its words, and says what the document is", async () 
     tags: ["article", "photo", "poem"],
     summary: "Names her parents and three brothers.",
   });
-  const { date, place, category, tags } = stored.get("citation") as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const { date, place, category, tags } = z.object({
+    date: z.object({ raw: z.string(), kind: z.string(), sort: z.string() }),
+    place: z.object({ county: z.string(), state: z.string() }),
+    category: z.string(),
+    tags: z.array(z.string()),
+  }).parse(stored.get("citation"));
   assertEquals([date.raw, date.kind, date.sort], [
     "by 2 October 1952",
     "before",
@@ -157,7 +190,7 @@ Deno.test("a citation keeps its words, and says what the document is", async () 
   assertEquals([place.county, place.state], ["Example County", "Ohio"]);
   assertEquals([category, tags], ["obituary", ["article", "photo", "poem"]]);
 
-  const problem = (over: Record<string, unknown>) =>
+  const problem = (over: JsonRecord) =>
     behavior.methods.cite.arguments.safeParse({ ...said, ...over }).error
       ?.issues[0].message ?? "";
   // The error gives a way to write it, and a way to keep words that aren't one.
@@ -179,7 +212,7 @@ Deno.test("auto-settle compares only independent, current readings and preserves
   const second = '"O\'Neil" married  Ann,\n1891';
   const a = { reader: "reader-1 (claude)", at: "2", blind: true, text };
   const b = { reader: "reader-2 (gpt)", at: "3", blind: true, text: second };
-  const row = (specName: string, attributes: Record<string, unknown>) => ({
+  const row = (specName: string, attributes: JsonRecord) => ({
     name: specName,
     modelType: behavior.type,
     modelName: "will",

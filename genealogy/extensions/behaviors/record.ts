@@ -3,7 +3,9 @@ import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  type JsonRecord,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   sha256,
   slug,
@@ -60,10 +62,38 @@ const Attach = z.object({
     "Have the readers read it now. Give false for a bulk import: then it is read once a claim cites it",
   ),
 }).refine((a) => !a.path !== !a.download, "Give a path or a download.");
-const Read = Reading.omit({ at: true });
-const Settle = Settlement.omit({ at: true });
-const DisputeArgs = Dispute.omit({ at: true });
-const MayBeAboutArgs = MayBeAbout.omit({ at: true }).extend({
+const Read = z.object({
+  reader: z.string().describe("Who read it: a person, or a model and run"),
+  text: z.string().min(1).describe("Word for word, with doubts in [brackets]"),
+  blind: z.boolean().default(false).describe(
+    "True only when the reader had seen no earlier reading",
+  ),
+  sealed: z.boolean().optional().describe(
+    "True when the reader had no way to look past the scan. False when it was only told not to",
+  ),
+  unclear: z.array(z.string()).default([]).describe(
+    "Doubtful words, and what else they could say",
+  ),
+  hard: z.boolean().default(false).describe(
+    "The reader wants someone else to read it too",
+  ),
+});
+const Settle = z.object({
+  by: z.string(),
+  differences: z.string().min(1).describe(
+    "How the readings differ and why this one, or 'none that matter'",
+  ),
+  text: z.string().min(1).describe("The reading to use"),
+});
+const DisputeArgs = z.object({
+  by: z.string(),
+  reason: z.string().min(1),
+});
+const MayBeAboutArgs = z.object({
+  people: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]*$/)).describe(
+    "Person IDs, such as ann-example. Empty when it is about nobody we know of",
+  ),
+  by: z.string().describe("Who thinks so"),
   evenIfUnknown: z.boolean().default(false).describe(
     "Keep IDs that nobody on file has yet. The desk gives this, so that a wrong one never holds up a download",
   ),
@@ -98,22 +128,30 @@ async function load(args: z.infer<typeof Attach>, context: Context) {
 
 function refuseToShareTheLiving(
   context: Context,
-  visibility: unknown,
-  names: { living?: unknown }[],
+  visibility: JsonRecord[string],
+  names: JsonRecord[],
 ) {
-  if (visibility === "shareable" && names.some((n) => n.living)) {
+  if (visibility === "shareable" && names.some((n) => Boolean(n.living))) {
     throw new Error(
       `${context.definition.name} names a living person, so it stays private.`,
     );
   }
 }
 
+/** Behavior definition for a historical record, its scans, readings, and named people. */
 export const behavior = {
   type: "@josh/genealogy/record",
   version: "2026.12.27.2",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     citation: {
       description: "What the document is and where it is held",

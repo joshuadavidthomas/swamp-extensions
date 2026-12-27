@@ -1,6 +1,6 @@
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
-import type { StoredRecord } from "./runtime.ts";
+import type { JsonRecord, StoredRecord } from "./runtime.ts";
 
 /**
  * A scan left ready for an agent someone else starts, such as a child of the
@@ -41,7 +41,7 @@ export const isStale = ({ told }: Handout, at: Date) =>
 export async function writeTask(
   folder: string,
   prompt: string,
-  schema: Record<string, unknown>,
+  schema: JsonRecord,
 ): Promise<string> {
   const file = join(folder, "task.md");
   await Deno.writeTextFile(
@@ -62,19 +62,24 @@ Then say only that you are done. Don't repeat the transcription.
   return file;
 }
 
+async function statOrNull(path: string): Promise<Deno.FileInfo | null> {
+  try {
+    return await Deno.stat(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
+  }
+}
+
 /** "gone" when the computer cleared the folder away. Null while unfinished. */
 export async function answersTo(
   { tasks }: Handout,
 ): Promise<string[] | "gone" | null> {
-  const isMissing = (error: unknown) => {
-    if (error instanceof Deno.errors.NotFound) return null;
-    throw error;
-  };
   const answers = [];
   for (const task of tasks) {
-    if (!await Deno.stat(task).catch(isMissing)) return "gone";
+    if (!await statOrNull(task)) return "gone";
     const file = join(task, "..", ANSWER);
-    const info = await Deno.stat(file).catch(isMissing);
+    const info = await statOrNull(file);
     if (!info) return null;
     const text = await Deno.readTextFile(file);
     const isNew = Date.now() - Number(info.mtime) < SETTLING_MS;

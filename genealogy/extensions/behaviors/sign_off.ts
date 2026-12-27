@@ -1,5 +1,10 @@
 import { z } from "npm:zod@4";
-import { type Context, KEEP_EVERYTHING, now } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+} from "./_lib/runtime.ts";
 import { basisOf, Decision, notAsSeen, Seen } from "./_lib/claim_rules.ts";
 import { decide } from "./_lib/decide.ts";
 import { loadFile } from "./_lib/file.ts";
@@ -25,12 +30,20 @@ const SendBack = z.object({
   seen: SeenArg,
 });
 
+/** Behavior definition for owner sign-off decisions on genealogical claims. */
 export const behavior = {
   type: "@josh/genealogy/sign-off",
   version: "2026.12.24.4",
   description:
     "The family's decisions on claims. For the person who owns the tree, never for agents.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.4",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     decision: {
       description: "What was decided, and exactly what it was based on",

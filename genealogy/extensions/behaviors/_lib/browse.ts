@@ -18,8 +18,10 @@ export type BrowserDriver = {
   isOffline: (error: string) => boolean;
 };
 
+export type DriverRegistry = Record<string, BrowserDriver>;
+
 /** Add one here, then name it in GENEALOGY_BROWSER_DRIVER. */
-export const DRIVERS: Record<string, BrowserDriver> = { browse: browseCli };
+export const DRIVERS: DriverRegistry = { browse: browseCli };
 
 function driver(): BrowserDriver {
   const name = Deno.env.get("GENEALOGY_BROWSER_DRIVER") || "browse";

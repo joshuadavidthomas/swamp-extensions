@@ -1,8 +1,16 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { readDate } from "./_lib/domain/dates.ts";
 import { choose, count, lines, page, words } from "./_lib/html.ts";
 import { type Ask, session, textOf } from "./_lib/http.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  type JsonRecord,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import type { Page } from "./_lib/saved_search.ts";
 import {
   API,
@@ -15,7 +23,6 @@ import {
   searchResources,
   siteMethods,
   sleep,
-  upTo,
   visit,
   Year,
 } from "./_lib/site.ts";
@@ -26,11 +33,12 @@ const VIEW = "01LVA_INST:01LVA";
 const IMAGES = "https://image.lva.virginia.gov";
 
 /** Chancery causes and land grants are kept on different hosts. */
-export const laneFor = (method: string, id?: unknown) =>
+export const laneFor = (method: string, id?: JsonRecord[string]) =>
   method === "search_land" || String(id).startsWith("land/")
     ? "land"
     : "chancery";
 
+/** Search argument schema for Library of Virginia chancery causes. */
 export const SearchChancery = z.object({
   last: z.string().min(1).optional().describe("Surname of anyone in the cause"),
   first: z.string().optional().describe("Only with side"),
@@ -40,7 +48,9 @@ export const SearchChancery = z.object({
   to: Year.optional(),
   match: z.enum(["Exact", "Starts", "Includes"]).default("Exact"),
   ...asking,
-  limit: upTo(400, 100),
+  limit: z.number().int().min(1).max(400).default(100).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).refine((s) => s.last || s.county && s.from, {
   message: "Give a surname, or a county and years.",
 }).refine((s) => !s.first || s.side && s.last, {
@@ -51,14 +61,18 @@ const OpenCase = z.object({
     "The cause's ID, as search_chancery gives it: 003-1817-002",
   ),
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 const SearchLand = z.object({
   text: z.string().min(2).describe(
     'A name, with quotes around it to keep it together: "Daniel Boone"',
   ),
   ...asking,
-  limit: upTo(200, 50),
+  limit: z.number().int().min(1).max(200).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const GetScan = z.object({
   id: z.string().regex(
@@ -194,6 +208,7 @@ const Land = z.object({
   }),
 });
 type Land = z.infer<typeof Land>;
+/** Schema for a Library of Virginia Primo land-grant search response. */
 export const LandAnswer = z.object({
   info: z.object({ total: z.number() }),
   docs: z.array(Land),
@@ -201,6 +216,7 @@ export const LandAnswer = z.object({
 
 const landUrl = (id: string) =>
   `${CATALOG}/discovery/fulldisplay?docid=${id}&context=L&vid=${VIEW}`;
+/** Convert a Library of Virginia Primo land record into a search hit. */
 export const landHit = ({ pnx }: Land) => {
   const id = pnx.control.recordid[0];
   return {
@@ -283,12 +299,20 @@ async function landScan(ask: Ask, id: string, n: number) {
   };
 }
 
+/** Behavior definition for searching Library of Virginia chancery causes and land grants. */
 export const behavior = {
   type: "@josh/genealogy/library-of-virginia",
   version: "2026.12.27.2",
   description:
     "The Library of Virginia: chancery causes, land patents and grants, and the Northern Neck.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,

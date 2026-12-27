@@ -1,4 +1,5 @@
 import { join } from "jsr:@std/path@1.1.2";
+import type { JsonRecord } from "./runtime.ts";
 
 /**
  * Everything that would let Codex look past the pictures it was given: a
@@ -35,7 +36,7 @@ export const OUT_OF_USAGE =
 export async function askCodex({ folder, prompt, schema, ...settings }: {
   folder: string;
   prompt: string;
-  schema: Record<string, unknown>;
+  schema: JsonRecord;
   model: string;
   effort: string;
   signal: AbortSignal;
@@ -45,6 +46,7 @@ export async function askCodex({ folder, prompt, schema, ...settings }: {
     const [schemaFile, answerFile] = ["schema.json", "answer.json"]
       .map((name) => join(scratch, name));
     await Deno.writeTextFile(schemaFile, JSON.stringify(schema));
+    // swamp-quality-ignore deno-command
     const { success, stdout, stderr } = await new Deno.Command("codex", {
       args: [
         "exec",

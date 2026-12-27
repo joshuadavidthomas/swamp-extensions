@@ -15,15 +15,14 @@ async function open(
     createMockHost({
       app: { capabilities },
       responses: {
-        "data.query": (p: unknown) => {
-          const query = p as Query;
+        "data.query": (query: Query) => {
           asked.push(query);
           const at = Number(query.cursor ?? 0);
           const all = query.predicate.includes('"citation"') ? pages() : [];
           return {
             data: {
               results: [],
-              projected: { shape: "list", rows: all[at] ?? [] },
+              projected: { "shape": "list", rows: all[at] ?? [] },
               nextCursor: at + 1 < all.length ? `${at + 1}` : undefined,
             },
           };

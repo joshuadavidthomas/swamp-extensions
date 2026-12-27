@@ -5,7 +5,26 @@ export type Stored = {
   specName: string;
   content: unknown;
 };
-type Fields = Record<string, unknown>;
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+export type JsonRecord = { readonly [key: string]: JsonValue };
+
+export const isRecord = (value: JsonValue): value is JsonRecord =>
+  value !== null && value !== undefined && Object(value) === value &&
+  !Array.isArray(value);
+
+export const isString = (value: JsonValue): value is string =>
+  value !== null && value !== undefined && Object(value) !== value &&
+  value.constructor === String;
+
+const isNumber = (value: JsonValue): value is number =>
+  Number.isFinite(value);
 
 export type Participant = { person?: string; nameRef?: string; role: string };
 /** As the app shows it, whether it was saved in the old shape or the new. */
@@ -154,8 +173,10 @@ export type RecordDetail = {
 };
 
 const all = <T>(data: Stored[], spec: string) =>
-  data.filter((d) => d.specName === spec && d.content !== null &&
-    typeof d.content === "object").map((d) => d.content as T);
+  data.filter((d) =>
+    d.specName === spec && d.content !== null &&
+    Object(d.content) === d.content
+  ).map((d) => d.content as T);
 const one = <T>(data: Stored[], spec: string): T | null =>
   all<T>(data, spec)[0] ?? null;
 
@@ -169,23 +190,26 @@ export function byOwner(data: Stored[]): Map<string, Stored[]> {
   return owners;
 }
 
-const text = (value: unknown) =>
-  typeof value === "string" && value ? value : undefined;
-const texts = (value: unknown) =>
+const text = (value: JsonValue) =>
+  isString(value) && value ? value : undefined;
+const texts = (value: JsonValue) =>
   Array.isArray(value) ? value.flatMap((v) => text(v) ?? []) : [];
 
 /** A date or place in its own words. It used to be only the words. */
-export const rawOf = (stored: unknown): string | undefined =>
-  text(stored) ?? text((stored as Fields | null | undefined)?.raw);
+export const rawOf = (stored: JsonValue): string | undefined =>
+  text(stored) ?? (isRecord(stored) ? text(stored.raw) : undefined);
 
 const YEAR = /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/g;
-function readDate(stored: unknown): Pick<Event, "date" | "sort" | "years"> {
+function readDate(stored: JsonValue): Pick<Event, "date" | "sort" | "years"> {
   const date = rawOf(stored);
-  const { sort, start, end } = (stored ?? {}) as Record<string, unknown>;
+  const record = isRecord(stored) ? stored : undefined;
+  const sort = record?.sort;
+  const start = record?.start;
+  const end = record?.end;
   const said = (date?.match(YEAR) ?? []).map(Number);
   const meant = [start, end].flatMap((part) => {
-    const year = (part as Fields | undefined)?.year;
-    return typeof year === "number" ? [year] : [];
+    const year = isRecord(part) ? part.year : undefined;
+    return isNumber(year) ? [year] : [];
   });
   return {
     date,
@@ -195,16 +219,16 @@ function readDate(stored: unknown): Pick<Event, "date" | "sort" | "years"> {
   };
 }
 
-export function readEvent(stored: unknown): Event {
-  const e = (stored ?? {}) as Fields;
+export function readEvent(stored: JsonValue): Event {
+  const e = isRecord(stored) ? stored : undefined;
   return {
-    type: text(e.type) ?? "event",
-    label: text(e.label),
-    ...readDate(e.date),
-    place: rawOf(e.place),
-    note: text(e.note),
-    records: [...new Set([...texts(e.records), ...texts([e.record])])],
-    participants: Array.isArray(e.participants)
+    type: text(e?.type) ?? "event",
+    label: text(e?.label),
+    ...readDate(e?.date),
+    place: rawOf(e?.place),
+    note: text(e?.note),
+    records: [...new Set([...texts(e?.records), ...texts([e?.record])])],
+    participants: Array.isArray(e?.participants)
       ? e.participants as Participant[]
       : [],
   };
@@ -217,7 +241,7 @@ export const inOrder = <T extends { sort?: string }>(items: T[]): T[] =>
   );
 
 export function readProfile(data: Stored[]): Profile | null {
-  const profile = one<Fields>(data, "profile");
+  const profile = one<JsonRecord>(data, "profile");
   return profile && {
     ...profile as Profile,
     events: Array.isArray(profile.events) ? profile.events.map(readEvent) : [],
@@ -226,28 +250,30 @@ export function readProfile(data: Stored[]): Profile | null {
 
 export const readStories = (data: Stored[]): Story[] =>
   inOrder(
-    data.filter((d) => d.specName === "story" && d.content !== null &&
-      typeof d.content === "object").map((d): Story => {
-        const s = d.content as Fields;
-        const { date, sort } = readDate(s.date);
-        return {
-          name: d.name,
-          title: text(s.title) ?? d.name,
-          kind: text(s.kind) ?? "",
-          date,
-          sort,
-          place: rawOf(s.place),
-          people: texts(s.people),
-          records: texts(s.records),
-          visibility: text(s.visibility) ?? "private",
-          body: text(s.body) ?? "",
-          by: text(s.by) ?? "",
-        };
-      }),
+    data.filter((d) =>
+      d.specName === "story" && d.content !== null &&
+      Object(d.content) === d.content
+    ).map((d): Story => {
+      const s = d.content as JsonRecord;
+      const { date, sort } = readDate(s.date);
+      return {
+        name: d.name,
+        title: text(s.title) ?? d.name,
+        kind: text(s.kind) ?? "",
+        date,
+        sort,
+        place: rawOf(s.place),
+        people: texts(s.people),
+        records: texts(s.records),
+        visibility: text(s.visibility) ?? "private",
+        body: text(s.body) ?? "",
+        by: text(s.by) ?? "",
+      };
+    }),
   );
 
 function readCitation(data: Stored[]): Citation | null {
-  const citation = one<Fields>(data, "citation");
+  const citation = one<JsonRecord>(data, "citation");
   return citation && {
     ...citation as Citation,
     date: rawOf(citation.date),
@@ -260,19 +286,21 @@ export const readTreeChecks = (data: Stored[]) =>
 
 /** Each with whose it is and its own name, by site and then by person. */
 export const readCorrections = (data: Stored[]) =>
-  data.filter((d) => d.specName === "correction" && d.content !== null &&
-    typeof d.content === "object").map((d) => ({
-      ...d.content as Correction,
-      person: d.modelName,
-      name: d.name,
-    })).sort((a, b) =>
-      a.site.localeCompare(b.site) || a.person.localeCompare(b.person) ||
-      a.about.localeCompare(b.about)
-    );
+  data.filter((d) =>
+    d.specName === "correction" && d.content !== null &&
+    Object(d.content) === d.content
+  ).map((d) => ({
+    ...d.content as Correction,
+    person: d.modelName,
+    name: d.name,
+  })).sort((a, b) =>
+    a.site.localeCompare(b.site) || a.person.localeCompare(b.person) ||
+    a.about.localeCompare(b.about)
+  );
 export type SavedCorrection = ReturnType<typeof readCorrections>[number];
 
 export function readClaim(name: string, data: Stored[]): ClaimDetail {
-  const proposal = one<Fields>(data, "proposal");
+  const proposal = one<JsonRecord>(data, "proposal");
   return {
     name,
     reason: String(proposal?.reason ?? ""),
@@ -287,11 +315,11 @@ export function readClaim(name: string, data: Stored[]): ClaimDetail {
 
 export function readRecord(name: string, data: Stored[]): RecordDetail {
   const dispute = one<RecordDetail["dispute"] & object>(data, "dispute");
-  const pages = all<Fields>(data, "scanInfo");
+  const pages = all<JsonRecord>(data, "scanInfo");
   const since = [dispute?.at, ...pages.filter((p) => p.read !== false)
     .map((p) => p.at)].map((at) => String(at ?? "")).sort().at(-1)!;
   const scans = (spec: string, prefix: string, copy: boolean) =>
-    all<Fields>(data, spec).map((s): Scan => ({
+    all<JsonRecord>(data, spec).map((s): Scan => ({
       data: `${prefix}-${s.file}`,
       bytes: Number(s.bytes ?? 0),
       copy,

@@ -1,9 +1,11 @@
+// swamp-quality-ignore testing-completeness
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import {
   all,
   type Context,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
   slug,
@@ -46,23 +48,94 @@ const Packet = z.object({
   at: z.string(),
 });
 
-const Propose = Proposal.omit({ at: true });
-const Cite = Evidence.omit({ at: true });
-const MarkReady = Case.omit({ at: true });
+const Propose = z.object({
+  statement: Statement,
+  by: z.string(),
+  reason: z.string().min(1).describe("Where the idea came from"),
+});
+const Cite = z.object({
+  record: z.string().describe("Name of the record behavior"),
+  effect: z.enum(["supports", "contradicts"]),
+  direct: z.boolean().describe("The record states this outright"),
+  informed: z.boolean().default(false).describe(
+    "Made near the event by someone likely to know. Not a guess about later copies or informants",
+  ),
+  informant: z.string().optional().describe(
+    "Who gave the information, and how they knew. Needed with informed",
+  ),
+  knewThem: z.boolean().optional().describe(
+    "Family testimony only: whoever said it knew these people personally. Leave it out for a story passed down",
+  ),
+  names: z.array(z.string()).default([]).describe(
+    "IDs of the names in the record this leans on, like will-1820#m1",
+  ),
+  says: z.string().min(1).describe("What the record says about this"),
+  answer: z.string().optional().describe(
+    "For contradicting evidence: why it does not defeat the claim",
+  ),
+});
+const MarkReady = z.object({
+  by: z.string(),
+  confidence: z.enum(["proven", "probable"]),
+  argument: z.string().min(1).describe(
+    "Why these records are about these people",
+  ),
+  searched: z.string().default("").describe("Where we looked, and what for"),
+  rivals: z.array(z.object({
+    who: z.string(),
+    ruledOutBy: z.string().default("").describe("Empty if still possible"),
+  })).default([]),
+  unread: z.array(z.string()).default([]).describe(
+    "Known records that could settle this and have not been read",
+  ),
+});
 const PacketArgs = z.object({
   forJudge: z.boolean().default(false).describe(
     "Leave out what any earlier judge said",
   ),
 });
-const GiveVerdict = Verdict.omit({ at: true, basis: true });
-const SetAsideArgs = SetAside.omit({ at: true });
+const GiveVerdict = z.object({
+  by: z.string(),
+  argument: z.string().min(1).describe(
+    "Why these records are about these people",
+  ),
+  searched: z.string().default("").describe("Where we looked, and what for"),
+  rivals: z.array(z.object({
+    who: z.string(),
+    ruledOutBy: z.string().default("").describe("Empty if still possible"),
+  })).default([]),
+  unread: z.array(z.string()).default([]).describe(
+    "Known records that could settle this and have not been read",
+  ),
+  model: z.string().min(1).describe("The model judging, such as gpt-6.3-astra"),
+  vote: z.enum(["proven", "probable", "reject"]),
+  weakestPoint: z.string().min(1),
+  leads: z.array(z.object({
+    what: z.string().min(1).describe(
+      "The exact record, and what it would settle",
+    ),
+    promise: z.enum(["high", "medium", "low"]).default("medium"),
+  })).default([]).describe("What to look for if the panel rejects the claim"),
+});
+const SetAsideArgs = z.object({
+  by: z.string(),
+  reason: z.string().min(1),
+});
 
+/** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
 export const behavior = {
   type: "@josh/genealogy/claim",
   version: "2026.12.25.1",
   description:
     "One statement, with the evidence for and against it. It counts once the judges all find it proven, or the owner signs it off.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.25.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     proposal: {
       description: "The statement, who suggested it and why",

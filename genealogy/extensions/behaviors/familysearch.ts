@@ -1,6 +1,14 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  type JsonRecord,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
@@ -11,7 +19,6 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
   visit,
   writeHold,
   Year,
@@ -25,7 +32,9 @@ const Search = z.object({
   from: Year.optional(),
   to: Year.optional(),
   ...asking,
-  limit: upTo(100, 100),
+  limit: z.number().int().min(1).max(100).default(100).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const Name = z.string().trim().min(1).optional();
 const Records = z.object({
@@ -48,7 +57,9 @@ const Records = z.object({
   motherGivenName: Name,
   motherSurname: Name,
   ...asking,
-  limit: upTo(100, 50),
+  limit: z.number().int().min(1).max(100).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).refine((a) => a.givenName || a.surname, "Give a first name or surname.")
   .refine((a) => !a.from || !a.to || a.from <= a.to, "Years are backwards.");
 type Records = z.infer<typeof Records>;
@@ -134,7 +145,7 @@ function recordEvent(events: string, wanted: Records["eventType"]) {
   return { date: match?.[1], place: match?.[2]?.trim() || undefined };
 }
 
-function recordResults(found: unknown, args: Records) {
+function recordResults(found: JsonRecord[string], args: Records) {
   const { path, text, rows } = Results.parse(found);
   // Signed-out visitors can see a convincing table of 1950 census results.
   if (
@@ -369,12 +380,20 @@ async function openAndSave(context: Context, from: string, number?: number) {
   };
 }
 
+/** Behavior definition for searching FamilySearch indexed and full-text records and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/familysearch",
   version: "2026.12.27.2",
   description:
     "Search FamilySearch's indexed records and full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     page: {

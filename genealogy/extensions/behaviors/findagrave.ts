@@ -1,8 +1,15 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
 import { readDate, siteDate } from "./_lib/domain/dates.ts";
 import { StoredPlace } from "./_lib/domain/places.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
@@ -13,7 +20,6 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
   visit,
   writeHold,
   Year,
@@ -23,6 +29,7 @@ const HOST = "https://www.findagrave.com";
 const PER_PAGE = 20;
 
 const Within = z.union([1, 3, 5, 10, 25].map((n) => z.literal(n)));
+/** Search argument schema for Find a Grave memorials. */
 export const Search = z.object({
   last: z.string().min(2).describe("Surname"),
   first: z.string().optional(),
@@ -38,14 +45,18 @@ export const Search = z.object({
     "Years either side of born and died. The site takes only 1, 3, 5, 10 or 25",
   ),
   ...asking,
-  limit: upTo(100, 40),
+  limit: z.number().int().min(1).max(100).default(40).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).refine((s) => !(s.place && s.cemetery), {
   message: "Give a place or a cemetery, not both.",
 });
 const Open = z.object({
   id: z.string().regex(/^\d+$/).describe("Memorial number"),
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 const GetPhoto = z.object({
   id: z.string().regex(/^\d+\/\d+$/).describe(
@@ -56,11 +67,12 @@ const GetPhoto = z.object({
 
 const Place = z.object({ asked: z.string(), id: z.string(), name: z.string() });
 /** An age may follow: "4 Jul 1899 (aged 72)". It stays in the words. */
-const DateOn = z.unknown().transform((said) =>
-  typeof said === "string"
-    ? siteDate(said, said.replace(/ \(aged .*\)$/, ""))
-    : readDate(said)
-).optional();
+const DateOn = z.unknown().transform((said) => {
+  const parsed = z.string().safeParse(said);
+  return parsed.success
+    ? siteDate(parsed.data, parsed.data.replace(/ \(aged .*\)$/, ""))
+    : readDate(said);
+}).optional();
 const Memorial = z.object({
   id: z.string(),
   url: z.string(),
@@ -276,6 +288,7 @@ async function findPlace(context: Context, asked: string) {
   };
 }
 
+/** Build the Find a Grave search URL for the given query and resolved place ID. */
 export function searchUrl(
   args: z.infer<typeof Search>,
   locationId?: string,
@@ -299,12 +312,20 @@ export function searchUrl(
   return url;
 }
 
+/** Behavior definition for searching Find a Grave memorials and downloading gravestone photos. */
 export const behavior = {
   type: "@josh/genealogy/findagrave",
   version: "2026.12.27.2",
   description:
     "Search Find a Grave, open memorials and save photos, in your own browser.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,

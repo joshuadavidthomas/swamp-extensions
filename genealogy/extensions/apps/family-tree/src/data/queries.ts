@@ -1,5 +1,4 @@
-import type { SwampClient } from "@swamp-club/app-sdk";
-import type { DataQueryReply } from "@swamp-club/app-sdk";
+import type { DataQueryReply, SwampClient } from "@swamp-club/app-sdk";
 import type { Stored } from "./stored.ts";
 
 export const TYPE = {
@@ -46,6 +45,13 @@ export const scanQuery = (record: string, data: string) =>
     quote(record)
   } && name == ${quote(data)}`;
 
+type PageQuery = {
+  predicate: string;
+  limit: number;
+  sort: { field: "createdAt"; direction: "asc" };
+  cursor?: string;
+};
+
 /** Serve stops at 1,000 matches without saying so in the data, so ask by page. */
 export async function queryAll(
   client: SwampClient,
@@ -54,12 +60,13 @@ export async function queryAll(
   const found: Stored[] = [];
   let cursor: string | undefined;
   do {
-    const { data } = await client.request<DataQueryReply>("data.query", {
+    const query: PageQuery = {
       predicate,
       limit: PAGE,
       sort: { field: "createdAt", direction: "asc" },
-      ...(cursor ? { cursor } : {}),
-    });
+    };
+    if (cursor) query.cursor = cursor;
+    const { data } = await client.request<DataQueryReply>("data.query", query);
     found.push(...data.results);
     cursor = data.nextCursor;
   } while (cursor);

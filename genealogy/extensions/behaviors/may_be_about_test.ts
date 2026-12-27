@@ -4,7 +4,7 @@ import { buildFile, type File, reviewLists } from "./_lib/file.ts";
 import { FileAs } from "./_lib/jobs.ts";
 import { packet, uncited } from "./_lib/packet.ts";
 import { standingOf } from "./_lib/record_rules.ts";
-import type { StoredRecord } from "./_lib/runtime.ts";
+import type { JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { evidenceNow, votesOn } from "./_lib/trial.ts";
 import { buildView } from "./_lib/view.ts";
 import { worthReading } from "./_lib/to_read.ts";
@@ -12,7 +12,7 @@ import { shouldRead } from "./reader.ts";
 import { buildTree } from "./tree.ts";
 
 const day = (n: number) => `2026-01-0${n}T00:00:00Z`;
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const items = (modelName: string, specs: Spec[]): StoredRecord[] =>
   specs.map(([specName, attributes], i) => ({
     modelType: "",

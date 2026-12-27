@@ -23,7 +23,7 @@ export function soundex(word: string): string {
   return out.padEnd(4, "0").slice(0, 4);
 }
 
-const words = (s: unknown): string[] =>
+const words = (s: string | number | undefined): string[] =>
   String(s ?? "").toLowerCase().normalize("NFKD").match(/[a-z0-9]+/g) ?? [];
 
 export type Asked = {

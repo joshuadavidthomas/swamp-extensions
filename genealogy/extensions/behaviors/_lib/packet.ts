@@ -5,7 +5,7 @@ import { Likely } from "./leads.ts";
 import { rawOf } from "./domain/raw.ts";
 import { Citation, currentReadings } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
-import { all, one, type StoredRecord } from "./runtime.ts";
+import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
 import { PLACES } from "./sites.ts";
 
 export type Around = {
@@ -82,7 +82,8 @@ export function uncited(file: File, claim: Claim) {
   }).sort((a, b) => a.order - b.order);
 }
 
-const line = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
+const line = (text: JsonRecord[string]) =>
+  String(text ?? "").replace(/\s+/g, " ").trim();
 const some = (items: string[], none = "None.", left = "") =>
   items.length === 0 ? none : [
     ...items.slice(0, MOST).map((i) => `- ${i}`),
@@ -317,7 +318,7 @@ export function packet(
     ),
     ...asked.flatMap(({ question, data }) => {
       const q = one(data, "question");
-      const promise = (l: Record<string, unknown>) =>
+      const promise = (l: JsonRecord) =>
         Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
       const leads = all(data, "lead").sort((a, b) =>
         Number(!!a.outcome) - Number(!!b.outcome) || promise(a) - promise(b)

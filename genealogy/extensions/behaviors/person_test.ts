@@ -1,21 +1,38 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import { inMemory, type Runs } from "./_lib/in_memory.ts";
-import type { Context } from "./_lib/runtime.ts";
+import type { Context, JsonRecord } from "./_lib/runtime.ts";
 import { behavior } from "./person.ts";
 
+function mockContext(overrides: Partial<Context> = {}): Context {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs: {},
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
+
 Deno.test("a correction noted again keeps what the owner said about it", async () => {
-  const saved = new Map<string, Record<string, unknown>>();
-  const context = {
-    readResource: (name: string) => Promise.resolve(saved.get(name) ?? null),
-    writeResource: (
-      _spec: string,
-      name: string,
-      data: Record<string, unknown>,
-    ) => {
+  const saved = new Map<string, JsonRecord>();
+  const context = mockContext({
+    readResource: (name) => Promise.resolve(saved.get(name) ?? null),
+    writeResource: (_spec, name, data) => {
       saved.set(name, data);
-      return Promise.resolve({});
+      return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const { note_correction, mark_correction } = behavior.methods;
   const mistake = {
     site: "Example Graves",
@@ -72,9 +89,9 @@ function family() {
     name: "Dee",
     living: true,
   });
-  const draft = (over: Record<string, unknown>) =>
+  const draft = (over: JsonRecord) =>
     run("person", "ann", "draft", { name: "Ann Example", ...over });
-  const event = (over: Record<string, unknown>) =>
+  const event = (over: JsonRecord) =>
     draft({ events: [{ type: "marriage", ...over }] });
   const saved = () => of("person", "ann").get("profile");
   return { of, draft, event, saved, queries };
@@ -82,9 +99,9 @@ function family() {
 
 Deno.test("an event's records and people have to be on file", async () => {
   const { draft, event, saved, queries } = family();
-  const refused = (over: Record<string, unknown>, says: string) =>
+  const refused = (over: JsonRecord, says: string) =>
     assertRejects(() => event(over), Error, says);
-  const who = (over: Record<string, unknown>) => ({
+  const who = (over: JsonRecord) => ({
     participants: [{ role: "witness", ...over }],
   });
   await refused({ record: "wil" }, "No record on file is called wil.");
@@ -140,7 +157,7 @@ Deno.test("nobody is shared whose events name the living", async () => {
     "name bob, who may be living",
   );
   assertEquals(saved()!.visibility, "private");
-  const wedding = (participant: Record<string, unknown>) =>
+  const wedding = (participant: JsonRecord) =>
     draft({
       replace: true,
       visibility: "shareable",
@@ -169,7 +186,7 @@ Deno.test("an old profile takes a new draft, and nothing saved is lost", async (
     story: "Kept",
   });
   await draft({ events: [{ type: "birth", date: "by 1880", record: "will" }] });
-  const { events, ...rest } = saved() as { events: Record<string, unknown>[] };
+  const { events, ...rest } = saved() as { events: JsonRecord[] };
   assertEquals(rest as unknown, {
     name: "Ann Example",
     variants: ["Anna"],

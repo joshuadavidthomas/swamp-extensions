@@ -1,8 +1,8 @@
 /** Swamp's part in a test: it keeps what is saved, and runs behaviors on it. */
 import type { z } from "npm:zod@4";
-import type { Context, StoredRecord } from "./runtime.ts";
+import type { Context, JsonRecord, StoredRecord } from "./runtime.ts";
 
-type Data = Record<string, unknown>;
+type Data = JsonRecord;
 type Method = {
   arguments: z.ZodType;
   // deno-lint-ignore no-explicit-any

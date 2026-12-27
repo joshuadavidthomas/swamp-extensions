@@ -1,15 +1,21 @@
 import { expect, test } from "bun:test";
-import { connectApp, createMockHost } from "@swamp-club/app-sdk";
+import {
+  connectApp,
+  createMockHost,
+  type DataQueryPayload,
+} from "@swamp-club/app-sdk";
 import { ownedBy, queryAll } from "./queries.ts";
 
+type Page = { results: { name: string }[]; nextCursor?: string };
+
 test("reads every page, and only with data:read", async () => {
-  const pages: Record<string, { results: unknown[]; nextCursor?: string }> = {
-    first: { results: [{ name: "a" }, { name: "b" }], nextCursor: "2" },
-    2: { results: [{ name: "c" }] },
-  };
+  const pages = new Map<string, Page>([
+    ["first", { results: [{ name: "a" }, { name: "b" }], nextCursor: "2" }],
+    ["2", { results: [{ name: "c" }] }],
+  ]);
   const responses = {
-    "data.query": (p: unknown) => ({
-      data: pages[(p as { cursor?: string }).cursor ?? "first"],
+    "data.query": (p: DataQueryPayload) => ({
+      data: pages.get(p.cursor ?? "first"),
     }),
   };
   const open = async (capabilities: string[]) =>

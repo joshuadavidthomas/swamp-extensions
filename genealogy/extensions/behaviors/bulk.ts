@@ -1,15 +1,23 @@
 import { z } from "npm:zod@4";
 import { upgradeCitation, upgradeProfile } from "./_lib/domain/upgrade.ts";
-import type { Context } from "./_lib/runtime.ts";
+import {
+  type Context,
+  type JsonRecord,
+  keepAttributes,
+} from "./_lib/runtime.ts";
 
 /** Drafts only. Evidence, readings and sign-offs need someone to look first. */
-const ALLOWED: Record<string, string[]> = {
+const ALLOWED = {
   person: ["draft"],
   claim: ["propose"],
   record: ["cite", "may_be_about", "attach"],
   question: ["open", "add_candidate", "add_lead", "add_to_get"],
   chronicle: ["write"],
-};
+} as const;
+const allowedFor = (type: string): readonly string[] | undefined =>
+  Object.hasOwn(ALLOWED, type)
+    ? ALLOWED[type as keyof typeof ALLOWED]
+    : undefined;
 const NAMES_PEOPLE = ["may_be_about", "write"];
 /**
  * A person's events name records, and stories name both. So records are saved
@@ -25,7 +33,7 @@ const Step = z.object({
   name: z.string(),
   method: z.string(),
   arguments: z.record(z.string(), z.unknown()),
-}).refine((s) => ALLOWED[s.type]?.includes(s.method), {
+}).refine((s) => allowedFor(s.type)?.includes(s.method), {
   message: `Only ${
     Object.entries(ALLOWED).map(([type, methods]) =>
       `${type} ${methods.join(" and ")}`
@@ -51,7 +59,7 @@ type Run = {
   type: string;
   name: string;
   method: string;
-  arguments: Record<string, unknown>;
+  arguments: JsonRecord;
 };
 /** Runs them, one name's in order. After one fails, its name is left alone. */
 async function runAll(context: Context, turns: Run[][], atOnce: number) {
@@ -86,12 +94,20 @@ async function runAll(context: Context, turns: Run[][], atOnce: number) {
   return { saved, failed: [...failed.values()] };
 }
 
+/** Behavior definition for saving or upgrading many genealogy drafts in one run. */
 export const behavior = {
   type: "@josh/genealogy/bulk",
   version: "2026.12.24.4",
   description:
     "Save many drafts in one run, to bring in research done elsewhere.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.4",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     result: {
       description: "What the last run saved, and what it could not",
@@ -134,7 +150,7 @@ export const behavior = {
         const old = async (
           type: string,
           spec: string,
-          better: (stored: Record<string, unknown>) => unknown,
+          better: (stored: JsonRecord) => JsonRecord | null,
         ) =>
           (await context.queryData(
             `modelType == "@josh/genealogy/${type}" && specName == "${spec}" && dataType == "resource"`,

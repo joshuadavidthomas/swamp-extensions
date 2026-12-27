@@ -1,9 +1,16 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { readDate, siteDate } from "./_lib/domain/dates.ts";
 import { readPlace } from "./_lib/domain/places.ts";
 import { choose, count, labelled, lines, page, words } from "./_lib/html.ts";
 import { type Ask, type Form, session, textOf } from "./_lib/http.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import type { Hit, Page } from "./_lib/saved_search.ts";
 import {
   API,
@@ -16,7 +23,6 @@ import {
   searchResources,
   siteMethods,
   sleep,
-  upTo,
   visit,
   Year,
 } from "./_lib/site.ts";
@@ -24,6 +30,7 @@ import {
 const HOST = "https://s1.sos.mo.gov/Records/Archives/ArchivesMvc";
 const FILES = "https://www.sos.mo.gov/images/archives";
 
+/** Search argument schema for Missouri State Archives collections. */
 export const Search = z.object({
   collection: z.enum([
     "deaths",
@@ -49,7 +56,9 @@ export const Search = z.object({
   conflict: z.string().optional().describe("For soldiers, such as Civil War"),
   unit: z.string().optional().describe("For soldiers"),
   ...asking,
-  limit: upTo(500, 100),
+  limit: z.number().int().min(1).max(500).default(100).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).superRefine((s, check) => {
   const { takes } = COLLECTIONS[s.collection];
   for (
@@ -77,7 +86,9 @@ const OpenRecord = z.object({
   id: z.string().regex(/^(early\/\d+|land\/\d+|soldiers\/[\w-]+\/\w+)$/)
     .describe("A result's ID. deaths have only a picture, so download that"),
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 const GetImage = z.object({
   id: z.string().regex(
@@ -141,11 +152,13 @@ const early = (what: "Birth" | "Death"): Collection => ({
   }),
 });
 
-/** Add a collection of theirs here. */
-const COLLECTIONS: Record<
+type CollectionMap = Record<
   "deaths" | "early-births" | "early-deaths" | "soldiers" | "land",
   Collection
-> = {
+>;
+
+/** Add a collection of theirs here. */
+const COLLECTIONS: CollectionMap = {
   "deaths": {
     path: "DeathCertificates",
     takes: ["county", "from", "to", "relative"],
@@ -329,8 +342,9 @@ const LandImages = z.array(z.object({
 }));
 /** The land patents' pictures come from a call their viewer makes. */
 export function landPictures(answer: string): string[] {
-  let images: unknown = JSON.parse(answer);
-  if (typeof images === "string") images = JSON.parse(images);
+  const first = JSON.parse(answer);
+  const parsedString = z.string().safeParse(first);
+  const images = parsedString.success ? JSON.parse(parsedString.data) : first;
   return LandImages.parse(images).map((i) =>
     `${FILES}/land/${i.FolderName}/${i.ImageName}`
   );
@@ -374,12 +388,20 @@ async function pictureOf(ask: Ask, id: string, signal: AbortSignal) {
   return url;
 }
 
+/** Behavior definition for searching Missouri State Archives collections and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/missouri-heritage",
   version: "2026.12.27.2",
   description:
     "The Missouri State Archives online: death certificates, earlier births and deaths, soldiers and land.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,

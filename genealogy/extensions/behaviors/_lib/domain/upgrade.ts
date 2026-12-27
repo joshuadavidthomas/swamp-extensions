@@ -1,25 +1,23 @@
+import type { JsonRecord } from "../runtime.ts";
 import { type GenealogyDate, readDate } from "./dates.ts";
 import { eventsOf } from "./events.ts";
 import { type Place, readPlace } from "./places.ts";
 import { filled } from "./raw.ts";
 
-type Stored = Record<string, unknown>;
+type Stored = JsonRecord;
 
 /** The new shape, or null when it is saved that way already. */
 const changed = (stored: Stored, better: Stored) =>
   JSON.stringify(better) === JSON.stringify(stored) ? null : better;
 
 /** Only the date and place change. What a claim rests on isn't in them. */
-export const upgradeCitation = (stored: Stored): Stored | null =>
-  changed(
-    stored,
-    // Written over in place, so that the keys keep their order.
-    filled({
-      ...stored,
-      ..."date" in stored ? { date: readDate(stored.date) } : {},
-      ..."place" in stored ? { place: readPlace(stored.place) } : {},
-    }),
-  );
+export const upgradeCitation = (stored: Stored): Stored | null => {
+  // Written over in place, so that the keys keep their order.
+  const next = { ...stored };
+  if ("date" in stored) next.date = readDate(stored.date);
+  if ("place" in stored) next.place = readPlace(stored.place);
+  return changed(stored, filled(next));
+};
 export const upgradeProfile = (stored: Stored): Stored | null =>
   Array.isArray(stored.events)
     ? changed(stored, { ...stored, events: eventsOf(stored) })
@@ -32,7 +30,7 @@ const add = (counts: Count, key: string) => {
 const MONTH =
   /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?![a-z])/gi;
 /** How something was written, with no name, number or date left in it. */
-export const shapeOf = (raw: string) =>
+export const patternOf = (raw: string) =>
   raw.replace(MONTH, "Month").replace(/\d/g, "9")
     .replace(/\b(?!Month\b)\p{Lu}[\p{L}'’]*/gu, "X");
 
@@ -63,11 +61,11 @@ export function survey(profiles: Stored[], citations: Stored[]) {
   ) => {
     if (date) add(dates.kinds, date.kind);
     else if ("date" in item) dates.blank++;
-    if (date?.kind === "phrase") add(dates.leftOver, shapeOf(date.raw));
+    if (date?.kind === "phrase") add(dates.leftOver, patternOf(date.raw));
     if (!place) {
       if ("place" in item) places.blank++;
     } else if (place.parts.length === 0) {
-      add(places.leftOver, shapeOf(place.raw));
+      add(places.leftOver, patternOf(place.raw));
     } else {
       places.read++;
       if (place.state) places.state++;

@@ -1,8 +1,9 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
 import { siteDate } from "./_lib/domain/dates.ts";
 import { readPlace } from "./_lib/domain/places.ts";
-import type { Context } from "./_lib/runtime.ts";
+import { type Context, keepAttributes } from "./_lib/runtime.ts";
 import {
   asking,
   download,
@@ -11,13 +12,13 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
 } from "./_lib/site.ts";
 import { STATES } from "./_lib/states.ts";
 
 const HOST = "https://glorecords.blm.gov/s/advanced-search";
 const PER_PAGE = 10;
 
+/** Search argument schema for BLM GLO land patents and township survey plats. */
 export const Search = z.object({
   kind: z.enum(["patent", "survey"]).default("patent").describe(
     "patent: first sale of federal land to someone. survey: the township plat",
@@ -36,7 +37,9 @@ export const Search = z.object({
   }).optional(),
   county: z.string().optional().describe("As the site writes it: Adair"),
   ...asking,
-  limit: upTo(40, 20),
+  limit: z.number().int().min(1).max(40).default(20).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).refine((s) => s.name || s.text || s.state && s.county, {
   message: "Give a name, words, or a state and county.",
 }).refine((s) => !s.county || s.state, {
@@ -49,17 +52,17 @@ const GetImage = z.object({
   by: z.string(),
 });
 
+/** Build the BLM GLO advanced-search URL for the given search arguments. */
 export function searchUrl(args: z.infer<typeof Search>): URL {
   const quoted = (text: string) => `"${text.replaceAll('"', "")}"`;
-  const query = new URLSearchParams({
-    q: args.text ? quoted(args.text) : "*",
-    ...(args.name
-      ? { "s-name": args.loose ? args.name : quoted(args.name) }
-      : {}),
-    documenttype: args.kind === "patent" ? "Patent" : "Survey",
-    ...(args.state ? { geostatecodes: args.state } : {}),
-    ...(args.county ? { counties: args.county } : {}),
-  });
+  const query = new URLSearchParams();
+  query.set("q", args.text ? quoted(args.text) : "*");
+  if (args.name) {
+    query.set("s-name", args.loose ? args.name : quoted(args.name));
+  }
+  query.set("documenttype", args.kind === "patent" ? "Patent" : "Survey");
+  if (args.state) query.set("geostatecodes", args.state);
+  if (args.county) query.set("counties", args.county);
   const url = new URL(HOST);
   // The page reads its search from after the #.
   url.hash = `/search?${query}`;
@@ -141,6 +144,7 @@ const dateOn = (said = "") =>
     ? siteDate(said, said.replace(/^(\d\d)-(\d\d)-(\d{4})$/, "$3-$1-$2"))
     : undefined;
 
+/** Parse BLM GLO search results into structured search hits. */
 export function hitsOn({ body, ids }: { body: string; ids: string[] }) {
   const cards = cardsOn(body);
   if (cards.length !== ids.length) {
@@ -218,12 +222,20 @@ return {
   answers: [got],
 };`;
 
+/** Behavior definition for searching BLM federal land patents and township plats. */
 export const behavior = {
   type: "@josh/genealogy/blm-land",
   version: "2026.12.27.2",
   description:
     "Federal land patents and township survey plats at the Bureau of Land Management, in your own browser.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

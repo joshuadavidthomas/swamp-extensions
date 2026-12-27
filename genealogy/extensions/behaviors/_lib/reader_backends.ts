@@ -3,7 +3,7 @@ import { z } from "npm:zod@4";
 import { askAntigravity } from "./antigravity.ts";
 import { askCodex, OUT_OF_USAGE } from "./codex.ts";
 import { runCommand } from "./command.ts";
-import type { Context } from "./runtime.ts";
+import type { Context, JsonRecord } from "./runtime.ts";
 
 /** Who does the reading. The reader itself never needs to know. */
 const Choice = z.object({
@@ -41,7 +41,7 @@ export type Task = {
   folder: string;
   prompt: string;
   /** JSON Schema of the answer. */
-  schema: Record<string, unknown>;
+  schema: JsonRecord;
 };
 export type Answer = {
   /** The answer as JSON, or what went wrong. */
@@ -63,14 +63,15 @@ export const nameOf = (signed: string) => signed.replace(/ \(.*\)$/, "");
 export const modelOf = (signed: string) =>
   /\((.*)\)$/.exec(signed)?.[1] ?? signed;
 
+const MAKERS = [
+  ["Anthropic", /claude/i],
+  ["OpenAI", /gpt|astra|codex/i],
+  ["Google", /gemini/i],
+] as const;
+
 /** Models from one company tend to share mistakes, so they count as one. */
-export const makerOf = (model: string) =>
-  [
-    ["Anthropic", /claude/i],
-    ["OpenAI", /gpt|astra|codex/i],
-    ["Google", /gemini/i],
-  ].find(([, names]) => (names as RegExp).test(model))?.[0] as string ??
-    model;
+export const makerOf = (model: string): string =>
+  MAKERS.find(([, names]) => names.test(model))?.[0] ?? model;
 
 export function backendFor(
   settings: Choice & Pick<ReaderSettings, "command">,
@@ -203,17 +204,22 @@ function command(
       // Kept apart from the pictures, which are all the folder should hold.
       const scratch = await Deno.makeTempDir();
       try {
-        const files: Record<string, string> = {
-          "{folder}": folder,
-          "{prompt}": join(scratch, "prompt.txt"),
-          "{schema}": join(scratch, "schema.json"),
-          "{model}": model,
-        };
-        await Deno.writeTextFile(files["{prompt}"], prompt);
-        await Deno.writeTextFile(files["{schema}"], JSON.stringify(schema));
+        const promptFile = join(scratch, "prompt.txt");
+        const schemaFile = join(scratch, "schema.json");
+        const values = new Map([
+          ["{folder}", folder],
+          ["{prompt}", promptFile],
+          ["{schema}", schemaFile],
+          ["{model}", model],
+        ]);
+        await Deno.writeTextFile(promptFile, prompt);
+        await Deno.writeTextFile(schemaFile, JSON.stringify(schema));
         const { code, out, err } = await runCommand(
           parts.map((part) =>
-            part.replace(/\{(folder|prompt|schema|model)\}/g, (k) => files[k])
+            part.replace(
+              /\{(folder|prompt|schema|model)\}/g,
+              (k) => values.get(k) ?? k,
+            )
           ),
           { cwd: folder, signal: context.signal, minutes: READING_MINUTES },
         );

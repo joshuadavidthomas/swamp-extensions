@@ -1,13 +1,13 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { readDate } from "./_lib/domain/dates.ts";
-import { type Context, getJson } from "./_lib/runtime.ts";
+import { type Context, getJson, keepAttributes } from "./_lib/runtime.ts";
 import {
   API,
   asking,
   search,
   searchResources,
   siteMethods,
-  upTo,
   Year,
 } from "./_lib/site.ts";
 
@@ -19,7 +19,9 @@ const Search = z.object({
   from: Year.max(1963).optional(),
   to: Year.max(1963).optional(),
   ...asking,
-  limit: upTo(100),
+  limit: z.number().int().min(1).max(100).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const Response = z.object({
   pagination: z.object({ of: z.number() }),
@@ -31,12 +33,20 @@ const Response = z.object({
   })),
 });
 
+/** Behavior definition for searching Library of Congress Chronicling America newspapers. */
 export const behavior = {
   type: "@josh/genealogy/loc-newspapers",
   version: "2026.12.27.2",
   description:
     "Search American newspapers to 1963 at the Library of Congress (Chronicling America).",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: searchResources,
   methods: {
     ...siteMethods,

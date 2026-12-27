@@ -6,7 +6,9 @@ import { couldBeSameName, nameWords } from "./_lib/names.ts";
 import {
   all,
   type Context,
+  type JsonRecord,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
 } from "./_lib/runtime.ts";
@@ -88,18 +90,21 @@ const isEnslaved = (role: string) =>
   ENSLAVED.test(role) && !/slave ?(holder|owner|trader)/i.test(role);
 const HOLDER = /\b(testator|owner|seller|grantor|mortgagor|decedent)\b/i;
 
-const text = (value: unknown) => String(value ?? "");
+const text = (value: JsonRecord[string]) => String(value ?? "");
 /** Never list anyone living, whatever else the record says. */
 const namesIn = (file: File, record: string) =>
   all(file.recordData.get(record), "name").filter((n) => !n.living)
     .sort((a, b) =>
-      text(a.id).localeCompare(text(b.id), "en", { numeric: true })
+      String(a.id ?? "").localeCompare(String(b.id ?? ""), "en", {
+        numeric: true,
+      })
     );
 const byDate = (a: { date: string }, b: { date: string }) => {
   const sort = ({ date }: { date: string }) => readDate(date)?.sort ?? "9999";
   return sort(a).localeCompare(sort(b));
 };
 
+/** Build the index of every enslaved person named in saved records. */
 export function enslavedPeople(file: File, at: string): Enslaved {
   const records = [...file.recordData].flatMap(([record, data]) => {
     const names = namesIn(file, record);
@@ -153,6 +158,7 @@ const table = (head: string[], rows: string[][]) =>
 const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`;
 
+/** Render the enslaved-people index as a Markdown page. */
 export function enslavedPage(index: Enslaved): string {
   const lines = [
     "# Enslaved people named in our records",
@@ -195,6 +201,7 @@ function countyOf(place: string): string | null {
 
 const distinct = <T>(items: T[]) => [...new Set(items)];
 
+/** Build the cross-record index of shared witnesses, neighbors, surnames, and counties. */
 export function sharedNames(
   file: File,
   about: string | null,
@@ -337,6 +344,7 @@ export function sharedNames(
   };
 }
 
+/** Render the shared-names index as a Markdown page. */
 export function sharedPage(overlap: Overlap): string {
   const rows = (seen: Seen[]) =>
     table(
@@ -393,12 +401,20 @@ const page = {
   garbageCollection: 3,
 };
 
+/** Behavior definition for cross-record indexes of enslaved people and shared names. */
 export const behavior = {
   type: "@josh/genealogy/index",
   version: "2026.12.24.1",
   description:
     'Lists drawn from every record: enslaved people, and names that keep turning up. Make one, called "index".',
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     enslaved: {
       description: "Every enslaved person named in a record",

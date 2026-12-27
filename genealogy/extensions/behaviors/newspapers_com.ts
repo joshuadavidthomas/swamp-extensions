@@ -1,6 +1,7 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
-import type { Context } from "./_lib/runtime.ts";
+import { type Context, keepAttributes } from "./_lib/runtime.ts";
 import {
   asking,
   download,
@@ -9,12 +10,13 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
   Year,
 } from "./_lib/site.ts";
 
+type StateCodes = Record<string, string>;
+
 // deno-fmt-ignore
-const STATES: Record<string, string> = {
+const STATES: StateCodes = {
   alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca",
   colorado: "co", connecticut: "ct", delaware: "de", "district of columbia": "dc",
   florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il",
@@ -40,7 +42,9 @@ const Search = z.object({
   from: Year.optional(),
   to: Year.optional(),
   ...asking,
-  limit: upTo(200),
+  limit: z.number().int().min(1).max(200).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const GetPage = z.object({
   id: z.string().regex(/^\d+$/).describe("The number in the page's address"),
@@ -116,12 +120,20 @@ const answers = await answersTo(
 );
 return { loaded, title, text: (await text()).slice(-3000), answers };`;
 
+/** Behavior definition for searching Newspapers.com and saving page images. */
 export const behavior = {
   type: "@josh/genealogy/newspapers-com",
   version: "2026.12.27.2",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

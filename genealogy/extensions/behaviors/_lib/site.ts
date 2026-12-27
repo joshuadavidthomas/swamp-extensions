@@ -35,17 +35,20 @@ export const upTo = (most: number, usual = 50) =>
   );
 export const Year = z.number().int().min(1400).max(2100);
 
-const Verdict = z.object({
+const Mark = z.object({
   id: z.string().describe("The result's ID"),
   verdict: z.enum(["ours", "not_ours", "unsure"]),
   note: z.string().min(1).describe("Why"),
   by: z.string(),
-  at: z.string(),
 });
-const Mark = Verdict.omit({ at: true });
+const Verdict = Mark.extend({ at: z.string() });
 const MarkBatch = z.object({
-  marks: z.array(Mark.omit({ by: true })).min(1),
-  by: Mark.shape.by,
+  marks: z.array(z.object({
+    id: z.string().describe("The result's ID"),
+    verdict: z.enum(["ours", "not_ours", "unsure"]),
+    note: z.string().min(1).describe("Why"),
+  })).min(1),
+  by: z.string(),
 });
 
 function saveMark(context: Context, mark: z.infer<typeof Mark>) {
@@ -319,6 +322,8 @@ async function twin<G>(context: Context<G>, id: string, digest: string) {
   )?.id as string | undefined;
 }
 
+type ScanSource = { url: string | URL; title: string };
+
 /**
  * Save a scan the site hands out by plain address, with no browser. `find` is for
  * a site whose record has to be opened first to learn where its picture is.
@@ -329,7 +334,7 @@ export async function fetchScan<G>(
   { url, title, find }: {
     url: string;
     title: string;
-    find?: (ask: Ask) => Promise<{ url: string | URL; title: string }>;
+    find?: (ask: Ask) => Promise<ScanSource>;
   },
   { lane, web }: { lane?: string; web?: Web } = {},
 ) {
@@ -343,7 +348,7 @@ export async function fetchScan<G>(
     "download",
     async () => {
       const ask = web?.ask ?? session(context.signal);
-      let file: { url: string | URL; title: string } = { url, title };
+      let file: ScanSource = { url, title };
       try {
         if (find) file = await find(ask);
       } catch (error) {
@@ -698,13 +703,11 @@ export async function download(
       ? `This page can't be downloaded here: ${locked}`
       : NOTHING);
   const silent = reason === NOTHING && silentRefusal(id, earlier);
+  const refused: Partial<Download> = { status: "refused", reason };
+  if (answers.length > 0) refused.answers = answers;
   return {
     dataHandles: [
-      await save({
-        status: "refused",
-        reason,
-        ...(answers.length > 0 ? { answers } : {}),
-      }),
+      await save(refused),
       ...handles,
       ...(limit || silent
         ? [

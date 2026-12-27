@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import type { JsonRecord } from "../runtime.ts";
 import { STATES } from "../states.ts";
 import { filled, rawOf } from "./raw.ts";
 
@@ -64,7 +65,7 @@ export function parsePlace(raw: string): Place | null {
 }
 
 /** Whatever is saved, or whatever a site said. Never fails. */
-export function readPlace(stored: unknown): Place | undefined {
+export function readPlace(stored: JsonRecord[string]): Place | undefined {
   const given = Place.safeParse(stored);
   if (given.success) return filled(given.data);
   const raw = rawOf(stored);
@@ -77,15 +78,17 @@ export const StoredPlace = z.unknown().transform(readPlace);
 /** For what a person or an agent writes. */
 export const PlaceInput = z.union([z.string(), Place]).transform(
   (given, ctx): Place | undefined => {
-    if (typeof given !== "string") return filled(given);
-    if (!given.trim()) return undefined;
-    const place = parsePlace(given);
+    const asPlace = Place.safeParse(given);
+    if (asPlace.success) return filled(asPlace.data);
+    const raw = z.string().parse(given);
+    if (!raw.trim()) return undefined;
+    const place = parsePlace(raw);
     if (place) return place;
     ctx.addIssue({
       code: "custom",
       message:
-        `"${given}" isn't one place. Give one, smallest part first, like "Exampleville, Example County, Kentucky". To keep the words as they are: {"raw":${
-          JSON.stringify(given)
+        `"${raw}" isn't one place. Give one, smallest part first, like "Exampleville, Example County, Kentucky". To keep the words as they are: {"raw":${
+          JSON.stringify(raw)
         },"parts":[]}.`,
     });
     return z.NEVER;

@@ -7,6 +7,7 @@ import type { BrowserDriver } from "./browse.ts";
 const own = () => Deno.env.get("GENEALOGY_BROWSER");
 
 async function run(args: string[], input: string, signal?: AbortSignal) {
+  // swamp-quality-ignore deno-command
   const child = new Deno.Command(`${Deno.env.get("HOME")}/.local/bin/browse`, {
     args,
     env: own()

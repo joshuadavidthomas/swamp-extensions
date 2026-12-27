@@ -5,7 +5,13 @@ import { PlaceInput, StoredPlace } from "./_lib/domain/places.ts";
 import { filled } from "./_lib/domain/raw.ts";
 import { checkNamed } from "./_lib/on_file.ts";
 import { mention } from "./_lib/packet.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 
 const Story = z.object({
   title: z.string().min(1),
@@ -37,15 +43,24 @@ const Write = z.object({
   story: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).optional().describe(
     "Its short name, such as the-flood. Made from the title when left out",
   ),
-  title: Story.shape.title.optional(),
-  kind: Story.shape.kind.optional(),
+  title: z.string().min(1).optional(),
+  kind: z.enum([
+    "biography",
+    "anecdote",
+    "military",
+    "oral_history",
+    "poem",
+    "profile",
+  ]).optional(),
   date: DateInput.optional(),
   place: PlaceInput.optional(),
-  people: Story.shape.people.unwrap().optional(),
-  records: Story.shape.records.unwrap().optional(),
-  visibility: Story.shape.visibility.unwrap().optional(),
-  body: Story.shape.body.optional(),
-  by: Story.shape.by,
+  people: z.array(PersonId).optional().describe(
+    "IDs of everyone in it. It shows on their pages, and proves nothing",
+  ),
+  records: z.array(z.string()).optional().describe("Records it draws on"),
+  visibility: z.enum(["private", "shareable"]).optional(),
+  body: z.string().min(1).optional(),
+  by: z.string().describe("Who wrote or told it"),
   replace: z.boolean().default(false).describe(
     "Write it anew, and keep only this. Earlier versions stay in Swamp",
   ),
@@ -108,12 +123,20 @@ async function refuseToShareTheLiving(context: Context, story: Story) {
   }
 }
 
+/** Behavior definition for family stories kept beside evidence. */
 export const behavior = {
   type: "@josh/genealogy/chronicle",
   version: "2026.12.24.1",
   description:
     'Written stories about the family, each with who is in it and what it draws on. Make one, called "chronicle".',
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.1",
+      description: "Initial version upgrade entry",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     story: {
       description: "One story. Not evidence: no claim looks at it",

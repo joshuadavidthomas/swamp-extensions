@@ -258,11 +258,13 @@ export const unnamedInformants = (claim: Claim): string[] =>
     `${e.record}: marked informed, without saying who gave the information and how they knew. Cite it again with informant.`
   );
 
+export type Basis = Record<string, string>;
+
 /** What a sign-off covers. If any of it changes, the sign-off lapses. */
 export function basisOf(
   claim: Claim,
   records: Records,
-): Record<string, string> {
+): Basis {
   return Object.fromEntries([
     ["case", claim.case?.at ?? ""],
     ...claim.evidence.map((e) => [
@@ -342,12 +344,14 @@ export type Status =
   | "sent_back"
   | "set_aside";
 
+export type ClaimStatus = { status: Status; why: string[] };
+
 export function statusOf(
   claim: Claim,
   records: Records,
   decision: Decision | null,
   ruledOut: RuledOut = new Set(),
-): { status: Status; why: string[] } {
+): ClaimStatus {
   const readyAt = claim.case?.at ?? "";
   if (decision?.decision === "approved" && decision.firsthand) {
     if (claim.setAside && claim.setAside.at >= decision.at) {

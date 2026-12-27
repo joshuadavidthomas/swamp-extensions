@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ViewClaim } from "../data/view.ts";
 import { APPROVED, link, person, viewOf } from "../testing.ts";
 import {
   buildFamily,
@@ -16,7 +17,8 @@ import {
 } from "./pedigree.ts";
 
 test("only a proven, approved link is settled", () => {
-  const state = (over: object) => linkState(link("a", "father", "b", over));
+  const state = (over: Partial<ViewClaim>) =>
+    linkState(link("a", "father", "b", over));
   expect(state(APPROVED)).toBe("owner");
   expect(state({ ...APPROVED, approvedBy: "panel" })).toBe("judges");
   // The owner may approve a probable link, but it is still only probable.

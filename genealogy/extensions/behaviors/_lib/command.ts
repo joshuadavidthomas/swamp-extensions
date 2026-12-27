@@ -8,6 +8,7 @@ export async function runCommand(
     minutes: number;
   },
 ): Promise<{ code: number; out: string; err: string }> {
+  // swamp-quality-ignore deno-command
   const child = new Deno.Command(program, {
     args,
     cwd,

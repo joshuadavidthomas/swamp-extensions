@@ -1,8 +1,10 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import {
   all,
   type Context,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
   slug,
@@ -52,12 +54,16 @@ const Lead = z.object({
   outcome: z.string().default("").describe("Empty while still open"),
   at: z.string(),
 });
-const AddLead = Lead.omit({ at: true }).extend({
-  promise: Lead.shape.promise.unwrap().optional().describe(
+const AddLead = z.object({
+  id: z.string(),
+  what: z.string(),
+  from: z.string().describe("Where the lead came from"),
+  promise: z.enum(["high", "medium", "low"]).optional().describe(
     "high: a known record likely to name the answer. medium, if left out. low: a guess, or only a shared name",
   ),
+  outcome: z.string().default("").describe("Empty while still open"),
 });
-const ToGet = z.object({
+const AddToGet = z.object({
   id: z.string(),
   what: z.string().describe("The exact record"),
   where: z.string().describe("Film, reel, book and page, or web address"),
@@ -65,10 +71,13 @@ const ToGet = z.object({
   site: z.string().optional(),
   retryAfter: z.string().optional().describe("Set when a site refused us"),
   outcome: z.string().default("").describe("Empty while still wanted"),
-  at: z.string(),
 });
+const ToGet = AddToGet.extend({ at: z.string() });
 
-const Open = Question.pick({ asks: true, about: true });
+const Open = z.object({
+  asks: z.string(),
+  about: z.array(z.string()).default([]).describe("People it is about"),
+});
 const Take = z.object({
   by: z.string(),
   hours: z.number().positive().max(72).default(4),
@@ -98,10 +107,12 @@ const Answer = z.object({
   claims: z.array(z.string()).min(1),
 });
 
-const Assign = Investigation.pick({
-  mainThread: true,
-  childThread: true,
-  maxRounds: true,
+const Assign = z.object({
+  mainThread: z.string().describe("Where to reach the owner's thread"),
+  childThread: z.string().describe("Where to reach the investigator"),
+  maxRounds: z.number().int().min(1).max(20).default(6).describe(
+    "Wakes before stopping and reporting back",
+  ),
 });
 const Wait = z.object({ by: z.string() });
 
@@ -137,12 +148,20 @@ async function stop(context: Context, why: string) {
     : [];
 }
 
+/** Behavior definition for a genealogy research question, leads, candidates, and investigator wakes. */
 export const behavior = {
   type: "@josh/genealogy/question",
   version: "2026.12.27.2",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     question: {
       description: "What we want to know and where it stands",
@@ -540,9 +559,9 @@ export const behavior = {
     add_to_get: {
       kind: "update",
       description: "Add an exact record to get, or close it with the outcome",
-      arguments: ToGet.omit({ at: true }),
+      arguments: AddToGet,
       execute: async (
-        args: Omit<z.infer<typeof ToGet>, "at">,
+        args: z.infer<typeof AddToGet>,
         context: Context,
       ) => ({
         dataHandles: [

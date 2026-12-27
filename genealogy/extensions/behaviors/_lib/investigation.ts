@@ -277,7 +277,10 @@ export function wakeMessage(
 ): string {
   const line = ({ job, note }: Item) => {
     const { by: _, question: __, ...what } = job.arguments;
-    const asked = Object.values(what).filter((v) => typeof v === "string");
+    const asked = Object.values(what).flatMap((v) => {
+      const text = z.string().safeParse(v);
+      return text.success ? [text.data] : [];
+    });
     return `- ${job.site} ${job.method} ${asked.join(", ")}: ${note}`;
   };
   const list = (title: string, some: Item[]) =>

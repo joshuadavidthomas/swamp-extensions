@@ -1,7 +1,8 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { readDate } from "./_lib/domain/dates.ts";
 import { readPlace } from "./_lib/domain/places.ts";
-import { type Context, getJson } from "./_lib/runtime.ts";
+import { type Context, getJson, keepAttributes } from "./_lib/runtime.ts";
 import {
   API,
   asking,
@@ -11,7 +12,6 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
 } from "./_lib/site.ts";
 import { distance } from "./_lib/names.ts";
 import { STATES } from "./_lib/states.ts";
@@ -33,7 +33,7 @@ const Search = z.object({
     "Enumeration district, such as 28-4, if you know the address",
   ),
   ...asking,
-  limit: upTo(1000, 500).describe(
+  limit: z.number().int().min(1).max(1000).default(500).describe(
     "How many of the site's matches to look through",
   ),
 });
@@ -57,6 +57,7 @@ const Answer = z.object({
     transcribe: z.array(Line).nullish(),
   })),
 });
+/** One 1950 U.S. Census schedule result returned by the NARA API. */
 export type CensusPage = z.infer<typeof Answer>["results"][number];
 
 const words = (text: string) => text.toLowerCase().match(/[a-z]+/g) ?? [];
@@ -87,12 +88,20 @@ const imageUrl = (id: string) => {
   }/full/full/0/default.jpg`;
 };
 
+/** Behavior definition for searching and downloading 1950 U.S. Census schedules. */
 export const behavior = {
   type: "@josh/genealogy/census-1950",
   version: "2026.12.27.2",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

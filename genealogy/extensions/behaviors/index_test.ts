@@ -3,7 +3,7 @@ import { linesFor } from "./census_1950.ts";
 import { PHOTOS, Search, searchUrl } from "./findagrave.ts";
 import { couldBeSameName } from "./_lib/names.ts";
 import { buildFile, type ByOwner } from "./_lib/file.ts";
-import type { StoredRecord } from "./_lib/runtime.ts";
+import type { JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { SITES } from "./_lib/sites.ts";
 import {
   enslavedPage,
@@ -12,11 +12,11 @@ import {
   sharedPage,
 } from "./index.ts";
 
-type Named = [name: string, role: string, over?: Record<string, unknown>];
+type Named = [name: string, role: string, over?: JsonRecord];
 const item = (
   modelName: string,
   specName: string,
-  attributes: Record<string, unknown>,
+  attributes: JsonRecord,
 ): StoredRecord => ({
   modelType: "",
   name: specName,
@@ -26,7 +26,7 @@ const item = (
 });
 const record = (
   name: string,
-  citation: Record<string, unknown>,
+  citation: JsonRecord,
   names: Named[],
 ): [string, StoredRecord[]] => [name, [
   item(name, "citation", { title: name, form: "image", ...citation }),

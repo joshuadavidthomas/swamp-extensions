@@ -1,6 +1,8 @@
 /** A download somebody is paying for is never held up by a date or an ID. */
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
+import { z } from "npm:zod@4";
 import { inMemory, type Runs } from "./_lib/in_memory.ts";
+import type { JsonRecord } from "./_lib/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as fold3 } from "./fold3.ts";
 import { behavior as locNewspapers } from "./loc_newspapers.ts";
@@ -70,7 +72,10 @@ Deno.test("a queued download is stored whatever its date, place and people say",
     assertEquals([cited.date.raw, cited.date.kind], [date, kind]);
     assertEquals([cited.place.raw, cited.place.parts], [place, [...parts]]);
     assertEquals(page.get("may-be-about")?.people, ["nobody-on-file"]);
-    assertEquals(typeof page.get(`info-fold3-${i + 1}.jpg`)?.sha256, "string");
+    assertEquals(
+      z.string().safeParse(page.get(`info-fold3-${i + 1}.jpg`)?.sha256).success,
+      true,
+    );
   }
   // It is done with. Another round files nothing twice.
   const before = ran.length;
@@ -148,7 +153,7 @@ Deno.test("a search keeps a hit whose date can't be read", async () => {
 
 Deno.test("somebody who cites a record by hand is told instead", async () => {
   const { of, run } = swamp();
-  const cite = (over: Record<string, unknown>) =>
+  const cite = (over: JsonRecord) =>
     run("record", "will", "cite", { title: "A will", form: "image", ...over });
   await assertRejects(() => cite({ date: "1913 or 1915" }), Error, "phrase");
   assertEquals(of("record", "will").get("citation"), null);

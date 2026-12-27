@@ -1,3 +1,5 @@
+import { isRecord, isString, type JsonValue } from "./stored.ts";
+
 /** What `tree refresh` writes for this app. Its schema is `_lib/view.ts` in the extension. */
 export type Moment = { type: string; date?: string; place?: string };
 export type ViewPerson = {
@@ -79,9 +81,8 @@ export type View = {
 };
 
 /** An older version of the extension may have written something else. */
-export function readView(content: unknown): View | null {
-  if (content === null || typeof content !== "object") return null;
-  const view = content as Record<string, unknown>;
+export function readView(content: JsonValue): View | null {
+  if (!isRecord(content)) return null;
   const lists = [
     "people",
     "claims",
@@ -90,8 +91,8 @@ export function readView(content: unknown): View | null {
     "deadEnds",
     "records",
   ];
-  return typeof view.proband === "string" && typeof view.at === "string" &&
-      lists.every((key) => Array.isArray(view[key]))
+  return isString(content.proband) && isString(content.at) &&
+      lists.every((key) => Array.isArray(content[key]))
     ? content as View
     : null;
 }

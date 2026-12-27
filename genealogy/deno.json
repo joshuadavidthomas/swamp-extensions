@@ -14,6 +14,7 @@
     "check": "deno check extensions/behaviors/**/*.ts",
     "lint": "deno lint extensions/behaviors",
     "fmt": "deno fmt extensions/behaviors",
-    "test": "deno test --allow-read --allow-env extensions/behaviors"
+    "fmt:check": "deno fmt --check extensions/behaviors",
+    "test": "deno test --allow-read --allow-write --allow-env --allow-run extensions/behaviors"
   }
 }

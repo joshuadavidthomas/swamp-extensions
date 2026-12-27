@@ -117,8 +117,10 @@ test("texts that give someone away", () => {
   ) expect([text, reveals(text)]).toEqual([text, false]);
 });
 
+type FamilyFixture = { view: View; profiles: Map<string, Profile> };
+
 /** A family with something to hide everywhere text can go. */
-function family(): { view: View; profiles: Map<string, Profile> } {
+function family(): FamilyFixture {
   const profiles = new Map<string, Profile>([
     ["robin-secretto", profile("Robin Secretto", { living: true })],
     ["pat-hushwell", profile("Pat Hushwell", { visibility: "private" })],
@@ -285,7 +287,7 @@ test("the family version has everything about the line, and nobody else", () => 
 });
 
 /** Two people who married, each with a line, and each with a sibling. */
-function couple(): { view: View; profiles: Map<string, Profile> } {
+function couple(): FamilyFixture {
   const living = { living: true, visibility: "private" };
   const all: [string, string, Saved?][] = [
     ["ada", "Ada Quillfeather", living],

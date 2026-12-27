@@ -1,12 +1,12 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import type { StoredRecord } from "./_lib/runtime.ts";
+import type { JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { basisOf } from "./_lib/claim_rules.ts";
 import { buildFile } from "./_lib/file.ts";
 import { readClaim, readRecord } from "../apps/family-tree/src/data/stored.ts";
 import { basisShown } from "../apps/family-tree/src/review/seen.ts";
 
 const day = (n: number) => `2026-01-0${n}T00:00:00Z`;
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const items = (modelName: string, specs: Spec[]): StoredRecord[] =>
   specs.map(([specName, attributes]) => ({
     modelType: "",
@@ -35,7 +35,7 @@ Deno.test("the app and sign-off agree on what a claim rests on", () => {
     "dispute",
     { by: "x", reason: "r", at: day(at) },
   ];
-  const records: Record<string, Spec[]> = {
+  const records = {
     settled: [cite, page(1), read("a", 2), read("b", 3), settle(4)],
     unsettled: [cite, page(1), read("a", 2), read("b", 3)],
     unread: [cite, page(1)],

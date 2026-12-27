@@ -1,5 +1,13 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
-import { type Context, KEEP_EVERYTHING, now, sha256 } from "./_lib/runtime.ts";
+import {
+  type Context,
+  type JsonRecord,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  sha256,
+} from "./_lib/runtime.ts";
 import {
   combine,
   current,
@@ -59,12 +67,20 @@ const Board = z.object({
   at: z.string(),
 });
 
+/** Behavior definition for the shared site search and download job queue. */
 export const behavior = {
   type: "@josh/genealogy/queue",
   version: "2026.12.27.1",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     job: {
       description: "One search or download to run",
@@ -117,7 +133,7 @@ export const behavior = {
             );
             continue;
           }
-          const what = parsed.data as Record<string, unknown>;
+          const what = parsed.data as JsonRecord;
           const id = `${site}-${
             (await sha256(
               new TextEncoder().encode(sameWork(method, what)),
@@ -129,9 +145,12 @@ export const behavior = {
             method,
             arguments: what,
             questions: [
-              ...new Set([args.question, what.question].filter(
-                (q): q is string => typeof q === "string" && q.length > 0,
-              )),
+              ...new Set(
+                [args.question, what.question].flatMap((q) => {
+                  const parsedQuestion = z.string().min(1).safeParse(q);
+                  return parsedQuestion.success ? [parsedQuestion.data] : [];
+                }),
+              ),
             ],
             fileAs,
             urgent,

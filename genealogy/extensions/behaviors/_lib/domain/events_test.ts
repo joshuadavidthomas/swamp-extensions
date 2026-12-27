@@ -1,4 +1,5 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
+import type { JsonRecord } from "../runtime.ts";
 import {
   addEvent,
   EventInput,
@@ -8,8 +9,8 @@ import {
   titleOf,
 } from "./events.ts";
 
-const given = (e: Record<string, unknown>) => EventInput.parse(e);
-const problem = (e: Record<string, unknown>) =>
+const given = (e: JsonRecord) => EventInput.parse(e);
+const problem = (e: JsonRecord) =>
   EventInput.safeParse(e).error?.issues[0].message ?? "";
 
 Deno.test("an old event type becomes one on the list, and its words stay", () => {
@@ -67,7 +68,7 @@ Deno.test("an old event reads the same as a new one, however broken it is", () =
 });
 
 Deno.test("participants need a role and somebody, and a birth lasts no years", () => {
-  const event = (participant: Record<string, unknown>) =>
+  const event = (participant: JsonRecord) =>
     problem({ type: "marriage", participants: [participant] });
   assertEquals(event({ person: "ann", role: "bride" }), "");
   assertEquals(event({ nameRef: "bible#m2", role: "witness" }), "");
@@ -91,7 +92,7 @@ Deno.test("participants need a role and somebody, and a birth lasts no years", (
 });
 
 Deno.test("the same event given twice is one, with all its records", () => {
-  const add = (...events: Record<string, unknown>[]) =>
+  const add = (...events: JsonRecord[]) =>
     events.map(readEvent).reduce(addEvent, []);
   const birth = { type: "birth", date: "27 April 1912", place: "Ohio" };
   // In the old shape and the new, and with the date written another way.

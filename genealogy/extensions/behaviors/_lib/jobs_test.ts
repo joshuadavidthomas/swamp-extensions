@@ -1,4 +1,5 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals } from "jsr:@std/assert@1.0.15";
+import type { JsonRecord } from "./runtime.ts";
 import {
   combine,
   Job,
@@ -21,7 +22,7 @@ const job = (id: string, over: Partial<Job> = {}): Job =>
     at: "2020-01-01T00:00:00Z",
     ...over,
   });
-const saved = (specName: string, attributes: Record<string, unknown>) => ({
+const saved = (specName: string, attributes: JsonRecord) => ({
   name: `${specName}-x`,
   specName,
   modelName: "s",

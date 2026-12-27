@@ -1,3 +1,13 @@
+import { z } from "npm:zod@4";
+
+/** Any JSON object stored in Swamp resources or method arguments. */
+export const JsonObject = z.record(z.string(), z.unknown());
+/** Parsed JSON object, for stored records and dynamic Swamp payloads. */
+export type JsonRecord = z.output<typeof JsonObject>;
+
+/** No-op attribute migration for version bumps with compatible globalArguments. */
+export const keepAttributes = (old: JsonRecord): JsonRecord => old;
+
 export type Handle = { name: string };
 
 export type StoredRecord = {
@@ -5,7 +15,7 @@ export type StoredRecord = {
   specName: string;
   modelName: string;
   modelType: string;
-  attributes: Record<string, unknown>;
+  attributes: JsonRecord;
 };
 
 export type FileWriter = {
@@ -21,11 +31,11 @@ export type Context<G = Record<string, never>> = {
   repoDir: string;
   /** Path of a file listed in the manifest. */
   extensionFile: (path: string) => string;
-  readResource: (name: string) => Promise<Record<string, unknown> | null>;
+  readResource: (name: string) => Promise<JsonRecord | null>;
   writeResource: (
     spec: string,
     name: string,
-    data: Record<string, unknown>,
+    data: JsonRecord,
   ) => Promise<Handle>;
   createFileWriter: (
     spec: string,
@@ -45,7 +55,7 @@ export type Context<G = Record<string, never>> = {
     modelType: string;
     name: string;
     method: string;
-    arguments: Record<string, unknown>;
+    arguments: JsonRecord;
   }) => Promise<
     { ok: true; resources: Handle[] } | {
       ok: false;
@@ -87,7 +97,7 @@ export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 export async function getJson(
   url: URL,
   signal: AbortSignal,
-): Promise<Record<string, unknown>> {
+): Promise<JsonRecord> {
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
     headers: { accept: "application/json" },

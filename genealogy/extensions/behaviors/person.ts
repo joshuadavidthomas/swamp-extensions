@@ -5,6 +5,7 @@ import { checkNamed, livingAmong } from "./_lib/on_file.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   sha256,
   slug,
@@ -27,13 +28,13 @@ type Profile = z.infer<typeof Profile>;
 
 /** No defaults, so what is left out can be told from what is empty. */
 const Draft = z.object({
-  name: Profile.shape.name,
-  variants: Profile.shape.variants.unwrap().optional(),
-  sex: Profile.shape.sex.unwrap().optional(),
-  living: Profile.shape.living.unwrap().optional(),
-  visibility: Profile.shape.visibility.unwrap().optional(),
+  name: z.string(),
+  variants: z.array(z.string()).optional().describe("Other spellings"),
+  sex: z.enum(["male", "female", "unknown"]).optional(),
+  living: z.boolean().optional(),
+  visibility: z.enum(["private", "shareable"]).optional(),
   events: z.array(EventInput).optional(),
-  story: Profile.shape.story.unwrap().optional(),
+  story: z.string().optional(),
   replace: z.boolean().default(false).describe(
     "Throw away everything saved and keep only this. For correcting a mistake",
   ),
@@ -72,18 +73,17 @@ const namedIn = (events: Profile["events"]) => {
   };
 };
 
-const TreeCheck = z.object({
+const LogTreeCheck = z.object({
   site: z.string(),
   looked: z.string().describe("Profile ID or search used"),
   result: z.string().min(1).describe(
     "What the tree claims and which records it points to, or that nothing was there",
   ),
   by: z.string(),
-  at: z.string(),
 });
-const LogTreeCheck = TreeCheck.omit({ at: true });
+const TreeCheck = LogTreeCheck.extend({ at: z.string() });
 
-const Correction = z.object({
+const NoteCorrection = z.object({
   site: z.string().min(1).describe("Such as Find a Grave"),
   url: z.string().url().describe("The page to correct"),
   about: z.string().min(1).describe("What is wrong, such as first name"),
@@ -93,6 +93,8 @@ const Correction = z.object({
     "How we know: the record, or the relative who said so",
   ),
   by: z.string(),
+});
+const Correction = NoteCorrection.extend({
   at: z.string(),
   status: z.enum(["open", "reported", "fixed", "declined"]).describe(
     "reported: the owner has told the site. declined: the site or the owner said no",
@@ -100,14 +102,11 @@ const Correction = z.object({
   statusAt: z.string(),
 });
 type Correction = z.infer<typeof Correction>;
-const NoteCorrection = Correction.omit({
-  at: true,
-  status: true,
-  statusAt: true,
-});
 const MarkCorrection = z.object({
   correction: z.string().describe("Its data name"),
-  status: Correction.shape.status,
+  status: z.enum(["open", "reported", "fixed", "declined"]).describe(
+    "reported: the owner has told the site. declined: the site or the owner said no",
+  ),
 });
 /** The same mistake noted twice is one correction. */
 async function correctionName(
@@ -118,12 +117,20 @@ async function correctionName(
   return `correction-${what.slice(0, 40)}-${key.slice(0, 8)}`;
 }
 
+/** Behavior definition for a drafted person profile and public-tree notes. */
 export const behavior = {
   type: "@josh/genealogy/person",
   version: "2026.12.24.4",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.4",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     profile: {
       description: "Names, undisputed events and story",

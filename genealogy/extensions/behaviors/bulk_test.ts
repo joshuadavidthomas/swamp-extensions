@@ -1,6 +1,27 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import { behavior } from "./bulk.ts";
-import type { Context } from "./_lib/runtime.ts";
+import type { Context, JsonRecord } from "./_lib/runtime.ts";
+
+function mockContext(overrides: Partial<Context> = {}): Context {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs: {},
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
 
 const step = (type: string, name: string, method: string) => ({
   type,
@@ -11,10 +32,9 @@ const step = (type: string, name: string, method: string) => ({
 
 function setUp() {
   const ran: string[] = [];
-  let result: unknown;
-  const context = {
-    signal: new AbortController().signal,
-    runModel: ({ name, method }: { name: string; method: string }) => {
+  let result: JsonRecord | undefined;
+  const context = mockContext({
+    runModel: ({ name, method }) => {
       ran.push(`${name} ${method}`);
       return Promise.resolve(
         name === "bad"
@@ -22,11 +42,11 @@ function setUp() {
           : { ok: true, resources: [] },
       );
     },
-    writeResource: (_: string, name: string, data: unknown) => {
+    writeResource: (_, name, data) => {
       result = data;
       return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const save = (steps: ReturnType<typeof step>[]) =>
     behavior.methods.save.execute({ steps, atOnce: 2 }, context);
   return { ran, save, result: () => result };

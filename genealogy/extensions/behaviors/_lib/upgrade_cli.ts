@@ -9,11 +9,12 @@
  * It prints counts and the shape of what is left over, never a name.
  */
 import { survey } from "./domain/upgrade.ts";
+import type { JsonRecord } from "./runtime.ts";
 
 if (import.meta.main) {
   const [profiles, citations] = Deno.args.map((file) =>
     (JSON.parse(Deno.readTextFileSync(file)).results as {
-      content: Record<string, unknown>;
+      content: JsonRecord;
     }[]).map((r) => r.content)
   );
   if (!citations) {

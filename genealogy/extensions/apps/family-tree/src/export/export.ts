@@ -102,7 +102,10 @@ export function buildExport(
   const ancestors = [...family.whereIs.keys()].filter((id) =>
     family.whereIs.get(id)![0].number !== null
   );
-  const leftOut: Record<Why, number> = { living: 0, private: 0, unclear: 0 };
+  const leftOut = { living: 0, private: 0, unclear: 0 } satisfies Record<
+    Why,
+    number
+  >;
 
   const summary = (id: string): Profile | null => {
     const p = family.people.get(id);
@@ -176,22 +179,21 @@ export function buildExport(
     if (audience === "family") {
       for (const r of [...claim.supports, ...claim.contradicts]) cited.add(r);
     }
-    links.push({
+    const link: Link = {
       child,
       parent,
       role: claim.kind,
       state: STATE_WORDS[linkState(claim)],
       note: linkNote(claim),
-      // A claim's name and reasons can hold anybody's name.
-      ...audience === "family"
-        ? {
-          claim: claim.claim,
-          why: claim.why,
-          supports: claim.supports,
-          contradicts: claim.contradicts,
-        }
-        : {},
-    });
+    };
+    // A claim's name and reasons can hold anybody's name.
+    if (audience === "family") {
+      link.claim = claim.claim;
+      link.why = claim.why;
+      link.supports = claim.supports;
+      link.contradicts = claim.contradicts;
+    }
+    links.push(link);
   }
 
   const shared = new Map(view.records.filter((r) =>
@@ -222,16 +224,13 @@ export function buildExport(
     }).filter((e) => e.type);
     const id = idFor(person)!;
     const deadEnd = family.deadEnds.get(person);
-    return {
+    const row: Row = {
       id,
       name: profile?.name ?? known?.name ?? person,
       otherNames: [
         ...new Set(saved.flatMap((p) => [p.name, ...p.variants ?? []])),
       ].filter((n) => n !== profile?.name && !reveals(n)),
       sex: profile?.sex ?? "unknown",
-      ...audience === "family"
-        ? { living: known?.living, shareable: known?.shareable }
-        : {},
       numbers: [...new Set(places.map((p) => p.number!))],
       generation: places[0]?.generation ?? null,
       relation: places[0] ? relationOf(places[0].number!) : "",
@@ -240,26 +239,33 @@ export function buildExport(
       story: clean(saved.map((p) => p.story).filter(Boolean).join("\n\n")),
       children: links.filter((l) => l.parent === id).map((l) => l.child),
       parents: links.filter((l) => l.child === id).map((l) => l.parent),
-      ...audience === "family" && deadEnd
-        ? {
-          evidenceNeeded:
-            `No ${deadEnd.missing.join(" or ")} suggested. ${deadEnd.why}`,
-        }
-        : {},
     };
+    if (audience === "family") {
+      row.living = known?.living;
+      row.shareable = known?.shareable;
+      if (deadEnd) {
+        row.evidenceNeeded =
+          `No ${deadEnd.missing.join(" or ")} suggested. ${deadEnd.why}`;
+      }
+    }
+    return row;
   });
 
   const records = view.records.filter((r) =>
     shared.has(r.record) && cited.has(r.record)
-  ).map((r): Source => ({
-    id: shared.get(r.record)!,
-    title: r.title,
-    form: r.form,
-    date: clean(r.date) || undefined,
-    ...audience === "family"
-      ? { problem: r.problem, shareable: r.shareable }
-      : {},
-  }));
+  ).map((r): Source => {
+    const source: Source = {
+      id: shared.get(r.record)!,
+      title: r.title,
+      form: r.form,
+      date: clean(r.date) || undefined,
+    };
+    if (audience === "family") {
+      source.problem = r.problem;
+      source.shareable = r.shareable;
+    }
+    return source;
+  });
 
   const tree: Tree = {
     version: audience,

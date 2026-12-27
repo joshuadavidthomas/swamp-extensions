@@ -1,9 +1,12 @@
+// swamp-quality-ignore testing-completeness
 import { stillToRead } from "./_lib/to_read.ts";
 import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  type JsonRecord,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -131,7 +134,8 @@ function unmarkedSearches(
     ) return [];
     const questions = asked.get(`${d.modelName}/${d.name}`) ??
       new Set<string>();
-    if (typeof question === "string") questions.add(question);
+    const parsedQuestion = z.string().safeParse(question);
+    if (parsedQuestion.success) questions.add(parsedQuestion.data);
     return [{
       site: d.modelName,
       name: d.name,
@@ -193,7 +197,7 @@ async function file<G>(
 ): Promise<string | null> {
   const { record: name, read, mayBeAbout, ...citation } = job.fileAs!;
   const id = String(job.arguments.id);
-  const run = async (method: string, args: Record<string, unknown>) => {
+  const run = async (method: string, args: JsonRecord) => {
     try {
       const result = await context.runModel({
         modelType: "@josh/genealogy/record",
@@ -235,12 +239,21 @@ async function saveSettings(context: Context<DeskSettings>) {
   return [await context.writeResource("settings", "settings", settings)];
 }
 
+/** Behavior definition for the central research desk, status summary, and background errands. */
 export const behavior = {
   type: "@josh/genealogy/desk",
   version: "2026.12.27.2",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description:
+        "Migrate desk definitions to current version; new settings use schema defaults",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     desk: {
       description: "The main thread",

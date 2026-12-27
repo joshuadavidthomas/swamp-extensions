@@ -11,6 +11,8 @@ import {
   withDecisions,
 } from "./file.ts";
 
+export type DecideResult = { decisions: Decision[]; problems: string[] };
+
 /** Judge a batch by how the whole file would stand with all of it approved. */
 export function decide(
   file: File,
@@ -22,7 +24,7 @@ export function decide(
     firsthand?: boolean;
   },
   at: string,
-): { decisions: Decision[]; problems: string[] } {
+): DecideResult {
   const decisions: Decision[] = [];
   const problems: string[] = [];
   for (const name of new Set(claims)) {
@@ -51,16 +53,17 @@ export function decide(
       );
       continue;
     }
-    decisions.push({
+    const entry: Decision = {
       claim: name,
       from,
       decision: "approved",
       by,
       reason: note,
       basis: basisOf(claim, file.records),
-      ...firsthand ? { firsthand } : {},
       at,
-    });
+    };
+    if (firsthand) entry.firsthand = firsthand;
+    decisions.push(entry);
   }
   const after = withDecisions(file, decisions);
   for (const { claim: name } of decisions) {

@@ -1,4 +1,9 @@
-import { rawOf, type Scan } from "../data/stored.ts";
+import {
+  isString,
+  type JsonValue,
+  rawOf,
+  type Scan,
+} from "../data/stored.ts";
 import { plain } from "../ui/text.ts";
 import type { Kept, Row } from "./load.ts";
 
@@ -32,15 +37,15 @@ export const isCited = (r: FiledRecord) =>
   r.claims.length > 0 || r.events.length > 0;
 
 /** Our own names for sites, which a download is saved with. */
-const SITES: Record<string, string> = {
-  "familysearch": "FamilySearch",
-  "newspapers-com": "Newspapers.com",
-  "fold3": "Fold3",
-  "findagrave": "Find a Grave",
-  "census-1950": "1950 census",
-  "archive-org": "Archive.org",
-  "loc-newspapers": "Library of Congress",
-};
+const SITES = new Map([
+  ["familysearch", "FamilySearch"],
+  ["newspapers-com", "Newspapers.com"],
+  ["fold3", "Fold3"],
+  ["findagrave", "Find a Grave"],
+  ["census-1950", "1950 census"],
+  ["archive-org", "Archive.org"],
+  ["loc-newspapers", "Library of Congress"],
+]);
 /** And for addresses, with everything under them. */
 const ADDRESSES: [string, string][] = [
   ["familysearch.org", "FamilySearch"],
@@ -58,7 +63,8 @@ export const NO_SITE = "No website";
 export function siteOf(addedFrom: string, url: string): string {
   // A download says "fold3 123". A file from disk gives its path.
   const site = /^([a-z0-9-]+) /.exec(addedFrom)?.[1];
-  if (site && Object.hasOwn(SITES, site)) return SITES[site];
+  const known = site ? SITES.get(site) : undefined;
+  if (known) return known;
   if (!/^https?:/i.test(url) || !URL.canParse(url)) return NO_SITE;
   const host = new URL(url).hostname.replace(/^www\./, "");
   return ADDRESSES.find(([address]) =>
@@ -66,9 +72,9 @@ export function siteOf(addedFrom: string, url: string): string {
   )?.[1] ?? host;
 }
 
-const text = (value: unknown) => typeof value === "string" ? value : "";
-const texts = (value: unknown) =>
-  Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+const text = (value: JsonValue) => isString(value) ? value : "";
+const texts = (value: JsonValue) =>
+  Array.isArray(value) ? value.filter(isString) : [];
 
 function byOwner(rows: Iterable<Row>, key: (row: Row) => string) {
   const owners = new Map<string, Row[]>();

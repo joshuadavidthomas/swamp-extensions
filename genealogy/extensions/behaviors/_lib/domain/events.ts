@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { JsonObject, type JsonRecord } from "../runtime.ts";
 import { DateInput, GenealogyDate, readDate, sameDate } from "./dates.ts";
 import { Place, PlaceInput, readPlace, samePlace } from "./places.ts";
 import { filled } from "./raw.ts";
@@ -23,8 +24,10 @@ export const EventType = z.enum([
 ]);
 export type EventType = z.infer<typeof EventType>;
 
+type EventAliases = Record<string, EventType>;
+
 /** What these were called before there was a list. The words stay, as a label. */
-const ALSO: Record<string, EventType> = {
+const ALSO: EventAliases = {
   christening: "baptism",
   wedding: "marriage",
   work: "occupation",
@@ -100,16 +103,23 @@ export const Event = z.object({
 });
 export type Event = z.infer<typeof Event>;
 
-const texts = (value: unknown) =>
+const NonEmptyString = z.string().min(1);
+const texts = (value: JsonRecord[string]): string[] =>
   Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === "string" && v !== "")
+    ? value.flatMap((v) => {
+      const parsed = NonEmptyString.safeParse(v);
+      return parsed.success ? [parsed.data] : [];
+    })
     : [];
-const text = (value: unknown) =>
-  typeof value === "string" && value ? value : undefined;
+const text = (value: JsonRecord[string]): string | undefined => {
+  const parsed = NonEmptyString.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /** An event as it was saved, in the old shape or the new. Never fails. */
-export function readEvent(stored: unknown): Event {
-  const e = (stored ?? {}) as Record<string, unknown>;
+export function readEvent(stored: JsonRecord[string]): Event {
+  const parsed = JsonObject.safeParse(stored);
+  const e: JsonRecord = parsed.success ? parsed.data : {};
   const words = text(e.type) ?? "event";
   return filled({
     ...typeOf(words, text(e.label)) ??
@@ -124,7 +134,7 @@ export function readEvent(stored: unknown): Event {
 }
 /** Everything that happened to someone, from their saved profile. */
 export const eventsOf = (
-  profile: Record<string, unknown> | null | undefined,
+  profile: JsonRecord | null | undefined,
 ): Event[] =>
   Array.isArray(profile?.events) ? profile.events.map(readEvent) : [];
 export const StoredEvent = z.unknown().transform(readEvent);

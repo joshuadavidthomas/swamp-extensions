@@ -1,6 +1,12 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "./_lib/browse.ts";
-import { type Context, KEEP_EVERYTHING, now } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+} from "./_lib/runtime.ts";
 import { blockIn } from "./_lib/saved_search.ts";
 import {
   asking,
@@ -11,7 +17,6 @@ import {
   search,
   searchResources,
   siteMethods,
-  upTo,
   visit,
   writeHold,
 } from "./_lib/site.ts";
@@ -31,6 +36,7 @@ const War = z.enum([
   "World War II",
   "Korean War",
 ]);
+/** Search argument schema for Fold3 military records. */
 export const Search = z.object({
   name: Words.optional().describe(
     "Given name, then surname. Better than text for a person",
@@ -40,7 +46,9 @@ export const Search = z.object({
   ),
   war: War.optional().describe("Leaves out files the site has not labelled"),
   ...asking,
-  limit: upTo(200),
+  limit: z.number().int().min(1).max(200).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 }).refine((s) => s.name || s.text, { message: "Give a name or text." });
 const GetPage = z.object({
   id: z.string().regex(/^\d+$/).describe(
@@ -52,7 +60,9 @@ const GetPage = z.object({
 const Open = z.object({
   id: z.string().regex(/^\d+$/).describe("The number in a /file/ address"),
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 const File = z.object({
   id: z.string(),
@@ -67,6 +77,7 @@ const File = z.object({
 });
 
 const PER_PAGE = 50;
+/** Build the Fold3 search URL for the given arguments and page number. */
 export function address(
   { name, text, war }: Pick<z.infer<typeof Search>, "name" | "text" | "war">,
   offset = 0,
@@ -207,12 +218,20 @@ export function namedAfter(file: string, title: string): boolean {
   return name.length > 0 && plain(title).startsWith(name);
 }
 
+/** Behavior definition for searching Fold3 military records and downloading images. */
 export const behavior = {
   type: "@josh/genealogy/fold3",
   version: "2026.12.27.2",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,

@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals } from "jsr:@std/assert@1.0.15";
 import { type Asked, compare, type Past, soundex } from "./history.ts";
 import {
   arrivals,
@@ -102,9 +102,9 @@ Deno.test("only a new picture or PDF counts as a download", async () => {
 Deno.test("a file is judged by its contents, not its name", () => {
   const type = (bytes: number[] | string) =>
     scanType(
-      typeof bytes === "string"
-        ? new TextEncoder().encode(bytes)
-        : new Uint8Array(bytes),
+      Array.isArray(bytes)
+        ? new Uint8Array(bytes)
+        : new TextEncoder().encode(bytes),
     )?.extension;
   for (const not of ["", "<html>", "<!DOCTYPE HTML>", '{"error":1}', "<?xml"]) {
     assertEquals(type(not), undefined, not);

@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
-import { inOrder, readProfile, readRecord, readStories } from "./stored.ts";
+import {
+  inOrder,
+  type JsonValue,
+  readProfile,
+  readRecord,
+  readStories,
+} from "./stored.ts";
 
-const item = (specName: string, content: unknown, name = specName) => ({
+const item = (specName: string, content: JsonValue, name = specName) => ({
   name,
   modelName: "ann",
   specName,
   content,
 });
-const events = (...saved: unknown[]) =>
+const events = (...saved: JsonValue[]) =>
   readProfile([item("profile", { name: "Ann Example", events: saved })])!
     .events!;
 const typed = (raw: string, sort: string) => ({ raw, kind: "exact", sort });
@@ -51,7 +57,7 @@ test("a timeline goes by date in either shape, and what has none comes last", ()
 });
 
 test("a citation shows its own words in either shape", () => {
-  const read = (date: unknown, place: unknown) =>
+  const read = (date: JsonValue, place: JsonValue) =>
     readRecord("will", [
       item("citation", { title: "A will", form: "image", date, place }),
     ]).citation!;

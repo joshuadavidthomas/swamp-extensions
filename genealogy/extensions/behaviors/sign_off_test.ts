@@ -1,15 +1,36 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
-import type { Context, StoredRecord } from "./_lib/runtime.ts";
+import type { Context, JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { confidenceOf, type Decision, type Seen } from "./_lib/claim_rules.ts";
 import { loadFile } from "./_lib/file.ts";
 import { behavior } from "./sign_off.ts";
+
+function mockContext(overrides: Partial<Context> = {}): Context {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs: {},
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
 
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
 const item = (
   modelType: string,
   modelName: string,
   specName: string,
-  attributes: Record<string, unknown>,
+  attributes: JsonRecord,
 ): StoredRecord => ({
   modelType: `@josh/genealogy/${modelType}`,
   modelName,
@@ -56,25 +77,25 @@ const both: Seen = { one: shown, two: shown };
 
 function run(file: StoredRecord[]) {
   const saved: Decision[] = [];
-  const context = {
-    queryData: (predicate: string) =>
+  const context = mockContext({
+    queryData: (predicate) =>
       Promise.resolve(
         file.filter((d) => predicate.includes(`"${d.modelType}"`)),
       ),
-    writeResource: (_spec: string, name: string, data: unknown) => {
+    writeResource: (_spec, name, data) => {
       saved.push(data as Decision);
       return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const { approve, send_back } = behavior.methods;
   return {
     saved,
-    approve: (args: Record<string, unknown>) =>
+    approve: (args: JsonRecord) =>
       approve.execute(
         approve.arguments.parse({ by: "owner", ...args }),
         context,
       ),
-    sendBack: (args: Record<string, unknown>) =>
+    sendBack: (args: JsonRecord) =>
       send_back.execute(
         send_back.arguments.parse({ by: "owner", ...args }),
         context,
@@ -148,7 +169,7 @@ Deno.test("sending back needs no reason, but must be what was shown", async () =
 
 Deno.test("what the owner knows firsthand settles even a draft, until something new speaks against it", async () => {
   const draft = claim("three", "cole");
-  const known = (id: string, about: Record<string, unknown>) =>
+  const known = (id: string, about: JsonRecord) =>
     item("person", id, "profile", { name: id, ...about });
   const died = (date: string) => ({ events: [{ type: "death", date }] });
   const file = [
@@ -171,8 +192,8 @@ Deno.test("what the owner knows firsthand settles even a draft, until something 
   );
   await approve({ claims: ["one", "three"], firsthand: true });
   const stand = async (...later: StoredRecord[]) => {
-    const context = {
-      queryData: (predicate: string) =>
+    const context = mockContext({
+      queryData: (predicate) =>
         Promise.resolve(
           [
             ...file,
@@ -182,7 +203,7 @@ Deno.test("what the owner knows firsthand settles even a draft, until something 
             ...later,
           ].filter((d) => predicate.includes(`"${d.modelType}"`)),
         ),
-    } as unknown as Context;
+    });
     return (await loadFile(context)).claims
       .filter((c) => c.name !== "two")
       .map((c) => `${c.name} ${c.status} ${confidenceOf(c)}`);

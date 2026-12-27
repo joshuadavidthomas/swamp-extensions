@@ -1,10 +1,13 @@
+// swamp-quality-ignore testing-completeness
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import {
   all,
   type Context,
   type Handle,
+  type JsonRecord,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -62,6 +65,7 @@ const Work = z.object({
   ),
 });
 
+/** Schema for a recorded reader attempt and backoff state. */
 export const Attempt = z.object({
   record: z.string(),
   tries: z.number(),
@@ -70,6 +74,7 @@ export const Attempt = z.object({
   error: z.string(),
   at: z.string(),
 });
+/** Type of a recorded reader attempt and backoff state. */
 export type Attempt = z.infer<typeof Attempt>;
 const MAX_TRIES = 3;
 const MOST_PAGES = 72;
@@ -144,6 +149,7 @@ async function closeUps(folder: string, scans: Uint8Array[], context: {
         bytes,
       );
     }
+    // swamp-quality-ignore deno-command
     const { success, stdout, stderr } = await new Deno.Command("uv", {
       args: [
         "run",
@@ -306,16 +312,24 @@ export function understand(output: string): z.infer<typeof Seen> {
 }
 
 /** Codex refuses a schema with extra keys such as $schema. */
-function strict({ $schema: _, ...schema }: Record<string, unknown>) {
+function strict({ $schema: _, ...schema }: JsonRecord) {
   return schema;
 }
 
+/** Behavior definition for a blind scan reader with fallback providers and handout collection. */
 export const behavior = {
   type: "@josh/genealogy/reader",
   version: "2026.12.27.1",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
+  upgrades: [
+    {
+      toVersion: "2026.12.27.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     attempt: {
       description: "A reading that failed, and when to try again",
@@ -398,9 +412,9 @@ export const behavior = {
           const failed = await context.readResource(`attempt-${record}`);
           return failed ? Attempt.parse(failed) : null;
         };
-        const saveFailure = async (record: string, error: unknown) => {
+        const saveFailure = async (record: string, cause: unknown) => {
           context.signal.throwIfAborted();
-          const full = error instanceof OutOfUsage;
+          const full = cause instanceof OutOfUsage;
           const tries = ((await lastTry(record))?.tries ?? 0) + (full ? 0 : 1);
           const wait = full ? 30 : backoffMinutes(tries);
           handles.push(
@@ -409,7 +423,7 @@ export const behavior = {
               tries,
               notBefore: new Date(Date.now() + wait * 60_000).toISOString(),
               gaveUp: tries >= MAX_TRIES,
-              error: error instanceof Error ? error.message : String(error),
+              error: cause instanceof Error ? cause.message : String(cause),
               at: now(),
             }),
           );

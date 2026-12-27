@@ -9,12 +9,16 @@ import {
   sitesIn,
   type Status,
 } from "./list.ts";
+import type { JsonRecord } from "../data/stored.ts";
 import type { Kept, Part, Row } from "./load.ts";
+
+type Entry = [string, number, JsonRecord?];
+type Mark = [string, number, JsonRecord];
 
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
 /** Rows as [whose, when, fields]. */
 const kept = (
-  parts: Partial<Record<Part, [string, number, Record<string, unknown>?][]>>,
+  parts: Partial<Record<Part, Entry[]>>,
 ): Kept => {
   const rows = (part: Part) =>
     new Map((parts[part] ?? []).map(([owner, at, over], i): [string, Row] => [
@@ -54,13 +58,13 @@ test("records come newest first, by when they first came in", () => {
 });
 
 test("read and settled mean the record as it is now", () => {
-  const reading = (at: number): [string, number, Record<string, unknown>] => [
+  const reading = (at: number): Mark => [
     "r",
     at,
     { spec: "reading" },
   ];
   const state = (
-    marks: [string, number, Record<string, unknown>][],
+    marks: Mark[],
     pages = [page(1)],
   ) =>
     list({

@@ -64,10 +64,12 @@ export function blockIn(text: string): string | null {
   return words ? `The site said: ${words}` : null;
 }
 
+type SearchOutcome = Pick<SavedSearch, "status" | "reason" | "total" | "hits">;
+
 export function judge(
   page: Page,
   last: SavedSearch | null,
-): Pick<SavedSearch, "status" | "reason" | "total" | "hits"> {
+): SearchOutcome {
   if (page.total === null) {
     const blocked = blockIn(page.text);
     return {
@@ -80,12 +82,13 @@ export function judge(
   const known = new Set(last?.hits.map((h) => h.id));
   const unique = [...new Map(page.hits.map((h) => [h.id, h])).values()];
   const complete = unique.length === page.total;
-  return {
+  const outcome: SearchOutcome = {
     status: complete ? "complete" : "partial",
-    ...(complete
-      ? {}
-      : { reason: `Saved ${unique.length} of ${page.total} results` }),
     total: page.total,
     hits: unique.map((h) => ({ ...h, isNew: !known.has(h.id) })),
   };
+  if (!complete) {
+    outcome.reason = `Saved ${unique.length} of ${page.total} results`;
+  }
+  return outcome;
 }

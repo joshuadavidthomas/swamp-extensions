@@ -31,7 +31,9 @@ type Site = {
   lane?: (job: Pick<Job, "method" | "arguments">) => string;
 };
 
-export const SITES: Record<string, Site> = {
+export type SiteRegistry = Record<string, Site>;
+
+export const SITES: SiteRegistry = {
   "familysearch": {
     type: familysearch.type,
     jobs: {

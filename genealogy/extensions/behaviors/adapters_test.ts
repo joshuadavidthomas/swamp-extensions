@@ -5,6 +5,7 @@ import {
   assertThrows,
 } from "jsr:@std/assert@1.0.15";
 import { join } from "jsr:@std/path@1.1.2";
+import { z } from "npm:zod@4";
 import { browse, downloadsFolder, DRIVERS } from "./_lib/browse.ts";
 import { askAntigravity } from "./_lib/antigravity.ts";
 import { writeTask } from "./_lib/handouts.ts";
@@ -40,6 +41,31 @@ const item = (
   attributes,
 });
 const { signal } = new AbortController();
+function mockContextWith<G>(
+  globalArgs: G,
+  overrides: Partial<Context<G>> = {},
+): Context<G> {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs,
+    definition: { name: "test" },
+    signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
+const mockContext = (overrides: Partial<Context> = {}): Context =>
+  mockContextWith({}, overrides);
 const deno = Deno.execPath();
 /** A command that runs this code. Tests can't rely on any other program. */
 const program = (code: string, ...args: string[]) => [
@@ -110,14 +136,13 @@ Deno.test("the command notifier hands over JSON, and any failure is reported", a
 
 /** One question, with others already being investigated. */
 function asking(others: number, settings: Data) {
-  const saved: Record<string, Data> = {
-    question: {
-      asks: "?",
-      status: "open",
-      takenBy: null,
-      takenUntil: null,
-      at: "",
-    },
+  const saved: Record<string, Data> = {};
+  saved.question = {
+    asks: "?",
+    status: "open",
+    takenBy: null,
+    takenUntil: null,
+    at: "",
   };
   const investigation = {
     mainThread: "main",
@@ -130,22 +155,21 @@ function asking(others: number, settings: Data) {
   };
   let settingsSaved = 0;
   // Only the parts these methods use.
-  const context = {
+  const context = mockContext({
     definition: { name: "who" },
     repoDir: "/family",
-    signal,
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    writeResource: (_: string, name: string, data: Data) => {
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    readModelData: (name: string) =>
+    readModelData: (name) =>
       Promise.resolve(
         name === "desk" && settingsSaved > 0
           ? [item("desk", "settings", settings)]
           : [],
       ),
-    queryData: (q: string) => {
+    queryData: (q) => {
       if (q.includes('"investigation"')) {
         return Promise.resolve(
           Array.from(
@@ -180,12 +204,12 @@ function asking(others: number, settings: Data) {
           : [],
       );
     },
-    runModel: ({ method }: Call) => {
+    runModel: ({ method }) => {
       assertEquals(method, "save_settings");
       settingsSaved++;
       return Promise.resolve({ ok: true, resources: [] });
     },
-  } as unknown as Context;
+  });
   return { context, saved, investigation };
 }
 
@@ -252,15 +276,14 @@ Deno.test("the desk saves its settings only when they change", async () => {
   const run = (globalArgs: Data) =>
     desk.methods.save_settings.execute(
       {},
-      {
-        globalArgs,
+      mockContextWith(DeskSettings.parse(globalArgs), {
         readResource: () => Promise.resolve(saved),
-        writeResource: (_: string, name: string, data: Data) => {
+        writeResource: (_, name, data) => {
           saved = data;
           writes++;
           return Promise.resolve({ name });
         },
-      } as unknown as Context<DeskSettings>,
+      }),
     );
   await run({});
   await run({});
@@ -388,44 +411,48 @@ async function handedOut(
   };
   const calls: Call[] = [];
   const saved: Data[] = [];
-  const context = {
-    globalArgs: { pass: 1, provider: "handout", model: "m-1" },
-    definition: { name: "reader-1" },
-    signal,
-    repoDir: "/family",
-    queryData: (predicate: string) =>
-      Promise.resolve(predicate.includes("/record") ? waiting : []),
-    extensionFile: (path: string) => path,
-    dataRepository: {
-      getContent: () => Promise.resolve(new Uint8Array([1])),
+  const context = mockContextWith(
+    reader.globalArguments.parse({
+      pass: 1,
+      provider: "handout",
+      model: "m-1",
+    }),
+    {
+      definition: { name: "reader-1" },
+      repoDir: "/family",
+      queryData: (predicate) =>
+        Promise.resolve(predicate.includes("/record") ? waiting : []),
+      extensionFile: (path) => path,
+      dataRepository: {
+        getContent: () => Promise.resolve(new Uint8Array([1])),
+      },
+      readModelData: (name) =>
+        Promise.resolve(
+          name === "desk"
+            ? [
+              item("desk", "desk", { mainThread }),
+              item("desk", "settings", { notifier: { kind: "t3code" } }),
+            ]
+            : name === "reader-1"
+            ? [item("reader-1", "handout", handout)]
+            : [],
+        ),
+      writeResource: (spec, name, data) => {
+        if (spec === "handout") handout = data;
+        saved.push({ spec, ...data });
+        return Promise.resolve({ name });
+      },
+      runModel: (call) => {
+        calls.push(call);
+        const ok = call.method === "read" ? reads : sends;
+        return Promise.resolve(
+          ok
+            ? { ok: true, resources: [] }
+            : { ok: false, error: { message: "busy" } },
+        );
+      },
     },
-    readResource: () => Promise.resolve(null),
-    readModelData: (name: string) =>
-      Promise.resolve(
-        name === "desk"
-          ? [
-            item("desk", "desk", { mainThread }),
-            item("desk", "settings", { notifier: { kind: "t3code" } }),
-          ]
-          : name === "reader-1"
-          ? [item("reader-1", "handout", handout)]
-          : [],
-      ),
-    writeResource: (spec: string, name: string, data: Data) => {
-      if (spec === "handout") handout = data;
-      saved.push({ spec, ...data });
-      return Promise.resolve({ name });
-    },
-    runModel: (call: Call) => {
-      calls.push(call);
-      const ok = call.method === "read" ? reads : sends;
-      return Promise.resolve(
-        ok
-          ? { ok: true, resources: [] }
-          : { ok: false, error: { message: "busy" } },
-      );
-    },
-  } as unknown as Parameters<typeof reader.methods.work.execute>[1];
+  );
   const run = () =>
     reader.methods.work.execute({ most: 1, atOnce: 1 }, context);
   try {
@@ -474,7 +501,7 @@ Deno.test("a handed-out scan asks the main thread for a child once, then collect
       [read.reader, read.text, read.blind, read.sealed, read.hard],
       ["reader-1 (m-1)", "In the name of God", true, false, true],
     );
-    assertEquals(typeof saved.at(-1)?.closed, "string");
+    assertEquals(z.string().safeParse(saved.at(-1)?.closed).success, true);
     assertEquals(await exists(folder), false);
     await run();
     assertEquals(calls.length, 2);
@@ -542,12 +569,25 @@ Deno.test("an agent that never answers counts as a try, and the next scan takes 
       set({ told: hoursAgo(3) });
       await run();
       assertEquals(await exists(folder), false);
-      assertEquals(saved.map((s) => [s.spec, s.record, typeof s.closed]), [
-        ["attempt", "will", "undefined"],
-        ["handout", "will", "string"],
-        // Laid out and told in one run, so written once.
-        ["handout", "deed", "object"],
-      ]);
+      assertEquals(
+        saved.map((s) => [
+          s.spec,
+          s.record,
+          s.closed === undefined
+            ? "none"
+            : s.closed === null
+            ? "open"
+            : z.string().safeParse(s.closed).success
+            ? "closed"
+            : "other",
+        ]),
+        [
+          ["attempt", "will", "none"],
+          ["handout", "will", "closed"],
+          // Laid out and told in one run, so written once.
+          ["handout", "deed", "open"],
+        ],
+      );
       assertEquals([saved[0].tries, saved[2].toldTo], [1, "main-1"]);
       assertEquals(calls.map((c) => c.method), ["send"]);
       await Deno.remove(String(saved[2].folder), { recursive: true });
@@ -610,7 +650,7 @@ Deno.test("a main thread that can't be reached is asked again, and a lost folder
     await Deno.remove(folder, { recursive: true });
     await run();
     assertEquals(calls, []);
-    assertEquals(typeof saved[0].closed, "string");
+    assertEquals(z.string().safeParse(saved[0].closed).success, true);
   });
 });
 
@@ -766,14 +806,13 @@ Deno.test("a site that sends the browser off to sign in is paused, not tried aga
       "The page navigated to https://ident.example.org/en/identity/login/?state=https://example.org/a while eval ran";
     await familysearch.methods.open_page.execute(
       { ark: "3:1:AAAA-BBBB", again: false },
-      {
-        signal,
-        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-        writeResource: (_: string, name: string, data: Data) => {
+      mockContext({
+        readResource: (name) => Promise.resolve(saved[name] ?? null),
+        writeResource: (_, name, data) => {
           saved[name] = data;
           return Promise.resolve({ name });
         },
-      } as unknown as Context,
+      }),
     );
     assertEquals(saved["hold-search"].reason, "The site said: Sign in");
     // An address that only mentions a login elsewhere is an ordinary mistake.
@@ -789,14 +828,13 @@ Deno.test("a site that sends the browser off to sign in is paused, not tried aga
 
 Deno.test("everyone who asks a site for something waits out the same rest", async () => {
   const saved: Record<string, Data> = {};
-  const context = {
-    signal,
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    writeResource: (_: string, name: string, data: Data) => {
+  const context = mockContext({
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const pace = { search: 0.1, download: 0.3 };
   const took = async (what: () => Promise<unknown>) => {
     const from = performance.now();
@@ -844,14 +882,13 @@ Deno.test("opening a page directly leaves the site its rest", async () => {
   Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
   try {
     const saved: Record<string, Data> = {};
-    const context = {
-      signal,
-      readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-      writeResource: (_: string, name: string, data: Data) => {
+    const context = mockContext({
+      readResource: (name) => Promise.resolve(saved[name] ?? null),
+      writeResource: (_, name, data) => {
         saved[name] = data;
         return Promise.resolve({ name });
       },
-    } as unknown as Context;
+    });
     const { open_page, open_image } = familysearch.methods;
     await open_page.execute({ ark, again: false }, context);
     assertEquals(saved["page-3-1-aaaa-bbbb"].machineText, "Some old words");
@@ -897,37 +934,41 @@ Deno.test("a reader reads several scans side by side, each once, and no more tha
   const names = ["a", "b", "c", "d", "e"];
   const failed: string[] = [];
   let [now, most] = [0, 0];
-  const context = {
-    globalArgs: { pass: 1, provider: "command", command: ["x"], model: "m-1" },
-    definition: { name: "reader-1" },
-    signal,
-    repoDir: "/family",
-    queryData: (predicate: string) =>
-      Promise.resolve(
-        predicate.includes("/record")
-          ? names.flatMap((n) => [
-            item(n, "citation", { title: "A page", form: "image" }),
-            item(n, "scanInfo", { file: "a.jpg" }),
-          ])
-          : [],
-      ),
-    extensionFile: (path: string) => path,
-    dataRepository: {
-      // A scan that has gone missing, so nothing has to be really read.
-      getContent: async () => {
-        most = Math.max(most, ++now);
-        await new Promise((done) => setTimeout(done, 5));
-        now--;
-        return null;
+  const context = mockContextWith(
+    reader.globalArguments.parse({
+      pass: 1,
+      provider: "command",
+      command: ["x"],
+      model: "m-1",
+    }),
+    {
+      definition: { name: "reader-1" },
+      repoDir: "/family",
+      queryData: (predicate) =>
+        Promise.resolve(
+          predicate.includes("/record")
+            ? names.flatMap((n) => [
+              item(n, "citation", { title: "A page", form: "image" }),
+              item(n, "scanInfo", { file: "a.jpg" }),
+            ])
+            : [],
+        ),
+      extensionFile: (path) => path,
+      dataRepository: {
+        // A scan that has gone missing, so nothing has to be really read.
+        getContent: async () => {
+          most = Math.max(most, ++now);
+          await new Promise((done) => setTimeout(done, 5));
+          now--;
+          return null;
+        },
+      },
+      writeResource: (_, name) => {
+        failed.push(name);
+        return Promise.resolve({ name });
       },
     },
-    readResource: () => Promise.resolve(null),
-    readModelData: () => Promise.resolve([]),
-    writeResource: (_: string, name: string) => {
-      failed.push(name);
-      return Promise.resolve({ name });
-    },
-  } as unknown as Parameters<typeof reader.methods.work.execute>[1];
+  );
   await reader.methods.work.execute({ most: 4, atOnce: 3 }, context);
   assertEquals(most, 3);
   assertEquals(
@@ -939,14 +980,13 @@ Deno.test("a reader reads several scans side by side, each once, and no more tha
 Deno.test("FamilySearch searches indexed records and keeps names, events and relatives", async () => {
   const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
   const saved: Record<string, Data> = {};
-  const context = {
-    signal,
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    writeResource: (_: string, name: string, data: Data) => {
+  const context = mockContext({
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const search = familysearch.methods.search_records;
   let path = "/en/search/record/results";
   let text = "Historical Record Search Results (1,257)";

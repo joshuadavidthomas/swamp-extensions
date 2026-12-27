@@ -3,7 +3,7 @@ import { OFFLINE } from "./browse.ts";
 import { readDate } from "./domain/dates.ts";
 import { readPlace } from "./domain/places.ts";
 import { Citation, MayBeAbout } from "./record_rules.ts";
-import type { StoredRecord } from "./runtime.ts";
+import type { JsonRecord, StoredRecord } from "./runtime.ts";
 import { SITES } from "./sites.ts";
 
 /** As they were given. What can't be read is kept as words, and holds up nothing. */
@@ -68,7 +68,7 @@ export function heldBy(job: Job): string {
  * What makes two jobs the same. Who asked, for which question, and how many
  * results they want don't change what is being looked for.
  */
-export const sameWork = (method: string, args: Record<string, unknown>) =>
+export const sameWork = (method: string, args: JsonRecord) =>
   JSON.stringify([
     method,
     Object.entries(args)
@@ -81,12 +81,12 @@ export function combine(asked: Job, known: Job, waiting: boolean): Job {
     Number(asked.arguments.limit ?? 0),
     Number(known.arguments.limit ?? 0),
   );
+  const base = waiting ? known : asked;
+  const args: JsonRecord = { ...base.arguments };
+  if (most > 0) args.limit = most;
   return {
-    ...(waiting ? known : asked),
-    arguments: {
-      ...(waiting ? known : asked).arguments,
-      ...(most > 0 ? { limit: most } : {}),
-    },
+    ...base,
+    arguments: args,
     questions: [...new Set([...known.questions, ...asked.questions])],
     // One scan makes one record, so the first name given stands.
     fileAs: known.fileAs ?? asked.fileAs,

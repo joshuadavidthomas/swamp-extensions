@@ -25,7 +25,7 @@ import {
   Textarea,
   toast,
 } from "@swamp-club/ui";
-import { useDetails } from "../data/hooks.ts";
+import { type SignOffInputs, useDetails } from "../data/hooks.ts";
 import type { View, ViewRecord, Waiting } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
 import type { Showing } from "../scan/ScanViewer.tsx";
@@ -36,7 +36,7 @@ import { count } from "../ui/text.ts";
 import { type Basis, basisShown, readRefusal, sameBasis } from "./seen.ts";
 
 type Act = "approve" | "send_back";
-type SignOff = (method: Act, inputs: Record<string, unknown>) => Promise<unknown>;
+type SignOff = (method: Act, inputs: SignOffInputs) => Promise<unknown>;
 type Pending = {
   act: Act;
   claims: { claim: string; says: string; probable: boolean; firsthand: boolean }[];

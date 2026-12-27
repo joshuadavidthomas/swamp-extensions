@@ -1,4 +1,6 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
+import { z } from "npm:zod@4";
+import type { JsonRecord } from "./_lib/runtime.ts";
 import { behavior as bulk } from "./bulk.ts";
 import { behavior as chronicle } from "./chronicle.ts";
 import { inMemory, type Runs } from "./_lib/in_memory.ts";
@@ -18,7 +20,7 @@ function family() {
     title: "A tape",
     form: "original",
   });
-  const write = (args: Record<string, unknown>) =>
+  const write = (args: JsonRecord) =>
     run("chronicle", "chronicle", "write", { by: "agent", ...args });
   const story = (name: string) =>
     of("chronicle", "chronicle").get(`story-${name}`);
@@ -40,7 +42,7 @@ Deno.test("a story names its people and records, and they have to be on file", a
   // One question for all the people, and one for all the records.
   assertEquals(asked(), 2);
   const { at, date, place, ...rest } = story("the-flood")!;
-  assertEquals(typeof at, "string");
+  assertEquals(z.string().safeParse(at).success, true);
   assertEquals((date as { sort: string }).sort, "1903");
   assertEquals((place as { state: string }).state, "Ohio");
   assertEquals(rest, {
@@ -52,7 +54,7 @@ Deno.test("a story names its people and records, and they have to be on file", a
     body: "Ann saw the river come up.",
     by: "agent",
   });
-  const refused = (over: Record<string, unknown>, says: string) =>
+  const refused = (over: JsonRecord, says: string) =>
     assertRejects(
       () => write({ ...FLOOD, title: "Another", ...over }),
       Error,
@@ -94,7 +96,7 @@ Deno.test("a story told again never loses the first telling", async () => {
 
 Deno.test("a story of somebody who may be living stays private", async () => {
   const { write, story, of } = family();
-  const share = (over: Record<string, unknown>) =>
+  const share = (over: JsonRecord) =>
     write({ ...FLOOD, visibility: "shareable", ...over });
   await assertRejects(
     () => share({ people: ["ann", "bob"] }),

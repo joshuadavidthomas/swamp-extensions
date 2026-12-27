@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import type { JsonRecord } from "../runtime.ts";
 import { filled, rawOf } from "./raw.ts";
 
 /** As much of a date as is known: a year, a month in it, or a day. */
@@ -160,7 +161,9 @@ function check(given: GenealogyDate): GenealogyDate | null {
  * Whatever is saved, or whatever a site said. Never fails: words it can't read
  * come back as a phrase. Undefined when there is nothing.
  */
-export function readDate(stored: unknown): GenealogyDate | undefined {
+export function readDate(
+  stored: JsonRecord[string],
+): GenealogyDate | undefined {
   const given = GenealogyDate.safeParse(stored);
   if (given.success) return check(given.data) ?? phrase(given.data.raw);
   const raw = rawOf(stored);
@@ -182,17 +185,27 @@ export const StoredDate = z.unknown().transform(readDate);
 /** For what a person or an agent writes. Words that aren't a date are refused. */
 export const DateInput = z.union([z.string(), GenealogyDate]).transform(
   (given, ctx): GenealogyDate | undefined => {
-    if (typeof given === "string" && !given.trim()) return undefined;
-    const date = typeof given === "string" ? parseDate(given) : check(given);
+    const asDate = GenealogyDate.safeParse(given);
+    if (asDate.success) {
+      const date = check(asDate.data);
+      if (date) return date;
+      ctx.addIssue({
+        code: "custom",
+        message:
+          `The date given for "${asDate.data.raw}" isn't a real one. Give the words alone, or "kind":"phrase" to keep them as they are.`,
+      });
+      return z.NEVER;
+    }
+    const raw = z.string().parse(given);
+    if (!raw.trim()) return undefined;
+    const date = parseDate(raw);
     if (date) return date;
-    const raw = typeof given === "string" ? given : given.raw;
     ctx.addIssue({
       code: "custom",
-      message: typeof given === "string"
-        ? `"${raw}" can't be read as a date. Write it like 1892, December 1958, 27 April 1912, 1912-04-27, about 1820, by 2 October 1952, after 1910, between 1840 and 1845, or Nov 1863 to Jun 1865. If the record is less certain than that, keep its words: {"raw":${
+      message:
+        `"${raw}" can't be read as a date. Write it like 1892, December 1958, 27 April 1912, 1912-04-27, about 1820, by 2 October 1952, after 1910, between 1840 and 1845, or Nov 1863 to Jun 1865. If the record is less certain than that, keep its words: {"raw":${
           JSON.stringify(raw)
-        },"kind":"phrase"}.`
-        : `The date given for "${raw}" isn't a real one. Give the words alone, or "kind":"phrase" to keep them as they are.`,
+        },"kind":"phrase"}.`,
     });
     return z.NEVER;
   },
@@ -209,19 +222,21 @@ export function sameDate(a?: GenealogyDate, b?: GenealogyDate): boolean {
   return a.kind !== "phrase" && said(a) === said(b) && by(a) === by(b);
 }
 
+export type GedcomDate = { date: string; phrase?: string };
+
 /**
  * A DATE payload for GEDCOM 7, and the PHRASE to put under it. The words go
  * along with everything but a plain date, so "by" is never lost to BEF.
  */
 export function toGedcomDate(
   date: GenealogyDate,
-): { date: string; phrase?: string } {
+): GedcomDate {
   const say = ({ year, month, day }: Part) =>
     [day, month && MONTHS[month - 1].slice(0, 3).toUpperCase(), year]
       .filter(Boolean).join(" ");
   const { raw, kind } = date;
   const [start, end] = [date.start, date.end].map((p) => p ? say(p) : "");
-  const words: Record<GenealogyDate["kind"], string> = {
+  const words = {
     exact: start,
     about: `ABT ${start}`,
     before: `BEF ${start}`,
@@ -229,7 +244,7 @@ export function toGedcomDate(
     between: `BET ${start} AND ${end}`,
     from_to: end ? `FROM ${start} TO ${end}` : `FROM ${start}`,
     phrase: "",
-  };
+  } satisfies Record<GenealogyDate["kind"], string>;
   return kind === "exact" && parseDate(raw)
     ? { date: words.exact }
     : { date: words[kind], phrase: raw };

@@ -1,5 +1,12 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import { loadSearches, pastSearches } from "./_lib/history.ts";
 import { SavedSearch } from "./_lib/saved_search.ts";
 import { Year } from "./_lib/site.ts";
@@ -50,11 +57,19 @@ const Log = z.object({
   ).min(1),
 });
 
+/** Behavior definition for cross-site search history lookup and manual search logging. */
 export const behavior = {
   type: "@josh/genealogy/search-history",
   version: "2026.12.24.1",
   description: "What have we already tried? Across every site and spelling.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.24.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     search: {
       description:

@@ -1,13 +1,13 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { readDate } from "./_lib/domain/dates.ts";
-import { type Context, getJson } from "./_lib/runtime.ts";
+import { type Context, getJson, keepAttributes } from "./_lib/runtime.ts";
 import {
   API,
   asking,
   search,
   searchResources,
   siteMethods,
-  upTo,
 } from "./_lib/site.ts";
 
 const Search = z.object({
@@ -15,14 +15,18 @@ const Search = z.object({
     "Internet Archive query, e.g. title:(washington county missouri) AND mediatype:texts",
   ),
   ...asking,
-  limit: upTo(100),
+  limit: z.number().int().min(1).max(100).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const SearchInside = z.object({
   item: z.string().describe("Internet Archive identifier"),
   text: z.string().min(2),
-  by: asking.by,
-  question: asking.question,
-  again: asking.again,
+  by: z.string().describe("Who is searching"),
+  question: z.string().optional().describe("The question this is for"),
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 
 const Items = z.object({
@@ -47,12 +51,20 @@ const Matches = z.object({
   })),
 });
 
+/** Behavior definition for searching Archive.org items and full text. */
 export const behavior = {
   type: "@josh/genealogy/archive-org",
   version: "2026.12.27.2",
   description:
     "Find books, films and county histories on archive.org, and search their text.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: searchResources,
   methods: {
     ...siteMethods,

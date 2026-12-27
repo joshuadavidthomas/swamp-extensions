@@ -82,9 +82,10 @@ type Hop = {
   headers: Record<string, string | string[] | undefined>;
   bytes: Uint8Array<ArrayBuffer>;
 };
+type HeaderMap = Record<string, string>;
 type Request = {
   url: URL;
-  headers: Record<string, string>;
+  headers: HeaderMap;
   body?: string;
   signal: AbortSignal;
 };
@@ -193,24 +194,27 @@ export function session(
     for (let hop = 0; hop < MOST_HOPS; hop++) {
       const jar = cookies.get(url.host) ?? new Map<string, string>();
       cookies.set(url.host, jar);
+      const reqHeaders: HeaderMap = {
+        "user-agent": AGENT,
+        accept: "*/*",
+        "accept-encoding": "gzip, br",
+      };
+      // A key goes only to the site it is for.
+      if (url.host === first) Object.assign(reqHeaders, headers);
+      if (body !== undefined) {
+        reqHeaders["content-type"] = "application/x-www-form-urlencoded";
+        reqHeaders["content-length"] = String(
+          new TextEncoder().encode(body).length,
+        );
+      }
+      if (jar.size > 0) {
+        reqHeaders.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+      }
       const sent = await wire.send({
         url,
         signal: all,
         body,
-        headers: {
-          "user-agent": AGENT,
-          accept: "*/*",
-          "accept-encoding": "gzip, br",
-          // A key goes only to the site it is for.
-          ...(url.host === first ? headers : {}),
-          ...(body === undefined ? {} : {
-            "content-type": "application/x-www-form-urlencoded",
-            "content-length": String(new TextEncoder().encode(body).length),
-          }),
-          ...(jar.size > 0
-            ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") }
-            : {}),
-        },
+        headers: reqHeaders,
       });
       for (const line of [sent.headers["set-cookie"] ?? []].flat()) {
         const [, name, value] = /^([^=;]+)=([^;]*)/.exec(line) ?? [];

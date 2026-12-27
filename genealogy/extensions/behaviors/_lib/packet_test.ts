@@ -1,9 +1,9 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
 import { buildFile } from "./file.ts";
 import { mention, packet, uncited } from "./packet.ts";
-import type { StoredRecord } from "./runtime.ts";
+import type { JsonRecord, StoredRecord } from "./runtime.ts";
 
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const at = "2026-01-01T00:00:00Z";
 const items = (owner: string, specs: Spec[], type = ""): StoredRecord[] =>
   specs.map(([specName, attributes], i) => ({

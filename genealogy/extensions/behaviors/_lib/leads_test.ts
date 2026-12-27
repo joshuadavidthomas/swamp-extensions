@@ -1,9 +1,9 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
 import { notColdYet, rankLeaf, workLeft } from "./leads.ts";
-import type { StoredRecord } from "./runtime.ts";
+import type { JsonRecord, StoredRecord } from "./runtime.ts";
 
 const AT = "2026-06-01T00:00:00Z";
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const work = (status: string, ...specs: Spec[]) =>
   workLeft(
     "q",

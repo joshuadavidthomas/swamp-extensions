@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
-import type { Context, StoredRecord } from "./_lib/runtime.ts";
-import type { DeskSettings } from "./_lib/desk_settings.ts";
+import { z } from "npm:zod@4";
+import type { Context, JsonRecord, StoredRecord } from "./_lib/runtime.ts";
+import { DeskSettings } from "./_lib/desk_settings.ts";
 import { itemOf, readyToWake } from "./_lib/investigation.ts";
 import { Job, type State } from "./_lib/jobs.ts";
 import { allPagesIn, Filing } from "./_lib/queue_data.ts";
@@ -13,12 +14,46 @@ import { behavior as question } from "./question.ts";
 import { stillToRead, worthReading } from "./_lib/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
 
+function mockContextWith<G>(
+  globalArgs: G,
+  overrides: Partial<Context<G>> = {},
+): Context<G> {
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  return {
+    globalArgs,
+    definition: { name: "test" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => Promise.resolve({ name }),
+    createFileWriter: unused,
+    readModelData: () => Promise.resolve([]),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    ...overrides,
+  };
+}
+const mockContext = (overrides: Partial<Context> = {}): Context =>
+  mockContextWith({}, overrides);
+const deskContext = (
+  overrides: Partial<Context<DeskSettings>> = {},
+  settings: JsonRecord = {},
+): Context<DeskSettings> =>
+  mockContextWith(DeskSettings.parse(settings), {
+    definition: { name: "desk" },
+    ...overrides,
+  });
+
 const NOW = new Date();
 const minutes = (n: number) => new Date(+NOW + n * 60_000).toISOString();
 const item = (
   modelName: string,
   specName: string,
-  attributes: Record<string, unknown>,
+  attributes: JsonRecord,
   type = "record",
 ): StoredRecord => ({
   name: specName,
@@ -214,14 +249,9 @@ Deno.test("readers find scans attached by hand, but leave a bulk import alone", 
 });
 
 Deno.test("a queued download can be stored without being read", async () => {
-  const asked: Record<string, unknown>[] = [];
-  const context = {
-    definition: { name: "desk" },
-    globalArgs: {},
-    readResource: () => Promise.resolve(null),
-    writeResource: (_: string, name: string) => Promise.resolve({ name }),
-    readModelData: () => Promise.resolve([]),
-    queryData: (q: string) =>
+  const asked: JsonRecord[] = [];
+  const context = deskContext({
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"')
           ? [item(
@@ -234,17 +264,12 @@ Deno.test("a queued download can be stored without being read", async () => {
           ? [item("runner-fold3", "state", state("1"), "runner")]
           : [],
       ),
-    runModel: (run: { method: string; arguments: Record<string, unknown> }) => {
+    runModel: (run) => {
       asked.push(run.arguments);
       return Promise.resolve({ ok: true, resources: [] });
     },
-  } as unknown as Context<DeskSettings>;
-  await desk.methods.run_errands.execute(
-    {},
-    context as unknown as Parameters<
-      typeof desk.methods.run_errands.execute
-    >[1],
-  );
+  });
+  await desk.methods.run_errands.execute({}, context);
   assertEquals(asked, [
     {
       title: "A page",
@@ -259,16 +284,11 @@ Deno.test("a queued download can be stored without being read", async () => {
 
 Deno.test("a filed download says who it may be about, apart from its citation", async () => {
   const file = async (record: StoredRecord[]) => {
-    const ran: [string, Record<string, unknown>][] = [];
+    const ran: [string, JsonRecord][] = [];
     const fileAs = { record: "p", title: "A page", mayBeAbout: ["ann"] };
-    const context = {
-      definition: { name: "desk" },
-      globalArgs: {},
-      readResource: () => Promise.resolve(null),
-      writeResource: (_: string, name: string) => Promise.resolve({ name }),
-      readModelData: (name: string) =>
-        Promise.resolve(name === "p" ? record : []),
-      queryData: (q: string) =>
+    const context = deskContext({
+      readModelData: (name) => Promise.resolve(name === "p" ? record : []),
+      queryData: (q) =>
         Promise.resolve(
           q.includes('"job"')
             ? [item("queue", "job", job("1", { fileAs }), "queue")]
@@ -276,19 +296,12 @@ Deno.test("a filed download says who it may be about, apart from its citation", 
             ? [item("runner-fold3", "state", state("1"), "runner")]
             : [],
         ),
-      runModel: (
-        run: { method: string; arguments: Record<string, unknown> },
-      ) => {
+      runModel: (run) => {
         ran.push([run.method, run.arguments]);
         return Promise.resolve({ ok: true, resources: [] });
       },
-    } as unknown as Context<DeskSettings>;
-    await desk.methods.run_errands.execute(
-      {},
-      context as unknown as Parameters<
-        typeof desk.methods.run_errands.execute
-      >[1],
-    );
+    });
+    await desk.methods.run_errands.execute({}, context);
     return ran;
   };
   const ran = await file([]);
@@ -308,18 +321,15 @@ Deno.test("a filed download says who it may be about, apart from its citation", 
 });
 
 Deno.test("a download that can't be filed is tried a few times, then left", async () => {
-  const saved: Record<string, Record<string, unknown>> = {};
+  const saved: Record<string, JsonRecord> = {};
   let runs = 0;
-  const context = {
-    definition: { name: "desk" },
-    globalArgs: {},
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+  const context = deskContext({
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    readModelData: () => Promise.resolve([]),
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"')
           ? [item("queue", "job", filed("1"), "queue")]
@@ -335,7 +345,7 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
       runs++;
       return Promise.resolve({ ok: false, error: { message: "bad file" } });
     },
-  } as unknown as Context<DeskSettings>;
+  });
   const errands = () => desk.methods.run_errands.execute({}, context);
   await errands();
   await errands();
@@ -348,7 +358,7 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
 });
 
 Deno.test("what to look into next covers the dead ends of every root", async () => {
-  const saved: Record<string, Record<string, unknown>> = {};
+  const saved: Record<string, JsonRecord> = {};
   const end = (person: string, roots: string[], over = {}) => ({
     person,
     name: person,
@@ -358,15 +368,12 @@ Deno.test("what to look into next covers the dead ends of every root", async () 
     investigating: false,
     ...over,
   });
-  const context = {
-    definition: { name: "desk" },
-    globalArgs: { maxInvestigations: 2 },
-    readResource: () => Promise.resolve(null),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+  const context = deskContext({
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    readModelData: (name: string) =>
+    readModelData: (name) =>
       Promise.resolve(
         name === "tree"
           ? [item("tree", "tree", {
@@ -380,8 +387,7 @@ Deno.test("what to look into next covers the dead ends of every root", async () 
           }, "tree")]
           : [],
       ),
-    queryData: () => Promise.resolve([]),
-  } as unknown as Context<DeskSettings>;
+  }, { maxInvestigations: 2 });
   await desk.methods.where_are_we.execute({}, context);
   assertEquals(
     (saved.summary.nextUp as { person: string }[]).map((n) => n.person),
@@ -402,31 +408,30 @@ Deno.test("Codex's own error is what gets reported", () => {
 function waiting(
   mainNow: string,
   dead = false,
-  notifier: Record<string, unknown> = { kind: "t3code" },
+  notifier: JsonRecord = { kind: "t3code" },
   repository?: string,
 ) {
-  const saved: Record<string, Record<string, unknown>> = {
-    investigation: {
-      mainThread: "main-1",
-      childThread: "child",
-      round: 1,
-      maxRounds: 3,
-      waitingFor: ["1"],
-      lastWake: null,
-      stopped: null,
-      at: "",
-    },
+  const saved: Record<string, JsonRecord> = {};
+  saved.investigation = {
+    mainThread: "main-1",
+    childThread: "child",
+    round: 1,
+    maxRounds: 3,
+    waitingFor: ["1"],
+    lastWake: null,
+    stopped: null,
+    at: "",
   };
   const sent: string[] = [];
-  const context = {
+  const context = mockContext({
     repoDir: "/family",
     definition: { name: "who" },
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    readModelData: (name: string) =>
+    readModelData: (name) =>
       Promise.resolve(
         name === "desk"
           ? [
@@ -435,7 +440,7 @@ function waiting(
           ]
           : [],
       ),
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"')
           ? [item("queue", "job", job("1"), "queue")]
@@ -443,7 +448,7 @@ function waiting(
           ? [item("runner-fold3", "state", state("1"), "runner")]
           : [],
       ),
-    runModel: ({ arguments: a }: { arguments: Record<string, unknown> }) => {
+    runModel: ({ arguments: a }) => {
       if (dead && a.threadId === "child") {
         return Promise.resolve({ ok: false, error: { message: "no thread" } });
       }
@@ -451,7 +456,7 @@ function waiting(
       sent.push(String(a.threadId));
       return Promise.resolve({ ok: true, resources: [] });
     },
-  } as unknown as Context;
+  });
   return {
     saved,
     sent,
@@ -479,7 +484,8 @@ Deno.test("a wake message names the folder agents can run Swamp in", async () =>
       repository,
     );
     await wake();
-    return (saved.investigation.lastWake as unknown as { note: string }).note;
+    return z.object({ note: z.string() }).parse(saved.investigation.lastWake)
+      .note;
   };
   assertEquals((await note()).endsWith("in /family."), true);
   assertEquals((await note("/work")).endsWith("in /work."), true);
@@ -494,18 +500,20 @@ Deno.test("results go to the main thread when the investigator is gone", async (
   assertEquals(moved.sent, ["main-2"]);
   // Nobody is working on it now, so it doesn't use up a place.
   assertEquals(
-    [gone, moved].map((w) => typeof w.saved.investigation.stopped),
-    ["string", "string"],
+    [gone, moved].map((w) =>
+      z.string().safeParse(w.saved.investigation.stopped).success
+    ),
+    [true, true],
   );
 });
 
 Deno.test("opening a FamilySearch page respects saved pages and pauses", async () => {
-  const open = (saved: Record<string, unknown>) =>
+  const open = (saved: Record<string, JsonRecord>) =>
     familysearch.methods.open_page.execute(
       { ark: "3:1:AAAA-BBBB", again: false },
-      {
-        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-      } as unknown as Context,
+      mockContext({
+        readResource: (name) => Promise.resolve(saved[name] ?? null),
+      }),
     );
   assertEquals(await open({ "page-3-1-aaaa-bbbb": {} }), { dataHandles: [] });
   await assertRejects(
@@ -524,12 +532,12 @@ Deno.test("opening a FamilySearch page respects saved pages and pauses", async (
 });
 
 Deno.test("a FamilySearch image is saved once, and waits while downloads are paused", async () => {
-  const get = (saved: Record<string, unknown>) =>
+  const get = (saved: Record<string, JsonRecord>) =>
     familysearch.methods.download.execute(
       { id: "3:1:AAAA-BBBB", by: "test" },
-      {
-        readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-      } as unknown as Context,
+      mockContext({
+        readResource: (name) => Promise.resolve(saved[name] ?? null),
+      }),
     );
   assertEquals(
     await get({ "download-3-1-aaaa-bbbb": { status: "saved" } }),
@@ -556,17 +564,16 @@ Deno.test("a FamilySearch image is saved once, and waits while downloads are pau
 });
 
 Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
-  const saved: Record<string, Record<string, unknown>> = {};
+  const saved: Record<string, JsonRecord> = {};
   const waitingJob = job("w1", { urgent: true });
   const doneJob = job("d1", { urgent: true });
-  const context = {
+  const context = mockContext({
     definition: { name: "queue" },
-    globalArgs: {},
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"')
           ? [
@@ -577,7 +584,7 @@ Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
           ? [item("runner-fold3", "state", state("d1"), "runner")]
           : [],
       ),
-  } as unknown as Context;
+  });
   const res = await queue.methods.reprioritize.execute(
     { ids: ["w1", "d1", "missing"], urgent: false },
     context,
@@ -600,19 +607,18 @@ Deno.test("queue.add rejects fileAs.record longer than 64 characters and rename_
       visibility: "private",
     },
   });
-  const saved: Record<string, Record<string, unknown>> = {};
-  const context = {
+  const saved: Record<string, JsonRecord> = {};
+  const context = mockContext({
     definition: { name: "queue" },
-    globalArgs: {},
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"') ? [item("queue", "job", existing, "queue")] : [],
       ),
-  } as unknown as Context;
+  });
 
   await assertRejects(
     () =>
@@ -645,13 +651,13 @@ Deno.test("queue.add rejects fileAs.record longer than 64 characters and rename_
   );
   assertEquals(renamed.dataHandles.map((h) => h.name), ["job-np-1"]);
   assertEquals(
-    (saved["job-np-1"].fileAs as Record<string, unknown>).record,
+    (saved["job-np-1"].fileAs as JsonRecord).record,
     "np-short-name-249905180",
   );
 });
 
 Deno.test("desk.run_errands records a filing error instead of crashing when runModel throws", async () => {
-  const saved: Record<string, Record<string, unknown>> = {};
+  const saved: Record<string, JsonRecord> = {};
   const bad = job("bad-1", {
     site: "newspapers-com",
     method: "download",
@@ -664,16 +670,12 @@ Deno.test("desk.run_errands records a filing error instead of crashing when runM
       visibility: "private",
     },
   });
-  const context = {
-    definition: { name: "desk" },
-    globalArgs: {},
-    readResource: () => Promise.resolve(null),
-    readModelData: () => Promise.resolve([]),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+  const context = deskContext({
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"job"')
           ? [item("queue", "job", bad, "queue")]
@@ -685,14 +687,9 @@ Deno.test("desk.run_errands records a filing error instead of crashing when runM
       Promise.reject(
         new Error("Definition name must be at most 64 characters."),
       ),
-  } as unknown as Context;
+  });
 
-  await desk.methods.run_errands.execute(
-    {},
-    context as unknown as Parameters<
-      typeof desk.methods.run_errands.execute
-    >[1],
-  );
+  await desk.methods.run_errands.execute({}, context);
   assertEquals(
     saved["filing-bad-1"].error,
     "Definition name must be at most 64 characters.",
@@ -715,11 +712,9 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
     ].map((d) => ({ ...d, modelName: name }))
   );
   const ran: string[] = [];
-  const context = {
-    globalArgs: {},
-    readResource: () => Promise.resolve(null),
+  const context = deskContext({
     writeResource: () => Promise.resolve({ name: "settings" }),
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('/record"')
           ? records
@@ -746,9 +741,7 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
           ? [item("runner", "state", state("1"), "runner")]
           : [],
       ),
-    runModel: (
-      { name, method, arguments: args }: Parameters<Context["runModel"]>[0],
-    ) => {
+    runModel: ({ name, method, arguments: args }) => {
       ran.push(`${name} ${method} ${args.by ?? ""}`.trim());
       if (name === "throws") throw new Error("busy");
       return Promise.resolve(
@@ -757,7 +750,7 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
           : { ok: true, resources: [] },
       );
     },
-  } as unknown as Context<DeskSettings>;
+  });
   await desk.methods.run_errands.execute({}, context);
   assertEquals(ran, [
     "throws settle auto-settle",
@@ -783,16 +776,14 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
     }, "familysearch"),
     name: "s-" + n,
   })).reverse();
-  const saved: Record<string, Record<string, unknown>> = {};
-  const context = {
-    globalArgs: {},
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    readModelData: () => Promise.resolve([]),
-    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+  const saved: Record<string, JsonRecord> = {};
+  const context = deskContext({
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q: string) =>
+    queryData: (q) =>
       Promise.resolve(
         q.includes('"search"') ? searches : q.includes('"verdict"')
           ? [
@@ -816,7 +807,7 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
           ? [item("runner", "state", state("1", { result: "s-4" }), "runner")]
           : [],
       ),
-  } as unknown as Context<DeskSettings>;
+  });
   await desk.methods.where_are_we.execute({}, context);
   const summary = desk.resources.summary.schema.parse(saved.summary);
   const { total, searches: listed } = summary.unmarkedSearches;
@@ -834,17 +825,16 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
 function searchDesk() {
   const holds: StoredRecord[] = [];
   let wakes = 0;
-  const saved: Record<string, Record<string, unknown>> = {
-    investigation: {
-      childThread: "child",
-      mainThread: "main",
-      stopped: null,
-      round: 1,
-      maxRounds: 6,
-      at: minutes(-40),
-      lastWake: null,
-      waitingFor: [],
-    },
+  const saved: Record<string, JsonRecord> = {};
+  saved.investigation = {
+    childThread: "child",
+    mainThread: "main",
+    stopped: null,
+    round: 1,
+    maxRounds: 6,
+    at: minutes(-40),
+    lastWake: null,
+    waitingFor: [],
   };
   const jobs: Job[] = [];
   const states: State[] = [];
@@ -867,21 +857,20 @@ function searchDesk() {
   const writeResource = (
     spec: string,
     name: string,
-    data: Record<string, unknown>,
+    data: JsonRecord,
   ) => {
     if (spec === "job") jobs.push(Job.parse(data));
     if (spec === "state") states.push(data as State);
     saved[name] = data;
     return Promise.resolve({ name });
   };
-  const context = {
+  const context = mockContext({
     definition: { name: "who" },
-    globalArgs: {},
     queryData,
     writeResource,
     repoDir: "/family",
-    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
-    readModelData: (name: string) =>
+    readResource: (name) => Promise.resolve(saved[name] ?? null),
+    readModelData: (name) =>
       Promise.resolve(
         name === "desk"
           ? [item("desk", "settings", { notifier: { kind: "t3code" } })]
@@ -896,9 +885,7 @@ function searchDesk() {
           }]
           : [],
       ),
-    runModel: (
-      { method, arguments: a }: Parameters<Context["runModel"]>[0],
-    ) => {
+    runModel: ({ method, arguments: a }) => {
       if (method === "send") messages.push(String(a.prompt));
       if (method === "search_records") {
         return Promise.resolve({
@@ -908,21 +895,24 @@ function searchDesk() {
       }
       return Promise.resolve({ ok: true, resources: [] });
     },
-  } as unknown as Context;
+  });
   const errands = () =>
-    desk.methods.run_errands.execute({}, {
-      ...context,
-      globalArgs: {
-        maxInvestigations: 2,
-        notifier: { kind: "t3code", runner: "t3-runner" },
+    desk.methods.run_errands.execute(
+      {},
+      {
+        ...context,
+        globalArgs: DeskSettings.parse({
+          maxInvestigations: 2,
+          notifier: { kind: "t3code", runner: "t3-runner" },
+        }),
+        runModel: async ({ name, method }) => {
+          assertEquals([name, method], ["who", "wake"]);
+          wakes++;
+          await question.methods.wake.execute({}, context);
+          return { ok: true, resources: [] };
+        },
       },
-      runModel: async ({ name, method }) => {
-        assertEquals([name, method], ["who", "wake"]);
-        wakes++;
-        await question.methods.wake.execute({}, context);
-        return { ok: true, resources: [] };
-      },
-    } as Context<DeskSettings>);
+    );
   return {
     saved,
     jobs,
@@ -1093,20 +1083,16 @@ Deno.test("mark_batch saves hundreds of ordinary verdicts in one site run", asyn
     verdict: i % 2 ? "ours" : "not_ours",
     note: "Checked " + i,
   }));
-  const saved = new Map<string, unknown>();
-  const context = {
-    writeResource: (
-      spec: string,
-      name: string,
-      data: Record<string, unknown>,
-    ) => {
+  const saved = new Map<string, JsonRecord>();
+  const context = mockContext({
+    writeResource: (spec, name, data) => {
       assertEquals(spec, "verdict");
       const { at, ...mark } = familysearch.resources.verdict.schema.parse(data);
       assertEquals(Boolean(at), true);
       saved.set(name, mark);
       return Promise.resolve({ name });
     },
-  } as unknown as Context;
+  });
   const args = batch.arguments.parse({ marks, by: "triage" });
   const result = await batch.execute(args, context);
   assertEquals(result.dataHandles.length, marks.length);

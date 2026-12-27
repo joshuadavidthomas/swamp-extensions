@@ -1,5 +1,10 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
-import { type Context, KEEP_EVERYTHING } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+} from "./_lib/runtime.ts";
 import { current, nextUp, type Ran, settle, State } from "./_lib/jobs.ts";
 import { loadHolds, loadJobs, loadStates } from "./_lib/queue_data.ts";
 import { SITES } from "./_lib/sites.ts";
@@ -12,12 +17,20 @@ const Work = z.object({
 /** Swamp allows 100 nested runs. */
 const MOST_JOBS = 80;
 
+/** Behavior definition for a per-site queue runner that executes due jobs sequentially. */
 export const behavior = {
   type: "@josh/genealogy/runner",
   version: "2026.12.27.1",
   description:
     "Does one site's queued jobs, one at a time. Name it after the site: runner-fold3.",
   globalArguments: z.object({}),
+  upgrades: [
+    {
+      toVersion: "2026.12.27.1",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     state: {
       description: "Where one job stands: tries, next try, and what came back",

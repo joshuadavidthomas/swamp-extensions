@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import type { StoredRecord } from "./runtime.ts";
+import type { JsonRecord, StoredRecord } from "./runtime.ts";
 import type { Decision } from "./claim_rules.ts";
 import { buildFile } from "./file.ts";
 import { buildView, View } from "./view.ts";
@@ -8,7 +8,7 @@ import { buildTree } from "../tree.ts";
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
 const items = (
   owner: string,
-  ...specs: [string, Record<string, unknown>][]
+  ...specs: [string, JsonRecord][]
 ): [string, StoredRecord[]] => [
   owner,
   specs.map(([specName, attributes]) => ({

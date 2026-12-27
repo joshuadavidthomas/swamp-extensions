@@ -1,6 +1,8 @@
 import { join } from "jsr:@std/path@1.1.2";
+import { z } from "npm:zod@4";
 import { OUT_OF_USAGE } from "./codex.ts";
 import { runCommand } from "./command.ts";
+import { JsonObject, type JsonRecord } from "./runtime.ts";
 
 /**
  * Antigravity obeys these even when nobody is there to ask. It has no rule for
@@ -24,7 +26,7 @@ export async function askAntigravity(
   { folder, prompt, schema, model, effort, signal, minutes }: {
     folder: string;
     prompt: string;
-    schema: Record<string, unknown>;
+    schema: JsonRecord;
     model: string;
     effort: string;
     signal: AbortSignal;
@@ -56,7 +58,10 @@ export async function askAntigravity(
     };
   }
   const said = [result?.status, result?.error, err].filter(Boolean)
-    .map((part) => typeof part === "string" ? part : JSON.stringify(part))
+    .map((part) => {
+      const text = z.string().safeParse(part);
+      return text.success ? text.data : JSON.stringify(part);
+    })
     .join(": ").slice(-500) || "Antigravity said nothing.";
   if (OUT_OF_USAGE.test(said) || await isEmpty(command, signal)) {
     return { output: said, outOfUsage: true };
@@ -73,21 +78,27 @@ async function isEmpty(command: string[], signal: AbortSignal) {
   return /^Gemini Models\t.*\t0%/m.test(out);
 }
 
-type Event = {
-  event?: string;
-  result?: { status?: string; error?: unknown; structured_output?: unknown };
-  step_update?: {
-    step_type?: string;
-    tool_name?: string;
-    state?: string;
-    tool_info?: { parameters?: Record<string, unknown> };
-  };
-};
+const Event = z.object({
+  event: z.string().optional(),
+  result: z.object({
+    status: z.string().optional(),
+    error: z.unknown().optional(),
+    structured_output: z.unknown().optional(),
+  }).optional(),
+  step_update: z.object({
+    step_type: z.string().optional(),
+    tool_name: z.string().optional(),
+    state: z.string().optional(),
+    tool_info: z.object({ parameters: JsonObject.optional() }).optional(),
+  }).optional(),
+});
+type Event = z.infer<typeof Event>;
 
 function eventsIn(printed: string): Event[] {
   return printed.split("\n").flatMap((line) => {
     try {
-      return [JSON.parse(line)];
+      const parsed = Event.safeParse(JSON.parse(line));
+      return parsed.success ? [parsed.data] : [];
     } catch {
       return [];
     }
@@ -101,7 +112,10 @@ export function straying(events: Event[], folder: string): string | null {
     const tool = step.tool_name ?? "a tool without a name";
     if (!LOOKING.includes(tool)) return tool;
     const paths = Object.values(step.tool_info?.parameters ?? {})
-      .filter((v) => typeof v === "string" && v.startsWith("/")) as string[];
+      .flatMap((v) => {
+        const text = z.string().safeParse(v);
+        return text.success && text.data.startsWith("/") ? [text.data] : [];
+      });
     // A Mac's temporary folder goes by two names, with and without /private.
     const plain = (path: string) => path.replace(/^\/private\//, "/");
     const outside = paths.find((path) =>

@@ -15,6 +15,7 @@ import {
 import {
   byOwner,
   type ClaimDetail,
+  type JsonValue,
   readClaim,
   readRecord,
   type RecordDetail,
@@ -22,6 +23,20 @@ import {
   type Stored,
 } from "./stored.ts";
 import { readView, type View } from "./view.ts";
+import type { Basis } from "../review/seen.ts";
+
+export type SignOffInputs =
+  | {
+    claims: string[];
+    note?: string;
+    firsthand?: boolean;
+    seen: Record<string, Basis | null>;
+  }
+  | {
+    claim: string;
+    reason: string;
+    seen: Record<string, Basis | null>;
+  };
 
 const RESEARCH = [TYPE.person, TYPE.claim, TYPE.record, TYPE.signOff];
 
@@ -58,7 +73,10 @@ export function useTree(): Tree {
   }, [settled, refetch]);
 
   const stored = data?.data.results[0];
-  const view = useMemo(() => readView(stored?.content), [stored]);
+  const view = useMemo(
+    () => readView(stored?.content as JsonValue),
+    [stored],
+  );
 
   const newer = useRequest("data.query", {
     predicate: changedSince(view?.at ?? ""),
@@ -208,7 +226,7 @@ export function useMethods(treeName: string) {
   const signOff = useCallback(
     async (
       methodName: "approve" | "send_back",
-      inputs: Record<string, unknown>,
+      inputs: SignOffInputs,
     ) => {
       if (signOffName.current === null) {
         const { data } = await client.request<

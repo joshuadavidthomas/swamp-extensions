@@ -3,11 +3,11 @@ import type { Decision, Verdict } from "./_lib/claim_rules.ts";
 import { buildFile, type File, reviewLists } from "./_lib/file.ts";
 import { packet } from "./_lib/packet.ts";
 import { cannotVote, hear } from "./_lib/panel.ts";
-import type { StoredRecord } from "./_lib/runtime.ts";
+import type { JsonRecord, StoredRecord } from "./_lib/runtime.ts";
 import { evidenceNow } from "./_lib/trial.ts";
 import { buildTree } from "./tree.ts";
 
-type Spec = [string, Record<string, unknown>];
+type Spec = [string, JsonRecord];
 const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
 const items = (owner: string, specs: Spec[]): StoredRecord[] =>
   specs.map(([specName, attributes], i) => ({

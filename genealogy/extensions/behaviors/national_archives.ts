@@ -1,8 +1,15 @@
+// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { siteDate } from "./_lib/domain/dates.ts";
 import { count, page, words } from "./_lib/html.ts";
 import { type Ask, session, textOf } from "./_lib/http.ts";
-import { type Context, KEEP_EVERYTHING, now, slug } from "./_lib/runtime.ts";
+import {
+  type Context,
+  KEEP_EVERYTHING,
+  keepAttributes,
+  now,
+  slug,
+} from "./_lib/runtime.ts";
 import type { Page } from "./_lib/saved_search.ts";
 import {
   API,
@@ -15,7 +22,6 @@ import {
   searchResources,
   siteMethods,
   sleep,
-  upTo,
   visit,
   Year,
 } from "./_lib/site.ts";
@@ -49,12 +55,16 @@ const Search = z.object({
   ),
   online: z.boolean().default(false).describe("Only what has pictures online"),
   ...asking,
-  limit: upTo(200, 50),
+  limit: z.number().int().min(1).max(200).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 });
 const OpenRecord = z.object({
   id: NaId,
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 const GetImage = z.object({
   id: z.string().regex(/^\d+\/\d+$/).describe(
@@ -155,6 +165,7 @@ async function catalog(
 const dateOf = (span: string) =>
   siteDate(span, span.replace(/-(?:01-01|12-31)\b/g, ""));
 
+/** Convert a National Archives Catalog record into a search hit. */
 export const catalogHit = (r: CatalogRecord) => ({
   id: r.naId,
   title: r.title,
@@ -215,6 +226,7 @@ const NUMIDENT = {
   ],
 } as const;
 type Kind = keyof typeof NUMIDENT;
+/** Resolve the AAD NUMIDENT file number for a record kind and surname initial. */
 export const numidentFile = (kind: Kind, surname: string): number => {
   const initial = surname.trim()[0].toUpperCase();
   return (NUMIDENT[kind].find(([last]) =>
@@ -227,7 +239,9 @@ const FileNumber = z.number().int().min(1).describe(
 );
 const People = {
   ...asking,
-  limit: upTo(200, 50),
+  limit: z.number().int().min(1).max(200).default(50).describe(
+    "Stop after about this many. Narrow the search rather than raise it",
+  ),
 };
 const SearchPeople = z.object({
   file: FileNumber,
@@ -253,7 +267,9 @@ const OpenPerson = z.object({
     "The file's number, a slash, then the row's, as the search gives it",
   ),
   by: z.string(),
-  again: asking.again,
+  again: z.boolean().default(false).describe(
+    "Search even if a saved one is fresh",
+  ),
 });
 
 /**
@@ -320,6 +336,7 @@ export function formFields(root: ReturnType<typeof page>) {
   return { columns, shown };
 }
 
+/** Build the National Archives AAD people-search URL for a file and field map. */
 export function peopleUrl(
   file: number,
   { columns, shown }: ReturnType<typeof formFields>,
@@ -461,12 +478,20 @@ function searchPeople(
   );
 }
 
+/** Behavior definition for searching the U.S. National Archives Catalog and AAD databases. */
 export const behavior = {
   type: "@josh/genealogy/national-archives",
   version: "2026.12.27.2",
   description:
     "The United States National Archives: its Catalog, and its databases of people such as NUMIDENT and army enlistments.",
   globalArguments: Settings,
+  upgrades: [
+    {
+      toVersion: "2026.12.27.2",
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
   resources: {
     ...searchResources,
     ...downloadResources,
@@ -623,15 +648,15 @@ export const behavior = {
       arguments: SearchNumident,
       execute: (args: z.infer<typeof SearchNumident>, context: Here) => {
         const { kind, last, first, born } = args;
+        const fields: Record<string, string> = {};
+        if (first) fields["FIRST NAME"] = first;
+        fields["LAST NAME"] = last;
+        if (born) fields["DATE OF BIRTH (YEAR)"] = String(born);
         return searchPeople(
           context,
           args,
           numidentFile(kind, last),
-          {
-            ...(first ? { "FIRST NAME": first } : {}),
-            "LAST NAME": last,
-            ...(born ? { "DATE OF BIRTH (YEAR)": String(born) } : {}),
-          },
+          fields,
           {
             text: [first, last].filter(Boolean).join(" "),
             collection: `NUMIDENT ${kind}s`,

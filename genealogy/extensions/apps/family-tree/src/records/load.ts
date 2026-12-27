@@ -1,11 +1,12 @@
 import type { DataQueryReply, SwampClient } from "@swamp-club/app-sdk";
 import { TYPE } from "../data/queries.ts";
+import type { JsonRecord } from "../data/stored.ts";
 
 /**
  * Everything the record list needs, straight from what is saved. Only the few
  * fields it shows are asked for: the transcriptions stay where they are.
  */
-export type Row = Record<string, unknown> & {
+export type Row = JsonRecord & {
   owner: string;
   name: string;
   at: string;
@@ -27,8 +28,10 @@ const field = (name: string, missing = '""') =>
 const fields = (...names: string[]) =>
   Object.fromEntries(names.map((name) => [name, field(name)]));
 
+type PartSpec = { where: string; select: Record<string, string> };
+
 /** What to ask for, and what each answer is called here. */
-const PARTS: Record<Part, { where: string; select: Record<string, string> }> = {
+const PARTS = {
   citation: {
     where: specs(TYPE.record, "citation"),
     select: fields("title", "form", "date", "repository", "url", "note"),
@@ -67,8 +70,16 @@ const PARTS: Record<Part, { where: string; select: Record<string, string> }> = {
         "has(attributes.events) ? attributes.events.map(e, has(e.records) ? e.records : has(e.record) ? [e.record] : []) : []",
     },
   },
-};
+} satisfies Record<Part, PartSpec>;
 const NAMES = Object.keys(PARTS) as Part[];
+
+type PageQuery = {
+  predicate: string;
+  select: string;
+  limit: number;
+  sort: { field: "createdAt"; direction: "asc" };
+  cursor?: string;
+};
 
 async function load(
   client: SwampClient,
@@ -86,7 +97,7 @@ async function load(
   const found: Row[] = [];
   let cursor: string | undefined;
   do {
-    const { data } = await client.request<DataQueryReply>("data.query", {
+    const query: PageQuery = {
       predicate: since
         ? `${where} && createdAt > ${JSON.stringify(since)}`
         : where,
@@ -94,8 +105,9 @@ async function load(
       select: `[${Object.values(columns).map((c) => `(${c})`).join(", ")}]`,
       limit: PAGE,
       sort: { field: "createdAt", direction: "asc" },
-      ...(cursor ? { cursor } : {}),
-    });
+    };
+    if (cursor) query.cursor = cursor;
+    const { data } = await client.request<DataQueryReply>("data.query", query);
     if (data.projected?.shape === "list") {
       found.push(
         ...data.projected.rows.map((row) =>

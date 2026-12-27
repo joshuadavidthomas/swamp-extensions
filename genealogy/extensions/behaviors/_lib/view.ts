@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { all, one } from "./runtime.ts";
+import { all, type JsonRecord, one } from "./runtime.ts";
 import { Confidence, confidenceOf, Kind } from "./claim_rules.ts";
 import {
   canKnowFirsthand,
@@ -104,9 +104,10 @@ function shorten(text: string): string {
   return `${flat.slice(0, flat.lastIndexOf(" ", SHORT) + 1 || SHORT).trim()}…`;
 }
 
-const flag = (value: unknown) => typeof value === "boolean" ? value : null;
+const flag = (value: JsonRecord[string]): boolean | null =>
+  value === true ? true : value === false ? false : null;
 /** Swamp stores what it was given, so an old profile may have no flag at all. */
-const shareable = (value: unknown) =>
+const shareable = (value: JsonRecord[string]): boolean | null =>
   value === "shareable" ? true : value === "private" ? false : null;
 
 export function buildView(
@@ -133,10 +134,9 @@ export function buildView(
           place: found.place?.raw,
         };
       };
-      return {
+      const person: View["people"][number] = {
         id,
         name: nameOf(file, id),
-        ...root(id) === id ? {} : { sameAs: root(id) },
         variants: (profile?.variants ?? []) as string[],
         sex: String(profile?.sex ?? "unknown"),
         living: flag(profile?.living),
@@ -147,6 +147,9 @@ export function buildView(
         story: shorten(String(profile?.story ?? "")),
         records: [...new Set(events.flatMap((e) => e.records))],
       };
+      const canonical = root(id);
+      if (canonical !== id) person.sameAs = canonical;
+      return person;
     },
   );
   const claims = file.claims.map((c): View["claims"][number] => {
