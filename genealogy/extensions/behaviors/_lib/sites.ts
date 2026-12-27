@@ -35,6 +35,7 @@ export const SITES: Record<string, Site> = {
   "familysearch": {
     type: familysearch.type,
     jobs: {
+      search_records: familysearch.methods.search_records.arguments,
       search_text: familysearch.methods.search_text.arguments,
       open_page: familysearch.methods.open_page.arguments,
       open_image: familysearch.methods.open_image.arguments,

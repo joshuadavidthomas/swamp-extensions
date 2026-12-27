@@ -4,6 +4,7 @@ import {
   assertStringIncludes,
 } from "jsr:@std/assert@1.0.15";
 import { behavior } from "./record.ts";
+import { autoSettlement } from "./_lib/record_rules.ts";
 import type { Context } from "./_lib/runtime.ts";
 
 const JPG = [0xff, 0xd8, 0xff];
@@ -55,7 +56,7 @@ function fake(
       behavior.methods.cite.arguments.parse(args),
       context,
     );
-  return { attach, cite, mayBeAbout, stored, files };
+  return { attach, cite, mayBeAbout, stored, files, context };
 }
 
 Deno.test("a working copy never replaces the scan it came from", async () => {
@@ -171,4 +172,62 @@ Deno.test("a citation keeps its words, and says what the document is", async () 
   assertEquals(problem({ summary: "x".repeat(301) }) !== "", true);
   assertEquals(problem({ date: { raw: "1913 or 1915", kind: "phrase" } }), "");
   assertEquals(problem({ date: "", place: "" }), "");
+});
+
+Deno.test("auto-settle compares only independent, current readings and preserves the original", async () => {
+  const text = "“O’Neil” mar-\r\n  ried Ann, 1891";
+  const second = '"O\'Neil" married  Ann,\n1891';
+  const a = { reader: "reader-1 (claude)", at: "2", blind: true, text };
+  const b = { reader: "reader-2 (gpt)", at: "3", blind: true, text: second };
+  const row = (specName: string, attributes: Record<string, unknown>) => ({
+    name: specName,
+    modelType: behavior.type,
+    modelName: "will",
+    specName,
+    attributes,
+  });
+  const pair = (over = {}, first = {}) => [
+    row("citation", { form: "image", title: "Marriage" }),
+    row("scanInfo", { at: "1" }),
+    row("reading", { ...b, ...over }),
+    row("reading", { ...a, ...first }),
+  ];
+  const agreed = autoSettlement(pair())!;
+  assertEquals([agreed.text, agreed.by], [text, "auto-settle"]);
+  assertEquals(autoSettlement(pair({ text }))?.text, text);
+  for (
+    const over of [
+      { text: second.replace("Ann", "Ana") },
+      { text: second.replace("1891", "1897") },
+      { text: second.replace("Ann", "ann") },
+      { text: second.replace("Ann", "Ánn") },
+      { text: second.replace("1891", "18 91") },
+      { text: second.replace(",", ".") },
+      { reader: a.reader },
+      { reader: "reader-1 (gemini)" },
+      { reader: "reader-2 (claude-sonnet)" },
+      { hard: true },
+      { unclear: ["Ann"] },
+      { blind: false },
+    ]
+  ) assertEquals(autoSettlement(pair(over)), null);
+  for (const bad of ["Ann [?]", "Ann [illegible]", "   "]) {
+    assertEquals(autoSettlement(pair({ text: bad }, { text: bad })), null);
+  }
+  for (
+    const extra of [
+      row("reading", { ...a, reader: "third" }),
+      row("dispute", { at: "2" }),
+      row("scanInfo", { at: "4" }),
+      row("settlement", { at: "4" }),
+    ]
+  ) assertEquals(autoSettlement([...pair(), extra]), null);
+
+  const { stored, context } = fake();
+  context.readModelData = () => Promise.resolve(pair({ hard: true }));
+  await behavior.methods.settle.execute(agreed, context);
+  assertEquals(stored.has("settlement"), false);
+  context.readModelData = () => Promise.resolve(pair());
+  await behavior.methods.settle.execute(agreed, context);
+  assertEquals(stored.get("settlement")?.text, text);
 });

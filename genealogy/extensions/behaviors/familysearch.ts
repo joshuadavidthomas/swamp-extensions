@@ -27,6 +27,152 @@ const Search = z.object({
   ...asking,
   limit: upTo(100, 100),
 });
+const Name = z.string().trim().min(1).optional();
+const Records = z.object({
+  givenName: Name,
+  surname: Name,
+  place: Name.describe("Place of the selected event, smallest part first"),
+  from: Year.optional(),
+  to: Year.optional(),
+  eventType: z.enum(["any", "birth", "marriage", "death", "residence"])
+    .default("any").describe("Which event the place and years refer to"),
+  collectionId: z.union([
+    z.string().regex(/^\d+$/),
+    z.number().int().positive(),
+  ])
+    .describe("Numeric ID from the collection's address").optional(),
+  spouseGivenName: Name,
+  spouseSurname: Name,
+  fatherGivenName: Name,
+  fatherSurname: Name,
+  motherGivenName: Name,
+  motherSurname: Name,
+  ...asking,
+  limit: upTo(100, 50),
+}).refine((a) => a.givenName || a.surname, "Give a first name or surname.")
+  .refine((a) => !a.from || !a.to || a.from <= a.to, "Years are backwards.");
+type Records = z.infer<typeof Records>;
+
+function recordsAddress(args: Records) {
+  const url = new URL("https://www.familysearch.org/en/search/record/results");
+  const q = url.searchParams;
+  q.set("count", String(args.limit));
+  const event = {
+    any: "any",
+    birth: "birthLike",
+    marriage: "marriageLike",
+    death: "deathLike",
+    residence: "residence",
+  }[args.eventType];
+  for (
+    const key of [
+      "givenName",
+      "surname",
+      "spouseGivenName",
+      "spouseSurname",
+      "fatherGivenName",
+      "fatherSurname",
+      "motherGivenName",
+      "motherSurname",
+    ] as const
+  ) {
+    if (args[key]) q.set(`q.${key}`, args[key]);
+  }
+  if (args.place) q.set(`q.${event}Place`, args.place);
+  if (args.from) q.set(`q.${event}Date.from`, String(args.from));
+  if (args.to) q.set(`q.${event}Date.to`, String(args.to));
+  if (args.collectionId) q.set("f.collectionId", String(args.collectionId));
+  return url;
+}
+
+// One row can link to the indexed person and to a picture of the page.
+// Prefer the person. Never take a link to a relative for a separate result.
+const recordsScript = (url: string) =>
+  String.raw`
+await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
+await until(() =>
+  document.querySelector("main a[href*='ark:']") ||
+  /no results found|no records found|create a free account or sign in/i.test(document.body.innerText) ||
+  /\/(?:login|sign-?in)\b/i.test(location.pathname)
+);
+await page.waitForTimeout(500);
+return await page.evaluate(() => {
+  const rows = [];
+  for (const row of document.querySelectorAll("main tr, main [role=row], main article")) {
+    const links = [...row.querySelectorAll("a[href*='ark:']")];
+    const link = links.find(a => /\/1:1:/.test(a.href)) ?? links.find(a => /\/3:1:/.test(a.href));
+    if (!link) continue;
+    const cells = [...row.querySelectorAll("td, th, [role=cell], [role=rowheader]")]
+      .map(c => c.innerText.trim()).filter(Boolean);
+    rows.push({ href: link.href, cells: cells.length ? cells : [row.innerText] });
+  }
+  const text = document.body.innerText;
+  return {
+    path: location.pathname,
+    text: /\bsign\s+in\b/i.test(text) ? "Sign in" : text.slice(0, 4000),
+    rows,
+  };
+});`;
+
+const Results = z.object({
+  path: z.string().default(""),
+  text: z.string(),
+  rows: z.array(z.object({ href: z.string(), cells: z.array(z.string()) }))
+    .default([]),
+});
+
+/** Keep every event in the preview. Only split out a clearly labelled date and place. */
+function recordEvent(events: string, wanted: Records["eventType"]) {
+  const lines = events.replace(/\s+/g, " ").trim().split(
+    /(?=\b(?:birth|christening|marriage|residence|death|burial|census|baptism|event)\b\s*[:•]?\s*\d)/i,
+  );
+  const selected = lines.find((s) => s.toLowerCase().startsWith(wanted)) ??
+    lines[0];
+  const match =
+    /^\w+\s*[:•]?\s*((?:\d{1,2} [a-z]+\.? |[a-z]+ \d{1,2},? )?\d{4})\b[ ,•]*(.*)$/i
+      .exec(selected ?? "");
+  return { date: match?.[1], place: match?.[2]?.trim() || undefined };
+}
+
+function recordResults(found: unknown, args: Records) {
+  const { path, text, rows } = Results.parse(found);
+  // Signed-out visitors can see a convincing table of 1950 census results.
+  if (
+    /\/(?:login|log-in|sign-?in)\b/i.test(path) ||
+    /create\s+(?:a\s+)?free\s+account\s+or\s+sign\s+in|\bsign in\b/i.test(text)
+  ) {
+    return { text: "Sign in", total: null, hits: [] };
+  }
+  const count =
+    /(?:historical records? )?search results\s*\(([\d,]+)\)/i.exec(text) ??
+      /\b([\d,]+)\s+(?:results|records)\b/i.exec(text);
+  const total = count ? Number(count[1].replaceAll(",", "")) : null;
+  const seen = new Set<string>();
+  const hits = rows.flatMap(({ href, cells }) => {
+    const id = /\/ark:\/61903\/([13]:1:[A-Z0-9-]+)(?=[/?#]|$)/i.exec(href)?.[1];
+    const names = cells[0]?.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    if (!id || !names?.length || seen.has(id)) return [];
+    seen.add(id);
+    const title = [...new Set([names[0], names.at(-1)])].join(" — ");
+    return [{
+      id,
+      title,
+      url: `https://www.familysearch.org/ark:/61903/${id}`,
+      preview: cells.join(" · ").replace(/\s+/g, " ").slice(0, 1000),
+      ...recordEvent(cells[1] ?? "", args.eventType),
+    }];
+  }).slice(0, args.limit);
+  if (!hits.length && /no (?:results|records) found/i.test(text)) {
+    return { total: 0, hits, text: "" };
+  }
+  // Missing rows or an unrecognised layout must never cache a false negative.
+  return {
+    total: hits.length && total ? total : null,
+    hits,
+    text: text.slice(0, 1000),
+  };
+}
+
 const Ark = z.string().regex(
   /^3:1:[A-Z0-9-]+$/,
   "Expected an ID like 3:1:3QS7-…",
@@ -225,9 +371,9 @@ async function openAndSave(context: Context, from: string, number?: number) {
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.25.2",
+  version: "2026.12.27.1",
   description:
-    "Search FamilySearch's full text and save page images, in your own signed-in browser.",
+    "Search FamilySearch's indexed records and full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
@@ -241,6 +387,30 @@ export const behavior = {
   files: downloadFiles,
   methods: {
     ...siteMethods,
+    search_records: {
+      kind: "update",
+      description:
+        "Find people in indexed historical records, including censuses and marriages. Index entries are leads, not scans",
+      arguments: Records,
+      execute: (args: Records, context: Context) => {
+        const { by, question, again, limit, ...fields } = args;
+        const url = recordsAddress(args);
+        return search(
+          context,
+          { by, question, again, limit },
+          {
+            text: [args.givenName, args.surname].filter(Boolean).join(" "),
+            ...fields,
+          },
+          url,
+          async () =>
+            recordResults(
+              await browse(recordsScript(url.href), context.signal),
+              args,
+            ),
+        );
+      },
+    },
     search_text: {
       kind: "update",
       description:

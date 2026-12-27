@@ -11,7 +11,16 @@ import {
 import { loadFile, Review, reviewLists } from "./_lib/file.ts";
 import { DeskSettings } from "./_lib/desk_settings.ts";
 import { openHandouts } from "./_lib/handouts.ts";
-import { Investigation, isUncollected } from "./_lib/investigation.ts";
+import {
+  completedSearch,
+  loadSearches,
+  savedSearches,
+} from "./_lib/history.ts";
+import {
+  Investigation,
+  isUncollected,
+  searchNews,
+} from "./_lib/investigation.ts";
 import { backoffMinutes, current, finished, type Job } from "./_lib/jobs.ts";
 import {
   currentFiling,
@@ -22,7 +31,12 @@ import {
   loadJobs,
   loadStates,
 } from "./_lib/queue_data.ts";
-import { readingsLeft, UNCOMPARED, unreadSince } from "./_lib/record_rules.ts";
+import {
+  autoSettlement,
+  readingsLeft,
+  UNCOMPARED,
+  unreadSince,
+} from "./_lib/record_rules.ts";
 import { SITES } from "./_lib/sites.ts";
 
 const Desk = z.object({
@@ -44,6 +58,18 @@ const Summary = Review.extend({
     round: z.string(),
     waitingFor: z.number().describe("Jobs not finished yet"),
   })),
+  unmarkedSearches: z.object({
+    total: z.number(),
+    searches: z.array(z.object({
+      site: z.string(),
+      name: z.string(),
+      hits: z.number(),
+      questions: z.array(z.string()),
+      at: z.string(),
+    })),
+  }).default({ total: 0, searches: [] }).describe(
+    "Finished searches with hits nobody has marked. Oldest 25 first, with the site and saved data name",
+  ),
   resultsIn: z.array(z.string()).default([]).describe(
     "Questions whose results are in, with nobody told. Their investigators can carry on",
   ),
@@ -78,6 +104,44 @@ const Summary = Review.extend({
   at: z.string(),
 });
 type Summary = z.infer<typeof Summary>;
+
+/** A verdict belongs to a hit at one site, across all its searches. */
+function unmarkedSearches(
+  { searches, verdicts }: Awaited<ReturnType<typeof loadSearches>>,
+  jobs: Job[],
+  states: Awaited<ReturnType<typeof loadStates>>,
+) {
+  const marked = new Set(
+    verdicts.map((d) => `${d.modelType}/${d.attributes.id}`),
+  );
+  const asked = new Map<string, Set<string>>();
+  for (const j of jobs) {
+    const state = current(j, states.get(j.id));
+    if (state?.status !== "done" || !state.result) continue;
+    const key = `${j.site}/${state.result}`;
+    const names = asked.get(key) ?? new Set<string>();
+    for (const question of j.questions) names.add(question);
+    asked.set(key, names);
+  }
+  const pending = searches.filter(completedSearch).flatMap((d) => {
+    const { hits, question, at } = d.attributes;
+    if (
+      !Array.isArray(hits) || !hits.length ||
+      hits.some((h) => marked.has(`${d.modelType}/${h.id}`))
+    ) return [];
+    const questions = asked.get(`${d.modelName}/${d.name}`) ??
+      new Set<string>();
+    if (typeof question === "string") questions.add(question);
+    return [{
+      site: d.modelName,
+      name: d.name,
+      questions: [...questions],
+      hits: hits.length,
+      at: String(at),
+    }];
+  }).sort((a, b) => a.at.localeCompare(b.at) || a.name.localeCompare(b.name));
+  return { total: pending.length, searches: pending.slice(0, 25) };
+}
 
 const Look = z.object({
   mainThread: z.string().optional().describe(
@@ -173,7 +237,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.26.2",
+  version: "2026.12.27.1",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -218,15 +282,17 @@ export const behavior = {
         args: z.infer<typeof Look>,
         context: Context<DeskSettings>,
       ) => {
-        const [tree, asked, jobs, states, filings, attempts] = await Promise
-          .all([
-            loadFile(context),
-            query(context, "question"),
-            loadJobs(context),
-            loadStates(context),
-            loadFilings(context),
-            query(context, "reader"),
-          ]);
+        const [tree, asked, jobs, states, filings, attempts, history] =
+          await Promise
+            .all([
+              loadFile(context),
+              query(context, "question"),
+              loadJobs(context),
+              loadStates(context),
+              loadFilings(context),
+              query(context, "reader"),
+              loadSearches(context),
+            ]);
         const at = now();
         const stateOf = (j: Job) => current(j, states.get(j.id));
         const open = new Set(
@@ -320,6 +386,7 @@ export const behavior = {
           ...await saveSettings(context),
           await context.writeResource("summary", "summary", {
             ...board,
+            unmarkedSearches: unmarkedSearches(history, jobs, states),
             resultsIn: asked.filter((d) =>
               d.specName === "investigation" &&
               isUncollected(Investigation.parse(d.attributes))
@@ -375,7 +442,7 @@ export const behavior = {
     run_errands: {
       kind: "update",
       description:
-        "File finished downloads, then wake investigators whose jobs are finished. Swamp runs this every minute",
+        "File downloads, settle exact blind matches and wake investigators when results arrive. Swamp runs this every minute",
       arguments: z.object({}),
       execute: async (
         _args: Record<string, never>,
@@ -416,19 +483,54 @@ export const behavior = {
             }),
           );
         }
-        const waiting = (await query(context, "question")).filter((d) =>
-          d.specName === "investigation" && !d.attributes.stopped &&
-          (d.attributes.waitingFor as string[]).length > 0
+        const active = (await query(context, "question")).filter((d) =>
+          d.specName === "investigation" && !d.attributes.stopped
         );
+        const searches = active.length ? await savedSearches(context) : [];
+        const waiting = active.filter((d) => {
+          const i = Investigation.parse(d.attributes);
+          if (i.round >= i.maxRounds) return false;
+          if (i.waitingFor.length) return true;
+          const found = searchNews(d.modelName, i, jobs, states, searches);
+          return found.ids.size || found.notes.length;
+        });
+        // Leave space for each wake and its notifier, including a fallback.
+        let room = Math.min(20, 100 - filed * 3 - waiting.length * 3);
+        const records = Map.groupBy(
+          await query(context, "record"),
+          (d) => d.modelName,
+        );
+        for (const [name, data] of records) {
+          if (room <= 0) break;
+          try {
+            const agreed = autoSettlement(data);
+            if (!agreed) continue;
+            room--;
+            const result = await context.runModel({
+              modelType: "@josh/genealogy/record",
+              name,
+              method: "settle",
+              arguments: agreed,
+            });
+            if (!result.ok) throw new Error(result.error.message);
+          } catch (error) {
+            // It stays on toSettle, and a later run can try again.
+            console.warn(`Couldn't auto-settle ${name}: ${error}`);
+          }
+        }
         const failed: string[] = [];
         for (const { modelName } of waiting) {
-          const woken = await context.runModel({
-            modelType: "@josh/genealogy/question",
-            name: modelName,
-            method: "wake",
-            arguments: {},
-          });
-          if (!woken.ok) failed.push(`${modelName}: ${woken.error.message}`);
+          try {
+            const woken = await context.runModel({
+              modelType: "@josh/genealogy/question",
+              name: modelName,
+              method: "wake",
+              arguments: {},
+            });
+            if (!woken.ok) failed.push(`${modelName}: ${woken.error.message}`);
+          } catch (error) {
+            failed.push(`${modelName}: ${error}`);
+          }
         }
         if (failed.length > 0) throw new Error(failed.join("\n"));
         return { dataHandles: handles };

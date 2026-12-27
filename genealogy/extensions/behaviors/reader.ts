@@ -38,6 +38,8 @@ import {
   backendFor,
   type Choice,
   makerOf,
+  modelOf,
+  nameOf,
   ReaderSettings,
 } from "./_lib/reader_backends.ts";
 import { worthReading } from "./_lib/to_read.ts";
@@ -111,8 +113,6 @@ export function choicesFor(
 }
 /** A reading is signed "reader-1 (model)", since the model can change. */
 const signature = (reader: string, model: string) => `${reader} (${model})`;
-const nameOf = (signed: string) => signed.replace(/ \(.*\)$/, "");
-const modelOf = (signed: string) => /\((.*)\)$/.exec(signed)?.[1] ?? signed;
 
 /** Whether this reader should read the record now. */
 export function shouldRead(
@@ -312,7 +312,7 @@ function strict({ $schema: _, ...schema }: Record<string, unknown>) {
 
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.25.1",
+  version: "2026.12.27.1",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,

@@ -2,6 +2,7 @@ import { z } from "npm:zod@4";
 import { DateInput, StoredDate } from "./domain/dates.ts";
 import { PersonId } from "./domain/events.ts";
 import { PlaceInput, StoredPlace } from "./domain/places.ts";
+import { makerOf, modelOf, nameOf } from "./reader_backends.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
 
 export const Form = z.enum([
@@ -213,4 +214,40 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
     }
     return null;
   }
+}
+
+/** Compare only the layout. Never fold case, accents, word boundaries or numbers. */
+const laidOut = (text: string) =>
+  text
+    .replace(/(\p{L})-[ \t]*\r?\n[ \t]*(?=\p{Ll})/gu, "$1")
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ").trim();
+
+/** Keep an actual reading, never the text used for comparison. */
+export function autoSettlement(data: StoredRecord[]) {
+  if (standingOf(data)?.problem !== UNCOMPARED) return null;
+  const readings = currentReadings(data);
+  if (
+    readings.length !== 2 ||
+    readings.some((r) =>
+      !r.blind || r.hard || r.unclear.length ||
+      /\[\s*(?:\?|illegible)\s*\]/i.test(r.text) ||
+      !r.reader.trim() || !/[\p{L}\p{N}]/u.test(r.text)
+    )
+  ) return null;
+  const [a, b] = readings.sort((x, y) => x.reader.localeCompare(y.reader));
+  const reader = (r: Reading) => nameOf(r.reader.trim()).trim().toLowerCase();
+  const company = (r: Reading) =>
+    makerOf(modelOf(r.reader.trim()).trim()).toLowerCase();
+  if (
+    !reader(a) || !reader(b) || !company(a) || !company(b) ||
+    reader(a) === reader(b) ||
+    company(a) === company(b) || laidOut(a.text) !== laidOut(b.text)
+  ) return null;
+  return {
+    by: "auto-settle",
+    differences:
+      "Exact unanimous match across two blind readings (normalized whitespace/punctuation only); zero unclear flags.",
+    text: a.text,
+  };
 }

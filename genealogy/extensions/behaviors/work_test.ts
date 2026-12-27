@@ -8,6 +8,7 @@ import { problemsIn } from "./_lib/codex.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "./familysearch.ts";
 import { behavior as queue } from "./queue.ts";
+import { behavior as runner } from "./runner.ts";
 import { behavior as question } from "./question.ts";
 import { stillToRead, worthReading } from "./_lib/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
@@ -697,4 +698,273 @@ Deno.test("desk.run_errands records a filing error instead of crashing when runM
     "Definition name must be at most 64 characters.",
   );
   assertEquals(saved["filing-bad-1"].tries, 1);
+});
+
+Deno.test("a bad settlement never holds up another record or a search wake", async () => {
+  const records = ["broken", "throws", "refused", "works", "hard"].flatMap((
+    name,
+  ) =>
+    [
+      cited(),
+      scan("4"),
+      reading("reader-1"),
+      reading("reader-2", {
+        hard: name === "hard",
+        blind: name === "broken" ? "yes" : true,
+      }),
+    ].map((d) => ({ ...d, modelName: name }))
+  );
+  const ran: string[] = [];
+  const context = {
+    globalArgs: {},
+    readResource: () => Promise.resolve(null),
+    writeResource: () => Promise.resolve({ name: "settings" }),
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('/record"')
+          ? records
+          : q.includes('/question"')
+          ? [item("who", "investigation", {
+            childThread: "child",
+            mainThread: "main",
+            stopped: null,
+            waitingFor: [],
+            round: 1,
+            at: minutes(-20),
+            lastWake: null,
+          }, "question")]
+          : q.includes('"job"')
+          ? [
+            item(
+              "queue",
+              "job",
+              job("1", { method: "search", site: "newspapers-com" }),
+              "queue",
+            ),
+          ]
+          : q.includes('"state"')
+          ? [item("runner", "state", state("1"), "runner")]
+          : [],
+      ),
+    runModel: (
+      { name, method, arguments: args }: Parameters<Context["runModel"]>[0],
+    ) => {
+      ran.push(`${name} ${method} ${args.by ?? ""}`.trim());
+      if (name === "throws") throw new Error("busy");
+      return Promise.resolve(
+        name === "refused"
+          ? { ok: false, error: { message: "busy" } }
+          : { ok: true, resources: [] },
+      );
+    },
+  } as unknown as Context<DeskSettings>;
+  await desk.methods.run_errands.execute({}, context);
+  assertEquals(ran, [
+    "throws settle auto-settle",
+    "refused settle auto-settle",
+    "works settle auto-settle",
+    "who wake",
+  ]);
+});
+
+Deno.test("the desk counts all untouched searches and lists the oldest 25 by saved name", async () => {
+  const searches = Array.from({ length: 30 }, (_, n) => ({
+    ...item("familysearch", "search", {
+      at: minutes(n),
+      status: n === 0
+        ? "blocked"
+        : n === 1
+        ? "failed"
+        : n === 4
+        ? "partial"
+        : "complete",
+      hits: n === 2 ? [] : [{ id: String(n) }, { id: "shared" }],
+      question: "who",
+    }, "familysearch"),
+    name: "s-" + n,
+  })).reverse();
+  const saved: Record<string, Record<string, unknown>> = {};
+  const context = {
+    globalArgs: {},
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+    readModelData: () => Promise.resolve([]),
+    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('"search"') ? searches : q.includes('"verdict"')
+          ? [
+            item("familysearch", "verdict", { id: "3" }, "familysearch"),
+            item("fold3", "verdict", { id: "shared" }, "fold3"),
+          ]
+          : q.includes('"job"')
+          ? [
+            item(
+              "queue",
+              "job",
+              job("1", {
+                site: "familysearch",
+                method: "search_records",
+                questions: ["which"],
+              }),
+              "queue",
+            ),
+          ]
+          : q.includes('"state"')
+          ? [item("runner", "state", state("1", { result: "s-4" }), "runner")]
+          : [],
+      ),
+  } as unknown as Context<DeskSettings>;
+  await desk.methods.where_are_we.execute({}, context);
+  const summary = desk.resources.summary.schema.parse(saved.summary);
+  const { total, searches: listed } = summary.unmarkedSearches;
+  assertEquals([total, listed.length], [26, 25]);
+  assertEquals(listed[0], {
+    site: "familysearch",
+    name: "s-4",
+    hits: 2,
+    questions: ["which", "who"],
+    at: minutes(4),
+  });
+  assertEquals(listed.at(-1)?.name, "s-28");
+});
+
+Deno.test("queued and logged searches wake once without an explicit wait, keeping pending scans", async () => {
+  const saved: Record<string, Record<string, unknown>> = {
+    investigation: {
+      childThread: "child",
+      mainThread: "main",
+      stopped: null,
+      round: 1,
+      maxRounds: 6,
+      at: minutes(-40),
+      lastWake: null,
+      waitingFor: [],
+    },
+  };
+  const jobs: Job[] = [];
+  const states: State[] = [];
+  const searches: StoredRecord[] = [];
+  const messages: string[] = [];
+  const queryData = (q: string) =>
+    Promise.resolve(
+      q.includes('/question"')
+        ? [item("who", "investigation", saved.investigation, "question")]
+        : q.includes('"job"')
+        ? jobs.map((j) => item("queue", "job", j, "queue"))
+        : q.includes('"state"')
+        ? states.map((s) => item("runner", "state", s, "runner"))
+        : q.includes('"search"')
+        ? searches
+        : [],
+    );
+  const writeResource = (
+    spec: string,
+    name: string,
+    data: Record<string, unknown>,
+  ) => {
+    if (spec === "job") jobs.push(Job.parse(data));
+    if (spec === "state") states.push(data as State);
+    saved[name] = data;
+    return Promise.resolve({ name });
+  };
+  const context = {
+    definition: { name: "who" },
+    globalArgs: {},
+    queryData,
+    writeResource,
+    repoDir: "/family",
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+    readModelData: (name: string) =>
+      Promise.resolve(
+        name === "desk"
+          ? [item("desk", "settings", { notifier: { kind: "t3code" } })]
+          : name === "familysearch"
+          ? [{
+            ...item(name, "search", {
+              status: "complete",
+              total: 1,
+              hits: [{}],
+            }, name),
+            name: "search-ann",
+          }]
+          : [],
+      ),
+    runModel: (
+      { method, arguments: a }: Parameters<Context["runModel"]>[0],
+    ) => {
+      if (method === "send") messages.push(String(a.prompt));
+      if (method === "search_records") {
+        return Promise.resolve({
+          ok: true,
+          resources: [{ name: "search-ann" }],
+        });
+      }
+      return Promise.resolve({ ok: true, resources: [] });
+    },
+  } as unknown as Context;
+  const errands = () =>
+    desk.methods.run_errands.execute({}, {
+      ...context,
+      globalArgs: {
+        maxInvestigations: 2,
+        notifier: { kind: "t3code", runner: "t3-runner" },
+      },
+      runModel: async ({ name, method }) => {
+        assertEquals([name, method], ["who", "wake"]);
+        await question.methods.wake.execute({}, context);
+        return { ok: true, resources: [] };
+      },
+    } as Context<DeskSettings>);
+  const add = queue.methods.add;
+  await add.execute(
+    add.arguments.parse({
+      by: "a",
+      question: "who",
+      jobs: [{
+        site: "familysearch",
+        method: "search_records",
+        arguments: { surname: "Jones" },
+      }],
+    }),
+    context,
+  );
+  await errands();
+  assertEquals(messages.length, 0);
+  await runner.methods.work.execute({ minutes: 0 }, {
+    ...context,
+    definition: { name: "runner-familysearch" },
+  });
+  await errands();
+  await errands();
+  assertEquals(messages.length, 1);
+  assertEquals(messages[0].includes("search-ann"), true);
+
+  jobs.push(
+    filed("scan"),
+    job("paper", { site: "newspapers-com", method: "search" }),
+  );
+  saved.investigation.waitingFor = ["scan", "paper"];
+  states.push(state("paper"));
+  await errands();
+  assertEquals(saved.investigation.waitingFor, ["scan"]);
+  assertEquals(messages.length, 2);
+  searches.push(
+    item("web-archive", "search", {
+      question: "who",
+      at: minutes(-10),
+      status: "complete",
+      total: 0,
+    }, "web-archive"),
+  );
+  await errands();
+  await errands();
+  assertEquals(messages.length, 3);
+  assertEquals(messages[2].includes("web-archive"), true);
+  saved.investigation.stopped = "Released";
+  searches[0].attributes.at = minutes(-1);
+  await errands();
+  assertEquals(messages.length, 3);
 });

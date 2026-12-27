@@ -134,14 +134,23 @@ export function pastSearches(
   }).sort((a, b) => b.at.localeCompare(a.at));
 }
 
+const resources = <G>(context: Context<G>, spec: string) =>
+  context.queryData(
+    `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
+  );
+
+export const savedSearches = <G>(context: Context<G>) =>
+  resources(context, "search");
+
 /** Every site's saved searches, and what was said about their results. */
 export async function loadSearches<G>(context: Context<G>) {
-  const [searches, verdicts] = await Promise.all(
-    ["search", "verdict"].map((spec) =>
-      context.queryData(
-        `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
-      )
-    ),
-  );
+  const [searches, verdicts] = await Promise.all([
+    savedSearches(context),
+    resources(context, "verdict"),
+  ]);
   return { searches, verdicts };
 }
+
+/** Failed retries can still carry the previous results. */
+export const completedSearch = (d: StoredRecord) =>
+  d.attributes.status === "complete" || d.attributes.status === "partial";

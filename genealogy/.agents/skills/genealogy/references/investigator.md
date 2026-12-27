@@ -26,11 +26,12 @@ weigh a record.
    for a guess or a shared name. Close each one with its `outcome`.
 2. Before any search, ask `search-history find`. Don't repeat one that finished.
 3. Look at what came back. `mark` each result as ours, not ours or unsure.
-4. For a scan that two readers have read, compare the readings and `record
+4. For a scan still in `toSettle`, compare the readings and `record
    settle` it, saying how they differ. Look at the scan yourself where they do.
    If the page is faint, make a clearer working copy: see below. Two readers can
-   share a mistake. If the claim rests on one hard word, say so
-   in the claim instead of choosing. Then `record list_names`.
+   share a mistake. The desk settles clean, identical blind readings automatically.
+   If the claim rests on one hard word, say so in the claim instead of choosing.
+   Run `record list_names` for both manual and automatic settlements.
 5. Save what you learn as you go: `question add_lead`, `add_candidate`,
    `add_to_get`, `person draft`, `claim propose` and `claim cite`. Cite what goes
    against a claim as carefully as what supports it. When you mark evidence
@@ -53,8 +54,9 @@ weigh a record.
    without them, run `question wait`, then **end your turn**. Don't sleep or poll.
    You will get a message here when the results are in.
 
-Each `wait` uses one of your rounds, so wait only for scans to be downloaded and
-read, or for a site that is paused. If `wait` says nothing is outstanding, carry
+Finished searches can also wake you before scans are ready. Each wake uses one
+of your rounds, so wait only for scans to be downloaded and read, or for a site
+that is paused. If `wait` says nothing is outstanding, carry
 on. If it says you reached your limit, `question release` it and report.
 
 ## Looking around
@@ -94,7 +96,13 @@ its own rests and holds:
 
 Their traps are in [archives.md](archives.md).
 
-- `familysearch`: `search_text`, then `open_page` with the `ark` for the automatic
+- `familysearch` has two searches. Use `search_records` for indexed names in
+  censuses, marriages and other records. Give `givenName` or `surname`, and
+  optionally `place`, `from`, `to` and `eventType` (any, birth, marriage,
+  death or residence). Narrow by `collectionId` or a relative such as
+  `spouseSurname`. Follow an indexed person's `1:1:` link to look for the
+  scan. Only image IDs beginning with `3:1:` work for downloads.
+  For handwritten books use `search_text`, then `open_page` with the `ark` for the automatic
   transcript, which is a clue. `open_image` takes an `ark` and an image number, and
   goes to that image of the same film. Use it to step through a book: work out from
   the page numbers how far to jump, then go one at a time. For a page that matters, queue `download` with the

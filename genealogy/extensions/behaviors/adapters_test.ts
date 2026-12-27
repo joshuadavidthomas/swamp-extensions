@@ -935,3 +935,197 @@ Deno.test("a reader reads several scans side by side, each once, and no more tha
     ["attempt-a", "attempt-b", "attempt-c", "attempt-d"],
   );
 });
+
+Deno.test("FamilySearch searches indexed records and keeps names, events and relatives", async () => {
+  const before = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  const saved: Record<string, Data> = {};
+  const context = {
+    signal,
+    readResource: (name: string) => Promise.resolve(saved[name] ?? null),
+    writeResource: (_: string, name: string, data: Data) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+  } as unknown as Context;
+  const search = familysearch.methods.search_records;
+  let path = "/en/search/record/results";
+  let text = "Historical Record Search Results (1,257)";
+  let visits = 0;
+  let address = "";
+  const row = (ids: string[], ...cells: string[]) => ({
+    querySelectorAll: (selector: string) =>
+      selector.startsWith("a[")
+        ? ids.map((id) => ({
+          href: `https://www.familysearch.org/ark:/61903/${id}?lang=en`,
+        }))
+        : cells.map((innerText) => ({ innerText })),
+  });
+  const rows = [
+    row(
+      ["3:1:PAGE", "1:1:ABCD-123"],
+      "Ann O’Neil\nPrincipal\nAlabama County Marriages",
+      "Birth 1860 Ohio\nMarriage • 4 May 1880\nMobile, Alabama",
+      "Spouse: Pat Jones",
+    ),
+    row(
+      ["3:1:PAGE"],
+      "Pat Jones\nCounty Register",
+      "Residence: 1880 Mobile, Alabama",
+    ),
+    row(
+      ["1:1:ABCD-123"],
+      "Ann O’Neil\nPrincipal\nAlabama County Marriages",
+      "Marriage 4 May 1880 Mobile, Alabama",
+      "Spouse: Pat Jones",
+    ),
+    row(["invalid"], "Ignore this"),
+  ];
+  DRIVERS.records = {
+    downloadsFolder: () => "",
+    isOffline: () => false,
+    run: (code) => {
+      visits++;
+      // Execute the browser script against the rendered cells of a table.
+      const page = {
+        goto: (url: string) => address = url,
+        screenshot: () => {},
+        waitForTimeout: () => {},
+        evaluate: (f: () => unknown) => f(),
+      };
+      const document = {
+        body: { innerText: text },
+        querySelector: () => true,
+        querySelectorAll: () => rows,
+      };
+      return new Function(
+        "page",
+        "document",
+        "location",
+        `return (async () => {${code}})()`,
+      )(page, document, { pathname: path });
+    },
+  };
+  try {
+    Deno.env.set("GENEALOGY_BROWSER_DRIVER", "records");
+    const args = search.arguments.parse({
+      givenName: "Ann",
+      surname: "O’Neil",
+      place: "Mobile, Alabama",
+      from: 1879,
+      to: 1881,
+      eventType: "marriage",
+      collectionId: "12345",
+      spouseGivenName: "Pat",
+      spouseSurname: "Jones",
+      fatherGivenName: "John",
+      fatherSurname: "O’Neil",
+      motherGivenName: "Jane",
+      motherSurname: "Smith",
+      by: "a",
+      question: "who",
+      limit: 20,
+    });
+    const run = async (over = {}) => {
+      delete saved.visit;
+      const result = await search.execute({ ...args, ...over }, context);
+      const name = result.dataHandles.find((h) =>
+        h.name.startsWith("search-")
+      )!.name;
+      return familysearch.resources.search.schema.parse(saved[name]);
+    };
+    const result = await run();
+    const url = new URL(address);
+    assertEquals(url.pathname, path);
+    assertEquals(Object.fromEntries(url.searchParams), {
+      count: "20",
+      "q.givenName": "Ann",
+      "q.surname": "O’Neil",
+      "q.marriageLikePlace": "Mobile, Alabama",
+      "q.marriageLikeDate.from": "1879",
+      "q.marriageLikeDate.to": "1881",
+      "f.collectionId": "12345",
+      "q.spouseGivenName": "Pat",
+      "q.spouseSurname": "Jones",
+      "q.fatherGivenName": "John",
+      "q.fatherSurname": "O’Neil",
+      "q.motherGivenName": "Jane",
+      "q.motherSurname": "Smith",
+    });
+    assertEquals([
+      result.status,
+      result.total,
+      result.question,
+      result.hits.length,
+    ], ["partial", 1257, "who", 2]);
+    const [first, second] = result.hits;
+    assertEquals([
+      first.id,
+      first.title,
+      first.date?.raw,
+      first.place?.raw,
+      first.isNew,
+    ], [
+      "1:1:ABCD-123",
+      "Ann O’Neil — Alabama County Marriages",
+      "4 May 1880",
+      "Mobile, Alabama",
+      true,
+    ]);
+    assertStringIncludes(first.preview, "Spouse: Pat Jones");
+    assertEquals(
+      second.url,
+      "https://www.familysearch.org/ark:/61903/3:1:PAGE",
+    );
+    assertEquals(
+      (await search.execute({ ...args, limit: 2 }, context)).dataHandles,
+      [],
+    );
+    assertEquals(visits, 1);
+    assertEquals(
+      (await run({ again: true, limit: 1 })).hits.map((h) => h.isNew),
+      [false],
+    );
+    for (
+      const [eventType, key] of Object.entries({
+        birth: "birthLike",
+        death: "deathLike",
+        residence: "residence",
+        any: "any",
+      })
+    ) {
+      await run({ eventType });
+      assertEquals(
+        new URL(address).searchParams.get(`q.${key}Date.from`),
+        "1879",
+      );
+    }
+    rows.length = 0;
+    text = "Historical Record Search Results (0)";
+    assertEquals((await run({ surname: "Test" })).status, "failed");
+    text += " No Results Found";
+    assertEquals((await run({ surname: "Test" })).total, 0);
+    rows.push(row(["1:1:FAKE"], "Ann Jones\nUnited States Census, 1950"));
+    text =
+      "Historical Record Search Results (1)\nCreate a free account or sign in";
+    const blocked = await run({ surname: "New" });
+    assertEquals([blocked.status, blocked.hits, saved["hold-search"].reason], [
+      "blocked",
+      [],
+      "The site said: Sign in",
+    ]);
+    await assertRejects(
+      () => run({ surname: "Another" }),
+      Error,
+      "No search here",
+    );
+    delete saved["hold-search"];
+    path = "/en/identity/login/";
+    text = "Historical Record Search Results (1)";
+    assertEquals((await run({ surname: "Another" })).status, "blocked");
+    assertEquals(saved["hold-search"]?.reason, "The site said: Sign in");
+  } finally {
+    delete DRIVERS.records;
+    if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
+  }
+});

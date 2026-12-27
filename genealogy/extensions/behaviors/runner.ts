@@ -14,7 +14,7 @@ const MOST_JOBS = 80;
 
 export const behavior = {
   type: "@josh/genealogy/runner",
-  version: "2026.12.24.2",
+  version: "2026.12.27.1",
   description:
     "Does one site's queued jobs, one at a time. Name it after the site: runner-fold3.",
   globalArguments: z.object({}),

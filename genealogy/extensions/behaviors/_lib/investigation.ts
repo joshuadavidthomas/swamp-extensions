@@ -1,6 +1,7 @@
 import { z } from "npm:zod@4";
 import { all, type Context, one, type StoredRecord } from "./runtime.ts";
 import { current, dueAt, finished, type Job, type State } from "./jobs.ts";
+import { completedSearch } from "./history.ts";
 import { openHandouts } from "./handouts.ts";
 import {
   currentFiling,
@@ -8,7 +9,13 @@ import {
   loadHolds,
   loadStates,
 } from "./queue_data.ts";
-import { currentReadings, readingsLeft, unreadSince } from "./record_rules.ts";
+import {
+  currentReadings,
+  readingsLeft,
+  standingOf,
+  UNCOMPARED,
+  unreadSince,
+} from "./record_rules.ts";
 
 export const Investigation = z.object({
   mainThread: z.string().describe("Where the owner is talking"),
@@ -18,7 +25,12 @@ export const Investigation = z.object({
   round: z.number().int(),
   maxRounds: z.number().int().min(1).max(50).default(6),
   waitingFor: z.array(z.string()).describe("Job IDs. Empty: not waiting"),
+  assignedAt: z.string().optional(),
+  reportedSearches: z.record(z.string(), z.string()).optional().describe(
+    "Last completion reported for each search during this assignment",
+  ),
   lastWake: z.object({
+    moreComing: z.boolean().optional(),
     at: z.string(),
     to: z.enum(["investigator", "main", "nobody"]).describe(
       "nobody: results are in, and nobody has been told",
@@ -43,7 +55,57 @@ const HANDOUT_HOURS = 12;
 
 /** Results came in with no notifier to say so. Someone has to pick them up. */
 export const isUncollected = (i: Investigation) =>
-  !i.stopped && i.waitingFor.length === 0 && i.lastWake?.to === "nobody";
+  !i.stopped && i.lastWake?.to === "nobody" &&
+  (i.waitingFor.length === 0 || !!i.lastWake.moreComing);
+
+/** A runner can publish several states at once, long after their timestamps.
+ * Remember individual completions, so one wake never hides another result. */
+export function searchNews(
+  name: string,
+  i: Investigation,
+  jobs: Job[],
+  states: Map<string, State>,
+  searches: StoredRecord[],
+) {
+  const reported = { ...i.reportedSearches };
+  const ids = new Set<string>();
+  const notes: string[] = [];
+  const queued = new Map<string, string>();
+  const fresh = (key: string, at: string) =>
+    at > (reported[key] ?? i.assignedAt ?? i.at);
+  for (const job of jobs) {
+    if (
+      !job.questions.includes(name) ||
+      !(job.method.startsWith("search") ||
+        job.site === "web-archive" && job.method === "open_page")
+    ) continue;
+    const state = current(job, states.get(job.id));
+    if (state?.status !== "done") continue;
+    const key = `${job.site}/${state.result}`;
+    if (state.result) queued.set(key, state.at);
+    // The site can save and report a search before the runner publishes
+    // its batch. Don't spend a second round on the same result.
+    if (
+      !i.waitingFor.includes(job.id) &&
+      (!fresh(job.id, state.at) || state.result && reported[key] >= job.at &&
+          reported[key] <= state.at)
+    ) continue;
+    ids.add(job.id);
+    reported[job.id] = state.at;
+  }
+  // Direct searches, including searches logged at web-archive, have no job.
+  for (const d of searches) {
+    if (d.attributes.question !== name || !completedSearch(d)) continue;
+    const key = `${d.modelName}/${d.name}`;
+    const at = String(d.attributes.at);
+    if (!fresh(key, at)) continue;
+    reported[key] = at;
+    if (at > (queued.get(key) ?? "")) {
+      notes.push(`- ${d.modelName} ${d.name}: ${d.attributes.total} results`);
+    }
+  }
+  return { ids, notes, reported };
+}
 
 export type Item = {
   job: Job;
@@ -76,7 +138,12 @@ export function itemOf(
     note,
   });
   if (state!.status === "gave_up") return end(false, state!.note);
-  if (!job.fileAs) return end(true, state!.note);
+  if (!job.fileAs) {
+    return end(
+      true,
+      state!.result ? `${state!.note} (${state!.result})` : state!.note,
+    );
+  }
   const name = job.fileAs.record;
   const read = one(record, "citation") ? currentReadings(record).length : 0;
   if (
@@ -86,7 +153,11 @@ export function itemOf(
     return end(
       true,
       `record ${name}, ${
-        read > 1 ? `${read} readings to compare and settle` : "read once"
+        read === 1
+          ? "read once"
+          : standingOf(record)?.problem === UNCOMPARED
+          ? `${read} readings to compare and settle`
+          : "readings settled"
       }`,
     );
   }
@@ -115,9 +186,11 @@ export function readyToWake(items: Item[], at: Date): boolean {
 export async function loadItems(
   context: Context,
   jobs: Job[],
+  known?: Map<string, State>,
 ): Promise<Item[]> {
+  if (!jobs.length) return [];
   const at = new Date();
-  const states = await loadStates(context);
+  const states = known ?? await loadStates(context);
   const sites = [...new Set(jobs.map((j) => j.site))];
   const holds = new Map(
     await Promise.all(
@@ -160,6 +233,7 @@ export function wakeMessage(
   maxRounds: number,
   items: Item[],
   repoDir: string,
+  searches: string[] = [],
 ): string {
   const line = ({ job, note }: Item) => {
     const { by: _, question: __, ...what } = job.arguments;
@@ -171,6 +245,7 @@ export function wakeMessage(
   const over = items.filter((i) => i.stage === "finished");
   return [
     `Results are in for the question ${question}. This is round ${round} of ${maxRounds}. If you have already handled round ${round}, ignore this.`,
+    ...searches,
     ...list("Finished:", over.filter((i) => i.ok)),
     ...list("Didn't work:", over.filter((i) => !i.ok)),
     ...list(

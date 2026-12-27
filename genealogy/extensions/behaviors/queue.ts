@@ -61,7 +61,7 @@ const Board = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.26.2",
+  version: "2026.12.27.1",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),
@@ -128,7 +128,11 @@ export const behavior = {
             site,
             method,
             arguments: what,
-            questions: args.question ? [args.question] : [],
+            questions: [
+              ...new Set([args.question, what.question].filter(
+                (q): q is string => typeof q === "string" && q.length > 0,
+              )),
+            ],
             fileAs,
             urgent,
             by: args.by,

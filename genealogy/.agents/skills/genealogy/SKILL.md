@@ -60,6 +60,10 @@ If the desk's `notifier` is `none`, nobody is woken. Look at `resultsIn` in the
 summary whenever you are asked where things stand, and tell those investigators to
 carry on. What came back is in the question's `investigation`, under `lastWake`.
 
+The summary's `unmarkedSearches` counts searches with hits nobody has marked.
+Its `searches` list gives the oldest 25. Read the saved data by `site` and
+`name` and check `questions` to see who should review the hits.
+
 If you are told an investigator can't be reached, start a new one the same way.
 It carries on from what is saved.
 

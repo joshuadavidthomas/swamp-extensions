@@ -59,6 +59,10 @@ export type BackendContext = Pick<
   "runModel" | "readModelData" | "signal" | "definition"
 >;
 
+export const nameOf = (signed: string) => signed.replace(/ \(.*\)$/, "");
+export const modelOf = (signed: string) =>
+  /\((.*)\)$/.exec(signed)?.[1] ?? signed;
+
 /** Models from one company tend to share mistakes, so they count as one. */
 export const makerOf = (model: string) =>
   [

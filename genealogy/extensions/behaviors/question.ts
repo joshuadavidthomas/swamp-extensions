@@ -11,11 +11,13 @@ import {
   Investigation,
   loadItems,
   readyToWake,
+  searchNews,
   wakeMessage,
 } from "./_lib/investigation.ts";
 import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
 import { notifierFor } from "./_lib/notifier.ts";
-import { loadJobs } from "./_lib/queue_data.ts";
+import { savedSearches } from "./_lib/history.ts";
+import { loadJobs, loadStates } from "./_lib/queue_data.ts";
 import { Likely, notColdYet, RECHECK_DAYS, workLeft } from "./_lib/leads.ts";
 import { PLACES } from "./_lib/sites.ts";
 
@@ -137,7 +139,7 @@ async function stop(context: Context, why: string) {
 
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.24.1",
+  version: "2026.12.27.1",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
@@ -343,6 +345,7 @@ export const behavior = {
             await saveInvestigation(context, {
               ...args,
               round: 1,
+              assignedAt: now(),
               // Work already queued still wakes whoever takes over.
               waitingFor: before?.waitingFor ?? [],
               lastWake: null,
@@ -384,6 +387,8 @@ export const behavior = {
             await saveInvestigation(context, {
               ...i,
               waitingFor,
+              assignedAt: i.assignedAt ?? i.at,
+              lastWake: i.lastWake?.to === "nobody" ? null : i.lastWake,
               stopped: null,
             }),
           ],
@@ -393,34 +398,65 @@ export const behavior = {
     wake: {
       kind: "update",
       description:
-        "Tell the investigator if everything they wait for is finished. Swamp runs this. Safe to repeat",
+        "Tell the investigator when searches finish or the rest of their work is ready. Swamp runs this. Safe to repeat",
       arguments: z.object({}),
       execute: async (_args: Record<string, never>, context: Context) => {
         const i = await investigation(context);
-        if (!i || i.stopped || i.waitingFor.length === 0) {
+        if (!i || i.stopped || i.round >= i.maxRounds) {
           return { dataHandles: [] };
         }
-        const jobs = (await loadJobs(context)).filter((j) =>
-          i.waitingFor.includes(j.id)
-        );
-        const items = await loadItems(context, jobs);
-        if (!readyToWake(items, new Date())) return { dataHandles: [] };
         const name = context.definition.name;
+        const [jobs, states, searches] = await Promise.all([
+          loadJobs(context),
+          loadStates(context),
+          savedSearches(context),
+        ]);
+        const found = searchNews(name, i, jobs, states, searches);
+        const wanted = jobs.filter((j) =>
+          i.waitingFor.includes(j.id) || found.ids.has(j.id)
+        );
+        const items = await loadItems(context, wanted, states);
+        const early = found.ids.size > 0 || found.notes.length > 0;
+        if (!early && !readyToWake(items, new Date())) {
+          return { dataHandles: [] };
+        }
+        // A finished search needn't wait hours for a scan. Keep the rest
+        // of the explicit wait, so it can still wake us when it finishes.
+        const round = i.round + 1;
+        const waitingFor = early && round < i.maxRounds
+          ? items.filter((x) => x.stage !== "finished").map((x) => x.job.id)
+          : [];
+        const next = {
+          ...i,
+          waitingFor,
+          assignedAt: i.assignedAt ?? i.at,
+          reportedSearches: found.reported,
+        };
         const desk = one(await context.readModelData("desk"), "desk");
         const mainNow = String(desk?.mainThread ?? i.mainThread);
-        const round = i.round + 1;
         const { notifier: config, repository } = await savedSettings(context);
         const repoDir = repository ?? context.repoDir;
-        const news = wakeMessage(name, round, i.maxRounds, items, repoDir);
+        const news = wakeMessage(
+          name,
+          round,
+          i.maxRounds,
+          early ? items.filter((x) => x.stage === "finished") : items,
+          repoDir,
+          found.notes,
+        );
         const notifier = notifierFor(config, { ...context, repoDir });
         if (!notifier) {
           return {
             dataHandles: [
               await saveInvestigation(context, {
-                ...i,
+                ...next,
                 round,
-                waitingFor: [],
-                lastWake: { at: now(), to: "nobody", note: news },
+                lastWake: {
+                  at: now(),
+                  to: "nobody",
+                  note: news,
+                  moreComing: waitingFor.length > 0,
+                },
               }),
             ],
           };
@@ -450,9 +486,8 @@ export const behavior = {
         return {
           dataHandles: [
             await saveInvestigation(context, {
-              ...i,
+              ...next,
               round,
-              waitingFor: [],
               lastWake: { at: now(), to, note: error ?? "" },
               // Nobody is on it until assign runs again, so free the place.
               stopped: error,

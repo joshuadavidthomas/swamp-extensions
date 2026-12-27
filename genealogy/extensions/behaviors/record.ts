@@ -12,6 +12,7 @@ import { upgradeCitation } from "./_lib/domain/upgrade.ts";
 import { checkNamed } from "./_lib/on_file.ts";
 import { isRecording, scanType } from "./_lib/scan.ts";
 import {
+  autoSettlement,
   Citation,
   Cite,
   currentReadings,
@@ -109,7 +110,7 @@ function refuseToShareTheLiving(
 
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.25.1",
+  version: "2026.12.27.1",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
@@ -303,9 +304,15 @@ export const behavior = {
         "Compare two or more readings and record which one to use, and why",
       arguments: Settle,
       execute: async (args: z.infer<typeof Settle>, context: Context) => {
-        const readings = currentReadings(
-          await context.readModelData(context.definition.name),
-        );
+        const data = await context.readModelData(context.definition.name);
+        // Recheck under the record lock. A page, correction or settlement
+        // could have arrived since the desk compared the readings.
+        if (args.by === "auto-settle") {
+          const agreed = autoSettlement(data);
+          if (!agreed || agreed.text !== args.text) return { dataHandles: [] };
+          args = agreed;
+        }
+        const readings = currentReadings(data);
         if (readings.length < 2) {
           throw new Error(`Only ${readings.length} reading to compare.`);
         }
