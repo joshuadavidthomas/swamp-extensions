@@ -17,7 +17,7 @@ description: |
 
   Works standalone with zero external CLI, browser, or AI agent dependencies.
   Pair with @josh/genealogy/research, @josh/genealogy/readers/*, and
-  @josh/genealogy/archives for automated background research.
+  @josh/genealogy/archives/* for automated background research.
 behaviors:
   - extensions/behaviors/person.ts
   - extensions/behaviors/record.ts

@@ -1,10 +1,10 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
-import { linesFor } from "../../../archives/extensions/behaviors/census_1950.ts";
+import { linesFor } from "../../../archives/census-1950/extensions/behaviors/census_1950.ts";
 import {
   PHOTOS,
   Search,
   searchUrl,
-} from "../../../archives/extensions/behaviors/findagrave.ts";
+} from "../../../archives/findagrave/extensions/behaviors/findagrave.ts";
 import { couldBeSameName } from "../../../_shared/names.ts";
 import { buildFile, type ByOwner } from "../../../_shared/file.ts";
 import type { JsonRecord, StoredRecord } from "../../../_shared/runtime.ts";
@@ -251,8 +251,11 @@ Deno.test("a memorial's photos are all listed, and any the page held back are co
   assertEquals(await run(["nothing"]), { list: [], said: 0 });
 });
 
-Deno.test("each site's name in the registry is the name its data is filed under", () => {
+Deno.test("each site's name in the registry maps to its canonical Swamp type", () => {
   for (const [name, site] of Object.entries(BUILTIN_SITES)) {
-    assertEquals(site.modelType, `@josh/genealogy/${name}`);
+    const expected = name === "web-archive"
+      ? "@josh/genealogy/web-archive"
+      : `@josh/genealogy/archives/${name}`;
+    assertEquals(site.modelType, expected);
   }
 });

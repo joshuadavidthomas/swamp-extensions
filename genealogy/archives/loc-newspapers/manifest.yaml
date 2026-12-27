@@ -1,0 +1,24 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives/loc-newspapers"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Search historical U.S. newspapers via the Library of Congress Chronicling America API (`search`) with date/state filters and search history deduplication.
+
+  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  rests, search history deduplication, hit verdicts, and queued downloads).
+behaviors:
+  - extensions/behaviors/loc_newspapers.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
+  - us-federal
+  - newspapers

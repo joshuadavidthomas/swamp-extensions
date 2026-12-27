@@ -1,6 +1,7 @@
 import { type Context, slug, type StoredRecord } from "./runtime.ts";
 import { z } from "npm:zod@4";
 import { current, type Holds, Job, State } from "./jobs.ts";
+import { SITE_PRESETS } from "./site_registry.ts";
 
 /** An attempt to turn a download into a record. */
 export const Filing = z.object({
@@ -76,12 +77,15 @@ export const allPagesIn = (
 export async function loadHolds<G>(
   context: Context<G>,
   site: string,
-  modelType = `@josh/genealogy/${site}`,
+  modelType?: string,
 ): Promise<Holds> {
+  const targetType = modelType ??
+    SITE_PRESETS[site]?.modelType ??
+    `@josh/genealogy/archives/${site}`;
   const holds: Record<string, string> = {};
   // The site's own pauses, and the gaps we leave between downloads.
   for (const spec of ["hold", "rest"]) {
-    const found: StoredRecord[] = await loadByType(context, modelType, spec);
+    const found: StoredRecord[] = await loadByType(context, targetType, spec);
     for (const { name, attributes } of found) {
       const what = name.replace(`${spec}-`, "");
       const until = String(attributes.until);

@@ -14,13 +14,19 @@ swamp extension pull @josh/genealogy/core
 swamp extension pull @josh/genealogy/research
 ```
 
-Optional companion extensions:
+Optional companion extensions (pull only what you use):
 
 ```bash
-swamp extension pull @josh/genealogy/readers/claude       # Claude sealed scan reader
-swamp extension pull @josh/genealogy/readers/codex        # Codex sealed scan reader
-swamp extension pull @josh/genealogy/readers/antigravity  # Antigravity guarded scan reader
-swamp extension pull @josh/genealogy/archives             # 11 prebuilt archive site adapters
+# Blind scan reader implementations
+swamp extension pull @josh/genealogy/readers/claude
+swamp extension pull @josh/genealogy/readers/codex
+swamp extension pull @josh/genealogy/readers/antigravity
+
+# Per-site archive adapters (examples)
+swamp extension pull @josh/genealogy/archives/familysearch
+swamp extension pull @josh/genealogy/archives/fold3
+swamp extension pull @josh/genealogy/archives/findagrave
+swamp extension pull @josh/genealogy/archives/national-archives
 ```
 
 ## Included Behaviors
@@ -46,14 +52,17 @@ swamp extension pull @josh/genealogy/archives             # 11 prebuilt archive 
 
 ## Extension Points
 
-### 1. Open Site Configuration (`desk` `sites`)
+### 1. Open Site Configuration & Site Contract (`desk` `sites`)
 
-Omit `sites` on `desk` to keep all built-in site metadata enabled, or pass a
-custom list combining built-in shorthands and third-party Swamp behaviors:
+When `sites` is omitted on `desk`, only `web-archive` is enabled by default so
+new repositories are never nagged about regional archives they have not pulled.
+Opt in to any `@josh/genealogy/archives/*` shorthand or register a custom
+third-party Swamp behavior:
 
 ```yaml
 sites:
   - familysearch
+  - fold3
   - web-archive
   - name: irish-genealogy
     modelType: "@example/irish-genealogy/records"
@@ -63,6 +72,13 @@ sites:
 
 `runner` accepts explicit `site` and `modelType` `globalArguments` (or derives
 them from `runner-<site>` + the desk's `sites` registry).
+
+**Implementing your own archive site behavior (the Site Contract):**
+Write `search` resources (with `fields`, `status`, `hits`, `at`, `by`),
+`verdict` resources (via `mark` / `mark_batch`), `hold` / `rest` resources
+(with `until` ISO-8601 timestamps for backoff), and `download` resources +
+`scan-<slug(id)>` files so `desk.run_errands` can auto-file downloads into
+`@josh/genealogy/record`.
 
 ### 2. Pluggable Notifier (`desk` `notifier`)
 

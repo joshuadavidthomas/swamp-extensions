@@ -77,8 +77,9 @@ def main():
     server = re.search(
         r"^serverAddress:\s*['\"]?([^'\"\s]+)", (repo / ".swamp.yaml").read_text(), re.M
     )
+    model_type = kind if kind.startswith("@") else f"@josh/genealogy/{kind}"
     command = [
-        "swamp", "behavior", "run", f"@josh/genealogy/{kind}", method, name,
+        "swamp", "behavior", "run", model_type, method, name,
         "--input", given, "--literal-inputs", "--skip-reports", "--json",
         *(["--server", server[1]] if server else []),
     ]

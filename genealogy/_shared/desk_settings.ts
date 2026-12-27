@@ -15,7 +15,7 @@ export const DeskSettings = z.object({
     "Full path of the folder agents should run Swamp in. Needed when `swamp serve` runs from a separate clone, since no other command can run there",
   ),
   sites: z.array(SiteConfig).optional().describe(
-    "Active archive sites (built-in names or custom {name, modelType, methods} entries). Omit to enable all built-in sites",
+    "Active archive sites (shorthand names for @josh/genealogy/archives/* or custom {name, modelType, methods} entries). Omit to enable only web-archive",
   ),
 });
 export type DeskSettings = z.infer<typeof DeskSettings>;

@@ -48,6 +48,7 @@ swamp behavior run @josh/genealogy/tree refresh tree
 - `@josh/genealogy/readers/claude`, `@josh/genealogy/readers/codex`,
   `@josh/genealogy/readers/antigravity` — blind scan reader implementations of
   the reader contract (or plug in your own custom reader behavior).
-- `@josh/genealogy/archives` — prebuilt archive site adapters (FamilySearch,
-  Fold3, Newspapers.com, Find a Grave, NARA, 1950 Census, BLM, Archive.org,
-  LoC, Missouri, Virginia).
+- `@josh/genealogy/archives/*` — per-site archive adapters (`familysearch`,
+  `fold3`, `newspapers-com`, `findagrave`, `census-1950`, `national-archives`,
+  `blm-land`, `archive-org`, `loc-newspapers`, `missouri-heritage`,
+  `library-of-virginia`).

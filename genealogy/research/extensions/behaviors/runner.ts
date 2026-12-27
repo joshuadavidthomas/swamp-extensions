@@ -18,7 +18,7 @@ import {
   loadJobs,
   loadStates,
 } from "../../../_shared/queue_data.ts";
-import { resolveSites } from "../../../_shared/site_registry.ts";
+import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
 
 const GlobalArgs = z.object({
   site: z.string().min(1).optional().describe(
@@ -75,7 +75,7 @@ export const behavior = {
         const sites = resolveSites(deskSettings?.sites);
         const name = settings.site ??
           context.definition.name.replace(/^runner-/, "");
-        const entry = sites[name];
+        const entry = sites[name] ?? SITE_PRESETS[name];
         const modelType = settings.modelType ?? entry?.modelType;
         if (!modelType) {
           throw new Error(

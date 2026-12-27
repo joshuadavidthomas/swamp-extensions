@@ -8,7 +8,7 @@ export const SiteEntry = z.object({
     "Site behavior name, e.g. familysearch or irish-genealogy",
   ),
   modelType: z.string().min(1).describe(
-    "Swamp behavior type, e.g. @josh/genealogy/familysearch",
+    "Swamp behavior type, e.g. @josh/genealogy/archives/familysearch",
   ),
   methods: z.array(z.string().min(1)).min(1).default(["search", "download"])
     .describe("Methods the queue may run for this site"),
@@ -29,41 +29,48 @@ export const SiteEntry = z.object({
 });
 export type SiteEntry = z.infer<typeof SiteEntry>;
 
-/** Either a built-in site name shorthand or a full custom site descriptor. */
+/** Either a known site shorthand name or a full custom site descriptor. */
 export const SiteConfig = z.union([z.string().min(1), SiteEntry]);
 export type SiteConfig = z.infer<typeof SiteConfig>;
 
 export type SiteMap = Record<string, SiteEntry>;
 
-function builtin(
+function archivePreset(
   name: string,
   methods: string[],
   extra: Partial<Omit<SiteEntry, "name" | "modelType" | "methods">> = {},
 ): SiteEntry {
   return SiteEntry.parse({
     name,
-    modelType: `@josh/genealogy/${name}`,
+    modelType: `@josh/genealogy/archives/${name}`,
     methods,
     ...extra,
   });
 }
 
-/** Built-in metadata for @josh/genealogy/archives and web-archive (data only, no imports). */
-export const BUILTIN_SITES: SiteMap = {
-  "familysearch": builtin("familysearch", [
+/**
+ * Known presets for `@josh/genealogy/archives/*` sub-extensions and the
+ * built-in `@josh/genealogy/web-archive` (data only, zero behavior imports).
+ */
+export const SITE_PRESETS: SiteMap = {
+  "familysearch": archivePreset("familysearch", [
     "search_records",
     "search_text",
     "open_page",
     "open_image",
     "download",
   ]),
-  "newspapers-com": builtin("newspapers-com", ["search", "download"]),
-  "fold3": builtin("fold3", ["search", "open_file", "download"]),
-  "findagrave": builtin("findagrave", ["search", "open_memorial", "download"]),
-  "census-1950": builtin("census-1950", ["search", "download"]),
-  "archive-org": builtin("archive-org", ["search", "search_inside"]),
-  "loc-newspapers": builtin("loc-newspapers", ["search"]),
-  "national-archives": builtin("national-archives", [
+  "newspapers-com": archivePreset("newspapers-com", ["search", "download"]),
+  "fold3": archivePreset("fold3", ["search", "open_file", "download"]),
+  "findagrave": archivePreset("findagrave", [
+    "search",
+    "open_memorial",
+    "download",
+  ]),
+  "census-1950": archivePreset("census-1950", ["search", "download"]),
+  "archive-org": archivePreset("archive-org", ["search", "search_inside"]),
+  "loc-newspapers": archivePreset("loc-newspapers", ["search"]),
+  "national-archives": archivePreset("national-archives", [
     "search",
     "open_record",
     "search_people",
@@ -79,13 +86,13 @@ export const BUILTIN_SITES: SiteMap = {
     },
     defaultLane: "aad",
   }),
-  "blm-land": builtin("blm-land", ["search", "download"]),
-  "missouri-heritage": builtin("missouri-heritage", [
+  "blm-land": archivePreset("blm-land", ["search", "download"]),
+  "missouri-heritage": archivePreset("missouri-heritage", [
     "search",
     "open_record",
     "download",
   ]),
-  "library-of-virginia": builtin("library-of-virginia", [
+  "library-of-virginia": archivePreset("library-of-virginia", [
     "search_chancery",
     "open_case",
     "search_land",
@@ -96,26 +103,39 @@ export const BUILTIN_SITES: SiteMap = {
     idPrefixLanes: { "land/": "land" },
     defaultLane: "chancery",
   }),
-  "web-archive": builtin("web-archive", ["open_page", "download"], {
+  "web-archive": SiteEntry.parse({
+    name: "web-archive",
+    modelType: "@josh/genealogy/web-archive",
+    methods: ["open_page", "download"],
     searchable: false,
     laneBy: "url",
   }),
 };
 
-/** Built-in sites that represent one archive to search (excludes catch-all web-archive). */
-export const BUILTIN_PLACES = Object.values(BUILTIN_SITES)
+/** Alias of SITE_PRESETS for callers inspecting all known first-party sites. */
+export const BUILTIN_SITES: SiteMap = SITE_PRESETS;
+
+/** All searchable first-party archive site names (excludes catch-all web-archive). */
+export const BUILTIN_PLACES = Object.values(SITE_PRESETS)
   .filter((s) => s.searchable)
   .map((s) => s.name);
 
-/** Resolve configured sites from desk settings; omit to keep all built-ins enabled. */
+/**
+ * Resolve configured sites from desk settings.
+ * When `sites` is omitted, only `web-archive` is enabled by default so repos
+ * are never nagged about regional archives they have not pulled.
+ */
 export function resolveSites(configured?: SiteConfig[]): SiteMap {
-  if (!configured) return { ...BUILTIN_SITES };
+  if (!configured) {
+    return { "web-archive": SITE_PRESETS["web-archive"] };
+  }
   const map: SiteMap = {};
   for (const item of configured) {
     const parsedName = z.string().safeParse(item);
     if (parsedName.success) {
       const name = parsedName.data;
-      map[name] = BUILTIN_SITES[name] ?? builtin(name, ["search", "download"]);
+      map[name] = SITE_PRESETS[name] ??
+        archivePreset(name, ["search", "download"]);
       continue;
     }
     const parsedEntry = SiteEntry.safeParse(item);

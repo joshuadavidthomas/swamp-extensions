@@ -14,8 +14,9 @@ description: |
   generic web archive capture, and a central research desk with starter Swamp
   workflows.
 
-  Configure any archive site behavior (or pull @josh/genealogy/archives), any
-  scan reader behavior implementing the read contract (or pull
+  Configure any archive site behavior implementing the site contract (or pull
+  individual @josh/genealogy/archives/* sub-extensions), any scan reader
+  behavior implementing the read contract (or pull
   @josh/genealogy/readers/claude, codex, or antigravity), any CLI command or
   handout, and any notifier (Swamp behavior, shell command, or silent summary).
 behaviors:

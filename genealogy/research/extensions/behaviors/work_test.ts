@@ -11,7 +11,7 @@ import { Job, type State } from "../../../_shared/jobs.ts";
 import { allPagesIn, Filing } from "../../../_shared/queue_data.ts";
 import { problemsIn } from "../../../readers/codex/extensions/behaviors/codex.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as familysearch } from "../../../archives/extensions/behaviors/familysearch.ts";
+import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
 import { behavior as queue } from "./queue.ts";
 import { behavior as runner } from "./runner.ts";
 import { behavior as question } from "./question.ts";
@@ -282,7 +282,14 @@ Deno.test("a queued download can be stored without being read", async () => {
       url: undefined,
       form: "image",
     },
-    { download: { site: "fold3", id: "1" }, read: false },
+    {
+      download: {
+        site: "fold3",
+        id: "1",
+        modelType: "@josh/genealogy/archives/fold3",
+      },
+      read: false,
+    },
   ]);
 });
 
@@ -573,6 +580,12 @@ Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
   const doneJob = job("d1", { urgent: true });
   const context = mockContext({
     definition: { name: "queue" },
+    readModelData: (name) =>
+      Promise.resolve(
+        name === "desk"
+          ? [item("desk", "settings", { sites: ["newspapers-com"] })]
+          : [],
+      ),
     writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
@@ -614,6 +627,12 @@ Deno.test("queue.add rejects fileAs.record longer than 64 characters and rename_
   const saved: Record<string, JsonRecord> = {};
   const context = mockContext({
     definition: { name: "queue" },
+    readModelData: (name) =>
+      Promise.resolve(
+        name === "desk"
+          ? [item("desk", "settings", { sites: ["newspapers-com"] })]
+          : [],
+      ),
     writeResource: (_, name, data) => {
       saved[name] = data;
       return Promise.resolve({ name });
@@ -877,7 +896,12 @@ function searchDesk() {
     readModelData: (name) =>
       Promise.resolve(
         name === "desk"
-          ? [item("desk", "settings", { notifier: { kind: "t3code" } })]
+          ? [
+            item("desk", "settings", {
+              notifier: { kind: "t3code" },
+              sites: ["familysearch", "fold3", "newspapers-com", "web-archive"],
+            }),
+          ]
           : name === "familysearch"
           ? [{
             ...item(name, "search", {
@@ -988,7 +1012,12 @@ Deno.test("a paused search releases finished results but never wakes on its own"
   );
   saved.investigation.waitingFor = ["one", "two"];
   holds.push({
-    ...item("familysearch", "hold", { until: minutes(5) }, "familysearch"),
+    ...item(
+      "familysearch",
+      "hold",
+      { until: minutes(5) },
+      "archives/familysearch",
+    ),
     name: "hold-search",
   });
   await errands();
@@ -1022,7 +1051,12 @@ Deno.test("a finished download wakes through a short site hold, but not a runnab
   await errands();
   assertEquals(wakes(), 0);
   holds.push({
-    ...item("newspapers-com", "hold", { until: minutes(5) }, "newspapers-com"),
+    ...item(
+      "newspapers-com",
+      "hold",
+      { until: minutes(5) },
+      "archives/newspapers-com",
+    ),
     name: "hold-search",
   });
   await errands();

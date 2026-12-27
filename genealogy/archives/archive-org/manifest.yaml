@@ -1,0 +1,24 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives/archive-org"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Search Internet Archive books and digitized county histories (`search`, `search_inside`) with rate-limited rests and search history deduplication.
+
+  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  rests, search history deduplication, hit verdicts, and queued downloads).
+behaviors:
+  - extensions/behaviors/archive_org.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
+  - archive-org
+  - internet-archive

@@ -4,8 +4,8 @@ import { z } from "npm:zod@4";
 import { inMemory, type Runs } from "../../../_shared/in_memory.ts";
 import type { JsonRecord } from "../../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as fold3 } from "../../../archives/extensions/behaviors/fold3.ts";
-import { behavior as locNewspapers } from "../../../archives/extensions/behaviors/loc_newspapers.ts";
+import { behavior as fold3 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
+import { behavior as locNewspapers } from "../../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
 import { behavior as queue } from "./queue.ts";
 import { behavior as record } from "../../../core/extensions/behaviors/record.ts";
 import { behavior as runner } from "./runner.ts";
@@ -28,8 +28,15 @@ const site: Runs = {
     },
   },
 };
-const swamp = () =>
-  inMemory([site, desk, queue, record, runner, locNewspapers] as Runs[]);
+const swamp = () => {
+  const s = inMemory(
+    [site, desk, queue, record, runner, locNewspapers] as Runs[],
+  );
+  s.of("desk", "desk").put("settings", "settings", {
+    sites: ["fold3", "loc-newspapers", "web-archive"],
+  });
+  return s;
+};
 
 const ODD = [
   ["1913 or 1915", "Ohio; Iowa", "phrase", []],
@@ -140,7 +147,10 @@ Deno.test("a search keeps a hit whose date can't be read", async () => {
   }
   const [state] = find(`specName == "state"`).map((d) => d.attributes);
   assertEquals([state.status, state.note], ["done", "complete: 3 of 3 saved"]);
-  const { hits } = of("loc-newspapers", "loc-newspapers")
+  const { hits } = of(
+    "@josh/genealogy/archives/loc-newspapers",
+    "loc-newspapers",
+  )
     .get(String(state.result)) as {
       hits: { date?: { raw: string; kind: string } }[];
     };

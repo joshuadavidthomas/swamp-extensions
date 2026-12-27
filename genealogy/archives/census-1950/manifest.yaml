@@ -1,0 +1,24 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives/census-1950"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Search the NARA 1950 U.S. Census index and download enumeration district population schedules (`search`, `download`).
+
+  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  rests, search history deduplication, hit verdicts, and queued downloads).
+behaviors:
+  - extensions/behaviors/census_1950.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
+  - us-federal
+  - census

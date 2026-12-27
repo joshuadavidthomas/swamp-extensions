@@ -41,7 +41,7 @@ import {
   UNCOMPARED,
   unreadSince,
 } from "../../../_shared/record_rules.ts";
-import { resolveSites } from "../../../_shared/site_registry.ts";
+import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
 
 const Desk = z.object({
   mainThread: z.string().describe("Where the owner is talking"),
@@ -195,6 +195,7 @@ async function file<G>(
   context: Context<G>,
   job: Job,
   record: StoredRecord[],
+  modelType?: string,
 ): Promise<string | null> {
   const { record: name, read, mayBeAbout, ...citation } = job.fileAs!;
   const id = String(job.arguments.id);
@@ -227,7 +228,9 @@ async function file<G>(
     });
     if (error) return error;
   }
-  return await run("attach", { download: { site: job.site, id }, read });
+  const download: JsonRecord = { site: job.site, id };
+  if (modelType) download.modelType = modelType;
+  return await run("attach", { download, read });
 }
 
 /** Save the settings if they changed, for the questions to follow. */
@@ -469,6 +472,8 @@ export const behavior = {
           loadStates(context),
           loadFilings(context),
         ]);
+        const settings = DeskSettings.parse(context.globalArgs);
+        const sites = resolveSites(settings.sites);
         const handles = await saveSettings(context);
         // Swamp allows 100 nested runs, and filing takes up to three.
         let filed = 0;
@@ -482,7 +487,9 @@ export const behavior = {
           const record = await context.readModelData(name);
           if (isFiled(job, record)) continue;
           filed++;
-          const error = await file(context, job, record);
+          const siteType = sites[job.site]?.modelType ??
+            SITE_PRESETS[job.site]?.modelType;
+          const error = await file(context, job, record, siteType);
           const tries = (before?.tries ?? 0) + 1;
           handles.push(
             await context.writeResource("filing", `filing-${job.id}`, {

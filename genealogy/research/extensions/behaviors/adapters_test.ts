@@ -22,12 +22,12 @@ import {
 } from "../../../_shared/reader_backends.ts";
 import type { Context, StoredRecord } from "../../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as familysearch } from "../../../archives/extensions/behaviors/familysearch.ts";
+import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
 import {
   address as fold3Address,
   behavior as fold3,
   namedAfter,
-} from "../../../archives/extensions/behaviors/fold3.ts";
+} from "../../../archives/fold3/extensions/behaviors/fold3.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader, choicesFor } from "./reader.ts";
 

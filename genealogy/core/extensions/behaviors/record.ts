@@ -10,9 +10,11 @@ import {
   sha256,
   slug,
 } from "../../../_shared/runtime.ts";
+import { readDeskSettings } from "../../../_shared/desk_settings.ts";
 import { upgradeCitation } from "../../../_shared/domain/upgrade.ts";
 import { checkNamed } from "../../../_shared/on_file.ts";
 import { isRecording, scanType } from "../../../_shared/scan.ts";
+import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
 import {
   autoSettlement,
   Citation,
@@ -54,6 +56,9 @@ const Attach = z.object({
   download: z.object({
     site: z.string().describe("e.g. fold3"),
     id: z.string().describe("The ID it was downloaded with"),
+    modelType: z.string().optional().describe(
+      "Behavior type that holds the download (defaults to desk site config or @josh/genealogy/archives/<site>)",
+    ),
   }).optional().describe("Or a file one of our sites already saved"),
   workingCopy: z.string().optional().describe(
     "For a cropped or sharpened version: how it was made. Never counts as the scan",
@@ -111,12 +116,27 @@ async function load(args: z.infer<typeof Attach>, context: Context) {
       from: args.path,
     };
   }
-  const { site, id } = args.download!;
-  const bytes = await context.dataRepository.getContent(
-    `@josh/genealogy/${site}`,
-    site,
-    `scan-${slug(id)}`,
-  );
+  const { site, id, modelType } = args.download!;
+  const deskSettings = await readDeskSettings(context);
+  const configured = resolveSites(deskSettings?.sites)[site]?.modelType;
+  const candidates = [
+    ...new Set([
+      ...(modelType ? [modelType] : []),
+      ...(configured ? [configured] : []),
+      ...(SITE_PRESETS[site] ? [SITE_PRESETS[site].modelType] : []),
+      `@josh/genealogy/archives/${site}`,
+      `@josh/genealogy/${site}`,
+    ]),
+  ];
+  let bytes: Uint8Array<ArrayBuffer> | null = null;
+  for (const candidate of candidates) {
+    bytes = await context.dataRepository.getContent(
+      candidate,
+      site,
+      `scan-${slug(id)}`,
+    );
+    if (bytes) break;
+  }
   if (!bytes) throw new Error(`${site} has no saved file for ${id}.`);
   const extension = scanType(bytes)?.extension ?? "file";
   return {
@@ -141,14 +161,15 @@ function refuseToShareTheLiving(
 /** Behavior definition for a historical record, its scans, readings, and named people. */
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.27.2",
+  version: "2026.12.27.3",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
   upgrades: [
     {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
+      toVersion: "2026.12.27.3",
+      description:
+        "Support @josh/genealogy/archives/* and custom archive modelTypes on attach",
       upgradeAttributes: keepAttributes,
     },
   ],

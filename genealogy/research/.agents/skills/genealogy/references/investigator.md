@@ -68,7 +68,7 @@ on. If it says you reached your limit, `question release` it and report.
 Run a site's own search and `open_…` methods directly. The behavior has the site's
 name:
 
-`run.py familysearch open_page familysearch '{"ark":"3:1:…"}'`
+`run.py archives/familysearch open_page familysearch '{"ark":"3:1:…"}'`
 
 - Every request leaves the site a few seconds' rest, and other investigators and the
   queue share the same line. So a run can take a minute or more: give it five
