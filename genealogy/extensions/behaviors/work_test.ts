@@ -238,7 +238,12 @@ Deno.test("a queued download can be stored without being read", async () => {
       return Promise.resolve({ ok: true, resources: [] });
     },
   } as unknown as Context<DeskSettings>;
-  await desk.methods.run_errands.execute({}, context);
+  await desk.methods.run_errands.execute(
+    {},
+    context as unknown as Parameters<
+      typeof desk.methods.run_errands.execute
+    >[1],
+  );
   assertEquals(asked, [
     {
       title: "A page",
@@ -277,7 +282,12 @@ Deno.test("a filed download says who it may be about, apart from its citation", 
         return Promise.resolve({ ok: true, resources: [] });
       },
     } as unknown as Context<DeskSettings>;
-    await desk.methods.run_errands.execute({}, context);
+    await desk.methods.run_errands.execute(
+      {},
+      context as unknown as Parameters<
+        typeof desk.methods.run_errands.execute
+      >[1],
+    );
     return ran;
   };
   const ran = await file([]);
@@ -573,4 +583,118 @@ Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
   );
   assertEquals(res.dataHandles.map((h) => h.name), ["job-w1"]);
   assertEquals(saved["job-w1"].urgent, false);
+});
+
+Deno.test("queue.add rejects fileAs.record longer than 64 characters and rename_record fixes an existing job", async () => {
+  const longName = "np-" + "a".repeat(64);
+  const existing = job("np-1", {
+    site: "newspapers-com",
+    method: "download",
+    arguments: { id: "249905180", by: "test" },
+    fileAs: {
+      record: longName,
+      title: "Test",
+      category: "article",
+      legibility: "handwritten",
+      visibility: "private",
+    },
+  });
+  const saved: Record<string, Record<string, unknown>> = {};
+  const context = {
+    definition: { name: "queue" },
+    globalArgs: {},
+    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('"job"') ? [item("queue", "job", existing, "queue")] : [],
+      ),
+  } as unknown as Context;
+
+  await assertRejects(
+    () =>
+      queue.methods.add.execute(
+        {
+          by: "test",
+          jobs: [{
+            site: "newspapers-com",
+            method: "download",
+            arguments: { id: "999" },
+            urgent: false,
+            fileAs: {
+              record: longName,
+              title: "Test",
+              category: "article",
+              legibility: "handwritten",
+              visibility: "private",
+            },
+          }],
+        },
+        context,
+      ),
+    Error,
+    "at most 64",
+  );
+
+  const renamed = await queue.methods.rename_record.execute(
+    { id: "np-1", record: "np-short-name-249905180" },
+    context,
+  );
+  assertEquals(renamed.dataHandles.map((h) => h.name), ["job-np-1"]);
+  assertEquals(
+    (saved["job-np-1"].fileAs as Record<string, unknown>).record,
+    "np-short-name-249905180",
+  );
+});
+
+Deno.test("desk.run_errands records a filing error instead of crashing when runModel throws", async () => {
+  const saved: Record<string, Record<string, unknown>> = {};
+  const bad = job("bad-1", {
+    site: "newspapers-com",
+    method: "download",
+    arguments: { id: "249905180", by: "test" },
+    fileAs: {
+      record: "np-" + "x".repeat(64),
+      title: "Test",
+      category: "article",
+      legibility: "handwritten",
+      visibility: "private",
+    },
+  });
+  const context = {
+    definition: { name: "desk" },
+    globalArgs: {},
+    readResource: () => Promise.resolve(null),
+    readModelData: () => Promise.resolve([]),
+    writeResource: (_: string, name: string, data: Record<string, unknown>) => {
+      saved[name] = data;
+      return Promise.resolve({ name });
+    },
+    queryData: (q: string) =>
+      Promise.resolve(
+        q.includes('"job"')
+          ? [item("queue", "job", bad, "queue")]
+          : q.includes('"state"')
+          ? [item("runner-newspapers-com", "state", state("bad-1"), "runner")]
+          : [],
+      ),
+    runModel: () =>
+      Promise.reject(
+        new Error("Definition name must be at most 64 characters."),
+      ),
+  } as unknown as Context;
+
+  await desk.methods.run_errands.execute(
+    {},
+    context as unknown as Parameters<
+      typeof desk.methods.run_errands.execute
+    >[1],
+  );
+  assertEquals(
+    saved["filing-bad-1"].error,
+    "Definition name must be at most 64 characters.",
+  );
+  assertEquals(saved["filing-bad-1"].tries, 1);
 });

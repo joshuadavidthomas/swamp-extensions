@@ -130,13 +130,17 @@ async function file<G>(
   const { record: name, read, mayBeAbout, ...citation } = job.fileAs!;
   const id = String(job.arguments.id);
   const run = async (method: string, args: Record<string, unknown>) => {
-    const result = await context.runModel({
-      modelType: "@josh/genealogy/record",
-      name,
-      method,
-      arguments: args,
-    });
-    return result.ok ? null : result.error.message;
+    try {
+      const result = await context.runModel({
+        modelType: "@josh/genealogy/record",
+        name,
+        method,
+        arguments: args,
+      });
+      return result.ok ? null : result.error.message;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
   };
   if (!one(record, "citation")) {
     const url = citation.url ?? (await context.readModelData(job.site))
@@ -169,7 +173,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.25.1",
+  version: "2026.12.26.2",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,

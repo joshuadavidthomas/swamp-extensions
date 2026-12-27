@@ -32,6 +32,14 @@ const Reprioritize = z.object({
   ids: z.array(z.string().min(1)).min(1).describe("Waiting job IDs to update"),
   urgent: z.boolean().describe("Set urgent flag on those waiting jobs"),
 });
+const RenameRecord = z.object({
+  id: z.string().min(1).describe(
+    "Job ID whose fileAs.record name should change",
+  ),
+  record: z.string().max(64).regex(/^[a-z0-9][a-z0-9-]*$/).describe(
+    "New record name (at most 64 characters)",
+  ),
+});
 const Board = z.object({
   waiting: z.number(),
   done: z.number(),
@@ -53,7 +61,7 @@ const Board = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.26.1",
+  version: "2026.12.26.2",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),
@@ -101,6 +109,12 @@ export const behavior = {
           }
           if (fileAs && method !== "download") {
             problems.push(`${site} ${method}: only a download can be filed.`);
+            continue;
+          }
+          if (fileAs && fileAs.record.length > 64) {
+            problems.push(
+              `${site} ${method}: record name "${fileAs.record}" is ${fileAs.record.length} characters (at most 64).`,
+            );
             continue;
           }
           const what = parsed.data as Record<string, unknown>;
@@ -167,6 +181,32 @@ export const behavior = {
           );
         }
         return { dataHandles: handles };
+      },
+    },
+    rename_record: {
+      kind: "update",
+      description:
+        "Rename fileAs.record on a queued or finished download (e.g. to fix an overlong slug before filing)",
+      arguments: RenameRecord,
+      execute: async (
+        args: z.infer<typeof RenameRecord>,
+        context: Context,
+      ) => {
+        const known = await loadJobs(context);
+        const before = known.find((j) => j.id === args.id);
+        if (!before) throw new Error(`Job not found: ${args.id}`);
+        if (!before.fileAs) {
+          throw new Error(`Job ${args.id} has no fileAs record.`);
+        }
+        if (before.fileAs.record === args.record) return { dataHandles: [] };
+        return {
+          dataHandles: [
+            await context.writeResource("job", `job-${args.id}`, {
+              ...before,
+              fileAs: { ...before.fileAs, record: args.record },
+            }),
+          ],
+        };
       },
     },
     status: {
