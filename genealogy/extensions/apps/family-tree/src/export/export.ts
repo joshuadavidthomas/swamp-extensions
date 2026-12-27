@@ -99,7 +99,9 @@ export function buildExport(
   rootId = view.proband,
 ): Export {
   const family = buildFamily(view, rootId);
-  const ancestors = [...family.whereIs.keys()];
+  const ancestors = [...family.whereIs.keys()].filter((id) =>
+    family.whereIs.get(id)![0].number !== null
+  );
   const leftOut: Record<Why, number> = { living: 0, private: 0, unclear: 0 };
 
   const summary = (id: string): Profile | null => {
@@ -230,9 +232,9 @@ export function buildExport(
       ...audience === "family"
         ? { living: known?.living, shareable: known?.shareable }
         : {},
-      numbers: [...new Set(places.map((p) => p.number))],
+      numbers: [...new Set(places.map((p) => p.number!))],
       generation: places[0]?.generation ?? null,
-      relation: places[0] ? relationOf(places[0].number) : "",
+      relation: places[0] ? relationOf(places[0].number!) : "",
       link: places[0]?.state ? STATE_WORDS[places[0].state] : "",
       events,
       story: clean(saved.map((p) => p.story).filter(Boolean).join("\n\n")),

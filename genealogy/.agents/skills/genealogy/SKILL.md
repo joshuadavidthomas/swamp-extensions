@@ -274,8 +274,13 @@ the judges can't put it back.
 
 - Follow `references/standards.md`: the Genealogical Proof Standard, and how to weigh a
   source, who gave the information, and what it proves.
-- Research runs backward only: from a person to their parents. Children are listed
-  from their parents' own records and not followed forward.
+- Research runs backward only, from a person to their parents. Never follow a
+  collateral line forward or add relatives to the research queue on that basis.
+- Save every child, sibling and spouse named in a parent's settled records. Check
+  existing IDs first and use `person draft` for anyone missing. Link each profile
+  with the draft `father`, `mother` or `spouse` claims the record supports and cite
+  it on each claim. Set `"living":true` and `"visibility":"private"` for anyone
+  living or potentially living.
 - Say what the records show and what they don't. Never round "probable" up.
 - Public trees and indexes are clues. The original record, read, is evidence.
 - Keep living people's details out of searches and out of your replies.

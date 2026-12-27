@@ -353,6 +353,7 @@ test("an export holds the line of whoever the tree starts from", () => {
   expect(ids()).toEqual(["ada", "hugh"]);
   expect(ids("ben")).toEqual(["ben", "olive"]);
   expect(ids("una")).toEqual(["una", "hugh"]);
+  expect(ids("hugh")).toEqual(["hugh"]);
   const { tree, json, csv, names } = made("ben");
   expect(tree.links.map((l) => [l.child, l.parent])).toEqual([["ben", "olive"]]);
   expect(tree.records.map((r) => r.id)).toEqual(["olive-stone"]);

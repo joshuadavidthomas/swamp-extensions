@@ -7,6 +7,7 @@ import {
   lineBelow,
   linkNote,
   linkState,
+  relationAt,
   relationOf,
   rootFor,
   rootsOf,
@@ -154,17 +155,78 @@ test("relations by number", () => {
 });
 
 test("someone in another tree isn't called unlinked", () => {
-  const family = buildFamily(viewOf(
-    "me",
-    ["me", "wife", "dad", "sister", "stray", "gone"].map((id) => person(id)),
-    [
-      link("me", "spouse", "wife"),
-      link("me", "father", "dad"),
-      link("sister", "father", "dad"),
-      link("me", "father", "gone", { status: "set_aside" }),
-    ],
-  ), "wife");
+  const family = buildFamily(
+    viewOf(
+      "me",
+      ["me", "wife", "dad", "sister", "stray", "gone"].map((id) => person(id)),
+      [
+        link("me", "spouse", "wife"),
+        link("me", "father", "dad"),
+        link("sister", "father", "dad"),
+        link("me", "father", "gone", { status: "set_aside" }),
+      ],
+    ),
+    "wife",
+  );
   const ids = (roots: string[]) => unlinked(family, roots).map((p) => p.id);
   expect(ids(["wife"])).toEqual(["gone", "stray"]);
   expect(ids(["wife", "stray"])).toEqual(["gone"]);
+});
+
+test("children use the surest claim across aliases and never get ancestor numbers", () => {
+  const family = buildFamily(viewOf(
+    "a",
+    [
+      ...["a", "b", "c", "d", "e"].map((id) => person(id)),
+      person("old-a", { sameAs: "a" }),
+      person("old-b", { sameAs: "b" }),
+    ],
+    [
+      link("old-b", "father", "a"),
+      link("b", "father", "old-a", APPROVED),
+      link("b", "mother", "a"),
+      link("c", "mother", "old-b", { status: "ready", confidence: "probable" }),
+      link("d", "father", "c", { ...APPROVED, approvedBy: "panel" }),
+      link("e", "mother", "a", { status: "set_aside" }),
+    ],
+  ));
+  const [b] = family.root.children;
+  const [c] = b.children;
+  const [d] = c.children;
+  expect(family.root.children.length).toBe(1);
+  expect(family.places.size).toBe(4);
+  expect([b.person, b.state, b.settled]).toEqual(["b", "owner", true]);
+  expect([c.state, c.settled]).toEqual(["probable", false]);
+  expect([d.state, d.settled]).toEqual(["judges", false]);
+  expect([b, c, d].map(relationAt)).toEqual([
+    "Child",
+    "Grandchild",
+    "Great-grandchild",
+  ]);
+  expect([b, c, d].map((p) => p.number)).toEqual([null, null, null]);
+  expect(family.whereIs.get("d")?.[0]).toBe(d);
+  expect(lineBelow(family, d.key)).toEqual([c.key, b.key, family.root.key]);
+  expect(search(family, "#null")).toEqual([]);
+});
+
+test("looping and converging draft lines show each descendant once", () => {
+  const family = buildFamily(viewOf(
+    "a",
+    "abcd".split("").map((id) => person(id)),
+    [
+      link("a", "father", "a"),
+      link("b", "father", "a"),
+      link("c", "father", "a"),
+      link("d", "mother", "b"),
+      link("d", "father", "c"),
+      link("b", "mother", "d"),
+    ],
+  ));
+  expect([...family.places.values()].map((p) => p.person)).toEqual([
+    "a",
+    "b",
+    "c",
+    "d",
+  ]);
+  expect(family.whereIs.get("d")![0].children).toEqual([]);
 });

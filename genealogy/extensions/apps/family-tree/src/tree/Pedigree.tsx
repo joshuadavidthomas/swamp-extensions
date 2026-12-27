@@ -8,13 +8,13 @@ import {
 import { select } from "d3-selection";
 import { interpolateZoom } from "d3-interpolate";
 import { zoom, zoomIdentity, type ZoomTransform } from "d3-zoom";
+import type { LinkTo } from "../routes.ts";
 import { STATES } from "../ui/marks.tsx";
 import { Card } from "./Card.tsx";
-import { CARD, connector, type Layout, type Placed } from "./layout.ts";
+import { CARD, connector, frame, type Layout, type Placed } from "./layout.ts";
 import type { Family, Place } from "./pedigree.ts";
 
 const RANGE: [number, number] = [0.08, 2];
-const MARGIN = 28;
 
 export type PedigreeHandle = {
   zoomBy: (factor: number) => void;
@@ -26,7 +26,18 @@ export type PedigreeHandle = {
 const left = new Map<string, ZoomTransform>();
 
 export function Pedigree(
-  { layout, family, person, dims, scansOf, covered, onOpen, onFold, ref }: {
+  {
+    layout,
+    family,
+    person,
+    dims,
+    scansOf,
+    covered,
+    linkTo,
+    onOpen,
+    onFold,
+    ref,
+  }: {
     layout: Layout;
     family: Family;
     person: string | null;
@@ -35,7 +46,8 @@ export function Pedigree(
     /** Pixels of the right edge under the person panel. */
     covered: number;
     onOpen: (person: string) => void;
-    onFold: (key: string) => void;
+    linkTo: LinkTo;
+    onFold: (key: string, open: boolean) => void;
     ref: React.Ref<PedigreeHandle>;
   },
 ) {
@@ -108,23 +120,9 @@ export function Pedigree(
     const element = box.current;
     if (!element || element.clientWidth === 0) return;
     const [w, h] = [element.clientWidth - covered, element.clientHeight];
-    const k = Math.min(
-      1,
-      Math.max(
-        RANGE[0],
-        Math.min(
-          (w - MARGIN * 2) / layout.width,
-          (h - MARGIN * 2) / layout.height,
-        ),
-      ),
-    );
-    moveTo(
-      zoomIdentity.translate(
-        Math.max(MARGIN, (w - layout.width * k) / 2),
-        (h - layout.height * k) / 2 - layout.top * k,
-      ).scale(k),
-      smooth,
-    );
+    const { x, y, k } = frame(layout, w, h, true);
+    behavior.current.scaleExtent([Math.min(RANGE[0], k), RANGE[1]]);
+    moveTo(zoomIdentity.translate(x, y).scale(k), smooth);
   }, [covered, layout, moveTo]);
 
   const show = useCallback((key: string, always = false) => {
@@ -149,7 +147,8 @@ export function Pedigree(
     zoomBy: (factor) => {
       const t = left.get(root) ?? zoomIdentity;
       const element = box.current!;
-      const k = Math.min(RANGE[1], Math.max(RANGE[0], t.k * factor));
+      const [min, max] = behavior.current.scaleExtent();
+      const k = Math.min(max, Math.max(min, t.k * factor));
       const [x, y] = [
         (element.clientWidth - covered) / 2,
         element.clientHeight / 2,
@@ -169,17 +168,15 @@ export function Pedigree(
       if (looked.current || element.clientWidth === 0) return;
       looked.current = true;
       const h = element.clientHeight;
-      const k = Math.min(1, Math.max(0.62, (h - MARGIN * 2) / layout.height));
-      moveTo(
-        zoomIdentity.translate(MARGIN, h / 2 - (CARD.height / 2) * k).scale(k),
-        false,
-      );
+      const w = element.clientWidth - covered;
+      const { x, y, k } = frame(layout, w, h, false);
+      moveTo(zoomIdentity.translate(x, y).scale(k), false);
     };
     first();
     const observer = new ResizeObserver(first);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [layout.height, moveTo]);
+  }, [covered, layout, moveTo]);
 
   const focus = useCallback((key: string) => {
     // The browser scrolls to what has focus, which would fight the panning.
@@ -231,6 +228,7 @@ export function Pedigree(
             scans={scansOf(card.place.person)}
             selected={card.place.person === person}
             dimmed={dims(card.place)}
+            linkTo={linkTo}
             onOpen={onOpen}
             onFold={onFold}
             onFocus={focus}

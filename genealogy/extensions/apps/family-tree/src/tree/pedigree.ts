@@ -39,8 +39,8 @@ export function linkNote(claim: ViewClaim): string {
 /** One spot in the pedigree. A person can fill more than one. */
 export type Place = {
   key: string;
-  /** Ahnentafel number: father 2n, mother 2n+1. */
-  number: string;
+  /** Ahnentafel number (father 2n, mother 2n+1), null for descendants. */
+  number: string | null;
   generation: number;
   person: string;
   via: ViewClaim | null;
@@ -49,7 +49,8 @@ export type Place = {
   settled: boolean;
   /** How many people are suggested for this spot. */
   candidates: number;
-  child: string | null;
+  towardRoot: string | null;
+  children: Place[];
   parents: Place[];
 };
 
@@ -60,6 +61,7 @@ export type Family = {
   whereIs: Map<string, Place[]>;
   people: Map<string, ViewPerson>;
   claims: Map<string, ViewClaim>;
+  byParent: Map<string, ViewClaim[]>;
   deadEnds: Map<string, DeadEnd>;
   /** The one ID someone goes by. */
   idOf: (id: string) => string;
@@ -89,11 +91,16 @@ export function buildFamily(view: View, rootId = view.proband): Family {
   const people = new Map(view.people.map((p) => [p.id, p]));
   const idOf = (id: string) => people.get(id)?.sameAs ?? id;
   const links = new Map<string, ViewClaim[]>();
+  const byParent = new Map<string, ViewClaim[]>();
   for (const claim of view.claims) {
     const parent = claim.kind === "father" || claim.kind === "mother";
     if (!parent || !claim.object || claim.status === "set_aside") continue;
     const child = idOf(claim.subject);
     links.set(child, [...links.get(child) ?? [], claim]);
+    const id = idOf(claim.object);
+    const children = byParent.get(id) ?? [];
+    children.push(claim);
+    byParent.set(id, children);
   }
   const rank = (c: ViewClaim) =>
     (c.kind === "mother" ? 10 : 0) + ORDER.indexOf(linkState(c));
@@ -116,13 +123,18 @@ export function buildFamily(view: View, rootId = view.proband): Family {
     state: null,
     settled: true,
     candidates: 1,
-    child: null,
+    towardRoot: null,
+    children: [],
     parents: [],
   });
   const queue = [root];
   for (const place of queue) {
     const line = new Set<string>();
-    for (let p: Place | undefined = place; p; p = places.get(p.child ?? "")) {
+    for (
+      let p: Place | undefined = place;
+      p;
+      p = places.get(p.towardRoot ?? "")
+    ) {
       line.add(p.person);
     }
     const claims = [...links.get(place.person) ?? []]
@@ -139,7 +151,7 @@ export function buildFamily(view: View, rootId = view.proband): Family {
       const parent = add({
         key: `${place.key}/${via.claim}`,
         number: String(
-          BigInt(place.number) * 2n + (via.kind === "mother" ? 1n : 0n),
+          BigInt(place.number!) * 2n + (via.kind === "mother" ? 1n : 0n),
         ),
         generation: place.generation + 1,
         person,
@@ -149,14 +161,47 @@ export function buildFamily(view: View, rootId = view.proband): Family {
         candidates: new Set(
           claims.filter((c) => c.kind === via.kind).map((c) => idOf(c.object!)),
         ).size,
-        child: place.key,
+        towardRoot: place.key,
+        children: [],
         parents: [],
       });
       place.parents.push(parent);
       queue.push(parent);
     }
   }
+  // Traverse outward once per child, nearest generation first. A loop through
+  // the root or one of its ancestors must never turn them into a descendant.
+  const descendants = [root];
+  for (const place of descendants) {
+    const claims = childrenOf({ byParent }, place.person);
+    for (
+      const via of [...claims].sort((a, b) =>
+        ORDER.indexOf(linkState(a)) - ORDER.indexOf(linkState(b))
+      )
+    ) {
+      if (places.size >= MOST_PLACES) break;
+      const person = idOf(via.subject);
+      if (whereIs.has(person)) continue;
+      const state = linkState(via);
+      const child = add({
+        key: `child/${person}`,
+        number: null,
+        generation: place.generation + 1,
+        person,
+        via,
+        state,
+        settled: place.settled && isSettled(state),
+        candidates: 1,
+        towardRoot: place.key,
+        children: [],
+        parents: [],
+      });
+      place.children.push(child);
+      descendants.push(child);
+    }
+  }
   return {
+    byParent,
     root,
     places,
     whereIs,
@@ -195,15 +240,25 @@ export const nameOf = (family: Family, id: string) =>
 /** Keys of everyone between a place and the start, so that it can be shown. */
 export function lineBelow(family: Family, key: string): string[] {
   const line: string[] = [];
-  let at = family.places.get(key)?.child ?? null;
+  let at = family.places.get(key)?.towardRoot ?? null;
   while (at) {
     line.push(at);
-    at = family.places.get(at)?.child ?? null;
+    at = family.places.get(at)?.towardRoot ?? null;
   }
   return line;
 }
 
 const ordinal = (n: number) => (n > 1 ? `${n}× ` : "");
+export function relationAt(place: Place): string {
+  if (place.number !== null) return relationOf(place.number);
+  const depth = place.generation - 1;
+  if (depth === 1) return "Child";
+  if (depth === 2) return "Grandchild";
+  return depth === 3
+    ? "Great-grandchild"
+    : `${ordinal(depth - 2)}great-grandchild`;
+}
+
 /** "Great-grandmother (father's mother's mother)". */
 export function relationOf(number: string): string {
   const steps = BigInt(number).toString(2).slice(1);
@@ -237,7 +292,9 @@ export function search(family: Family, text: string, most = 30): ViewPerson[] {
         person.born?.date,
         person.died?.date,
         ...person.places,
-        ...(family.whereIs.get(person.id) ?? []).map((p) => `#${p.number}`),
+        ...(family.whereIs.get(person.id) ?? []).flatMap((p) =>
+          p.number ? [`#${p.number}`] : []
+        ),
       ].join(" "),
     );
     const story = plain(person.story);
@@ -277,11 +334,15 @@ export function claimsAbout(family: Family, person: string): ViewClaim[] {
       : isThem(c.subject) || isThem(c.object)
   );
 }
-export const childrenOf = (family: Family, person: string): ViewClaim[] =>
-  [...family.claims.values()].filter((c) =>
-    (c.kind === "father" || c.kind === "mother") && !!c.object &&
-    family.idOf(c.object) === person && c.status !== "set_aside"
-  );
-export const idsOf = (family: Family, person: string): string[] =>
-  [person, ...[...family.people.values()]
-    .filter((p) => p.sameAs === person).map((p) => p.id)];
+export const childrenOf = (
+  family: Pick<Family, "byParent">,
+  person: string,
+): ViewClaim[] => family.byParent.get(person) ?? [];
+export const idsOf = (
+  family: Family,
+  person: string,
+): string[] => [
+  person,
+  ...[...family.people.values()]
+    .filter((p) => p.sameAs === person).map((p) => p.id),
+];

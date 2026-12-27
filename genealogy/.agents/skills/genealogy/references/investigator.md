@@ -133,7 +133,8 @@ mistake, and then give everything worth keeping: another agent may have added it
   1845`. Words that aren't a date are refused unless you mark them:
   `{"raw":"1913 or 1915","kind":"phrase"}`. Never make a date more exact than the record.
 - Their children, as `"type":"other","label":"child"`, from this person's own records.
-  They help tell two people of the same name apart.
+  These events help tell two people of the same name apart. Save the linked
+  profiles and claims below as well.
 - Who else was at an event, in `participants`, each with a `role`: a `person` ID, or a
   `nameRef` such as `will-1820#m2` when you don't know who it is. It proves nothing,
   so a parent still needs a claim.
@@ -141,9 +142,19 @@ mistake, and then give everything worth keeping: another agent may have added it
   about several people, is `chronicle write chronicle`.
 - What would settle a missing parent, with `question add_to_get`.
 
-**Work backward only.** Don't research a child, brother, sister or cousin for
-their own sake. Open their record only when it could name this person's parents,
-and cite it for that.
+**Link the family on the page.** For every child, sibling and spouse named in a
+parent's settled records, check for an existing person ID first. Reuse it or
+save a profile with `person draft`. Set `"living":true` and `"visibility":"private"`
+for anyone living or potentially living.
+
+Use `claim propose` for the draft `father`, `mother` or `spouse` links the record
+supports. Link siblings through their documented shared parent. Never assume a
+second parent or a marriage. Use `claim cite` to cite the settled record on each
+claim, including links already on file.
+
+**Work backward only.** Don't follow these relatives or cousins forward, open
+new questions about their lines or add them to `probands`. Open a collateral's
+record only when it could name your target person's parents, and cite it for that.
 
 **Enslaved people** are named in wills, inventories, deeds, tax lists and court
 papers. List every one with `record list_names`, role `enslaved`, and put age,

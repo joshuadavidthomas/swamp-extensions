@@ -6,11 +6,17 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@swamp-club/ui";
+import type { LinkTo } from "../routes.ts";
+import { TreeLink } from "./TreeLink.tsx";
 import { lifespan } from "../ui/text.ts";
-import { type Family, relationOf, search } from "./pedigree.ts";
+import { type Family, relationAt, search } from "./pedigree.ts";
 
 export function SearchBox(
-  { family, onPick }: { family: Family; onPick: (person: string) => void },
+  { family, linkTo, onPick }: {
+    family: Family;
+    linkTo: LinkTo;
+    onPick: (person: string) => void;
+  },
 ) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -39,6 +45,7 @@ export function SearchBox(
           ref={input}
           role="combobox"
           aria-label="Find a person"
+          aria-haspopup="grid"
           aria-expanded={showing}
           aria-controls="found-people"
           aria-activedescendant={showing && found[at]
@@ -81,13 +88,13 @@ export function SearchBox(
       {showing && (
         <ul
           id="found-people"
-          role="listbox"
+          role="grid"
           aria-label="People found"
           className="absolute inset-x-0 top-full z-30 mt-1 max-h-[min(24rem,60dvh)] overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg"
         >
           {found.length === 0 && (
-            <li className="px-3 py-2 text-sm text-muted-foreground">
-              Nobody found
+            <li role="row" className="px-3 py-2 text-sm text-muted-foreground">
+              <span role="gridcell">Nobody found</span>
             </li>
           )}
           {found.map((person, i) => {
@@ -96,20 +103,41 @@ export function SearchBox(
               <li
                 key={person.id}
                 id={`found-${person.id}`}
-                role="option"
+                role="row"
                 aria-selected={i === at}
-                className="cursor-pointer rounded-sm px-3 py-2 text-sm aria-selected:bg-accent"
+                className="flex items-center gap-1 rounded-sm px-1 text-sm focus-within:bg-accent aria-selected:bg-accent"
                 // Before blur closes the list.
                 onPointerDown={(e) => e.preventDefault()}
                 onPointerMove={() => setAt(i)}
-                onClick={() => pick(person.id)}
               >
-                <span className="font-semibold">{person.name}</span>{" "}
-                <span className="text-muted-foreground">{lifespan(person)}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {place ? relationOf(place.number) : "Not in this tree"}
-                  {person.born?.place && `, ${person.born.place}`}
-                </span>
+                <div role="gridcell" className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    className="w-full cursor-pointer rounded-sm px-2 py-2 text-left"
+                    onClick={() => pick(person.id)}
+                  >
+                    <span className="font-semibold">{person.name}</span>{" "}
+                    <span className="text-muted-foreground">
+                      {lifespan(person)}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {place ? relationAt(place) : "Not in this tree"}
+                      {person.born?.place && `, ${person.born.place}`}
+                    </span>
+                  </button>
+                </div>
+                <div role="gridcell">
+                  <TreeLink
+                    name={person.name}
+                    to={linkTo({ page: "tree", root: person.id })}
+                    onPick={() => {
+                      setOpen(false);
+                      input.current?.blur();
+                    }}
+                  >
+                    Tree
+                  </TreeLink>
+                </div>
               </li>
             );
           })}

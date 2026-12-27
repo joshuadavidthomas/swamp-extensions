@@ -19,15 +19,55 @@ import {
 import type { View } from "../data/view.ts";
 import { Legend } from "../ui/marks.tsx";
 import { type Filter, FILTERS, passes } from "./filter.ts";
-import { layOut } from "./layout.ts";
+import { foldKey, initiallyOpen, type IsOpen, layOut } from "./layout.ts";
 import { Outline } from "./Outline.tsx";
 import { Pedigree, type PedigreeHandle } from "./Pedigree.tsx";
-import { type Family, lineBelow, type Place, rootsOf } from "./pedigree.ts";
+import {
+  type Family,
+  lineBelow,
+  nameOf,
+  type Place,
+  rootsOf,
+} from "./pedigree.ts";
 import type { LinkTo } from "../routes.ts";
 import { SearchBox } from "./SearchBox.tsx";
+import { siblingsOf, spousesOf } from "./relatives.ts";
+import { TreeLink } from "./TreeLink.tsx";
 
-/** Generations shown before anyone unfolds more. */
-const FIRST_LOOK = 5;
+function FamilyStrip({ family, linkTo }: { family: Family; linkTo: LinkTo }) {
+  const root = family.root.person;
+  const groups = useMemo(() => [
+    { title: "Spouses", people: spousesOf(family, root) },
+    { title: "Siblings", people: siblingsOf(family, root) },
+  ], [family, root]);
+  if (groups.every((g) => !g.people.length)) return null;
+  return (
+    <nav
+      aria-label={`Family of ${nameOf(family, root)}`}
+      className="flex shrink-0 items-center gap-5 overflow-x-auto border-b bg-card px-3 py-1.5"
+    >
+      {groups.map(({ title, people }) =>
+        people.length > 0 && (
+          <div key={title} className="flex shrink-0 items-center gap-1.5">
+            <span className="mr-1 text-xs font-medium text-muted-foreground">
+              {title}
+            </span>
+            {people.map(({ person }) => (
+              <TreeLink
+                key={person}
+                name={nameOf(family, person)}
+                to={linkTo({ page: "tree", root: person })}
+                className="rounded-full border bg-background px-2.5 text-foreground [&>svg]:size-3.5 [&>svg]:text-muted-foreground"
+              >
+                {nameOf(family, person)}
+              </TreeLink>
+            ))}
+          </div>
+        )
+      )}
+    </nav>
+  );
+}
 
 export type Folds = Map<string, boolean>;
 
@@ -48,10 +88,10 @@ export function TreePage(
   const [filter, setFilter] = useState<Filter>("");
   const [match, setMatch] = useState(-1);
 
-  const isOpen = useCallback(
-    (place: Place) =>
-      place.parents.length > 0 &&
-      (folds.get(place.key) ?? place.generation < FIRST_LOOK),
+  const isOpen = useCallback<IsOpen>(
+    (place, side) =>
+      place[side].length > 0 &&
+      (folds.get(foldKey(place, side)) ?? initiallyOpen(place, side)),
     [folds],
   );
   const layout = useMemo(() => layOut(family.root, isOpen), [family, isOpen]);
@@ -61,9 +101,13 @@ export function TreePage(
   );
   const reveal = useCallback((key: string, always = false) => {
     setFolds((was) => {
-      const line = lineBelow(family, key).filter((k) => {
+      const side = family.places.get(key)?.number === null
+        ? "children"
+        : "parents";
+      const line = lineBelow(family, key).flatMap((k) => {
         const place = family.places.get(k)!;
-        return !(was.get(k) ?? place.generation < FIRST_LOOK);
+        const branch = foldKey(place, side);
+        return (was.get(branch) ?? initiallyOpen(place, side)) ? [] : [branch];
       });
       if (line.length === 0) return was;
       const next = new Map(was);
@@ -74,7 +118,9 @@ export function TreePage(
   }, [family, setFolds]);
   // Only once the unfolded branch has been laid out is there a card to go to.
   useEffect(() => {
-    if (!wanted || !layout.cards.some((c) => c.place.key === wanted.key)) return;
+    if (!wanted || !layout.cards.some((c) => c.place.key === wanted.key)) {
+      return;
+    }
     canvas.current?.show(wanted.key, wanted.always);
     setWanted(null);
   }, [wanted, layout]);
@@ -131,24 +177,25 @@ export function TreePage(
   }, [view, family]);
   const roots = useMemo(() => rootsOf(view), [view]);
   const scansOf = useCallback((id: string) => scans.get(id) ?? 0, [scans]);
-  const onFold = useCallback((key: string) => {
-    const place = family.places.get(key)!;
-    setFolds((was) =>
-      new Map(was).set(key, !(was.get(key) ?? place.generation < FIRST_LOOK))
-    );
-  }, [family, setFolds]);
+  const onFold = useCallback((key: string, open: boolean) => {
+    setFolds((was) => new Map(was).set(key, open));
+  }, [setFolds]);
 
-  const foldAll = (open: boolean) =>
-    setFolds(
-      open
-        ? new Map([...family.places.keys()].map((key) => [key, true]))
-        : new Map(),
-    );
+  const foldAll = (open: boolean) => {
+    const next: Folds = new Map();
+    if (open) {
+      for (const place of family.places.values()) {
+        if (place.parents.length) next.set(foldKey(place, "parents"), true);
+        if (place.children.length) next.set(foldKey(place, "children"), true);
+      }
+    }
+    setFolds(next);
+  };
 
   return (
     <div className="flex size-full flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b bg-background px-3 py-2">
-        <SearchBox family={family} onPick={onOpen} />
+        <SearchBox family={family} linkTo={linkTo} onPick={onOpen} />
         <NativeSelect
           aria-label="Pick out people"
           value={filter}
@@ -202,8 +249,8 @@ export function TreePage(
             variant="ghost"
             size="sm"
             onClick={() => foldAll(false)}
-            aria-label={`Fold all but ${FIRST_LOOK} generations`}
-            title={`Fold after generation ${FIRST_LOOK}`}
+            aria-label="Fold to the starting generations"
+            title="Show the first five generations and two generations of descendants"
           >
             <FoldHorizontal aria-hidden />
             <span className="hidden lg:inline">Fold</span>
@@ -224,6 +271,7 @@ export function TreePage(
           </Popover>
         </div>
       </div>
+      <FamilyStrip family={family} linkTo={linkTo} />
       <div className="relative min-h-0 flex-1">
         {outline
           ? (
@@ -246,6 +294,7 @@ export function TreePage(
                 person={person}
                 dims={dims}
                 scansOf={scansOf}
+                linkTo={linkTo}
                 covered={covered}
                 onOpen={onOpen}
                 onFold={onFold}

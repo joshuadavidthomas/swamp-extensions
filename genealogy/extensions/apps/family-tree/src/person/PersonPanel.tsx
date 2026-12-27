@@ -28,7 +28,7 @@ import {
   type Family,
   idsOf,
   nameOf,
-  relationOf,
+  relationAt,
 } from "../tree/pedigree.ts";
 import { siblingsOf, spousesOf } from "../tree/relatives.ts";
 import { Fold } from "../ui/Fold.tsx";
@@ -191,10 +191,12 @@ export function PersonPanel(
           )}
           {places.slice(0, 6).map((p) => (
             <p key={p.key}>
-              {relationOf(p.number)}{" "}
-              <span className="text-muted-foreground">
-                (number {p.number}, generation {p.generation})
-              </span>
+              {relationAt(p)}{" "}
+              {p.number && (
+                <span className="text-muted-foreground">
+                  (number {p.number}, generation {p.generation})
+                </span>
+              )}
               {!p.settled && p.via && (
                 <span className="block text-muted-foreground">
                   Not settled: a link between here and the start is probable or
