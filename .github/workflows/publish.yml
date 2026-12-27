@@ -65,6 +65,9 @@ jobs:
     permissions:
       contents: read
     uses: $/.github/workflows/test.yml
+    secrets:
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
     with:
       extensions: ${{ needs.detect.outputs.deno_extensions }}
       apps: ${{ needs.detect.outputs.app_extensions }}
