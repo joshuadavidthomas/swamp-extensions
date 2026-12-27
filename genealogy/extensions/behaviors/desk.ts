@@ -14,11 +14,7 @@ import {
 import { loadFile, Review, reviewLists } from "./_lib/file.ts";
 import { DeskSettings } from "./_lib/desk_settings.ts";
 import { openHandouts } from "./_lib/handouts.ts";
-import {
-  completedSearch,
-  loadSearches,
-  savedSearches,
-} from "./_lib/history.ts";
+import { completedSearch, loadSearches } from "./_lib/history.ts";
 import {
   Investigation,
   isUncollected,
@@ -499,14 +495,11 @@ export const behavior = {
         const active = (await query(context, "question")).filter((d) =>
           d.specName === "investigation" && !d.attributes.stopped
         );
-        const searches = active.length ? await savedSearches(context) : [];
         const waiting = [];
         for (const d of active) {
           const i = Investigation.parse(d.attributes);
           if (i.round >= i.maxRounds) continue;
-          if (
-            await wakeCandidate(context, d.modelName, i, jobs, states, searches)
-          ) {
+          if (await wakeCandidate(context, d.modelName, i, jobs, states)) {
             waiting.push(d);
           }
         }

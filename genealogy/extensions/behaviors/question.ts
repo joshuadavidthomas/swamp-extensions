@@ -18,7 +18,6 @@ import {
 } from "./_lib/investigation.ts";
 import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
 import { notifierFor } from "./_lib/notifier.ts";
-import { savedSearches } from "./_lib/history.ts";
 import { loadJobs, loadStates } from "./_lib/queue_data.ts";
 import { Likely, notColdYet, RECHECK_DAYS, workLeft } from "./_lib/leads.ts";
 import { PLACES } from "./_lib/sites.ts";
@@ -425,10 +424,9 @@ export const behavior = {
           return { dataHandles: [] };
         }
         const name = context.definition.name;
-        const [jobs, states, searches] = await Promise.all([
+        const [jobs, states] = await Promise.all([
           loadJobs(context),
           loadStates(context),
-          savedSearches(context),
         ]);
         const found = await wakeCandidate(
           context,
@@ -436,7 +434,6 @@ export const behavior = {
           i,
           jobs,
           states,
-          searches,
         );
         if (!found) return { dataHandles: [] };
         const wanted = jobs.filter((j) =>

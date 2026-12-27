@@ -723,7 +723,7 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
             childThread: "child",
             mainThread: "main",
             stopped: null,
-            waitingFor: [],
+            waitingFor: ["1"],
             round: 1,
             at: minutes(-20),
             lastWake: null,
@@ -926,49 +926,54 @@ function searchDesk() {
   };
 }
 
-Deno.test("three searches spend one round when the last result arrives, with or without wait", async () => {
-  for (const explicit of [true, false]) {
-    const { saved, jobs, states, searches, messages, errands, wakes } =
-      searchDesk();
-    const ids = ["one", "two", "three"];
-    jobs.push(
-      ...ids.map((id) =>
-        job(id, { method: "search_records", site: "familysearch" })
-      ),
-    );
-    jobs.push(job("other", { method: "search", questions: ["someone-else"] }));
-    if (explicit) saved.investigation.waitingFor = ids;
-    // The site's result is visible even before the runner publishes it.
-    searches.push({
-      ...item("familysearch", "search", {
-        question: "who",
-        at: minutes(-7),
-        status: "complete",
-        total: 1,
-      }, "familysearch"),
-      name: "search-one",
-    });
-    await errands();
-    for (const id of ids) {
-      assertEquals([wakes(), messages.length, saved.investigation.round], [
-        0,
-        0,
-        1,
-      ]);
-      states.push(state(id, { result: "search-" + id }));
-      await errands();
-    }
-    await errands();
+Deno.test("three queued searches spend one round once waiting, and burn zero rounds before wait", async () => {
+  const { saved, jobs, states, searches, messages, errands, wakes } =
+    searchDesk();
+  const ids = ["one", "two", "three"];
+  jobs.push(
+    ...ids.map((id) =>
+      job(id, { method: "search_records", site: "familysearch" })
+    ),
+  );
+  jobs.push(job("other", { method: "search", questions: ["someone-else"] }));
+  // Direct searches during an active round (before question wait) must never wake.
+  searches.push({
+    ...item("familysearch", "search", {
+      question: "who",
+      at: minutes(-7),
+      status: "complete",
+      total: 1,
+    }, "familysearch"),
+    name: "search-direct",
+  });
+  await errands();
+  assertEquals([wakes(), messages.length, saved.investigation.round], [
+    0,
+    0,
+    1,
+  ]);
+
+  // Once the investigator calls wait(), all three queued searches coalesce into one round.
+  saved.investigation.waitingFor = ids;
+  for (const id of ids) {
     assertEquals([wakes(), messages.length, saved.investigation.round], [
+      0,
+      0,
       1,
-      1,
-      2,
     ]);
-    for (const id of ids) {
-      assertEquals(messages[0].includes("search-" + id), true);
-    }
-    assertEquals(saved.investigation.waitingFor, []);
+    states.push(state(id, { result: "search-" + id }));
+    await errands();
   }
+  await errands();
+  assertEquals([wakes(), messages.length, saved.investigation.round], [
+    1,
+    1,
+    2,
+  ]);
+  for (const id of ids) {
+    assertEquals(messages[0].includes("search-" + id), true);
+  }
+  assertEquals(saved.investigation.waitingFor, []);
 });
 
 Deno.test("a paused search releases finished results but never wakes on its own", async () => {
@@ -1022,7 +1027,7 @@ Deno.test("a finished download wakes through a short site hold, but not a runnab
   assertEquals(messages[0].includes("Still paused"), true);
 });
 
-Deno.test("queued and logged searches wake once without an explicit wait, keeping pending scans", async () => {
+Deno.test("active rounds never wake on direct or unawaited searches; waiting rounds coalesce queued searches and keep pending scans", async () => {
   const { saved, jobs, states, searches, messages, context, errands } =
     searchDesk();
   const add = queue.methods.add;
@@ -1038,26 +1043,11 @@ Deno.test("queued and logged searches wake once without an explicit wait, keepin
     }),
     context,
   );
-  await errands();
-  assertEquals(messages.length, 0);
+  // Active investigator has not called wait(): even completed queued or logged searches do not burn a round.
   await runner.methods.work.execute({ minutes: 0 }, {
     ...context,
     definition: { name: "runner-familysearch" },
   });
-  await errands();
-  await errands();
-  assertEquals(messages.length, 1);
-  assertEquals(messages[0].includes("search-ann"), true);
-
-  jobs.push(
-    filed("scan"),
-    job("paper", { site: "newspapers-com", method: "search" }),
-  );
-  saved.investigation.waitingFor = ["scan", "paper"];
-  states.push(state("paper"));
-  await errands();
-  assertEquals(saved.investigation.waitingFor, ["scan"]);
-  assertEquals(messages.length, 2);
   searches.push(
     item("web-archive", "search", {
       question: "who",
@@ -1068,12 +1058,22 @@ Deno.test("queued and logged searches wake once without an explicit wait, keepin
   );
   await errands();
   await errands();
-  assertEquals(messages.length, 3);
-  assertEquals(messages[2].includes("web-archive"), true);
-  saved.investigation.stopped = "Released";
+  assertEquals([messages.length, saved.investigation.round], [0, 1]);
+
+  // Once waiting on a scan and a queued search, the finished search wakes early and keeps the pending scan.
+  jobs.push(
+    filed("scan"),
+    job("paper", { site: "newspapers-com", method: "search" }),
+  );
+  saved.investigation.waitingFor = ["scan", "paper"];
+  states.push(state("paper"));
+  await errands();
+  assertEquals(saved.investigation.waitingFor, ["scan"]);
+  assertEquals([messages.length, saved.investigation.round], [1, 2]);
+  // Additional direct/logged searches while waiting on the scan never trigger another wake.
   searches[0].attributes.at = minutes(-1);
   await errands();
-  assertEquals(messages.length, 3);
+  assertEquals([messages.length, saved.investigation.round], [1, 2]);
 });
 
 Deno.test("mark_batch saves hundreds of ordinary verdicts in one site run", async () => {

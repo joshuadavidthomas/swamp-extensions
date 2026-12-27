@@ -8,7 +8,6 @@ import {
   type Job,
   type State,
 } from "./jobs.ts";
-import { completedSearch } from "./history.ts";
 import { openHandouts } from "./handouts.ts";
 import {
   currentFiling,
@@ -65,21 +64,24 @@ export const isUncollected = (i: Investigation) =>
   !i.stopped && i.lastWake?.to === "nobody" &&
   (i.waitingFor.length === 0 || !!i.lastWake.moreComing);
 
-/** A runner can publish several states at once, long after their timestamps.
- * Remember individual completions, so one wake never hides another result. */
+/**
+ * Decide whether a waiting investigator should be woken now.
+ *
+ * Only wakes when the investigator has called `question wait` (`waitingFor` is
+ * non-empty). Direct and manually logged searches run synchronously in the
+ * investigator's own turn and never trigger a wake or burn a round.
+ */
 export async function wakeCandidate<G>(
   context: Context<G>,
   name: string,
   i: Investigation,
   jobs: Job[],
   states: Map<string, State>,
-  searches: StoredRecord[],
 ) {
+  if (i.waitingFor.length === 0) return null;
   const pending: Job[] = [];
   const reported = { ...i.reportedSearches };
   const ids = new Set<string>();
-  const notes: string[] = [];
-  const queued = new Map<string, string>();
   const fresh = (key: string, at: string) =>
     at > (reported[key] ?? i.assignedAt ?? i.at);
   for (const job of jobs) {
@@ -91,30 +93,11 @@ export async function wakeCandidate<G>(
     const state = current(job, states.get(job.id));
     if (!finished(state)) pending.push(job);
     if (state?.status !== "done") continue;
-    const key = `${job.site}/${state.result}`;
-    if (state.result) queued.set(key, state.at);
-    // The site can save and report a search before the runner publishes
-    // its batch. Don't spend a second round on the same result.
-    if (
-      !i.waitingFor.includes(job.id) &&
-      (!fresh(job.id, state.at) || state.result && reported[key] >= job.at &&
-          reported[key] <= state.at)
-    ) continue;
+    if (!i.waitingFor.includes(job.id) && !fresh(job.id, state.at)) continue;
     ids.add(job.id);
     reported[job.id] = state.at;
   }
-  // Direct searches, including searches logged at web-archive, have no job.
-  for (const d of searches) {
-    if (d.attributes.question !== name || !completedSearch(d)) continue;
-    const key = `${d.modelName}/${d.name}`;
-    const at = String(d.attributes.at);
-    if (!fresh(key, at)) continue;
-    reported[key] = at;
-    if (at > (queued.get(key) ?? "")) {
-      notes.push(`- ${d.modelName} ${d.name}: ${d.attributes.total} results`);
-    }
-  }
-  const early = ids.size > 0 || notes.length > 0;
+  const early = ids.size > 0;
   if (
     !early && !jobs.some((job) =>
       i.waitingFor.includes(job.id) &&
@@ -122,9 +105,7 @@ export async function wakeCandidate<G>(
     )
   ) return null;
 
-  // A site may publish its search before the runner records completion.
-  // Wait for the whole runnable batch, including jobs added after wait().
-  // Don't acknowledge any news until the question actually spends a round.
+  // Wait for the whole runnable queued-search batch before spending a round.
   const outstanding = early
     ? pending
     : pending.filter((j) => i.waitingFor.includes(j.id));
@@ -137,7 +118,7 @@ export async function wakeCandidate<G>(
       )
     ) return null;
   }
-  return { ids, notes, reported, early };
+  return { ids, notes: [] as string[], reported, early };
 }
 
 export type Item = {
