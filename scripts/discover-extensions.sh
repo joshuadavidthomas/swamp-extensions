@@ -119,6 +119,7 @@ esac
 
 extensions_json="[]"
 deno_extensions_json="[]"
+app_extensions_json="[]"
 
 if [ "${#candidates[@]}" -gt 0 ]; then
   while IFS= read -r ext; do
@@ -137,13 +138,24 @@ if [ "${#candidates[@]}" -gt 0 ]; then
       ' "$ext/deno.json")
       deno_extensions_json=$(jq -c --argjson entry "$entry" '. + [$entry]' <<< "$deno_extensions_json")
     fi
+    if [ -d "$ext/extensions/apps" ]; then
+      while IFS= read -r app_yaml; do
+        [[ -n "$app_yaml" ]] || continue
+        app_dir=$(dirname "$app_yaml")
+        if [ -f "$app_dir/package.json" ]; then
+          app_extensions_json=$(jq -c --arg app "$app_dir" '. + [$app]' <<< "$app_extensions_json")
+        fi
+      done < <(find "$ext/extensions/apps" -mindepth 2 -maxdepth 2 -name app.yaml | LC_ALL=C sort)
+    fi
   done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u)
 fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "extensions=$extensions_json" >> "$GITHUB_OUTPUT"
   echo "deno_extensions=$deno_extensions_json" >> "$GITHUB_OUTPUT"
+  echo "app_extensions=$app_extensions_json" >> "$GITHUB_OUTPUT"
 fi
 
 echo "extensions=$extensions_json"
 echo "deno_extensions=$deno_extensions_json"
+echo "app_extensions=$app_extensions_json"

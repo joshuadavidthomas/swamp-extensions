@@ -33,6 +33,7 @@ jobs:
     outputs:
       extensions: ${{ steps.find.outputs.extensions }}
       deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+      app_extensions: ${{ steps.find.outputs.app_extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,12 +61,13 @@ jobs:
   test:
     name: Test
     needs: detect
-    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
+    if: ${{ needs.detect.outputs.deno_extensions != '[]' || needs.detect.outputs.app_extensions != '[]' }}
     permissions:
       contents: read
     uses: $/.github/workflows/test.yml
     with:
       extensions: ${{ needs.detect.outputs.deno_extensions }}
+      apps: ${{ needs.detect.outputs.app_extensions }}
       no_cache: true
 
   publish:
