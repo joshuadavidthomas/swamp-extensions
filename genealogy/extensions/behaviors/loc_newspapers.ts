@@ -33,7 +33,7 @@ const Response = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/loc-newspapers",
-  version: "2026.12.24.3",
+  version: "2026.12.27.2",
   description:
     "Search American newspapers to 1963 at the Library of Congress (Chronicling America).",
   globalArguments: z.object({}),

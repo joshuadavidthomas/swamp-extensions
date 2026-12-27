@@ -1,6 +1,13 @@
 import { z } from "npm:zod@4";
 import { all, type Context, one, type StoredRecord } from "./runtime.ts";
-import { current, dueAt, finished, type Job, type State } from "./jobs.ts";
+import {
+  current,
+  dueAt,
+  finished,
+  heldBy,
+  type Job,
+  type State,
+} from "./jobs.ts";
 import { completedSearch } from "./history.ts";
 import { openHandouts } from "./handouts.ts";
 import {
@@ -60,13 +67,15 @@ export const isUncollected = (i: Investigation) =>
 
 /** A runner can publish several states at once, long after their timestamps.
  * Remember individual completions, so one wake never hides another result. */
-export function searchNews(
+export async function wakeCandidate<G>(
+  context: Context<G>,
   name: string,
   i: Investigation,
   jobs: Job[],
   states: Map<string, State>,
   searches: StoredRecord[],
 ) {
+  const pending: Job[] = [];
   const reported = { ...i.reportedSearches };
   const ids = new Set<string>();
   const notes: string[] = [];
@@ -80,6 +89,7 @@ export function searchNews(
         job.site === "web-archive" && job.method === "open_page")
     ) continue;
     const state = current(job, states.get(job.id));
+    if (!finished(state)) pending.push(job);
     if (state?.status !== "done") continue;
     const key = `${job.site}/${state.result}`;
     if (state.result) queued.set(key, state.at);
@@ -104,7 +114,30 @@ export function searchNews(
       notes.push(`- ${d.modelName} ${d.name}: ${d.attributes.total} results`);
     }
   }
-  return { ids, notes, reported };
+  const early = ids.size > 0 || notes.length > 0;
+  if (
+    !early && !jobs.some((job) =>
+      i.waitingFor.includes(job.id) &&
+      finished(current(job, states.get(job.id)))
+    )
+  ) return null;
+
+  // A site may publish its search before the runner records completion.
+  // Wait for the whole runnable batch, including jobs added after wait().
+  // Don't acknowledge any news until the question actually spends a round.
+  const outstanding = early
+    ? pending
+    : pending.filter((j) => i.waitingFor.includes(j.id));
+  const at = new Date().toISOString();
+  for (const [site, batch] of Map.groupBy(outstanding, (job) => job.site)) {
+    const holds = await loadHolds(context, site);
+    if (
+      batch.some((job) =>
+        dueAt(job, current(job, states.get(job.id)), holds) <= at
+      )
+    ) return null;
+  }
+  return { ids, notes, reported, early };
 }
 
 export type Item = {
@@ -113,6 +146,8 @@ export type Item = {
   stage: "queued" | "reading" | "finished";
   /** When a queued job can run next. Empty: now. */
   due: string;
+  /** Even a short site hold releases results. A routine retry can wait. */
+  held?: boolean;
   ok: boolean;
   note: string;
 };
@@ -179,7 +214,7 @@ export function readyToWake(items: Item[], at: Date): boolean {
   const soon = new Date(+at + SOON_MINUTES * 60_000).toISOString();
   return items.some((i) => i.stage === "finished") &&
     !items.some((i) =>
-      i.stage === "reading" || i.stage === "queued" && i.due <= soon
+      i.stage === "reading" || i.stage === "queued" && !i.held && i.due <= soon
     );
 }
 
@@ -210,10 +245,11 @@ export async function loadItems(
       : [];
     const filing = currentFiling(filings.get(job.id), state);
     const since = unreadSince(record);
-    return itemOf(
+    const siteHolds = holds.get(job.site)!;
+    const item = itemOf(
       job,
       state,
-      dueAt(job, state, holds.get(job.site)!),
+      dueAt(job, state, siteHolds),
       record,
       [
         ...(filing?.gaveUp ? [filing] : []),
@@ -224,6 +260,10 @@ export async function loadItems(
       at,
       handedOut.has(job.fileAs?.record ?? ""),
     );
+    if (item.stage === "queued" && siteHolds[heldBy(job)] > at.toISOString()) {
+      item.held = true;
+    }
+    return item;
   }));
 }
 

@@ -19,7 +19,7 @@ import {
 import {
   Investigation,
   isUncollected,
-  searchNews,
+  wakeCandidate,
 } from "./_lib/investigation.ts";
 import { backoffMinutes, current, finished, type Job } from "./_lib/jobs.ts";
 import {
@@ -237,7 +237,7 @@ async function saveSettings(context: Context<DeskSettings>) {
 
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.27.1",
+  version: "2026.12.27.2",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
@@ -487,13 +487,16 @@ export const behavior = {
           d.specName === "investigation" && !d.attributes.stopped
         );
         const searches = active.length ? await savedSearches(context) : [];
-        const waiting = active.filter((d) => {
+        const waiting = [];
+        for (const d of active) {
           const i = Investigation.parse(d.attributes);
-          if (i.round >= i.maxRounds) return false;
-          if (i.waitingFor.length) return true;
-          const found = searchNews(d.modelName, i, jobs, states, searches);
-          return found.ids.size || found.notes.length;
-        });
+          if (i.round >= i.maxRounds) continue;
+          if (
+            await wakeCandidate(context, d.modelName, i, jobs, states, searches)
+          ) {
+            waiting.push(d);
+          }
+        }
         // Leave space for each wake and its notifier, including a fallback.
         let room = Math.min(20, 100 - filed * 3 - waiting.length * 3);
         const records = Map.groupBy(

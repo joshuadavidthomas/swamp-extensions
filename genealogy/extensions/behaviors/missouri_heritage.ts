@@ -376,7 +376,7 @@ async function pictureOf(ask: Ask, id: string, signal: AbortSignal) {
 
 export const behavior = {
   type: "@josh/genealogy/missouri-heritage",
-  version: "2026.12.24.2",
+  version: "2026.12.27.2",
   description:
     "The Missouri State Archives online: death certificates, earlier births and deaths, soldiers and land.",
   globalArguments: z.object({}),

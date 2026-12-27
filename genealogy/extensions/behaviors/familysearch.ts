@@ -371,7 +371,7 @@ async function openAndSave(context: Context, from: string, number?: number) {
 
 export const behavior = {
   type: "@josh/genealogy/familysearch",
-  version: "2026.12.27.1",
+  version: "2026.12.27.2",
   description:
     "Search FamilySearch's indexed records and full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),

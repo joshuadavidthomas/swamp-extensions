@@ -216,12 +216,29 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
   }
 }
 
-/** Compare only the layout. Never fold case, accents, word boundaries or numbers. */
-const laidOut = (text: string) =>
-  text
-    .replace(/(\p{L})-[ \t]*\r?\n[ \t]*(?=\p{Ll})/gu, "$1")
+// Some bracketed headers include names or dates. Only discard page labels
+// with a number and, optionally, a generic description of the layout.
+const pageLabel =
+  /^(?:Page\s+\d+|\[Page\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s+[-–—]\s+(?:header|heading|masthead|newspaper page|front|back|left|right))?\])$/i;
+
+/** Never fold case, accents, word boundaries or numbers in the body. */
+function laidOut(text: string) {
+  const lines = text.trim().split(/\r\n?|\n/);
+  let start = 0, end = lines.length, labels = 0;
+  const margin = (line: string) => {
+    if (!line.trim()) return true;
+    if (!pageLabel.test(line.trim())) return false;
+    labels++;
+    return true;
+  };
+  while (start < end && margin(lines[start])) start++;
+  while (end > start && margin(lines[end - 1])) end--;
+  const body = lines.slice(start, end).join("\n")
+    .replace(/(\p{L})-[ \t]*\n[ \t]*(?=\p{Ll})/gu, "$1")
     .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .replace(/\s+/g, " ").trim();
+  return { body, labels };
+}
 
 /** Keep an actual reading, never the text used for comparison. */
 export function autoSettlement(data: StoredRecord[]) {
@@ -232,22 +249,24 @@ export function autoSettlement(data: StoredRecord[]) {
     readings.some((r) =>
       !r.blind || r.hard || r.unclear.length ||
       /\[\s*(?:\?|illegible)\s*\]/i.test(r.text) ||
-      !r.reader.trim() || !/[\p{L}\p{N}]/u.test(r.text)
+      !r.reader.trim()
     )
   ) return null;
   const [a, b] = readings.sort((x, y) => x.reader.localeCompare(y.reader));
   const reader = (r: Reading) => nameOf(r.reader.trim()).trim().toLowerCase();
   const company = (r: Reading) =>
     makerOf(modelOf(r.reader.trim()).trim()).toLowerCase();
+  const first = laidOut(a.text), second = laidOut(b.text);
   if (
     !reader(a) || !reader(b) || !company(a) || !company(b) ||
     reader(a) === reader(b) ||
-    company(a) === company(b) || laidOut(a.text) !== laidOut(b.text)
+    company(a) === company(b) || first.body !== second.body ||
+    !/[\p{L}\p{N}]/u.test(first.body)
   ) return null;
   return {
     by: "auto-settle",
     differences:
-      "Exact unanimous match across two blind readings (normalized whitespace/punctuation only); zero unclear flags.",
-    text: a.text,
+      "Exact unanimous match across two blind readings (minor header/whitespace formatting only); zero unclear flags.",
+    text: second.labels > first.labels ? b.text : a.text,
   };
 }

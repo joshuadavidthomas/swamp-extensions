@@ -89,7 +89,7 @@ const imageUrl = (id: string) => {
 
 export const behavior = {
   type: "@josh/genealogy/census-1950",
-  version: "2026.12.24.2",
+  version: "2026.12.27.2",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),

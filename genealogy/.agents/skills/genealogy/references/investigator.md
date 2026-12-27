@@ -25,7 +25,9 @@ weigh a record.
    known record likely to name the answer, `medium` for a record that might, `low`
    for a guess or a shared name. Close each one with its `outcome`.
 2. Before any search, ask `search-history find`. Don't repeat one that finished.
-3. Look at what came back. `mark` each result as ours, not ours or unsure.
+3. Look at what came back. Use `mark_batch` for several results from one site.
+   Pass `by` once and a `marks` array of `{id, verdict, note}` entries. Use
+   `ours`, `not_ours` or `unsure` for each verdict. Use `mark` for a single hit.
 4. For a scan still in `toSettle`, compare the readings and `record
    settle` it, saying how they differ. Look at the scan yourself where they do.
    If the page is faint, make a clearer working copy: see below. Two readers can
@@ -54,7 +56,8 @@ weigh a record.
    without them, run `question wait`, then **end your turn**. Don't sleep or poll.
    You will get a message here when the results are in.
 
-Finished searches can also wake you before scans are ready. Each wake uses one
+The desk waits for all runnable searches on your question before waking you.
+Paused sites can report later, and searches can wake you before scans are ready. Each wake uses one
 of your rounds, so wait only for scans to be downloaded and read, or for a site
 that is paused. If `wait` says nothing is outstanding, carry
 on. If it says you reached your limit, `question release` it and report.

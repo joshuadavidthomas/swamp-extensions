@@ -196,6 +196,31 @@ Deno.test("auto-settle compares only independent, current readings and preserves
   assertEquals([agreed.text, agreed.by], [text, "auto-settle"]);
   assertEquals(autoSettlement(pair({ text }))?.text, text);
   for (
+    const labeled of [
+      "[Page Six]\n" + second,
+      "[Page 1]\r\n\r\n" + second,
+      second + "\n Page 2 ",
+      "[PAGE 1 — Header]\n" + second + "\n[Page 2]",
+    ]
+  ) {
+    assertEquals(autoSettlement(pair({ text: labeled })), {
+      by: "auto-settle",
+      text: labeled,
+      differences:
+        "Exact unanimous match across two blind readings (minor header/whitespace formatting only); zero unclear flags.",
+    });
+    assertEquals(autoSettlement(pair({}, { text: labeled }))?.text, labeled);
+  }
+  for (
+    const changed of [
+      "[Page Six]\n" + second.replace("Ann", "Ana"),
+      "[Page Six]\n" + second.replace("1891", "1897"),
+      "[Page 1 — Ann, 1891]\n" + second,
+      "[Page Six] [?]\n" + second,
+      second.replace("Ann", "\n[Page 1]\nAnn"),
+    ]
+  ) assertEquals(autoSettlement(pair({ text: changed })), null);
+  for (
     const over of [
       { text: second.replace("Ann", "Ana") },
       { text: second.replace("1891", "1897") },
@@ -211,7 +236,7 @@ Deno.test("auto-settle compares only independent, current readings and preserves
       { blind: false },
     ]
   ) assertEquals(autoSettlement(pair(over)), null);
-  for (const bad of ["Ann [?]", "Ann [illegible]", "   "]) {
+  for (const bad of ["Ann [?]", "Ann [illegible]", "[Page 1]", "   "]) {
     assertEquals(autoSettlement(pair({ text: bad }, { text: bad })), null);
   }
   for (

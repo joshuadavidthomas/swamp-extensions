@@ -209,7 +209,7 @@ export function namedAfter(file: string, title: string): boolean {
 
 export const behavior = {
   type: "@josh/genealogy/fold3",
-  version: "2026.12.24.8",
+  version: "2026.12.27.2",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),

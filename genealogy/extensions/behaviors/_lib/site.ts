@@ -43,6 +43,17 @@ const Verdict = z.object({
   at: z.string(),
 });
 const Mark = Verdict.omit({ at: true });
+const MarkBatch = z.object({
+  marks: z.array(Mark.omit({ by: true })).min(1),
+  by: Mark.shape.by,
+});
+
+function saveMark(context: Context, mark: z.infer<typeof Mark>) {
+  return context.writeResource("verdict", `verdict-${slug(mark.id)}`, {
+    ...mark,
+    at: now(),
+  });
+}
 
 const Hold = z.object({
   until: z.string(),
@@ -469,13 +480,28 @@ export const siteMethods = {
     description: "Say whether a result is ours, so nobody checks it twice",
     arguments: Mark,
     execute: async (args: z.infer<typeof Mark>, context: Context) => ({
-      dataHandles: [
-        await context.writeResource("verdict", `verdict-${slug(args.id)}`, {
-          ...args,
-          at: now(),
-        }),
-      ],
+      dataHandles: [await saveMark(context, args)],
     }),
+  },
+  mark_batch: {
+    kind: "update",
+    description: "Mark many results in one run under a single site lock",
+    arguments: MarkBatch,
+    execute: async (
+      { marks, by }: z.infer<typeof MarkBatch>,
+      context: Context,
+    ) => {
+      if (new Set(marks.map((m) => slug(m.id))).size !== marks.length) {
+        throw new Error(
+          "Each verdict must have a distinct result ID after slugging.",
+        );
+      }
+      const dataHandles = [];
+      for (const mark of marks) {
+        dataHandles.push(await saveMark(context, { ...mark, by }));
+      }
+      return { dataHandles };
+    },
   },
   clear_hold: {
     kind: "update",

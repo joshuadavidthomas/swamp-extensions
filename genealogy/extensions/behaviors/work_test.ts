@@ -831,7 +831,9 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
   assertEquals(listed.at(-1)?.name, "s-28");
 });
 
-Deno.test("queued and logged searches wake once without an explicit wait, keeping pending scans", async () => {
+function searchDesk() {
+  const holds: StoredRecord[] = [];
+  let wakes = 0;
   const saved: Record<string, Record<string, unknown>> = {
     investigation: {
       childThread: "child",
@@ -858,6 +860,8 @@ Deno.test("queued and logged searches wake once without an explicit wait, keepin
         ? states.map((s) => item("runner", "state", s, "runner"))
         : q.includes('"search"')
         ? searches
+        : q.includes('"hold"')
+        ? holds.filter((d) => q.includes(d.modelType))
         : [],
     );
   const writeResource = (
@@ -914,10 +918,123 @@ Deno.test("queued and logged searches wake once without an explicit wait, keepin
       },
       runModel: async ({ name, method }) => {
         assertEquals([name, method], ["who", "wake"]);
+        wakes++;
         await question.methods.wake.execute({}, context);
         return { ok: true, resources: [] };
       },
     } as Context<DeskSettings>);
+  return {
+    saved,
+    jobs,
+    states,
+    searches,
+    holds,
+    context,
+    messages,
+    errands,
+    wakes: () => wakes,
+  };
+}
+
+Deno.test("three searches spend one round when the last result arrives, with or without wait", async () => {
+  for (const explicit of [true, false]) {
+    const { saved, jobs, states, searches, messages, errands, wakes } =
+      searchDesk();
+    const ids = ["one", "two", "three"];
+    jobs.push(
+      ...ids.map((id) =>
+        job(id, { method: "search_records", site: "familysearch" })
+      ),
+    );
+    jobs.push(job("other", { method: "search", questions: ["someone-else"] }));
+    if (explicit) saved.investigation.waitingFor = ids;
+    // The site's result is visible even before the runner publishes it.
+    searches.push({
+      ...item("familysearch", "search", {
+        question: "who",
+        at: minutes(-7),
+        status: "complete",
+        total: 1,
+      }, "familysearch"),
+      name: "search-one",
+    });
+    await errands();
+    for (const id of ids) {
+      assertEquals([wakes(), messages.length, saved.investigation.round], [
+        0,
+        0,
+        1,
+      ]);
+      states.push(state(id, { result: "search-" + id }));
+      await errands();
+    }
+    await errands();
+    assertEquals([wakes(), messages.length, saved.investigation.round], [
+      1,
+      1,
+      2,
+    ]);
+    for (const id of ids) {
+      assertEquals(messages[0].includes("search-" + id), true);
+    }
+    assertEquals(saved.investigation.waitingFor, []);
+  }
+});
+
+Deno.test("a paused search releases finished results but never wakes on its own", async () => {
+  const { saved, jobs, states, holds, messages, errands, wakes } = searchDesk();
+  jobs.push(
+    job("one", { method: "search" }),
+    job("two", { method: "search_records", site: "familysearch" }),
+  );
+  saved.investigation.waitingFor = ["one", "two"];
+  holds.push({
+    ...item("familysearch", "hold", { until: minutes(5) }, "familysearch"),
+    name: "hold-search",
+  });
+  await errands();
+  assertEquals(wakes(), 0);
+  states.push(state("one"));
+  await errands();
+  await errands();
+  assertEquals([wakes(), messages.length, saved.investigation.waitingFor], [
+    1,
+    1,
+    ["two"],
+  ]);
+  holds.length = 0;
+  states.push(state("two"));
+  await errands();
+  assertEquals([wakes(), messages.length, saved.investigation.waitingFor], [
+    2,
+    2,
+    [],
+  ]);
+});
+
+Deno.test("a finished download wakes through a short site hold, but not a runnable search", async () => {
+  const { saved, jobs, states, holds, messages, errands, wakes } = searchDesk();
+  jobs.push(
+    job("scan"),
+    job("paper", { method: "search", site: "newspapers-com" }),
+  );
+  saved.investigation.waitingFor = ["scan", "paper"];
+  states.push(state("scan"));
+  await errands();
+  assertEquals(wakes(), 0);
+  holds.push({
+    ...item("newspapers-com", "hold", { until: minutes(5) }, "newspapers-com"),
+    name: "hold-search",
+  });
+  await errands();
+  await errands();
+  assertEquals([wakes(), messages.length], [1, 1]);
+  assertEquals(messages[0].includes("Still paused"), true);
+});
+
+Deno.test("queued and logged searches wake once without an explicit wait, keeping pending scans", async () => {
+  const { saved, jobs, states, searches, messages, context, errands } =
+    searchDesk();
   const add = queue.methods.add;
   await add.execute(
     add.arguments.parse({
@@ -967,4 +1084,45 @@ Deno.test("queued and logged searches wake once without an explicit wait, keepin
   searches[0].attributes.at = minutes(-1);
   await errands();
   assertEquals(messages.length, 3);
+});
+
+Deno.test("mark_batch saves hundreds of ordinary verdicts in one site run", async () => {
+  const batch = familysearch.methods.mark_batch;
+  const marks = Array.from({ length: 300 }, (_, i) => ({
+    id: "Hit " + i,
+    verdict: i % 2 ? "ours" : "not_ours",
+    note: "Checked " + i,
+  }));
+  const saved = new Map<string, unknown>();
+  const context = {
+    writeResource: (
+      spec: string,
+      name: string,
+      data: Record<string, unknown>,
+    ) => {
+      assertEquals(spec, "verdict");
+      const { at, ...mark } = familysearch.resources.verdict.schema.parse(data);
+      assertEquals(Boolean(at), true);
+      saved.set(name, mark);
+      return Promise.resolve({ name });
+    },
+  } as unknown as Context;
+  const args = batch.arguments.parse({ marks, by: "triage" });
+  const result = await batch.execute(args, context);
+  assertEquals(result.dataHandles.length, marks.length);
+  assertEquals(saved.size, marks.length);
+  marks.forEach((mark, i) =>
+    assertEquals(saved.get("verdict-hit-" + i), { ...mark, by: "triage" })
+  );
+  saved.clear();
+  await assertRejects(
+    () =>
+      batch.execute({
+        ...args,
+        marks: [args.marks[0], { ...args.marks[1], id: "hit-0" }],
+      }, context),
+    Error,
+    "distinct",
+  );
+  assertEquals(saved.size, 0);
 });

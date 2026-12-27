@@ -232,7 +232,7 @@ const FromBrowser = z.object({
 
 export const behavior = {
   type: "@josh/genealogy/web-archive",
-  version: "2026.12.24.1",
+  version: "2026.12.27.2",
   description:
     "Any public archive that has no behavior of its own: write down searches, keep pages and save files.",
   globalArguments: z.object({}),

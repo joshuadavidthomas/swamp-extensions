@@ -220,7 +220,7 @@ return {
 
 export const behavior = {
   type: "@josh/genealogy/blm-land",
-  version: "2026.12.24.2",
+  version: "2026.12.27.2",
   description:
     "Federal land patents and township survey plats at the Bureau of Land Management, in your own browser.",
   globalArguments: z.object({}),

@@ -463,7 +463,7 @@ function searchPeople(
 
 export const behavior = {
   type: "@josh/genealogy/national-archives",
-  version: "2026.12.24.2",
+  version: "2026.12.27.2",
   description:
     "The United States National Archives: its Catalog, and its databases of people such as NUMIDENT and army enlistments.",
   globalArguments: Settings,

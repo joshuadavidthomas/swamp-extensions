@@ -285,7 +285,7 @@ async function landScan(ask: Ask, id: string, n: number) {
 
 export const behavior = {
   type: "@josh/genealogy/library-of-virginia",
-  version: "2026.12.24.2",
+  version: "2026.12.27.2",
   description:
     "The Library of Virginia: chancery causes, land patents and grants, and the Northern Neck.",
   globalArguments: z.object({}),

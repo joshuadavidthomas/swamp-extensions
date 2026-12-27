@@ -11,7 +11,7 @@ import {
   Investigation,
   loadItems,
   readyToWake,
-  searchNews,
+  wakeCandidate,
   wakeMessage,
 } from "./_lib/investigation.ts";
 import { askDesk, savedSettings } from "./_lib/desk_settings.ts";
@@ -139,7 +139,7 @@ async function stop(context: Context, why: string) {
 
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.27.1",
+  version: "2026.12.27.2",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
@@ -411,12 +411,20 @@ export const behavior = {
           loadStates(context),
           savedSearches(context),
         ]);
-        const found = searchNews(name, i, jobs, states, searches);
+        const found = await wakeCandidate(
+          context,
+          name,
+          i,
+          jobs,
+          states,
+          searches,
+        );
+        if (!found) return { dataHandles: [] };
         const wanted = jobs.filter((j) =>
           i.waitingFor.includes(j.id) || found.ids.has(j.id)
         );
         const items = await loadItems(context, wanted, states);
-        const early = found.ids.size > 0 || found.notes.length > 0;
+        const { early } = found;
         if (!early && !readyToWake(items, new Date())) {
           return { dataHandles: [] };
         }
