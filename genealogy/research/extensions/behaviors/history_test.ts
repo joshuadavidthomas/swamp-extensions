@@ -1,0 +1,185 @@
+import { assertEquals } from "jsr:@std/assert@1.0.15";
+import {
+  type Asked,
+  compare,
+  type Past,
+  soundex,
+} from "../../../_shared/history.ts";
+import {
+  arrivals,
+  holdMinutes,
+  nextAllowed,
+  refusalIn,
+  silentRefusal,
+} from "../../../_shared/site.ts";
+import { scanType } from "../../../_shared/scan.ts";
+
+const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
+  fields,
+  status: "complete",
+  total: 0,
+  hits: [],
+  at: "2026-12-01T00:00:00Z",
+  by: "test",
+  url: "",
+  ...over,
+});
+const ask = (name: string, over: Partial<Asked> = {}): Asked => ({
+  name,
+  spellings: [],
+  ...over,
+});
+
+Deno.test("soundex matches the published examples", () => {
+  const codes = ["Robert", "Rupert", "Ashcraft", "Tymczak", "Pfister", "Lee"];
+  assertEquals(codes.map(soundex), [
+    "R163",
+    "R163",
+    "A261",
+    "T522",
+    "P236",
+    "L000",
+  ]);
+});
+
+Deno.test("a surname search covers the full name, and not the reverse", () => {
+  assertEquals(compare(ask("Ann Smith"), past({ text: "Smith" })), {
+    spelling: "same",
+    gaps: [],
+  });
+  assertEquals(compare(ask("Smith"), past({ text: '"Ann Smith"' })), {
+    spelling: "same",
+    gaps: ['only with "ann"', "only that exact phrase"],
+  });
+  assertEquals(
+    compare(ask("Ann Smith"), past({ text: "Smith Ann" }))?.gaps,
+    [],
+  );
+});
+
+Deno.test("finds spellings that sound alike, and says so", () => {
+  assertEquals(compare(ask("Smith"), past({ text: "Smyth" })), {
+    spelling: "similar",
+    gaps: [],
+  });
+  assertEquals(
+    compare(ask("Smith", { spellings: ["Smyth"] }), past({ text: "Smyth" }))
+      ?.spelling,
+    "same",
+  );
+  assertEquals(compare(ask("Smith"), past({ text: "Jones" })), null);
+});
+
+Deno.test("a narrower place or time is a gap, a different one is no match", () => {
+  const asked = ask("Smith", {
+    place: "Barren, Kentucky",
+    from: 1800,
+    to: 1850,
+  });
+  const gaps = (fields: Past["fields"]) =>
+    compare(asked, past({ text: "Smith", ...fields }))?.gaps;
+  assertEquals(gaps({}), []);
+  assertEquals(gaps({ place: "kentucky", from: 1790, to: 1860 }), []);
+  assertEquals(gaps({ from: 1820 }), ["only 1820 to the end"]);
+  assertEquals(gaps({ place: "Missouri" }), undefined);
+  assertEquals(gaps({ from: 1851 }), undefined);
+});
+
+Deno.test("an unfinished search never counts as an answer", () => {
+  const gaps = (over: Partial<Past>) =>
+    compare(ask("Smith"), past({ text: "Smith" }, over))?.gaps;
+  assertEquals(gaps({ status: "partial", total: 900 }), ["saved 0 of 900"]);
+  assertEquals(gaps({ status: "not_saved" }), ["results were not saved"]);
+  assertEquals(gaps({ status: "blocked", reason: "r" }), ["blocked: r"]);
+});
+
+Deno.test("only a new picture or PDF counts as a download", async () => {
+  const dir = await Deno.makeTempDir();
+  const start = Date.now() - 1000;
+  await Deno.writeTextFile(`${dir}/note.txt`, "x");
+  await Deno.writeTextFile(`${dir}/half.jpg.crdownload`, "x");
+  await Deno.writeTextFile(`${dir}/page.jpg`, "<html>");
+  assertEquals(await arrivals(dir, start, /page/), [`${dir}/page.jpg`]);
+  assertEquals(await arrivals(dir, Date.now() + 60_000, /page/), []);
+  assertEquals(await arrivals(dir, start, /other site/), []);
+});
+
+Deno.test("a file is judged by its contents, not its name", () => {
+  const type = (bytes: number[] | string) =>
+    scanType(
+      Array.isArray(bytes)
+        ? new Uint8Array(bytes)
+        : new TextEncoder().encode(bytes),
+    )?.extension;
+  for (const not of ["", "<html>", "<!DOCTYPE HTML>", '{"error":1}', "<?xml"]) {
+    assertEquals(type(not), undefined, not);
+  }
+  assertEquals(type([0xff, 0xd8, 0xff, 0xe0]), "jpg");
+  assertEquals(type([0x89, 0x50, 0x4e, 0x47]), "png");
+  assertEquals(type("%PDF-1.4"), "pdf");
+  assertEquals(type([0x49, 0x49, 0x2a, 0]), "tif");
+  assertEquals(type([0, 0, 0, 0x0c, 0x6a, 0x50, 0x20, 0x20]), "jp2");
+});
+
+Deno.test("two different pages that never arrive look like a refusal, one doesn't", () => {
+  const got = (id: string, day: number, reason?: string) => ({
+    id,
+    url: "",
+    title: "",
+    by: "",
+    at: `2026-01-0${day}`,
+    status: reason ? "refused" as const : "saved" as const,
+    reason,
+  });
+  const none = "No file arrived";
+  assertEquals(silentRefusal("a", []), false);
+  assertEquals(silentRefusal("a", [got("a", 1, none)]), false);
+  assertEquals(silentRefusal("b", [got("a", 1, none)]), true);
+  assertEquals(silentRefusal("c", [got("a", 1, none), got("b", 2)]), false);
+});
+
+Deno.test("a missing file is explained by what the site answered", () => {
+  const got = (status: number | null) => ({
+    status,
+    from: "www.example.org/image",
+    type: "",
+  });
+  assertEquals(refusalIn([]), null);
+  assertEquals(refusalIn([got(200), got(null), got(404)]), null);
+  assertEquals(
+    refusalIn([got(200), got(403)]),
+    "The site refused with 403 from www.example.org/image",
+  );
+  // A sign-in fixes this one, however long we wait.
+  assertEquals(
+    refusalIn([got(403), got(401)]),
+    "The site wants a new sign-in: 401 from www.example.org/image",
+  );
+});
+
+Deno.test("a pause starts at 5 minutes and doubles while the site says no", () => {
+  const hold = (minutes: number) => ({
+    until: "2026-12-01T12:00:00Z",
+    minutes,
+    reason: "r",
+    told: true,
+    at: "2026-12-01T11:45:00Z",
+  });
+  const soon = new Date("2026-12-01T12:01:00Z");
+  assertEquals(holdMinutes(null, soon), 5);
+  assertEquals(holdMinutes(hold(5), soon), 10);
+  assertEquals(holdMinutes(hold(240), soon), 240);
+  assertEquals(holdMinutes(hold(0), soon), 5);
+  assertEquals(holdMinutes(hold(240), new Date("2026-12-02T12:00:00Z")), 5);
+  assertEquals(holdMinutes(hold(40), soon, "2026-12-01T11:30:00Z"), 80);
+  assertEquals(holdMinutes(hold(40), soon, "2026-12-01T12:00:30Z"), 5);
+});
+
+Deno.test("a site with an hourly limit is left alone until the hour frees a place", () => {
+  const at = new Date("2026-12-01T12:00:00Z");
+  const tries = ["11:50", "10:30", "11:20", "11:40"]
+    .map((t) => `2026-12-01T${t}:00.000Z`);
+  assertEquals(nextAllowed(tries, 3, at), "2026-12-01T12:20:00.000Z");
+  assertEquals(nextAllowed(tries, 4, at), null);
+  assertEquals(nextAllowed(tries, 5, at), null);
+});

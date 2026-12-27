@@ -1,0 +1,38 @@
+id: 5e4c5a71-4dc9-4b0d-9ffc-3472743441d2
+name: "@josh/genealogy/work-queue"
+description: Run queued searches and downloads for each configured archive site runner.
+tags:
+  domain: genealogy
+inputs:
+  properties:
+    sites:
+      type: array
+      items:
+        type: string
+      minItems: 1
+      default:
+        - web-archive
+    minutes:
+      type: number
+      default: 4
+jobs:
+  - name: queue
+    description: Run each site runner in parallel
+    steps:
+      - name: runner-${{ self.site }}
+        description: Work queued jobs for this site
+        forEach:
+          item: site
+          in: ${{ inputs.sites }}
+        task:
+          type: model_method
+          modelIdOrName: runner-${{ self.site }}
+          methodName: work
+          inputs:
+            minutes: ${{ inputs.minutes }}
+        dependsOn: []
+        weight: 0
+        allowFailure: true
+    dependsOn: []
+    weight: 0
+version: 1

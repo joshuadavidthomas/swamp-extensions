@@ -1,0 +1,21 @@
+id: 3392cb47-0a28-4634-a04c-bd5fe521d68e
+name: "@josh/genealogy/errands"
+description: File completed downloads, auto-settle identical blind readings, and wake waiting investigators.
+tags:
+  domain: genealogy
+jobs:
+  - name: errands
+    description: Run central desk errands
+    steps:
+      - name: run-errands
+        description: File downloads, settle exact blind matches, and wake investigators
+        task:
+          type: model_method
+          modelIdOrName: desk
+          methodName: run_errands
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+    dependsOn: []
+    weight: 0
+version: 1

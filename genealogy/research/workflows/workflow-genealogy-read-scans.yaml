@@ -1,0 +1,43 @@
+id: d62fb5eb-c1ae-47bc-acbe-fa4b960707e2
+name: "@josh/genealogy/read-scans"
+description: Run configured blind scan readers to transcribe queued scans and collect handout answers.
+tags:
+  domain: genealogy
+inputs:
+  properties:
+    readers:
+      type: array
+      items:
+        type: string
+      minItems: 1
+      default:
+        - reader-1
+        - reader-2
+    most:
+      type: integer
+      default: 2
+    atOnce:
+      type: integer
+      default: 1
+jobs:
+  - name: read
+    description: Run each reader in parallel
+    steps:
+      - name: read-${{ self.reader }}
+        description: Read queued scans for this reader pass
+        forEach:
+          item: reader
+          in: ${{ inputs.readers }}
+        task:
+          type: model_method
+          modelIdOrName: ${{ self.reader }}
+          methodName: work
+          inputs:
+            most: ${{ inputs.most }}
+            atOnce: ${{ inputs.atOnce }}
+        dependsOn: []
+        weight: 0
+        allowFailure: true
+    dependsOn: []
+    weight: 0
+version: 1

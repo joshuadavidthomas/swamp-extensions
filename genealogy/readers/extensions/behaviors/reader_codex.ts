@@ -1,0 +1,197 @@
+// swamp-quality-ignore testing-completeness
+import { join } from "jsr:@std/path@1.1.2";
+import { z } from "npm:zod@4";
+import {
+  type Context,
+  JsonObject,
+  type JsonRecord,
+  keepAttributes,
+  now,
+} from "../../../_shared/runtime.ts";
+import {
+  OUT_OF_USAGE,
+  ReaderResult,
+} from "../../../_shared/reader_backends.ts";
+
+/**
+ * Everything that would let Codex look past the pictures it was given: a
+ * shell, connected apps, browsers, other agents. Codex refuses a name it
+ * doesn't know, so a renamed feature fails loudly instead of coming back on.
+ */
+const OFF = [
+  "shell_tool",
+  "unified_exec",
+  "apps",
+  "plugins",
+  "remote_plugin",
+  "enable_mcp_apps",
+  "skill_mcp_dependency_install",
+  "tool_suggest",
+  "browser_use",
+  "browser_use_external",
+  "in_app_browser",
+  "computer_use",
+  "multi_agent",
+  "image_generation",
+  "memories",
+  "goals",
+  "hooks",
+];
+
+/** What went wrong, from the JSONL events Codex prints one per line. */
+export function problemsIn(events: string): string {
+  return events.split("\n").flatMap((line) => {
+    try {
+      const { type, message, error } = JSON.parse(line);
+      if (type === "error") return [String(message)];
+      return type === "turn.failed" ? [String(error?.message)] : [];
+    } catch {
+      return [];
+    }
+  }).join("\n");
+}
+
+/**
+ * Ask Codex about the pictures in one folder with all external tools and web
+ * search disabled so the reading stays blind.
+ */
+export async function askCodex({
+  folder,
+  prompt,
+  schema,
+  model,
+  effort,
+  signal,
+  binary,
+}: {
+  folder: string;
+  prompt: string;
+  schema: JsonRecord;
+  model: string;
+  effort: string;
+  signal: AbortSignal;
+  binary?: string;
+}): Promise<{ output: string; outOfUsage: boolean }> {
+  const scratch = await Deno.makeTempDir();
+  const cmd = binary || Deno.env.get("GENEALOGY_CODEX_BIN") || "codex";
+  try {
+    const [schemaFile, answerFile] = ["schema.json", "answer.json"]
+      .map((name) => join(scratch, name));
+    await Deno.writeTextFile(schemaFile, JSON.stringify(schema));
+    // swamp-quality-ignore deno-command
+    const { success, stdout, stderr } = await new Deno.Command(cmd, {
+      args: [
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "approval_policy=never",
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        `model_reasoning_effort=${effort}`,
+        ...OFF.flatMap((feature) => ["--disable", feature]),
+        "-m",
+        model,
+        "--output-schema",
+        schemaFile,
+        "-o",
+        answerFile,
+        prompt,
+      ],
+      cwd: folder,
+      stdin: "null",
+      signal,
+    }).output();
+    const output = await Deno.readTextFile(answerFile).catch(() => "");
+    if (success && output) return { output, outOfUsage: false };
+    const said = problemsIn(new TextDecoder().decode(stdout)) ||
+      new TextDecoder().decode(stderr).trim().slice(-500);
+    return { output: said, outOfUsage: OUT_OF_USAGE.test(said) };
+  } finally {
+    await Deno.remove(scratch, { recursive: true });
+  }
+}
+
+const GlobalArgs = z.object({
+  binary: z.string().optional().describe(
+    "Path to the codex binary (defaults to GENEALOGY_CODEX_BIN or codex on PATH)",
+  ),
+});
+type GlobalArgs = z.infer<typeof GlobalArgs>;
+
+const ReadArgs = z.object({
+  folder: z.string().min(1).describe(
+    "Neutral temporary folder containing only the scan images",
+  ),
+  prompt: z.string().min(1).describe("Blind reading instructions"),
+  schema: JsonObject.describe("JSON Schema the answer must satisfy"),
+  model: z.string().min(1).describe("OpenAI / Codex model identifier"),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high")
+    .describe("Reasoning effort level"),
+  minutes: z.number().positive().default(20).describe(
+    "Timeout in minutes for one scan part",
+  ),
+});
+
+/** Behavior definition for sealed blind scan reading via OpenAI Codex CLI. */
+export const behavior = {
+  type: "@josh/genealogy/reader-codex",
+  version: "2026.12.27.1",
+  description:
+    "Sealed blind scan reader powered by OpenAI Codex CLI with shell, network, web search, and external tools disabled.",
+  globalArguments: GlobalArgs,
+  upgrades: [
+    {
+      toVersion: "2026.12.27.1",
+      description: "Initial version",
+      upgradeAttributes: keepAttributes,
+    },
+  ],
+  resources: {
+    reading: {
+      description: "Structured result of one blind scan reading",
+      schema: ReaderResult,
+      lifetime: "infinite" as const,
+      garbageCollection: 10,
+    },
+  },
+  methods: {
+    read: {
+      kind: "update",
+      description:
+        "Read one neutral scan folder with Codex in a sealed read-only session",
+      arguments: ReadArgs,
+      execute: async (
+        args: z.infer<typeof ReadArgs>,
+        context: Context<GlobalArgs>,
+      ) => {
+        const settings = GlobalArgs.parse(context.globalArgs);
+        const answer = await askCodex({
+          folder: args.folder,
+          prompt: args.prompt,
+          schema: args.schema,
+          model: args.model,
+          effort: args.effort,
+          signal: context.signal,
+          binary: settings.binary,
+        });
+        return {
+          dataHandles: [
+            await context.writeResource("reading", "reading", {
+              output: answer.output,
+              outOfUsage: answer.outOfUsage,
+              sealed: true,
+              at: now(),
+            }),
+          ],
+        };
+      },
+    },
+  },
+};

@@ -6,7 +6,10 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
-| [`@josh/genealogy`](genealogy/) | Genealogy with proof: people, records, claims, blind scan readers, multi-company judge trials, archive search/download queues, an agent skill, and the Family Tree app. |
+| [`@josh/genealogy/core`](genealogy/core/) | Evidence-based genealogy data model, Genealogical Proof Standard engine, multi-judge panels, sign-off, and the Family Tree app. |
+| [`@josh/genealogy/research`](genealogy/research/) | Vendor- and archive-agnostic research automation rig: desk, questions, queues, runners, blind scan reader, search history, `web-archive`, starter workflows, and skill. |
+| [`@josh/genealogy/readers`](genealogy/readers/) | Multi-vendor blind scan reader adapters (Claude, OpenAI Codex CLI, Google Antigravity CLI). |
+| [`@josh/genealogy/archives`](genealogy/archives/) | Prebuilt archive site adapters (FamilySearch, Fold3, Newspapers.com, Find a Grave, 1950 Census, NARA, BLM, Archive.org, LoC, Missouri, Virginia). |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 

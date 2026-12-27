@@ -1,0 +1,36 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Prebuilt archive site adapters for @josh/genealogy/research: FamilySearch,
+  Fold3, Newspapers.com, Find a Grave, 1950 U.S. Census, National Archives
+  (NARA), BLM Land Patents, Internet Archive, Library of Congress Chronicling
+  America, Missouri Digital Heritage, and Library of Virginia.
+
+  Every adapter implements the shared genealogy site contract (rate-limit
+  holds, rests, search history, hit verdicts, and queued downloads) and can be
+  enabled selectively through the desk's `sites` setting.
+behaviors:
+  - extensions/behaviors/archive_org.ts
+  - extensions/behaviors/loc_newspapers.ts
+  - extensions/behaviors/familysearch.ts
+  - extensions/behaviors/newspapers_com.ts
+  - extensions/behaviors/fold3.ts
+  - extensions/behaviors/findagrave.ts
+  - extensions/behaviors/census_1950.ts
+  - extensions/behaviors/national_archives.ts
+  - extensions/behaviors/blm_land.ts
+  - extensions/behaviors/missouri_heritage.ts
+  - extensions/behaviors/library_of_virginia.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
