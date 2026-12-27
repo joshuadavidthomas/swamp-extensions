@@ -7,7 +7,6 @@ import {
   type Handle,
   type JsonRecord,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -44,6 +43,7 @@ import {
   modelOf,
   nameOf,
   ReaderSettings,
+  upgradeReaderAttributes,
 } from "../../../_shared/reader_backends.ts";
 import { worthReading } from "../../../_shared/to_read.ts";
 
@@ -321,16 +321,16 @@ function strict({ $schema: _, ...schema }: JsonRecord) {
 /** Behavior definition for a blind scan reader with fallback providers and handout collection. */
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.27.2",
+  version: "2026.12.27.3",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
   upgrades: [
     {
-      toVersion: "2026.12.27.2",
+      toVersion: "2026.12.27.3",
       description:
-        "Add generic behavior provider and command sealed flag; existing definitions keep their settings",
-      upgradeAttributes: keepAttributes,
+        "Migrate legacy claude/codex/antigravity provider configs to provider: behavior targeting @josh/genealogy/readers/*",
+      upgradeAttributes: upgradeReaderAttributes,
     },
   ],
   resources: {

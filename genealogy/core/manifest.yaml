@@ -16,7 +16,7 @@ description: |
   Family Tree app renders the tree, scans, citations, and sign-off queue.
 
   Works standalone with zero external CLI, browser, or AI agent dependencies.
-  Pair with @josh/genealogy/research, @josh/genealogy/readers, and
+  Pair with @josh/genealogy/research, @josh/genealogy/readers/*, and
   @josh/genealogy/archives for automated background research.
 behaviors:
   - extensions/behaviors/person.ts

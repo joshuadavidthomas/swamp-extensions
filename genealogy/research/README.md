@@ -17,8 +17,10 @@ swamp extension pull @josh/genealogy/research
 Optional companion extensions:
 
 ```bash
-swamp extension pull @josh/genealogy/readers   # Claude, Codex & Antigravity blind scan readers
-swamp extension pull @josh/genealogy/archives  # 11 prebuilt archive site adapters
+swamp extension pull @josh/genealogy/readers/claude       # Claude sealed scan reader
+swamp extension pull @josh/genealogy/readers/codex        # Codex sealed scan reader
+swamp extension pull @josh/genealogy/readers/antigravity  # Antigravity guarded scan reader
+swamp extension pull @josh/genealogy/archives             # 11 prebuilt archive site adapters
 ```
 
 ## Included Behaviors
@@ -73,16 +75,53 @@ them from `runner-<site>` + the desk's `sites` registry).
 - `kind: "t3code"` — shorthand for `kind: "behavior"` targeting
   `@josh/t3code/runner` `send`.
 
-### 3. Pluggable Scan Readers (`reader` `provider`)
+### 3. Pluggable Scan Readers & Reader Contract (`reader` `provider`)
 
-- `provider: "behavior"` — calls any Swamp behavior implementing the `read`
-  contract (`{ folder, prompt, schema, model, effort, minutes } -> reading`).
+`@josh/genealogy/reader` is completely vendor-agnostic and supports three
+modes:
+
+- `provider: "behavior"` — invokes **any** Swamp behavior implementing the
+  reader contract (`@josh/genealogy/readers/claude`,
+  `@josh/genealogy/readers/codex`, `@josh/genealogy/readers/antigravity`, or
+  your own custom extension).
 - `provider: "command"` — runs any CLI (`{folder}`, `{prompt}`, `{schema}`,
   `{model}`, optional `sealed: true`, exit code `75` = out of usage).
 - `provider: "handout"` — prepares neutral task folders for an external
   orchestrator to run.
-- `provider: "claude" | "codex" | "antigravity"` — shorthands dispatching to
-  `@josh/genealogy/readers`.
+
+**Implementing your own reader behavior (the Reader Contract):**
+Expose a `read` method (or custom `method` name) accepting:
+
+```ts
+{
+  folder: string;   // Neutral temp dir holding only scan images
+  prompt: string;   // Blind reading instructions
+  schema: object;   // JSON Schema the output must match
+  model: string;    // Model identifier
+  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  minutes: number;  // Timeout per scan part
+}
+```
+
+And write a `reading` resource with:
+
+```ts
+{
+  output: string;       // JSON transcription matching `schema` (or error text)
+  outOfUsage: boolean;  // True on rate/quota limit (triggers fallback)
+  sealed: boolean;      // True only if all network/outside-folder tools are off
+  at: string;           // ISO-8601 timestamp
+}
+```
+
+Then point any `reader` pass (or `fallbacks` entry) at your type:
+
+```yaml
+pass: 1
+provider: behavior
+modelType: "@you/my-vision-reader"
+model: my-vision-model
+```
 
 ### 4. Pluggable Browser Driver
 

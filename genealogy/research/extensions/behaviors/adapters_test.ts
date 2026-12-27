@@ -7,7 +7,7 @@ import {
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { browse, downloadsFolder, DRIVERS } from "../../../_shared/browse.ts";
-import { askAntigravity } from "../../../readers/extensions/behaviors/reader_antigravity.ts";
+import { askAntigravity } from "../../../readers/antigravity/extensions/behaviors/antigravity.ts";
 import { writeTask } from "../../../_shared/handouts.ts";
 import { DeskSettings } from "../../../_shared/desk_settings.ts";
 import { isUncollected } from "../../../_shared/investigation.ts";
@@ -18,6 +18,7 @@ import {
   type BackendContext,
   backendFor,
   ReaderSettings,
+  upgradeReaderAttributes,
 } from "../../../_shared/reader_backends.ts";
 import type { Context, StoredRecord } from "../../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
@@ -318,20 +319,24 @@ const task = { folder: "/scan", prompt: "Read it", schema: { type: "object" } };
 
 Deno.test("only the readers we lock down count as sealed", () => {
   const sealed = (settings: Data) => reading(settings).sealed;
-  assertEquals(sealed({ provider: "claude", agentVersion: "1" }), true);
-  assertEquals(sealed({ provider: "codex" }), true);
-  assertEquals(sealed({ provider: "antigravity" }), false);
-  assertEquals(sealed({ provider: "command", command: ["x"] }), false);
   assertEquals(
-    sealed({ provider: "command", command: ["x"], sealed: true }),
+    sealed({
+      provider: "behavior",
+      modelType: "@josh/genealogy/readers/claude",
+      sealed: true,
+    }),
     true,
   );
   assertEquals(
     sealed({
       provider: "behavior",
-      modelType: "@example/custom-reader",
-      sealed: true,
+      modelType: "@josh/genealogy/readers/antigravity",
     }),
+    false,
+  );
+  assertEquals(sealed({ provider: "command", command: ["x"] }), false);
+  assertEquals(
+    sealed({ provider: "command", command: ["x"], sealed: true }),
     true,
   );
   // Each says what it is missing, before any scan is prepared.
@@ -341,11 +346,20 @@ Deno.test("only the readers we lock down count as sealed", () => {
 
 Deno.test("a fallback never repeats the company behind the other reading", () => {
   const settings = ReaderSettings.parse({
-    provider: "antigravity",
+    provider: "behavior",
+    modelType: "@josh/genealogy/readers/antigravity",
     model: "gemini-9",
     fallbacks: [
-      { provider: "claude", agentVersion: "1", model: "claude-9" },
-      { provider: "codex", model: "gpt-9" },
+      {
+        provider: "behavior",
+        modelType: "@josh/genealogy/readers/claude",
+        model: "claude-9",
+      },
+      {
+        provider: "behavior",
+        modelType: "@josh/genealogy/readers/codex",
+        model: "gpt-9",
+      },
     ],
   });
   const next = (readings: string[], ...spent: string[]) =>
@@ -366,34 +380,34 @@ Deno.test("a fallback never repeats the company behind the other reading", () =>
   );
 });
 
-Deno.test("the Claude shorthand dispatches to @josh/genealogy/reader-claude and generic behavior readers work", async () => {
-  const calls: Call[] = [];
-  const { ask } = reading(
-    { provider: "claude", agentVersion: "1" },
-    (call) => {
-      calls.push(call);
-      return Promise.resolve({ ok: true, resources: [{ name: "reading" }] });
-    },
-    () => [{
-      ...item("reader-1-claude", "reading", {
-        output: "{}",
-        outOfUsage: false,
-        sealed: true,
-        at: "2026-01-01T00:00:00Z",
-      }),
-      name: "reading",
-    }],
-  );
-  assertEquals(await ask(task), {
-    output: "{}",
-    outOfUsage: false,
-    sealed: true,
+Deno.test("upgradeReaderAttributes migrates legacy claude/codex/antigravity definitions cleanly", () => {
+  const migrated = upgradeReaderAttributes({
+    pass: 1,
+    provider: "claude",
+    model: "claude-sonnet-4",
+    agentVersion: "2.1.0",
+    fallbacks: [
+      { provider: "codex", model: "gpt-5.4" },
+      { provider: "antigravity", model: "gemini-2.5-pro" },
+    ],
   });
-  assertEquals(calls[0].modelType, "@josh/genealogy/reader-claude");
-  assertEquals(calls[0].method, "read");
-  assertEquals(calls[0].arguments.folder, "/scan");
-  assertEquals(calls[0].arguments.agentVersion, "1");
+  const parsed = ReaderSettings.parse(migrated);
+  assertEquals(parsed.provider, "behavior");
+  assertEquals(parsed.modelType, "@josh/genealogy/readers/claude");
+  assertEquals(parsed.sealed, true);
+  assertEquals(parsed.extraArgs, { agentVersion: "2.1.0" });
+  assertEquals(parsed.fallbacks[0].provider, "behavior");
+  assertEquals(parsed.fallbacks[0].modelType, "@josh/genealogy/readers/codex");
+  assertEquals(parsed.fallbacks[0].sealed, true);
+  assertEquals(parsed.fallbacks[1].provider, "behavior");
+  assertEquals(
+    parsed.fallbacks[1].modelType,
+    "@josh/genealogy/readers/antigravity",
+  );
+  assertEquals(parsed.fallbacks[1].sealed, false);
+});
 
+Deno.test("generic behavior readers implement the read trait contract", async () => {
   const customCalls: Call[] = [];
   const custom = reading(
     {

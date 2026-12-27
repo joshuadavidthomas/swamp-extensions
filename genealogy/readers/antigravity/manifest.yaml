@@ -1,0 +1,26 @@
+manifestVersion: 1
+name: "@josh/genealogy/readers/antigravity"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Guarded blind scan reader for @josh/genealogy/research powered by Google's
+  Antigravity CLI (`agy`).
+
+  Implements the genealogy reader contract (`read` method writing a `reading`
+  resource) using sandbox mode, deny rules, and a tool-trace check that rejects
+  any run accessing outside paths or non-read tools.
+behaviors:
+  - extensions/behaviors/antigravity.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - ai
+  - gemini
+  - ocr

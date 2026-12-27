@@ -1,4 +1,3 @@
-// swamp-quality-ignore testing-completeness
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import {
@@ -7,11 +6,11 @@ import {
   type JsonRecord,
   keepAttributes,
   now,
-} from "../../../_shared/runtime.ts";
+} from "../../../../_shared/runtime.ts";
 import {
   OUT_OF_USAGE,
   ReaderResult,
-} from "../../../_shared/reader_backends.ts";
+} from "../../../../_shared/reader_backends.ts";
 
 /**
  * Everything that would let Codex look past the pictures it was given: a
@@ -141,7 +140,7 @@ const ReadArgs = z.object({
 
 /** Behavior definition for sealed blind scan reading via OpenAI Codex CLI. */
 export const behavior = {
-  type: "@josh/genealogy/reader-codex",
+  type: "@josh/genealogy/readers/codex",
   version: "2026.12.27.1",
   description:
     "Sealed blind scan reader powered by OpenAI Codex CLI with shell, network, web search, and external tools disabled.",

@@ -45,8 +45,9 @@ swamp behavior run @josh/genealogy/tree refresh tree
 - `@josh/genealogy/research` — automated research desk, questions, queues,
   runners, blind scan readers, search history, `web-archive`, and starter
   workflows.
-- `@josh/genealogy/readers` — sealed multi-vendor scan reader adapters (Claude,
-  Codex, Antigravity).
+- `@josh/genealogy/readers/claude`, `@josh/genealogy/readers/codex`,
+  `@josh/genealogy/readers/antigravity` — blind scan reader implementations of
+  the reader contract (or plug in your own custom reader behavior).
 - `@josh/genealogy/archives` — prebuilt archive site adapters (FamilySearch,
   Fold3, Newspapers.com, Find a Grave, NARA, 1950 Census, BLM, Archive.org,
   LoC, Missouri, Virginia).

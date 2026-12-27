@@ -11,8 +11,8 @@ endstream`)],d=[[a.encode("<</Type/Catalog/Pages 2 0 R>>")],[a.encode("<</Type/P
 endobj
 `)),y}),f=h;c(a.encode(`xref
 0 ${d.length+1}
-0000000000 65535 f 
-${m.map(x=>`${String(x).padStart(10,"0")} 00000 n 
+0000000000 65535 f
+${m.map(x=>`${String(x).padStart(10,"0")} 00000 n
 `).join("")}trailer
 <</Size ${d.length+1}/Root 1 0 R>>
 startxref

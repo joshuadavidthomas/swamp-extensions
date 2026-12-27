@@ -9,7 +9,7 @@ import { DeskSettings } from "../../../_shared/desk_settings.ts";
 import { itemOf, readyToWake } from "../../../_shared/investigation.ts";
 import { Job, type State } from "../../../_shared/jobs.ts";
 import { allPagesIn, Filing } from "../../../_shared/queue_data.ts";
-import { problemsIn } from "../../../readers/extensions/behaviors/reader_codex.ts";
+import { problemsIn } from "../../../readers/codex/extensions/behaviors/codex.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "../../../archives/extensions/behaviors/familysearch.ts";
 import { behavior as queue } from "./queue.ts";

@@ -1,12 +1,11 @@
-// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import {
   type Context,
   JsonObject,
   keepAttributes,
   now,
-} from "../../../_shared/runtime.ts";
-import { ReaderResult } from "../../../_shared/reader_backends.ts";
+} from "../../../../_shared/runtime.ts";
+import { ReaderResult } from "../../../../_shared/reader_backends.ts";
 
 /** Tools that could show Claude more than the scan images, or act on anything. */
 export const NOT_FOR_READERS = [
@@ -71,7 +70,7 @@ const ReadArgs = z.object({
 
 /** Behavior definition for sealed blind scan reading via Claude and @swamp/agent-runner. */
 export const behavior = {
-  type: "@josh/genealogy/reader-claude",
+  type: "@josh/genealogy/readers/claude",
   version: "2026.12.27.1",
   description:
     "Sealed blind scan reader powered by Claude through @swamp/agent-runner. All tools except Read are disabled.",

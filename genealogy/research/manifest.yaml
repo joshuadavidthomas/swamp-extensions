@@ -15,8 +15,9 @@ description: |
   workflows.
 
   Configure any archive site behavior (or pull @josh/genealogy/archives), any
-  scan reader behavior/CLI/handout (or pull @josh/genealogy/readers), and any
-  notifier (Swamp behavior, shell command, or silent summary).
+  scan reader behavior implementing the read contract (or pull
+  @josh/genealogy/readers/claude, codex, or antigravity), any CLI command or
+  handout, and any notifier (Swamp behavior, shell command, or silent summary).
 behaviors:
   - extensions/behaviors/desk.ts
   - extensions/behaviors/question.ts

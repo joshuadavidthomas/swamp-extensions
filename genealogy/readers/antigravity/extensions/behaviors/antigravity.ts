@@ -1,18 +1,17 @@
-// swamp-quality-ignore testing-completeness
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
-import { runCommand } from "../../../_shared/command.ts";
+import { runCommand } from "../../../../_shared/command.ts";
 import {
   type Context,
   JsonObject,
   type JsonRecord,
   keepAttributes,
   now,
-} from "../../../_shared/runtime.ts";
+} from "../../../../_shared/runtime.ts";
 import {
   OUT_OF_USAGE,
   ReaderResult,
-} from "../../../_shared/reader_backends.ts";
+} from "../../../../_shared/reader_backends.ts";
 
 /**
  * Antigravity obeys these deny rules unattended. It has no deny rule for web
@@ -181,7 +180,7 @@ const ReadArgs = z.object({
 
 /** Behavior definition for guarded blind scan reading via Google Antigravity CLI. */
 export const behavior = {
-  type: "@josh/genealogy/reader-antigravity",
+  type: "@josh/genealogy/readers/antigravity",
   version: "2026.12.27.1",
   description:
     "Blind scan reader powered by Google Antigravity CLI (`agy`) with sandbox, tool deny rules, and stray-tool rejection.",

@@ -7,7 +7,12 @@ import { type Context, JsonObject, type JsonRecord } from "./runtime.ts";
 export const OUT_OF_USAGE =
   /usage limit|rate limit|too many requests|quota|exhausted|overloaded|at capacity/i;
 
-/** Standard request schema for Swamp reader backend behaviors. */
+/**
+ * Standard reader trait input schema. Any Swamp behavior implementing a
+ * `read` method taking these fields and writing a `reading` resource
+ * (`ReaderResult`) can plug into `@josh/genealogy/reader` via
+ * `provider: "behavior"`.
+ */
 export const ReaderRequest = z.object({
   folder: z.string().min(1).describe(
     "Neutral temporary folder containing only the scan images",
@@ -17,16 +22,13 @@ export const ReaderRequest = z.object({
   model: z.string().min(1).describe("Model identifier to invoke"),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high")
     .describe("Reasoning effort level when supported by the provider"),
-  agentVersion: z.string().optional().describe(
-    "Optional agent CLI version (used by claude / @swamp/agent-runner)",
-  ),
   minutes: z.number().positive().default(20).describe(
     "Timeout in minutes for one scan part",
   ),
 });
 export type ReaderRequest = z.infer<typeof ReaderRequest>;
 
-/** Standard result resource schema written by Swamp reader backend behaviors. */
+/** Standard reader trait output resource schema (`reading`). */
 export const ReaderResult = z.object({
   output: z.string().describe("JSON transcription answer or error message"),
   outOfUsage: z.boolean().describe(
@@ -39,30 +41,20 @@ export const ReaderResult = z.object({
 });
 export type ReaderResult = z.infer<typeof ReaderResult>;
 
-/** Who does the reading. The reader itself never needs to know which vendor it is. */
+/** Who does the reading. Vendor-agnostic: behavior trait, CLI command, or handout. */
 const Choice = z.object({
-  provider: z.enum([
-    "behavior",
-    "command",
-    "handout",
-    "claude",
-    "codex",
-    "antigravity",
-  ])
-    .default("command")
+  provider: z.enum(["behavior", "command", "handout"])
+    .default("behavior")
     .describe(
-      "behavior invokes any Swamp reader behavior; command runs any CLI; handout leaves scans for an external agent; claude, codex and antigravity are shorthands for @josh/genealogy/readers",
+      "behavior invokes any Swamp behavior implementing the read contract (e.g. @josh/genealogy/readers/claude, codex, antigravity, or a custom reader); command runs any CLI; handout leaves scans for an external agent",
     ),
   model: z.string().describe(
     "Give each pass a different model if you can. Saved with every reading",
   ),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high")
-    .describe("Reasoning effort passed to behavior or built-in reader"),
-  agentVersion: z.string().optional().describe(
-    "For claude (@josh/genealogy/reader-claude): the Claude Code version to run",
-  ),
+    .describe("Reasoning effort passed to a behavior reader"),
   modelType: z.string().optional().describe(
-    "For behavior: Swamp behavior type implementing the read contract",
+    "For behavior: Swamp behavior type implementing the read contract (e.g. @josh/genealogy/readers/codex)",
   ),
   behaviorName: z.string().optional().describe(
     "For behavior: instance name (defaults to <reader>-backend)",
@@ -71,13 +63,13 @@ const Choice = z.object({
     "For behavior: method name to invoke (defaults to read)",
   ),
   extraArgs: JsonObject.default({}).describe(
-    "For behavior: extra arguments merged into the method call",
+    "For behavior: extra arguments merged into the method call (e.g. agentVersion)",
   ),
   command: z.array(z.string()).optional().describe(
     "For command: program and arguments. {folder}, {prompt}, {schema} and {model} are filled in. Prints JSON. Exit code 75 means out of usage",
   ),
   sealed: z.boolean().default(false).describe(
-    "For command: set true only if your command disables all network and outside-folder tools",
+    "Default sealed flag for command or behavior readers that omit sealed on their result",
   ),
 });
 export type Choice = z.infer<typeof Choice>;
@@ -131,17 +123,54 @@ const MAKERS = [
 export const makerOf = (model: string): string =>
   MAKERS.find(([, names]) => names.test(model))?.[0] ?? model;
 
-const BUILTIN_READER_TYPES: Record<
-  "claude" | "codex" | "antigravity",
+const LEGACY_PROVIDERS = new Map<
+  string,
   { modelType: string; sealed: boolean }
-> = {
-  claude: { modelType: "@josh/genealogy/reader-claude", sealed: true },
-  codex: { modelType: "@josh/genealogy/reader-codex", sealed: true },
-  antigravity: {
-    modelType: "@josh/genealogy/reader-antigravity",
-    sealed: false,
-  },
-};
+>([
+  ["claude", { modelType: "@josh/genealogy/readers/claude", sealed: true }],
+  ["codex", { modelType: "@josh/genealogy/readers/codex", sealed: true }],
+  [
+    "antigravity",
+    { modelType: "@josh/genealogy/readers/antigravity", sealed: false },
+  ],
+]);
+
+function migrateChoice(raw: JsonRecord): JsonRecord {
+  const provider = z.string().safeParse(raw.provider);
+  const legacy = provider.success ? LEGACY_PROVIDERS.get(provider.data) : null;
+  if (!legacy) return raw;
+  const { agentVersion, ...rest } = raw;
+  const existingExtra = JsonObject.safeParse(rest.extraArgs);
+  const extraArgs: JsonRecord = existingExtra.success
+    ? { ...existingExtra.data }
+    : {};
+  const parsedVersion = z.string().min(1).safeParse(agentVersion);
+  if (parsedVersion.success && extraArgs.agentVersion === undefined) {
+    extraArgs.agentVersion = parsedVersion.data;
+  }
+  const migrated: JsonRecord = {
+    ...rest,
+    provider: "behavior",
+    modelType: legacy.modelType,
+    sealed: legacy.sealed,
+  };
+  if (Object.keys(extraArgs).length > 0) migrated.extraArgs = extraArgs;
+  return migrated;
+}
+
+/** Migrate legacy claude/codex/antigravity reader definitions to provider: "behavior". */
+export function upgradeReaderAttributes(attrs: JsonRecord): JsonRecord {
+  const parsed = JsonObject.safeParse(attrs);
+  if (!parsed.success) return { ...attrs };
+  const top = migrateChoice(parsed.data);
+  if (Array.isArray(top.fallbacks)) {
+    top.fallbacks = top.fallbacks.map((fb) => {
+      const entry = JsonObject.safeParse(fb);
+      return entry.success ? migrateChoice(entry.data) : fb;
+    });
+  }
+  return top;
+}
 
 /** Resolve a reader choice into an executable backend. */
 export function backendFor(
@@ -151,7 +180,9 @@ export function backendFor(
   switch (settings.provider) {
     case "behavior": {
       if (!settings.modelType) {
-        throw new Error("Set modelType for a behavior reader.");
+        throw new Error(
+          "Set modelType for a behavior reader (e.g. @josh/genealogy/readers/codex).",
+        );
       }
       return behaviorBackend({
         modelType: settings.modelType,
@@ -160,27 +191,8 @@ export function backendFor(
         method: settings.method,
         model: settings.model,
         effort: settings.effort,
-        agentVersion: settings.agentVersion,
         extraArgs: settings.extraArgs,
         defaultSealed: settings.sealed,
-      }, context);
-    }
-    case "claude":
-    case "codex":
-    case "antigravity": {
-      const target = BUILTIN_READER_TYPES[settings.provider];
-      return behaviorBackend({
-        modelType: target.modelType,
-        behaviorName: settings.behaviorName ??
-          `${context.definition.name}-${settings.provider}`,
-        method: "read",
-        model: settings.model,
-        effort: settings.effort,
-        agentVersion: settings.agentVersion,
-        extraArgs: settings.extraArgs,
-        defaultSealed: target.sealed,
-        installHint:
-          `Pull @josh/genealogy/readers to use provider "${settings.provider}", or switch to provider "command" / "behavior".`,
       }, context);
     }
     case "handout":
@@ -200,10 +212,8 @@ function behaviorBackend(
     method: string;
     model: string;
     effort: Choice["effort"];
-    agentVersion?: string;
     extraArgs: JsonRecord;
     defaultSealed: boolean;
-    installHint?: string;
   },
   context: BackendContext,
 ): Backend {
@@ -219,23 +229,13 @@ function behaviorBackend(
         effort: config.effort,
         minutes: READING_MINUTES,
       };
-      if (config.agentVersion) args.agentVersion = config.agentVersion;
       const result = await context.runModel({
         modelType: config.modelType,
         name: config.behaviorName,
         method: config.method,
         arguments: args,
       });
-      if (!result.ok) {
-        const message = result.error.message;
-        if (
-          config.installHint &&
-          /not found|unknown model|unknown behavior/i.test(message)
-        ) {
-          throw new Error(`${message}. ${config.installHint}`);
-        }
-        throw new Error(message);
-      }
+      if (!result.ok) throw new Error(result.error.message);
       const names = new Set(result.resources.map((r) => r.name));
       const saved = (await context.readModelData(config.behaviorName))
         .find((d) => names.has(d.name))?.attributes;

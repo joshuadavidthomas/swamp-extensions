@@ -1,0 +1,26 @@
+manifestVersion: 1
+name: "@josh/genealogy/readers/claude"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Sealed blind scan reader for @josh/genealogy/research powered by Claude via
+  @swamp/agent-runner.
+
+  Implements the genealogy reader contract (`read` method writing a `reading`
+  resource) with every tool except `Read` disabled so the transcription stays
+  blind to the family tree and the internet.
+behaviors:
+  - extensions/behaviors/claude.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - ai
+  - claude
+  - ocr
