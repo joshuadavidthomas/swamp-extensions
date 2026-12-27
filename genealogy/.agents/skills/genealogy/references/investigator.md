@@ -145,8 +145,8 @@ mistake, and then give everything worth keeping: another agent may have added it
 
 **Link the family on the page.** For every child, sibling and spouse named in a
 parent's settled records, check for an existing person ID first. Reuse it or
-save a profile with `person draft`. Set `"living":true` and `"visibility":"private"`
-for anyone living or potentially living.
+save a profile with `person draft`. Set `"status":"living"` for anyone living or
+potentially living, and `"status":"deceased"` for someone confirmed deceased.
 
 Use `claim propose` for the draft `father`, `mother` or `spouse` links the record
 supports. Link siblings through their documented shared parent. Never assume a

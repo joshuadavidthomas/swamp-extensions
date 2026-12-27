@@ -2,6 +2,8 @@ import { isRecord, isString, type JsonValue } from "./stored.ts";
 
 /** What `tree refresh` writes for this app. Its schema is `_lib/view.ts` in the extension. */
 export type Moment = { type: string; date?: string; place?: string };
+/** Whether a person is living or deceased. */
+export type PersonStatus = "living" | "deceased";
 export type ViewPerson = {
   id: string;
   name: string;
@@ -9,9 +11,8 @@ export type ViewPerson = {
   sameAs?: string;
   variants: string[];
   sex: string;
-  /** Null: nobody has said. */
-  living: boolean | null;
-  shareable: boolean | null;
+  /** Null: no profile on file yet. */
+  status: PersonStatus | null;
   born?: Moment;
   died?: Moment;
   places: string[];
@@ -80,6 +81,17 @@ export type View = {
   records: ViewRecord[];
 };
 
+/** Read a person's status from a current or pre-status view snapshot. */
+function normalizePerson(raw: JsonValue): JsonValue {
+  if (!isRecord(raw) || raw.status !== undefined) return raw;
+  const status = raw.living === false
+    ? "deceased"
+    : raw.living === true
+    ? "living"
+    : null;
+  return { ...raw, status };
+}
+
 /** An older version of the extension may have written something else. */
 export function readView(content: JsonValue): View | null {
   if (!isRecord(content)) return null;
@@ -91,8 +103,10 @@ export function readView(content: JsonValue): View | null {
     "deadEnds",
     "records",
   ];
-  return isString(content.proband) && isString(content.at) &&
-      lists.every((key) => Array.isArray(content[key]))
-    ? content as View
-    : null;
+  if (
+    !isString(content.proband) || !isString(content.at) ||
+    !lists.every((key) => Array.isArray(content[key]))
+  ) return null;
+  const people = (content.people as JsonValue[]).map(normalizePerson);
+  return { ...content, people } as View;
 }

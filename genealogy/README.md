@@ -31,7 +31,7 @@ swamp behavior create @josh/genealogy/tree tree \
 swamp behavior create @josh/genealogy/sign-off sign-off
 
 swamp behavior run @josh/genealogy/person draft ann-example \
-  --input '{"name":"Ann Example","living":false,"visibility":"shareable"}'
+  --input '{"name":"Ann Example","status":"deceased"}'
 swamp behavior run @josh/genealogy/record cite will-1820 \
   --input '{"title":"Will of Abel Example","form":"image","repository":"Example County Probate Court","locator":"Book B, p. 42"}'
 swamp behavior run @josh/genealogy/claim propose abel-father-of-ann \

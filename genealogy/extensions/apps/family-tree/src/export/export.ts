@@ -25,8 +25,7 @@ type Row = {
   name: string;
   otherNames: string[];
   sex: string;
-  living?: boolean | null;
-  shareable?: boolean | null;
+  status?: "living" | "deceased" | null;
   /** Every place they fill, nearest first. */
   numbers: string[];
   generation: number | null;
@@ -102,24 +101,11 @@ export function buildExport(
   const ancestors = [...family.whereIs.keys()].filter((id) =>
     family.whereIs.get(id)![0].number !== null
   );
-  const leftOut = { living: 0, private: 0, unclear: 0 } satisfies Record<
-    Why,
-    number
-  >;
+  const leftOut = { living: 0 } satisfies Record<Why, number>;
 
   const summary = (id: string): Profile | null => {
     const p = family.people.get(id);
-    return p
-      ? {
-        name: p.name,
-        living: p.living,
-        visibility: p.shareable === null
-          ? undefined
-          : p.shareable
-          ? "shareable"
-          : "private",
-      }
-      : null;
+    return p && p.status ? { name: p.name, status: p.status } : null;
   };
   const hidden = new Map<string, Hidden>();
   if (audience === "public") {
@@ -128,18 +114,15 @@ export function buildExport(
     for (const person of people) {
       const ids = idsOf(family, person);
       const full = ids.map((id) => profiles.get(id));
-      // The flags in the tree and the saved ones must both allow it.
-      const flags = ids.map((id) => {
-        const known = summary(id);
-        return known && { ...known, events: profiles.get(id)?.events };
-      });
+      // The status in the tree and the saved profile must both be deceased.
+      const flags = ids.map((id) => summary(id));
       const names = ids.flatMap((id) => [
         id,
         ...[profiles.get(id), family.people.get(id)].flatMap((p) =>
           p ? [p.name, ...p.variants ?? []] : []
         ),
       ]);
-      const why = whyHidden(full, now) ?? whyHidden(flags, now);
+      const why = whyHidden(full) ?? whyHidden(flags);
       if (why) hidden.set(person, { names, why });
     }
     // "Mother of Ann Example" is a name that says who her daughter is.
@@ -148,7 +131,7 @@ export function buildExport(
       const name = profiles.get(person)?.name ?? "";
       if (hidden.has(person) || !named(name)) continue;
       if (/\b(of|wife|husband|widow|son|daughter|child|mother|father)\b/i.test(name)) {
-        hidden.set(person, { names: [person, name], why: "unclear" });
+        hidden.set(person, { names: [person, name], why: "living" });
       }
     }
     for (const person of ancestors) {
@@ -241,8 +224,7 @@ export function buildExport(
       parents: links.filter((l) => l.child === id).map((l) => l.parent),
     };
     if (audience === "family") {
-      row.living = known?.living;
-      row.shareable = known?.shareable;
+      row.status = known?.status;
       if (deadEnd) {
         row.evidenceNeeded =
           `No ${deadEnd.missing.join(" or ")} suggested. ${deadEnd.why}`;
@@ -314,7 +296,7 @@ const COLUMNS: [string, (row: Row) => string][] = [
   ["Story", (r) => r.story],
 ];
 const FAMILY_ONLY: typeof COLUMNS = [
-  ["Living", (r) => r.living === null ? "not said" : r.living ? "yes" : "no"],
+  ["Status", (r) => r.status ?? "not said"],
   ["Evidence needed", (r) => r.evidenceNeeded ?? ""],
 ];
 

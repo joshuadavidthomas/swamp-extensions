@@ -6,8 +6,12 @@ import { buildExport } from "./export.ts";
 import { revealer, whyHidden } from "./privacy.ts";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
-/** Read as the app does. Most of these are in the shape events used to have. */
-type Saved = Omit<Partial<Profile>, "events"> & { events?: unknown };
+/** Read as the app does, supporting both new `status` and legacy `living`. */
+type Saved = Omit<Partial<Profile>, "events"> & {
+  living?: unknown;
+  visibility?: unknown;
+  events?: unknown;
+};
 const profile = (name: string, over: Saved = {}): Profile =>
   readProfile([{
     name: "profile",
@@ -17,8 +21,7 @@ const profile = (name: string, over: Saved = {}): Profile =>
       name,
       variants: [],
       sex: "unknown",
-      living: false,
-      visibility: "shareable",
+      status: "deceased",
       events: [{ type: "death", date: "1880" }],
       story: "",
       ...over,
@@ -34,64 +37,30 @@ const record = (id: string, over: Partial<ViewRecord> = {}): ViewRecord => ({
   ...over,
 });
 
-test("anyone who might be living, or isn't clearly shareable, stays out", () => {
-  const why = (over: Saved) => whyHidden([profile("A B", over)], NOW);
+test("living people stay out of public exports, and deceased people are trusted", () => {
+  const why = (over: Saved) => whyHidden([profile("A B", over)]);
   expect(why({})).toBe(null);
-  expect(why({ living: true })).toBe("living");
-  expect(why({ visibility: "private" })).toBe("private");
-  // Even if someone also put down a death.
-  expect(why({ living: true, visibility: "shareable" })).toBe("living");
-  for (
-    const over of [
-      { living: undefined },
-      { living: null },
-      { living: "no" },
-      { visibility: undefined },
-      { visibility: "public" },
-      { events: [] },
-      { events: undefined },
-      // "Not living" is what the flag says when nobody thought about it.
-      { events: [{ type: "birth", date: "1950" }] },
-      { events: [{ type: "birth", date: "1917" }] },
-      { events: [{ type: "birth", date: "between 1890 and 1930" }] },
-      { events: [{ type: "birth", date: "12/4/50" }] },
-      { events: [{ type: "birth", date: "1950" }, {
-        type: "grandfather's will",
-        date: "1850",
-      }] },
-      { events: [{ type: "death" }] },
-      // The words don't say it, but what they stand for does.
-      { events: [{
-        type: "birth",
-        date: { raw: "that May", kind: "exact", start: { year: 1950, month: 5 } },
-      }, { type: "other", date: "1850" }] },
-    ] as Saved[]
-  ) expect(why(over)).toBe("unclear");
-  for (
-    const over of [
-      { events: [{ type: "birth", date: "about 1840" }] },
-      { events: [{ type: "marriage", date: "1862-05-01" }] },
-      { events: [{ type: "birth", date: "1950" }, {
-        type: "Death",
-        place: "Ohio",
-      }] },
-      { events: [{
-        type: "birth",
-        date: { raw: "about 1840", kind: "about", start: { year: 1840 } },
-      }] },
-    ] as Saved[]
-  ) expect(why(over)).toBe(null);
-  expect(whyHidden([], NOW)).toBe("unclear");
-  expect(whyHidden([profile("A B"), undefined], NOW)).toBe("unclear");
-  // On file twice: the stricter one counts.
-  expect(whyHidden([profile("A B"), profile("A B", { living: true })], NOW))
+  expect(why({ status: "living" })).toBe("living");
+  // Deceased is trusted even without dates or recent birth years.
+  expect(why({ status: "deceased", events: [] })).toBe(null);
+  expect(
+    why({ status: "deceased", events: [{ type: "birth", date: "1950" }] }),
+  ).toBe(null);
+  // Legacy stored profiles map cleanly: living: false -> deceased, anything else -> living.
+  expect(why({ status: undefined, living: false })).toBe(null);
+  expect(why({ status: undefined, living: true })).toBe("living");
+  expect(why({ status: undefined, living: undefined })).toBe("living");
+  expect(whyHidden([])).toBe("living");
+  expect(whyHidden([profile("A B"), undefined])).toBe("living");
+  // On file twice: living wins.
+  expect(whyHidden([profile("A B"), profile("A B", { status: "living" })]))
     .toBe("living");
 });
 
-test("texts that give someone away", () => {
+test("texts that give someone living away", () => {
   const reveals = revealer([
     { names: ["Ann May Example", "Annie Sample"], why: "living" },
-    { names: ["Josiah Drumm"], why: "private" },
+    { names: ["Josiah Drumm"], why: "living" },
   ]);
   for (
     const text of [
@@ -103,12 +72,12 @@ test("texts that give someone away", () => {
       "https://example.org/people/AnnExample",
       "https://example.org/people/ann%20example",
       "Josiah B. Drumm",
+      "Josiah kept a mill",
       "obituary-josiah-drumm-1950",
     ]
   ) expect([text, reveals(text)]).toEqual([text, true]);
   for (
     const text of [
-      "Josiah kept a mill",
       "The Drumm place on the creek",
       "Hannah Example",
       "",
@@ -119,13 +88,12 @@ test("texts that give someone away", () => {
 
 type FamilyFixture = { view: View; profiles: Map<string, Profile> };
 
-/** A family with something to hide everywhere text can go. */
+/** A family with living people to keep out of public exports. */
 function family(): FamilyFixture {
   const profiles = new Map<string, Profile>([
-    ["robin-secretto", profile("Robin Secretto", { living: true })],
-    ["pat-hushwell", profile("Pat Hushwell", { visibility: "private" })],
-    ["lee-maybe", profile("Lee Maybe", { events: [] })],
-    ["no-flags", { name: "Flagless Quietly", events: [] }],
+    ["robin-secretto", profile("Robin Secretto", { status: "living" })],
+    ["pat-hushwell", profile("Pat Hushwell", { status: "living" })],
+    ["lee-maybe", profile("Lee Maybe", { status: "living", events: [] })],
     ["abel-marlowe", profile("Abel Marlowe", {
       variants: ["Abe Marlow", "Grandpa of Robin Secretto"],
       story: "Remembered by his grandson Robin.",
@@ -146,7 +114,7 @@ function family(): FamilyFixture {
       events: [{ type: "death", date: "1890", record: "flagless" }],
     })],
     ["mother-of-pat", profile("Mother of Pat Hushwell")],
-    ["ruth-again", profile("Ruth Tarrant", { visibility: "private" })],
+    ["ruth-again", profile("Ruth Tarrant", { status: "living" })],
     ["eben-marlowe", profile("Eben Marlowe")],
   ]);
   const summary = (id: string, over = {}) =>
@@ -154,16 +122,15 @@ function family(): FamilyFixture {
   const view = viewOf(
     "robin-secretto",
     [
-      summary("robin-secretto", { living: true, shareable: false }),
-      summary("pat-hushwell", { shareable: false }),
-      summary("lee-maybe"),
-      summary("no-flags", { living: null, shareable: null }),
+      summary("robin-secretto", { status: "living" }),
+      summary("pat-hushwell", { status: "living" }),
+      summary("lee-maybe", { status: "living" }),
       summary("abel-marlowe"),
       summary("ruth-marlowe"),
       summary("mother-of-pat"),
-      summary("ruth-again", { sameAs: "eben-marlowe" }),
+      summary("ruth-again", { sameAs: "eben-marlowe", status: "living" }),
       summary("eben-marlowe"),
-      person("not-on-file"),
+      person("not-on-file", { status: null }),
     ],
     [
       link("robin-secretto", "father", "pat-hushwell", APPROVED),
@@ -204,7 +171,7 @@ function family(): FamilyFixture {
   return { view, profiles };
 }
 
-test("the public version gives nobody away", () => {
+test("the public version gives nobody living away", () => {
   const { view, profiles } = family();
   const { tree, json, csv, leftOut } = buildExport(
     view,
@@ -219,13 +186,11 @@ test("the public version gives nobody away", () => {
   const whole = `${json}${csv}`.toLowerCase();
   for (
     const secret of [
-      ..."robin secretto pat hushwell lee maybe flagless quietly".split(" "),
+      ..."robin secretto pat hushwell lee maybe".split(" "),
       ..."tarrant eben not-on-file obituary unused census stone".split(" "),
       "mother of",
       "ask robin",
-      "private",
       "living",
-      "shareable",
     ]
   ) expect([secret, whole.includes(secret)]).toEqual([secret, false]);
   const [abel, ruth] = tree.people;
@@ -247,13 +212,13 @@ test("the public version gives nobody away", () => {
     note: "waiting for review",
   }]);
   expect([abel.children, abel.parents]).toEqual([[], [ruth.id]]);
-  expect(leftOut).toEqual({ living: 1, private: 2, unclear: 1 });
+  expect(leftOut).toEqual({ living: 4 });
 });
 
-test("a flag that differs between the tree and the profile counts against them", () => {
+test("a status that differs between the tree and the profile counts as living", () => {
   const { view, profiles } = family();
-  profiles.set("ruth-marlowe", profile("Ruth Marlowe", { living: true }));
-  view.people.find((p) => p.id === "abel-marlowe")!.shareable = false;
+  profiles.set("ruth-marlowe", profile("Ruth Marlowe", { status: "living" }));
+  view.people.find((p) => p.id === "abel-marlowe")!.status = "living";
   expect(buildExport(view, profiles, "public", NOW).tree.people).toEqual([]);
   // Nothing loaded means nothing is known.
   expect(buildExport(family().view, new Map(), "public", NOW).tree.people)
@@ -271,7 +236,7 @@ test("the family version has everything about the line, and nobody else", () => 
     "ruth-marlowe",
     "eben-marlowe",
   ]);
-  expect(tree.people[0].living).toBe(true);
+  expect(tree.people[0].status).toBe("living");
   const abel = tree.people.find((p) => p.id === "abel-marlowe")!;
   expect(abel.story).toBe("Remembered by his grandson Robin.");
   expect([abel.numbers, abel.children, abel.link])
@@ -288,12 +253,11 @@ test("the family version has everything about the line, and nobody else", () => 
 
 /** Two people who married, each with a line, and each with a sibling. */
 function couple(): FamilyFixture {
-  const living = { living: true, visibility: "private" };
+  const living: Saved = { status: "living" };
   const all: [string, string, Saved?][] = [
     ["ada", "Ada Quillfeather", living],
     ["ben", "Ben Osgood", living],
-    // Marked shareable by mistake.
-    ["una", "Una Quillfeather", { living: true }],
+    ["una", "Una Quillfeather", living],
     ["cal", "Cal Osgood", living],
     ["hugh", "Hugh Quillfeather", {
       story: "His daughter Una kept the mill books.",
@@ -313,8 +277,7 @@ function couple(): FamilyFixture {
     all.map(([id, name, over]) =>
       person(id, {
         name,
-        living: over?.living === true,
-        shareable: over?.visibility !== "private",
+        status: over?.status === "living" ? "living" : "deceased",
       })
     ),
     [
@@ -399,11 +362,7 @@ test("a public copy names no living root, spouse or sibling, from any root", () 
     expect(tree.links).toEqual([]);
     // Only the root was ever going to be in it.
     const rootLives = root !== "hugh" && root !== "olive";
-    expect(leftOut).toEqual({
-      living: rootLives ? 1 : 0,
-      private: 0,
-      unclear: 0,
-    });
+    expect(leftOut).toEqual({ living: rootLives ? 1 : 0 });
   }
   const { tree } = buildExport(view, profiles, "public", NOW);
   expect(tree.people[0].story).toBe("");
@@ -425,7 +384,7 @@ test("a public file is named for someone who may be named", () => {
   expect(name("hugh")).toBe("tree-of-hugh-quillfeather-public.json");
   // A living namesake.
   view.people.push(person("hugh-2", { name: "Hugh Quillfeather" }));
-  profiles.set("hugh-2", profile("Hugh Quillfeather", { living: true }));
+  profiles.set("hugh-2", profile("Hugh Quillfeather", { status: "living" }));
   expect(name("ada")).toBe("tree-public.json");
   expect(name("hugh")).toBe("tree-public.json");
 });

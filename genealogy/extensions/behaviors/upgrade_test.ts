@@ -198,17 +198,20 @@ Deno.test("the upgrade changes no basis, sign-off, trial, reading or page", asyn
   const result = () => of("bulk", "bulk").get("result");
   const asked = queries.length;
   await run("bulk", "bulk", "upgrade", { most: 3, atOnce: 1 });
-  assertEquals(result(), { saved: 3, failed: [], left: 3 });
+  assertEquals(result(), { saved: 3, failed: [], left: 4 });
   assertEquals(queries.length, asked + 2);
   assertEquals(seen(await load(), find), before);
   await run("bulk", "bulk", "upgrade", {});
-  assertEquals(result(), { saved: 3, failed: [], left: 0 });
+  assertEquals(result(), { saved: 4, failed: [], left: 0 });
   const runs = ran.length;
   await run("bulk", "bulk", "upgrade", {});
   assertEquals([result(), ran.length], [
     { saved: 0, failed: [], left: 0 },
     runs,
   ]);
+  const ruth = of("person", "ruth").get("profile")!;
+  assertEquals(ruth.status, "deceased");
+  assertEquals("living" in ruth || "visibility" in ruth, false);
 
   const will = of("record", "will").get("citation")!;
   assertEquals((will.date as { sort: string }).sort, "1912-04-27");

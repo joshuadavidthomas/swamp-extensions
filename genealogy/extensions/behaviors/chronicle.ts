@@ -3,6 +3,7 @@ import { DateInput, StoredDate } from "./_lib/domain/dates.ts";
 import { PersonId } from "./_lib/domain/events.ts";
 import { PlaceInput, StoredPlace } from "./_lib/domain/places.ts";
 import { filled } from "./_lib/domain/raw.ts";
+import { isDeceased } from "./_lib/domain/person_status.ts";
 import { checkNamed } from "./_lib/on_file.ts";
 import { mention } from "./_lib/packet.ts";
 import {
@@ -107,7 +108,7 @@ async function refuseToShareTheLiving(context: Context, story: Story) {
   );
   const words = `${story.title}. ${story.body}`;
   const living = profiles.filter(({ modelName, attributes: p }) =>
-    p.living !== false &&
+    !isDeceased(p) &&
     (story.people.includes(modelName) ||
       mention(words, [
         String(p.name ?? ""),

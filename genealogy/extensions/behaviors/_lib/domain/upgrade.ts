@@ -1,6 +1,7 @@
 import type { JsonRecord } from "../runtime.ts";
 import { type GenealogyDate, readDate } from "./dates.ts";
 import { eventsOf } from "./events.ts";
+import { personStatus } from "./person_status.ts";
 import { type Place, readPlace } from "./places.ts";
 import { filled } from "./raw.ts";
 
@@ -18,10 +19,15 @@ export const upgradeCitation = (stored: Stored): Stored | null => {
   if ("place" in stored) next.place = readPlace(stored.place);
   return changed(stored, filled(next));
 };
-export const upgradeProfile = (stored: Stored): Stored | null =>
-  Array.isArray(stored.events)
-    ? changed(stored, { ...stored, events: eventsOf(stored) })
-    : null;
+export const upgradeProfile = (stored: Stored): Stored | null => {
+  const { living: _living, visibility: _visibility, ...rest } = stored;
+  const next: Stored = {
+    ...rest,
+    status: personStatus(stored) ?? "living",
+  };
+  if (Array.isArray(stored.events)) next.events = eventsOf(stored);
+  return changed(stored, next);
+};
 
 type Count = Record<string, number>;
 const add = (counts: Count, key: string) => {

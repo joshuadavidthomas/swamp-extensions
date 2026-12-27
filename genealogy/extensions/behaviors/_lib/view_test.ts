@@ -67,8 +67,7 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
     new Map([
       items("ann", ["profile", {
         name: "Ann Example",
-        living: false,
-        visibility: "shareable",
+        status: "deceased",
         story: "word ".repeat(100),
         events: [
           { type: "birth", note: "undated" },
@@ -114,9 +113,9 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
   assertEquals([view.proband, view.probands], ["ann", ["ann", "abel"]]);
 
   const [ann, old, , missing] = view.people;
-  assertEquals([ann.living, ann.shareable], [false, true]);
-  // Nobody has said, which isn't the same as no.
-  assertEquals([old.living, old.shareable], [null, null]);
+  assertEquals(ann.status, "deceased");
+  // Neither an unmarked legacy profile nor a missing one is marked deceased.
+  assertEquals([old.status, missing.status], [null, null]);
   assertEquals(old.sameAs, "ann");
   assertEquals(missing.id, "not-on-file");
   assertEquals(ann.born, {

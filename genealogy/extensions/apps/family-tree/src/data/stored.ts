@@ -60,8 +60,7 @@ export type Profile = {
   name: string;
   variants?: string[];
   sex?: string;
-  living?: unknown;
-  visibility?: unknown;
+  status: "living" | "deceased";
   events?: Event[];
   story?: string;
 };
@@ -240,11 +239,22 @@ export const inOrder = <T extends { sort?: string }>(items: T[]): T[] =>
     (a.sort ?? "9999").localeCompare(b.sort ?? "9999")
   );
 
+function profileStatus(profile: JsonRecord): "living" | "deceased" {
+  if (profile.status === "deceased") return "deceased";
+  if (profile.status === "living") return "living";
+  return profile.living === false ? "deceased" : "living";
+}
+
 export function readProfile(data: Stored[]): Profile | null {
   const profile = one<JsonRecord>(data, "profile");
-  return profile && {
-    ...profile as Profile,
+  if (!profile) return null;
+  return {
+    name: text(profile.name) ?? "",
+    variants: texts(profile.variants),
+    sex: text(profile.sex),
+    status: profileStatus(profile),
     events: Array.isArray(profile.events) ? profile.events.map(readEvent) : [],
+    story: text(profile.story),
   };
 }
 

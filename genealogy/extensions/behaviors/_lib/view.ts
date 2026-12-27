@@ -10,6 +10,7 @@ import {
   Review,
 } from "./file.ts";
 import { eventsOf } from "./domain/events.ts";
+import { PersonStatus, personStatus } from "./domain/person_status.ts";
 import { rawOf } from "./domain/raw.ts";
 import { Rank } from "./leads.ts";
 
@@ -36,8 +37,7 @@ export const View = z.object({
     ),
     variants: z.array(z.string()),
     sex: z.string(),
-    living: z.boolean().nullable().describe("Null: nobody has said"),
-    shareable: z.boolean().nullable().describe("Null: nobody has said"),
+    status: PersonStatus.nullable().describe("Null: no profile on file"),
     born: Moment.optional(),
     died: Moment.optional(),
     places: z.array(z.string()).describe("Everywhere their events happened"),
@@ -104,9 +104,7 @@ function shorten(text: string): string {
   return `${flat.slice(0, flat.lastIndexOf(" ", SHORT) + 1 || SHORT).trim()}…`;
 }
 
-const flag = (value: JsonRecord[string]): boolean | null =>
-  value === true ? true : value === false ? false : null;
-/** Swamp stores what it was given, so an old profile may have no flag at all. */
+/** Swamp stores what it was given, so an old record may have no flag at all. */
 const shareable = (value: JsonRecord[string]): boolean | null =>
   value === "shareable" ? true : value === "private" ? false : null;
 
@@ -139,8 +137,7 @@ export function buildView(
         name: nameOf(file, id),
         variants: (profile?.variants ?? []) as string[],
         sex: String(profile?.sex ?? "unknown"),
-        living: flag(profile?.living),
-        shareable: shareable(profile?.visibility),
+        status: personStatus(profile),
         born: first("birth", "baptism"),
         died: first("death", "burial"),
         places: [...new Set(events.flatMap((e) => e.place?.raw ?? []))],

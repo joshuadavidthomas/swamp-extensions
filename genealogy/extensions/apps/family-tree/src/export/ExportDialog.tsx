@@ -94,12 +94,9 @@ export function ExportDialog(
               onSave={save}
             >
               {count(ready.public.tree.people.length, "person", "people")}. Left
-              out: {ready.public.leftOut.living} living,{" "}
-              {ready.public.leftOut.private} marked private, and{" "}
-              {ready.public.leftOut.unclear} who might be living or aren't
-              clearly marked. Any text naming them is left out too. Read it
-              before you share it: a story can still hint at someone who isn't on
-              file.
+              out: {ready.public.leftOut.living} living. Any text naming them is
+              left out too. Read it before you share it: a story can still hint
+              at someone who isn't on file.
             </Choice>
           </>
         )}

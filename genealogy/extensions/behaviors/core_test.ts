@@ -616,8 +616,7 @@ Deno.test("drafting a person again adds to them and loses nothing", () => {
     name: "Ann Sample",
     variants: ["Ann Example", "Anne"],
     sex: "female",
-    living: false,
-    visibility: "private",
+    status: "living",
     story: "Kept",
     events: [
       // The same fact with its record. Nothing else is close enough to join up.
@@ -628,8 +627,10 @@ Deno.test("drafting a person again adds to them and loses nothing", () => {
     ],
   });
   assertEquals(addTo(more, { name: "Ann", replace: true }).events, []);
-  const living = addTo(null, { name: "Bob Example", living: true });
-  assertThrows(() =>
-    addTo(living, { name: "Bob Example", visibility: "shareable" })
+  const living = addTo(null, { name: "Bob Example", status: "living" });
+  assertEquals(living.status, "living");
+  assertEquals(
+    addTo(living, { name: "Bob Example", status: "deceased" }).status,
+    "deceased",
   );
 });

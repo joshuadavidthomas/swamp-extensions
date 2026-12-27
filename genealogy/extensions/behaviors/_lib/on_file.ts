@@ -1,3 +1,4 @@
+import { isDeceased } from "./domain/person_status.ts";
 import type { Context, StoredRecord } from "./runtime.ts";
 
 /** People, records and names in records that something points to. */
@@ -78,7 +79,7 @@ export async function livingAmong<G>(
   ]);
   return [
     ...profiles.filter((d) =>
-      people.includes(d.modelName) && d.attributes.living !== false
+      people.includes(d.modelName) && !isDeceased(d.attributes)
     ).map((d) => d.modelName),
     ...names.map((d) => d.attributes).filter((n) =>
       nameRefs.includes(String(n.id)) && n.living === true

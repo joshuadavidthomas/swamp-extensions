@@ -14,6 +14,7 @@ import {
   statusOf,
 } from "./claim_rules.ts";
 import { eventsOf } from "./domain/events.ts";
+import { isLiving } from "./domain/person_status.ts";
 import { tally, votesOn } from "./trial.ts";
 import { makerOf } from "./reader_backends.ts";
 import { type Standing, standingOf } from "./record_rules.ts";
@@ -175,7 +176,7 @@ export function canKnowFirsthand(
   const oldest = Number(at.slice(0, 4)) - LIVING_MEMORY;
   return stated || peopleIn(claim.statement).every((person) => {
     const profile = one(file.people.get(person), "profile");
-    if (profile?.living === true) return true;
+    if (isLiving(profile)) return true;
     return eventsOf(profile).some((e) =>
       (e.type === "death" || e.type === "burial") &&
       Number(/\b\d{4}\b/.exec(e.date?.raw ?? "")?.[0] ?? 0) >= oldest

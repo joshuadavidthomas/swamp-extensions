@@ -16,8 +16,9 @@ export function lifespan(person: ViewPerson): string {
   };
   const born = one(person.born, "baptism", "bap. ");
   const died = one(person.died, "burial", "bur. ");
-  if (!born && !died) return person.living ? "Living" : "No dates";
-  if (person.living) return `Born ${born || "?"}, living`;
+  const isLiving = person.status === "living";
+  if (!born && !died) return isLiving ? "Living" : "No dates";
+  if (isLiving) return `Born ${born || "?"}, living`;
   return `${born || "?"}–${died || "?"}`;
 }
 

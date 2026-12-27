@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EyeOff, Heart, Network, X } from "lucide-react";
+import { Heart, Network, X } from "lucide-react";
 import { useDataChanges, useRequest, useAppLink } from "@swamp-club/app-sdk/react";
 import { Badge, Button, Skeleton } from "@swamp-club/ui";
 import { type LoadedDetails, useDetails } from "../data/hooks.ts";
@@ -154,23 +154,13 @@ export function PersonPanel(
           <p className="text-sm text-muted-foreground">
             {summary ? lifespan(summary) : "Nothing on file but the name"}
           </p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {summary?.living && (
+          {summary?.status === "living" && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
               <Badge variant="outline">
                 <Heart aria-hidden /> Living
               </Badge>
-            )}
-            {summary && !summary.living && (
-              <Badge variant="outline">
-                {!summary.shareable && <EyeOff aria-hidden />}
-                {summary.shareable
-                  ? "Shareable"
-                  : summary.shareable === null
-                  ? "Not marked for sharing"
-                  : "Private"}
-              </Badge>
-            )}
-          </div>
+            </div>
+          )}
           {summary && person !== family.root.person && (
             <TreeFromHere to={linkTo({ root: person })} />
           )}

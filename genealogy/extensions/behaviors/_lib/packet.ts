@@ -2,6 +2,7 @@ import { type Claim } from "./claim_rules.ts";
 import { describe, type File, nameOf } from "./file.ts";
 import { pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
+import { isLiving } from "./domain/person_status.ts";
 import { rawOf } from "./domain/raw.ts";
 import { Citation, currentReadings } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
@@ -132,9 +133,7 @@ export const neverSearched = (
   claim: Claim,
   around: Pick<Around, "searches" | "verdicts">,
 ): boolean =>
-  !peopleOf(claim).some((p) =>
-    one(file.people.get(p), "profile")?.living === true
-  ) &&
+  !peopleOf(claim).some((p) => isLiving(one(file.people.get(p), "profile"))) &&
   !searchesFor(file, claim, around).some((s) => s.spelling === "same");
 
 /** Everything needed to judge a claim, as one page to read. */
@@ -208,7 +207,7 @@ export function packet(
     "## The people",
     ...people.map((p) => {
       const profile = one(file.people.get(p), "profile");
-      return profile?.living
+      return isLiving(profile)
         ? `**${nameOf(file, p)}** (\`${p}\`) is living.`
         : `**${nameOf(file, p)}** (\`${p}\`). ${
           line(profile?.story) || "Nothing written."

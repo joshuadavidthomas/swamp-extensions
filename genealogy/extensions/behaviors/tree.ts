@@ -8,6 +8,7 @@ import {
   now,
   one,
 } from "./_lib/runtime.ts";
+import { isLiving } from "./_lib/domain/person_status.ts";
 import { Confidence, confidenceOf } from "./_lib/claim_rules.ts";
 import {
   Rank,
@@ -197,7 +198,7 @@ export function buildTree(
     ...reviewLists(file),
     deadEnds: [...nearest].flatMap(([person, theirPlaces]) => {
       // Nobody looks into the living.
-      if (one(file.people.get(person), "profile")?.living) return [];
+      if (isLiving(one(file.people.get(person), "profile"))) return [];
       const known = links.filter((l) => l.child === person).map((l) => l.role);
       const missing = Role.options.filter((role) => !known.includes(role));
       if (missing.length === 0) return [];

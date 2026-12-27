@@ -127,8 +127,8 @@ is stored once.
 
 1. Look for them first, in case they are on file already. If they turn up under two
    IDs, propose a `same_person` claim.
-2. Run `person draft <id>` with their name, `"living":true` and
-   `"visibility":"private"`. Leave out what the owner doesn't need kept.
+2. Run `person draft <id>` with their name and `"status":"living"` (the default
+   for a new profile). Leave out what the owner doesn't need kept.
 3. Propose the claims that link them: `father`, `mother` or `spouse`. The owner can
    approve these as firsthand.
 4. If the owner wants their ancestors researched, add their ID to `probands` in the
@@ -280,8 +280,8 @@ the judges can't put it back.
 - Save every child, sibling and spouse named in a parent's settled records. Check
   existing IDs first and use `person draft` for anyone missing. Link each profile
   with the draft `father`, `mother` or `spouse` claims the record supports and cite
-  it on each claim. Set `"living":true` and `"visibility":"private"` for anyone
-  living or potentially living.
+  it on each claim. Set `"status":"living"` for anyone living or potentially
+  living, and `"status":"deceased"` once confirmed deceased.
 - Say what the records show and what they don't. Never round "probable" up.
 - Public trees and indexes are clues. The original record, read, is evidence.
 - Keep living people's details out of searches and out of your replies.

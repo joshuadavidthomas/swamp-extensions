@@ -1,7 +1,8 @@
 import { z } from "npm:zod@4";
 import { addEvent, EventInput, StoredEvent } from "./_lib/domain/events.ts";
+import { PersonStatus } from "./_lib/domain/person_status.ts";
 import { upgradeProfile } from "./_lib/domain/upgrade.ts";
-import { checkNamed, livingAmong } from "./_lib/on_file.ts";
+import { checkNamed } from "./_lib/on_file.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
@@ -15,14 +16,13 @@ const Profile = z.object({
   name: z.string(),
   variants: z.array(z.string()).default([]).describe("Other spellings"),
   sex: z.enum(["male", "female", "unknown"]).default("unknown"),
-  living: z.boolean().default(false),
-  visibility: z.enum(["private", "shareable"]).default("private"),
+  status: PersonStatus.default("living").describe(
+    "Whether they are living or deceased. Living people stay out of searches and public exports",
+  ),
   events: z.array(StoredEvent).default([]).describe(
     "Undisputed facts. When records disagree, make a fact claim instead",
   ),
   story: z.string().default(""),
-}).refine((p) => !(p.living && p.visibility === "shareable"), {
-  message: "A living person stays private.",
 });
 type Profile = z.infer<typeof Profile>;
 
@@ -31,8 +31,9 @@ const Draft = z.object({
   name: z.string(),
   variants: z.array(z.string()).optional().describe("Other spellings"),
   sex: z.enum(["male", "female", "unknown"]).optional(),
-  living: z.boolean().optional(),
-  visibility: z.enum(["private", "shareable"]).optional(),
+  status: z.enum(["living", "deceased"]).optional().describe(
+    "Whether they are living or deceased. Defaults to living on a new profile",
+  ),
   events: z.array(EventInput).optional(),
   story: z.string().optional(),
   replace: z.boolean().default(false).describe(
@@ -120,13 +121,13 @@ async function correctionName(
 /** Behavior definition for a drafted person profile and public-tree notes. */
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.24.4",
+  version: "2026.12.27.4",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
   upgrades: [
     {
-      toVersion: "2026.12.24.4",
+      toVersion: "2026.12.27.4",
       description: "Version bump, no globalArguments schema changes",
       upgradeAttributes: keepAttributes,
     },
@@ -156,21 +157,11 @@ export const behavior = {
       arguments: Draft,
       execute: async (args: z.infer<typeof Draft>, context: Context) => {
         const stored = await context.readResource("profile");
-        const profile = addTo(stored ? Profile.parse(stored) : null, args);
+        const current = stored ? (upgradeProfile(stored) ?? stored) : null;
+        const profile = addTo(current ? Profile.parse(current) : null, args);
         const own = context.definition.name;
         // Only what is new. An old link that went wrong shouldn't stop work.
         await checkNamed(context, namedIn(args.events ?? []), own);
-        if (profile.visibility === "shareable") {
-          const living = (await livingAmong(context, namedIn(profile.events)))
-            .filter((p) => p !== own);
-          if (living.length > 0) {
-            throw new Error(
-              `Nothing was saved. Their events name ${
-                living.join(", ")
-              }, who may be living, so they stay private.`,
-            );
-          }
-        }
         return {
           dataHandles: [
             await context.writeResource("profile", "profile", profile),

@@ -74,10 +74,13 @@ Deno.test("a correction noted again keeps what the owner said about it", async (
 function family() {
   const swamp = inMemory([behavior] as Runs[]);
   const { of, run, queries } = swamp;
-  of("person", "bob").put("profile", "profile", { name: "Bob", living: true });
+  of("person", "bob").put("profile", "profile", {
+    name: "Bob",
+    status: "living",
+  });
   of("person", "ruth").put("profile", "profile", {
     name: "Ruth",
-    living: false,
+    status: "deceased",
   });
   of("record", "will").put("citation", "citation", {
     title: "A will",
@@ -148,30 +151,18 @@ Deno.test("a second story is refused, and the first one stays", async () => {
   assertEquals([saved()!.story, saved()!.sex], ["She kept hens.", "unknown"]);
 });
 
-Deno.test("nobody is shared whose events name the living", async () => {
-  const { draft, event, saved } = family();
-  await event({ participants: [{ person: "bob", role: "witness" }] });
-  await assertRejects(
-    () => draft({ visibility: "shareable" }),
-    Error,
-    "name bob, who may be living",
-  );
-  assertEquals(saved()!.visibility, "private");
-  const wedding = (participant: JsonRecord) =>
-    draft({
-      replace: true,
-      visibility: "shareable",
-      events: [{
-        type: "marriage",
-        participants: [{ role: "witness", ...participant }],
-      }],
-    });
-  await assertRejects(() => wedding({ nameRef: "will#m2" }), Error, "will#m2");
-  await wedding({ person: "ruth" });
-  assertEquals(saved()!.visibility, "shareable");
+Deno.test("status defaults safely to living and switches cleanly to deceased", async () => {
+  const { draft, saved } = family();
+  await draft({});
+  assertEquals(saved()!.status, "living");
+  await draft({ status: "deceased" });
+  assertEquals(saved()!.status, "deceased");
+  // Leaving status out on a later draft keeps what was saved.
+  await draft({ sex: "female" });
+  assertEquals([saved()!.status, saved()!.sex], ["deceased", "female"]);
 });
 
-Deno.test("an old profile takes a new draft, and nothing saved is lost", async () => {
+Deno.test("an old profile takes a new draft, migrates status, and loses nothing", async () => {
   const { of, draft, saved } = family();
   of("person", "ann").put("profile", "profile", {
     name: "Ann Example",
@@ -191,8 +182,7 @@ Deno.test("an old profile takes a new draft, and nothing saved is lost", async (
     name: "Ann Example",
     variants: ["Anna"],
     sex: "female",
-    living: false,
-    visibility: "private",
+    status: "deceased",
     story: "Kept",
   });
   // An old link to a record that is gone doesn't stop anybody.
