@@ -23,4 +23,34 @@ Deno.test("archives/familysearch declares its slash-scoped type and validates re
     }).success,
     true,
   );
+  assertEquals("by" in familysearch.methods.open_page.arguments.shape, true);
+  assertEquals(
+    familysearch.methods.open_page.arguments.safeParse({
+      ark: "3:1:3Q9M-CS4K-1234",
+      by: "tester",
+    }).success,
+    true,
+  );
+  assertEquals(
+    familysearch.methods.open_page.arguments.safeParse({
+      ark: "3:1:3Q9M-CS4K-1234",
+    }).success,
+    true,
+  );
+  assertEquals("by" in familysearch.methods.open_image.arguments.shape, true);
+  assertEquals(
+    familysearch.methods.open_image.arguments.safeParse({
+      ark: "3:1:3Q9M-CS4K-1234",
+      image: 42,
+      by: "tester",
+    }).success,
+    true,
+  );
+  assertEquals(
+    familysearch.methods.open_image.arguments.safeParse({
+      ark: "3:1:3Q9M-CS4K-1234",
+      image: 42,
+    }).success,
+    true,
+  );
 });

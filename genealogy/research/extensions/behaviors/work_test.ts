@@ -10,11 +10,23 @@ import { itemOf, readyToWake } from "../../../_shared/investigation.ts";
 import { Job, type State } from "../../../_shared/jobs.ts";
 import { allPagesIn, Filing } from "../../../_shared/queue_data.ts";
 import { problemsIn } from "../../../readers/codex/extensions/behaviors/codex.ts";
+import { behavior as archiveOrg } from "../../../archives/archive-org/extensions/behaviors/archive_org.ts";
+import { behavior as blmLand } from "../../../archives/blm-land/extensions/behaviors/blm_land.ts";
+import { behavior as census1950 } from "../../../archives/census-1950/extensions/behaviors/census_1950.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
+import { behavior as findagrave } from "../../../archives/findagrave/extensions/behaviors/findagrave.ts";
+import { behavior as fold3 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
+import { behavior as libraryOfVirginia } from "../../../archives/library-of-virginia/extensions/behaviors/library_of_virginia.ts";
+import { behavior as locNewspapers } from "../../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
+import { behavior as missouriHeritage } from "../../../archives/missouri-heritage/extensions/behaviors/missouri_heritage.ts";
+import { behavior as nationalArchives } from "../../../archives/national-archives/extensions/behaviors/national_archives.ts";
+import { behavior as newspapersCom } from "../../../archives/newspapers-com/extensions/behaviors/newspapers_com.ts";
 import { behavior as queue } from "./queue.ts";
 import { behavior as runner } from "./runner.ts";
 import { behavior as question } from "./question.ts";
+import { behavior as webArchive } from "./web_archive.ts";
+import { SITE_PRESETS } from "../../../_shared/site_registry.ts";
 import { stillToRead, worthReading } from "../../../_shared/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
 
@@ -1242,4 +1254,51 @@ Deno.test("open site registry lets queue and runner execute custom third-party a
     name: "irish-genealogy",
     method: "search",
   }]);
+});
+
+Deno.test("every queued method across all SITE_PRESETS declares a by argument", () => {
+  type SiteBehavior = {
+    type: string;
+    methods: Record<string, { arguments: z.ZodType }>;
+  };
+  const siteBehaviors = new Map<string, SiteBehavior>([
+    ["archive-org", archiveOrg],
+    ["blm-land", blmLand],
+    ["census-1950", census1950],
+    ["familysearch", familysearch],
+    ["findagrave", findagrave],
+    ["fold3", fold3],
+    ["library-of-virginia", libraryOfVirginia],
+    ["loc-newspapers", locNewspapers],
+    ["missouri-heritage", missouriHeritage],
+    ["national-archives", nationalArchives],
+    ["newspapers-com", newspapersCom],
+    ["web-archive", webArchive],
+  ]);
+  assertEquals(
+    [...siteBehaviors.keys()].sort(),
+    Object.keys(SITE_PRESETS).sort(),
+  );
+  for (const [site, entry] of Object.entries(SITE_PRESETS)) {
+    const behavior = siteBehaviors.get(site)!;
+    assertEquals(behavior.type, entry.modelType, `modelType mismatch: ${site}`);
+    for (const method of entry.methods) {
+      const def = behavior.methods[method];
+      assertEquals(
+        Boolean(def),
+        true,
+        `missing method ${site}.${method}`,
+      );
+      // Swamp validates argument keys against the top-level Zod object shape
+      // and rejects unknown keys; queue.add always injects `by`.
+      const fields = def.arguments instanceof z.ZodObject
+        ? def.arguments.shape
+        : {};
+      assertEquals(
+        "by" in fields,
+        true,
+        `${site}.${method} must declare "by" in its arguments schema`,
+      );
+    }
+  }
 });

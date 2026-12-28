@@ -189,11 +189,17 @@ const Ark = z.string().regex(
 );
 const Open = z.object({
   ark: Ark,
+  by: z.string().optional().describe(
+    "Who asked (set automatically by the queue)",
+  ),
   again: z.boolean().default(false).describe("Open it even if it is saved"),
 });
 const OpenImage = z.object({
   ark: Ark.describe("Any image in the same film or book"),
   image: z.number().int().min(1).describe("The image to go to, by number"),
+  by: z.string().optional().describe(
+    "Who asked (set automatically by the queue)",
+  ),
 });
 const GetPage = z.object({
   id: Ark.describe("The image's ark, as open_page takes it"),

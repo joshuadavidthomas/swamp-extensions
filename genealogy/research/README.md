@@ -74,7 +74,9 @@ sites:
 them from `runner-<site>` + the desk's `sites` registry).
 
 **Implementing your own archive site behavior (the Site Contract):**
-Write `search` resources (with `fields`, `status`, `hits`, `at`, `by`),
+Accept `by: z.string()` (required or optional) on every method listed in
+`methods` (`queue.add` injects `by` into queued job arguments), and write
+`search` resources (with `fields`, `status`, `hits`, `at`, `by`),
 `verdict` resources (via `mark` / `mark_batch`), `hold` / `rest` resources
 (with `until` ISO-8601 timestamps for backoff), and `download` resources +
 `scan-<slug(id)>` files so `desk.run_errands` can auto-file downloads into

@@ -1,4 +1,3 @@
-// swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import { browse } from "../../../_shared/browse.ts";
 import { guardIn, lines, page as read, words } from "../../../_shared/html.ts";
