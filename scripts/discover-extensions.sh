@@ -252,7 +252,7 @@ case "$mode" in
         while IFS= read -r manifest; do
           [[ -n "$manifest" ]] || continue
           changed_manifests+=("$manifest")
-        done < <(git diff --name-only --diff-filter=AM "$base" HEAD -- '*/manifest.yaml' | LC_ALL=C sort)
+        done < <(git diff --no-renames --name-only --diff-filter=AM "$base" HEAD -- '*/manifest.yaml' | LC_ALL=C sort)
       else
         while IFS= read -r manifest; do
           [[ -n "$manifest" ]] || continue
