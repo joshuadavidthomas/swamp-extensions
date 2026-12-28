@@ -438,17 +438,16 @@ Deno.test("connector non-binding methods require the saved connection identity",
     ] as const
   ) {
     const context = testContext(globalArgs);
+    const methodArgs = () => {
+      if (name === "updatePolicy") return { access_policy: policy };
+      if (name === "updateCustomApi") return { connector_name: "crm" };
+      return {};
+    };
     const { calls } = await withMockedFetch([], () =>
       assertRejects(
         () =>
           model.methods[name].execute(
-            model.methods[name].arguments.parse(
-              name === "updatePolicy"
-                ? { access_policy: policy }
-                : name === "updateCustomApi"
-                ? { connector_name: "crm" }
-                : {},
-            ) as never,
+            model.methods[name].arguments.parse(methodArgs()) as never,
             context,
           ),
         Error,

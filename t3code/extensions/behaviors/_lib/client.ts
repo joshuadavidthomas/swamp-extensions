@@ -369,7 +369,8 @@ function selectBackend(
   { transport, url, token, modeLimit, t3Bin, baseDir, ...limits }: Connection,
   { fetch, signal, cwd, runCli }: ClientHost,
 ): ToolBackend {
-  const chosen = transport === "auto" ? (url ? "mcp" : "cli") : transport;
+  const autoTransport = url ? "mcp" : "cli";
+  const chosen = transport === "auto" ? autoTransport : transport;
   if (chosen === "cli") {
     if (modeLimit) {
       throw new T3CodeError(

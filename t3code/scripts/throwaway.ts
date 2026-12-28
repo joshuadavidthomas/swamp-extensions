@@ -85,6 +85,31 @@ function signalGroup({ pid }: Deno.ChildProcess, signal: Deno.Signal): void {
   }
 }
 
+async function pipeBestEffort(
+  source: ReadableStream<Uint8Array>,
+  destination: WritableStream<Uint8Array>,
+): Promise<void> {
+  try {
+    await source.pipeTo(destination);
+  } catch (error) {
+    if (
+      !(error instanceof Deno.errors.BrokenPipe) &&
+      !(error instanceof Deno.errors.BadResource)
+    ) {
+      throw error;
+    }
+  }
+}
+
+async function readTextIfPresent(path: string): Promise<string> {
+  try {
+    return await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return "";
+    throw error;
+  }
+}
+
 /** Run a program to its end with only the environment given. */
 export async function run(
   bin: string,
@@ -106,7 +131,7 @@ export async function run(
   try {
     const [output] = await Promise.all([
       child.output(),
-      new Response(stdin).body!.pipeTo(child.stdin).catch(() => undefined),
+      pipeBestEffort(new Response(stdin).body!, child.stdin),
     ]);
     const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
     if (timedOut) {
@@ -351,7 +376,7 @@ export class Throwaway {
       stdout: "piped",
       stderr: "null",
     });
-    this.#server.stdout.pipeTo(log.writable).catch(() => undefined);
+    void pipeBestEffort(this.#server.stdout, log.writable);
     let exited: number | undefined;
     this.#server.status.then(({ code }) => exited = code);
 
@@ -366,9 +391,9 @@ export class Throwaway {
     }, START_MS);
     // Proof that the answer came from this data folder, not from a T3 Code
     // that was already running.
-    const stored = await Deno.readTextFile(
+    const stored = await readTextIfPresent(
       `${this.dataDir}/userdata/environment-id`,
-    ).catch(() => "");
+    );
     if (stored.trim() !== environment.environmentId) {
       throw new Error(
         "The server that answered does not use the temporary data folder.",

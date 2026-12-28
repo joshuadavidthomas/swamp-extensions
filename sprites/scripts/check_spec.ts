@@ -128,8 +128,9 @@ export function normalize(document: JsonObject): JsonObject {
   const kept = reachable(components, roots);
   for (const ref of components.keys()) {
     if (kept.has(ref)) continue;
-    const [, , kind, ...name] = ref.split("/");
-    delete child(result.components, kind)[name.join("/")];
+    const parts = ref.split("/");
+    const kind = parts[2];
+    delete child(result.components, kind)[parts.slice(3).join("/")];
   }
   return result;
 }

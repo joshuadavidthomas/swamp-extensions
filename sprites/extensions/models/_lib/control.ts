@@ -343,7 +343,11 @@ export async function executeControl(
     const { promise: abort, reject: rejectAbort } = Promise.withResolvers<
       never
     >();
-    void abort.catch(() => {});
+    void abort.catch((error) => {
+      if (!(error instanceof Error) || error.message !== TIMEOUT_MESSAGE) {
+        throw error;
+      }
+    });
     onAbort = (): void => {
       rejectAbort(new Error(TIMEOUT_MESSAGE));
       void channel?.close();

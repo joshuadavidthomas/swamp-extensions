@@ -772,7 +772,7 @@ for (const rejectClose of [false, true]) {
         }
       } finally {
         closing.resolve();
-        await pending.catch(() => {});
+        await Promise.allSettled([pending]);
       }
     }));
 }

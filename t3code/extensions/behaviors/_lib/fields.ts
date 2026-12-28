@@ -60,7 +60,7 @@ const messageFields = {
 
 /** What a run returns, and whether to wait for it. */
 const runFields = {
-  outputSchema: z.record(z.string(), z.unknown()).optional().describe(
+  outputSchema: z.record(z.string(), z.json()).optional().describe(
     "JSON Schema for data the agent must return.",
   ),
   clientRequestId: z.string().min(1).max(256).optional().describe(

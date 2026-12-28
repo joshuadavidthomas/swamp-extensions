@@ -609,15 +609,17 @@ export async function runProxy(
         bytesFromClients += counts.bytesFromClients;
         bytesFromRemote += counts.bytesFromRemote;
       } catch (error) {
-        fail(
-          budget.signal.aborted
-            ? new Error(TIMEOUT_MESSAGE)
-            : error instanceof Error
-            ? error
-            : new Error("A loopback TCP proxy connection failed.", {
+        if (budget.signal.aborted) {
+          fail(new Error(TIMEOUT_MESSAGE));
+        } else if (error instanceof Error) {
+          fail(error);
+        } else {
+          fail(
+            new Error("A loopback TCP proxy connection failed.", {
               cause: error,
             }),
-        );
+          );
+        }
       }
     })().finally(() => {
       sockets.delete(socket);

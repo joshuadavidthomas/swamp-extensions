@@ -600,7 +600,7 @@ export const behavior = {
         requestId: z.string().min(1).optional().describe(
           "Needed when several questions are open.",
         ),
-        answers: z.record(z.string(), z.unknown()).optional().describe(
+        answers: z.record(z.string(), z.json()).optional().describe(
           "The answer to each question, such as {QUESTION_ID: Yes}.",
         ),
       }),

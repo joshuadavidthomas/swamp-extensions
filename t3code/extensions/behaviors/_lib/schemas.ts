@@ -195,7 +195,7 @@ export const ThreadListResult = z.object({
 });
 
 /** Any JSON object, for results stored as returned. */
-export const JsonObject = z.record(z.string(), z.unknown());
+export const JsonObject = z.looseObject({});
 /** Parsed JSON object, for records and tool arguments. */
 export type JsonRecord = z.output<typeof JsonObject>;
 /** Any JSON value crossing a wire or test boundary. */

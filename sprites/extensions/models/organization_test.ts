@@ -1323,6 +1323,20 @@ for (const action of ["put", "start", "stop", "restart", "delete"] as const) {
     });
     const startup = action === "put" || action === "start" ||
       action === "restart";
+    const expectedMethod = {
+      put: "PUT",
+      delete: "DELETE",
+      start: "POST",
+      stop: "POST",
+      restart: "POST",
+    };
+    const expectedSearch = {
+      delete: "",
+      stop: "?timeout=2s",
+      put: "?duration=2s",
+      start: "?duration=2s",
+      restart: "?duration=2s",
+    };
     assertEquals(
       calls.slice(1).map((
         call,
@@ -1331,14 +1345,10 @@ for (const action of ["put", "start", "stop", "restart", "delete"] as const) {
         const path = `/v1/sprites/worker-${i}/services/web%2Fapi`;
         return [
           [
-            action === "put" ? "PUT" : action === "delete" ? "DELETE" : "POST",
+            expectedMethod[action],
             path +
             (action === "put" || action === "delete" ? "" : `/${action}`),
-            action === "delete"
-              ? ""
-              : action === "stop"
-              ? "?timeout=2s"
-              : "?duration=2s",
+            expectedSearch[action],
           ],
           ...(startup ? [["GET", path, ""]] : []),
         ];

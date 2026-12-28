@@ -375,7 +375,7 @@ export const behavior = {
         orchestrationProtocolVersion: z.number().optional(),
         databaseMigration: z.number().optional(),
         alwaysOn: z.boolean().optional(),
-        capabilities: z.record(z.string(), z.unknown()),
+        capabilities: z.record(z.string(), z.json()),
         updatedAt: z.iso.datetime(),
       }),
       lifetime: "7d",
