@@ -32,6 +32,8 @@ import {
 import {
   currentReadings,
   readersNeeded,
+  type ReadingBasis,
+  readingBasisOf,
   readingsLeft,
   unreadSince,
 } from "../../../_shared/record_rules.ts";
@@ -39,6 +41,7 @@ import {
   type Backend,
   backendFor,
   type Choice,
+  choiceKey,
   makerOf,
   modelOf,
   nameOf,
@@ -80,6 +83,8 @@ const MAX_TRIES = 3;
 const MOST_PAGES = 72;
 /** A long file is read a part at a time, so no agent has to hold it all. */
 const PAGES_AT_ONCE = 12;
+/** Swamp allows 100 nested runs per execution; keep headroom for saving and handouts. */
+const MAX_NESTED_CALLS = 80;
 
 const Seen = z.object({
   transcription: z.string().min(1),
@@ -113,7 +118,8 @@ export function choicesFor(
     .filter((r) => r.blind && nameOf(r.reader) !== reader)
     .map((r) => makerOf(modelOf(r.reader)));
   return [settings, ...settings.fallbacks].filter((c, i) =>
-    !spent.has(c.model) && (i === 0 || !makers.includes(makerOf(c.model)))
+    !spent.has(choiceKey(c, i)) && !spent.has(c.model) &&
+    (i === 0 || !makers.includes(makerOf(c.model)))
   );
 }
 /** A reading is signed "reader-1 (model)", since the model can change. */
@@ -175,6 +181,15 @@ async function closeUps(folder: string, scans: Uint8Array[], context: {
 /** The account's usage ran out. Nothing is wrong with the scan. */
 class OutOfUsage extends Error {}
 
+/** This execution reached Swamp's nested-call budget; remaining scans wait for the next run. */
+class BudgetReached extends Error {}
+
+/** Nested-call cost for one part on this choice (Claude delegates to @swamp/agent-runner). */
+function nestedCostPerPart(choice: Choice): number {
+  if (choice.provider !== "behavior") return 0;
+  return choice.modelType === "@josh/genealogy/readers/claude" ? 2 : 1;
+}
+
 /** Lay the scan out for reading. Returns a folder and a prompt for each part. */
 async function layOut(
   context: Context<GlobalArgs>,
@@ -225,21 +240,31 @@ async function readScan(
   backend: Backend,
   record: string,
   data: StoredRecord[],
-): Promise<{ seen: z.infer<typeof Seen>[]; sealed: boolean }> {
+  reserveCalls: (needed: number) => void,
+  costPerPart: number,
+): Promise<{
+  seen: z.infer<typeof Seen>[];
+  sealed: boolean;
+  basis: ReadingBasis;
+}> {
   const folder = await neutralFolder();
   try {
+    const basis = readingBasisOf(data);
+    const parts = await layOut(context, record, data, folder);
+    // Reserve budget for all parts plus the final record.read call.
+    reserveCalls(parts.length * costPerPart + 1);
     const seen = [];
-    let sealed = backend.sealed;
-    for (const part of await layOut(context, record, data, folder)) {
+    let sealed = parts.length > 0;
+    for (const part of parts) {
       const answer = await backend.ask({
         ...part,
         schema: strict(z.toJSONSchema(Seen)),
       });
       if (answer.outOfUsage) throw new OutOfUsage(answer.output);
-      if (answer.sealed === false) sealed = false;
+      if (!(answer.sealed ?? backend.sealed)) sealed = false;
       seen.push(understand(answer.output));
     }
-    return { seen, sealed };
+    return { seen, sealed, basis };
   } finally {
     await Deno.remove(folder, { recursive: true });
   }
@@ -254,6 +279,7 @@ async function handOut(
 ): Promise<Handout> {
   const folder = await neutralFolder();
   try {
+    const basis = readingBasisOf(data);
     const tasks = [];
     for (const part of await layOut(context, record, data, folder)) {
       const schema = strict(z.toJSONSchema(Seen));
@@ -264,6 +290,7 @@ async function handOut(
       folder,
       tasks,
       model,
+      basis,
       startWith,
       told: null,
       toldTo: null,
@@ -357,16 +384,37 @@ export const behavior = {
       ) => {
         const settings = GlobalArgs.parse(context.globalArgs);
         const handsOut = settings.provider === "handout";
-        // Finds a bad setting now, not when the first choice runs out.
-        const backends = new Map(
-          handsOut
-            ? []
-            : [settings, ...settings.fallbacks].map((c) =>
-              [c.model, backendFor(c, context)] as const
-            ),
-        );
+        const allChoices = [settings, ...settings.fallbacks];
+        const indexOfChoice = new Map(allChoices.map((c, i) => [c, i]));
+        const slots = handsOut ? 1 : args.atOnce;
+        // Validate every configured choice up front, and partition backend
+        // definitions per choice and per parallel slot so neither fallbacks
+        // nor concurrent workers collide on one Swamp instance lock.
+        const backends = new Map<string, Backend>();
+        if (!handsOut) {
+          for (let slot = 0; slot < slots; slot++) {
+            for (const [i, choice] of allChoices.entries()) {
+              backends.set(
+                `${slot}:${choiceKey(choice, i)}`,
+                backendFor(choice, context, slot),
+              );
+            }
+          }
+        }
         const reader = context.definition.name;
         const spent = new Set<string>();
+        let nestedCalls = 0;
+        const reserveCalls = (needed: number) => {
+          if (needed > MAX_NESTED_CALLS) {
+            throw new Error(
+              `Reading needs ${needed} nested Swamp runs, exceeding the per-run budget of ${MAX_NESTED_CALLS}.`,
+            );
+          }
+          if (nestedCalls > 0 && nestedCalls + needed > MAX_NESTED_CALLS) {
+            throw new BudgetReached();
+          }
+          nestedCalls += needed;
+        };
         const stored = (type: string) =>
           context.queryData(
             `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
@@ -391,23 +439,26 @@ export const behavior = {
           seen: z.infer<typeof Seen>[],
           sealed: boolean,
           model = settings.model,
+          basis?: ReadingBasis,
         ) => {
+          const readArgs: JsonRecord = {
+            reader: signature(reader, model),
+            text: seen.map((s) => s.transcription).join("\n\n"),
+            blind: true,
+            sealed,
+            hard: seen.some((s) => s.needs_second_reader),
+            unclear: seen.flatMap((s) => s.unclear).map((u) =>
+              `${u.reading} (${u.where}). Could be: ${
+                u.other_possibilities.join("; ") || "not known"
+              }`
+            ),
+          };
+          if (basis) readArgs.basis = basis;
           const saved = await context.runModel({
             modelType: "@josh/genealogy/record",
             name: record,
             method: "read",
-            arguments: {
-              reader: signature(reader, model),
-              text: seen.map((s) => s.transcription).join("\n\n"),
-              blind: true,
-              sealed,
-              hard: seen.some((s) => s.needs_second_reader),
-              unclear: seen.flatMap((s) => s.unclear).map((u) =>
-                `${u.reading} (${u.where}). Could be: ${
-                  u.other_possibilities.join("; ") || "not known"
-                }`
-              ),
-            },
+            arguments: readArgs,
           });
           if (!saved.ok) throw new Error(saved.error.message);
         };
@@ -469,7 +520,26 @@ export const behavior = {
               await saveFailure(handout.record, error);
             }
             // If this fails the answer stays put, and the next run tries again.
-            if (seen) await save(handout.record, seen, false);
+            if (seen) {
+              try {
+                nestedCalls += 1;
+                await save(
+                  handout.record,
+                  seen,
+                  false,
+                  handout.model,
+                  handout.basis,
+                );
+              } catch (error) {
+                // If a new page or dispute arrived while the handout was out,
+                // drop the stale handout without recording a failure so the
+                // next run prepares fresh tasks against the current evidence.
+                if (
+                  !(error instanceof Error &&
+                    error.message.includes("changed while it was being read"))
+                ) throw error;
+              }
+            }
           }
           await saveHandout({ ...handout, closed: now() });
           if (answers !== "gone") {
@@ -485,7 +555,7 @@ export const behavior = {
           args.records ?? worthReading(jobs, cited, records),
         ).values();
         let stopped = false;
-        const readOn = async () => {
+        const readOn = async (slot: number) => {
           for (const record of queue) {
             if (stopped || read >= args.most) return;
             const data = records.get(record) ?? [];
@@ -504,26 +574,39 @@ export const behavior = {
                 const handout = await handOut(context, settings, record, data);
                 fresh.add(handout);
                 out.push(handout);
-              } else await readNow(record, data);
+              } else await readNow(record, data, slot);
             } catch (error) {
+              if (error instanceof BudgetReached) {
+                stopped = true;
+                return;
+              }
               if (await saveFailure(record, error)) stopped = true;
             }
           }
         };
-        const readNow = async (record: string, data: StoredRecord[]) => {
+        const readNow = async (
+          record: string,
+          data: StoredRecord[],
+          slot: number,
+        ) => {
           let said = "Everyone who may read this is out of usage";
           while (true) {
-            // Read again, as the other reader may have finished meanwhile.
+            // Read again, as the other reader or a new page may have arrived.
             const latest = await context.readModelData(record);
-            const [choice] = choicesFor(settings, latest, reader, spent);
+            const currentData = latest.length > 0 ? latest : data;
+            const [choice] = choicesFor(settings, currentData, reader, spent);
             if (!choice) throw new OutOfUsage(said);
-            const backend = backends.get(choice.model)!;
+            const idx = indexOfChoice.get(choice) ?? 0;
+            const key = choiceKey(choice, idx);
+            const backend = backends.get(`${slot}:${key}`)!;
             try {
-              const { seen, sealed } = await readScan(
+              const { seen, sealed, basis } = await readScan(
                 context,
                 backend,
                 record,
-                data,
+                currentData,
+                reserveCalls,
+                nestedCostPerPart(choice),
               );
               const makers = choicesFor(
                 settings,
@@ -534,16 +617,16 @@ export const behavior = {
               );
               // The other reader fell back to the same company first.
               if (!makers.includes(choice)) continue;
-              return await save(record, seen, sealed, choice.model);
+              return await save(record, seen, sealed, choice.model, basis);
             } catch (error) {
               if (!(error instanceof OutOfUsage)) throw error;
-              spent.add(choice.model);
+              spent.add(key);
               said = error.message;
             }
           }
         };
         await Promise.all(
-          Array.from({ length: handsOut ? 1 : args.atOnce }, readOn),
+          Array.from({ length: slots }, (_, slot) => readOn(slot)),
         );
         const untold = out.filter((h) => !h.told || h.toldTo !== mainThread);
         let told = false;

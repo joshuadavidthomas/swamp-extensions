@@ -24,3 +24,5 @@ labels:
   - ai
   - claude
   - ocr
+dependencies:
+  - "@swamp/agent-runner"

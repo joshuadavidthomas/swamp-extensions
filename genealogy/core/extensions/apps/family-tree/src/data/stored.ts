@@ -245,6 +245,11 @@ function profileStatus(profile: JsonRecord): "living" | "deceased" {
   return profile.living === false ? "deceased" : "living";
 }
 
+export function readShareable(data: Stored[]): boolean {
+  const citation = one<JsonRecord>(data, "citation");
+  return citation?.visibility === "shareable";
+}
+
 export function readProfile(data: Stored[]): Profile | null {
   const profile = one<JsonRecord>(data, "profile");
   if (!profile) return null;

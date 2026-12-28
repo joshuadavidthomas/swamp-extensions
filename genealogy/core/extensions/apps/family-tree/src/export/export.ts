@@ -96,6 +96,7 @@ export function buildExport(
   audience: Audience,
   now: Date,
   rootId = view.proband,
+  shareableRecords?: ReadonlyMap<string, boolean>,
 ): Export {
   const family = buildFamily(view, rootId);
   const ancestors = [...family.whereIs.keys()].filter((id) =>
@@ -181,7 +182,9 @@ export function buildExport(
 
   const shared = new Map(view.records.filter((r) =>
     audience === "family" ||
-    r.shareable === true && !reveals(`${r.title} ${r.record}`)
+    r.shareable === true &&
+      (!shareableRecords || shareableRecords.get(r.record) === true) &&
+      !reveals(`${r.title} ${r.record}`)
   ).map((r, i) => [r.record, audience === "public" ? `R${i + 1}` : r.record]));
 
   const rows = kept.map((person): Row => {

@@ -1,5 +1,7 @@
+import { readDeskSettings } from "./desk_settings.ts";
 import type { Context, StoredRecord } from "./runtime.ts";
 import { SavedSearch } from "./saved_search.ts";
+import { resolveSites } from "./site_registry.ts";
 
 /**
  * Soundex, the code census indexes use for names that sound alike. It ignores
@@ -100,28 +102,36 @@ function unfinished({ status, hits, total, reason }: Past): string[] {
   }
 }
 
+/** True when a search actually completed (full or partial results, not failed/blocked). */
+export const isCompletedSearchStatus = (
+  status: SavedSearch["status"],
+): boolean => status === "complete" || status === "partial";
+
 /** Every saved search that touches this name, with what came of it. Newest first. */
 export function pastSearches(
   asked: Asked,
   searches: StoredRecord[],
   verdicts: StoredRecord[],
 ) {
+  const scopeOf = (d: StoredRecord) => d.modelName || d.modelType;
   const verdictOn = new Map(
     verdicts.map((
       v,
-    ) => [`${v.modelType} ${v.attributes.id}`, v.attributes.verdict]),
+    ) => [`${scopeOf(v)} ${v.attributes.id}`, v.attributes.verdict]),
   );
   return searches.flatMap((stored) => {
     const past = SavedSearch.parse(stored.attributes);
     const match = compare(asked, past);
     if (!match) return [];
+    const scope = scopeOf(stored);
     const count = (verdict: string) =>
-      past.hits.filter((h) =>
-        verdictOn.get(`${stored.modelType} ${h.id}`) === verdict
-      ).length;
+      past.hits.filter((h) => verdictOn.get(`${scope} ${h.id}`) === verdict)
+        .length;
     return [{
       spelling: match.spelling,
-      site: past.site ?? stored.modelType.split("/").at(-1)!,
+      status: past.status,
+      site: past.site ??
+        (stored.modelName || stored.modelType.split("/").at(-1)!),
       fields: past.fields,
       at: past.at,
       by: past.by,
@@ -134,10 +144,41 @@ export function pastSearches(
   }).sort((a, b) => b.at.localeCompare(a.at));
 }
 
-const resources = <G>(context: Context<G>, spec: string) =>
-  context.queryData(
-    `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
-  );
+async function resources<G>(
+  context: Context<G>,
+  spec: string,
+): Promise<StoredRecord[]> {
+  const deskSettings = await readDeskSettings(context);
+  const sites = resolveSites(deskSettings?.sites);
+  const externalTypes = [
+    ...new Set(
+      Object.values(sites)
+        .map((s) => s.modelType)
+        .filter((t) => !t.startsWith("@josh/genealogy/")),
+    ),
+  ];
+  const queries = [
+    context.queryData(
+      `modelType.startsWith("@josh/genealogy/") && specName == "${spec}" && dataType == "resource"`,
+    ),
+    ...externalTypes.map((modelType) =>
+      context.queryData(
+        `modelType == "${modelType}" && specName == "${spec}" && dataType == "resource"`,
+      )
+    ),
+  ];
+  const seen = new Set<string>();
+  const out: StoredRecord[] = [];
+  for (const batch of await Promise.all(queries)) {
+    for (const item of batch) {
+      const key = `${item.modelType}/${item.modelName}/${item.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 export const savedSearches = <G>(context: Context<G>) =>
   resources(context, "search");

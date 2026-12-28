@@ -13,9 +13,11 @@ swamp extension pull @josh/genealogy/core
 ## Quick Start
 
 ```bash
-# Draft a person and a source record, propose a claim, and refresh the tree
+# Draft a person, create a tree rooted at that person, and refresh the tree
 swamp behavior run @josh/genealogy/person draft john-doe --input '{"name":"John Doe","status":"deceased"}'
-swamp behavior run @josh/genealogy/tree refresh tree
+swamp behavior create @josh/genealogy/tree tree --json
+# Set `proband: john-doe` in the tree definition's globalArguments, then:
+swamp behavior run tree refresh --json
 ```
 
 ## Included Behaviors
@@ -35,8 +37,18 @@ swamp behavior run @josh/genealogy/tree refresh tree
 
 - **Family Tree app** (`extensions/apps/family-tree`): Interactive pedigree
   viewer, person timelines, scan/citation inspector, sign-off queue, and
-  GEDCOM/JSON/site export (automatically excluding `living` people from public
-  exports).
+  JSON/CSV export (automatically excluding `living` people and non-shareable
+  records from public exports).
+  To enable the app in a Swamp repository served via `swamp serve`:
+
+  ```bash
+  swamp app list
+  swamp app approve @josh/family-tree
+  ```
+
+  Grants follow the repository's `serve.yaml` rules: owners can run sign-off,
+  tree refresh, and profile status updates; read-only viewers can browse and
+  export within their granted scope.
 - **`genealogy-core` skill**: GPS proof rules (`references/standards.md`) and
   behavior workflows.
 

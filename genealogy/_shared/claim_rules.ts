@@ -201,14 +201,24 @@ export function problemsWith(
   return problems;
 }
 
-/** The document a record belongs to. Copies and further pages aren't new ones. */
+/**
+ * The document a record belongs to. Copies and further pages aren't new ones.
+ * If legacy data contains a copyOf/partOf cycle, every node in the cycle maps
+ * to the same canonical ID so cyclic copies can never count as two originals.
+ */
 export function wholeOf(record: string, records: Records): string {
-  const seen = new Set<string>();
+  const indexOf = new Map<string, number>();
+  const path: string[] = [];
   for (let at = record;;) {
-    seen.add(at);
+    const cycleStart = indexOf.get(at);
+    if (cycleStart !== undefined) {
+      return [...path.slice(cycleStart)].sort()[0]!;
+    }
+    indexOf.set(at, path.length);
+    path.push(at);
     const standing = records.get(at);
     const next = standing?.copyOf ?? standing?.partOf;
-    if (!next || seen.has(next)) return at;
+    if (!next) return at;
     at = next;
   }
 }

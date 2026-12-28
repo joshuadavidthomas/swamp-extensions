@@ -61,6 +61,7 @@ export async function askCodex({
   model,
   effort,
   signal,
+  minutes = 20,
   binary,
 }: {
   folder: string;
@@ -69,10 +70,15 @@ export async function askCodex({
   model: string;
   effort: string;
   signal: AbortSignal;
+  minutes?: number;
   binary?: string;
 }): Promise<{ output: string; outOfUsage: boolean }> {
   const scratch = await Deno.makeTempDir();
   const cmd = binary || Deno.env.get("GENEALOGY_CODEX_BIN") || "codex";
+  const timeoutSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(minutes * 60_000),
+  ]);
   try {
     const [schemaFile, answerFile] = ["schema.json", "answer.json"]
       .map((name) => join(scratch, name));
@@ -105,7 +111,7 @@ export async function askCodex({
       ],
       cwd: folder,
       stdin: "null",
-      signal,
+      signal: timeoutSignal,
     }).output();
     const output = await Deno.readTextFile(answerFile).catch(() => "");
     if (success && output) return { output, outOfUsage: false };
@@ -178,6 +184,7 @@ export const behavior = {
           model: args.model,
           effort: args.effort,
           signal: context.signal,
+          minutes: args.minutes,
           binary: settings.binary,
         });
         return {

@@ -1,6 +1,11 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
 import { buildFile } from "../../../_shared/file.ts";
-import { mention, packet, uncited } from "../../../_shared/packet.ts";
+import {
+  mention,
+  neverSearched,
+  packet,
+  uncited,
+} from "../../../_shared/packet.ts";
 import type { JsonRecord, StoredRecord } from "../../../_shared/runtime.ts";
 
 type Spec = [string, JsonRecord];
@@ -130,4 +135,42 @@ Deno.test("a packet holds the readings, rivals and what was tried", () => {
   ) assertStringIncludes(page, part);
   assertEquals(page.includes("Peter Smith"), false);
   assertEquals(page.indexOf("New lead") < page.indexOf("Old lead"), true);
+});
+
+Deno.test("failed and blocked searches never satisfy neverSearched()", () => {
+  const searchWith = (status: string): StoredRecord => ({
+    modelType: "@josh/genealogy/archives/fold3",
+    modelName: "fold3",
+    name: `search-${status}`,
+    specName: "search",
+    attributes: {
+      fields: { text: "Ann Low" },
+      url: "https://example.org",
+      by: "x",
+      at,
+      status,
+      total: 0,
+      hits: [],
+    },
+  });
+  for (const status of ["failed", "blocked", "not_saved"]) {
+    assertEquals(
+      neverSearched(file, file.claims[0], {
+        searches: [searchWith(status)],
+        verdicts: [],
+      }),
+      true,
+      `status ${status} must not count as searched`,
+    );
+  }
+  for (const status of ["complete", "partial"]) {
+    assertEquals(
+      neverSearched(file, file.claims[0], {
+        searches: [searchWith(status)],
+        verdicts: [],
+      }),
+      false,
+      `status ${status} should count as searched`,
+    );
+  }
 });

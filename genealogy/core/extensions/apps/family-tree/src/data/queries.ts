@@ -32,6 +32,8 @@ export const storiesOf = (people: readonly string[]) =>
   }])`;
 export const allProfiles =
   `modelType == ${quote(TYPE.person)} && specName == "profile"`;
+export const allCitations =
+  `modelType == ${quote(TYPE.record)} && specName == "citation"`;
 export const allCorrections =
   `modelType == ${quote(TYPE.person)} && specName == "correction"`;
 export const changedSince = (at: string) =>

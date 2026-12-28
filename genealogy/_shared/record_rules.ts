@@ -87,6 +87,19 @@ export const MayBeAbout = z.object({
   at: z.string(),
 });
 
+export const ReadingBasis = z.object({
+  scans: z.array(z.string()).describe(
+    "Sorted sha256 checksums of the scans read",
+  ),
+  part: z.string().nullable().default(null).describe(
+    "Citation part scope when the reading was started",
+  ),
+  disputeAt: z.string().nullable().default(null).describe(
+    "Latest dispute timestamp when the reading was started",
+  ),
+});
+export type ReadingBasis = z.infer<typeof ReadingBasis>;
+
 export const Reading = z.object({
   reader: z.string().describe("Who read it: a person, or a model and run"),
   text: z.string().min(1).describe("Word for word, with doubts in [brackets]"),
@@ -102,9 +115,35 @@ export const Reading = z.object({
   hard: z.boolean().default(false).describe(
     "The reader wants someone else to read it too",
   ),
+  basis: ReadingBasis.optional().describe(
+    "Evidence snapshot (scan checksums, scope, dispute revision) captured before reading began",
+  ),
   at: z.string(),
 });
 export type Reading = z.infer<typeof Reading>;
+
+/** Snapshot of the scans, reading scope, and dispute revision for a record. */
+export function readingBasisOf(data: StoredRecord[]): ReadingBasis {
+  const pages = all(data, "scanInfo");
+  const wanted = pages.filter((s) => s.read !== false);
+  const chosen = wanted.length > 0 ? wanted : pages;
+  const scans = chosen.map((s) => String(s.sha256 ?? s.file)).sort();
+  const citation = one(data, "citation");
+  const parsedPart = z.string().trim().min(1).safeParse(citation?.part);
+  const part = parsedPart.success ? parsedPart.data : null;
+  const dispute = one(data, "dispute");
+  const parsedDisputeAt = z.string().safeParse(dispute?.at);
+  const disputeAt = parsedDisputeAt.success ? parsedDisputeAt.data : null;
+  return { scans, part, disputeAt };
+}
+
+/** True when two reading bases represent the exact same evidence revision. */
+export function basisMatches(a: ReadingBasis, b: ReadingBasis): boolean {
+  return a.part === b.part &&
+    a.disputeAt === b.disputeAt &&
+    a.scans.length === b.scans.length &&
+    a.scans.every((s, i) => s === b.scans[i]);
+}
 
 export const Settlement = z.object({
   by: z.string(),
@@ -155,8 +194,9 @@ export function unreadSince(data: StoredRecord[]): string {
 /** Readings of the record as it is now. ISO times compare as text. */
 export function currentReadings(data: StoredRecord[]): Reading[] {
   const since = unreadSince(data);
+  const basis = readingBasisOf(data);
   return all(data, "reading").map((r) => Reading.parse(r))
-    .filter((r) => r.at > since);
+    .filter((r) => r.at > since && (!r.basis || basisMatches(r.basis, basis)));
 }
 
 /** How many people must read this separately before it can be used. */

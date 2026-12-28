@@ -17,11 +17,14 @@ import { isRecording, scanType } from "../../../_shared/scan.ts";
 import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
 import {
   autoSettlement,
+  basisMatches,
   Citation,
   Cite,
   currentReadings,
   MayBeAbout,
   Reading,
+  ReadingBasis,
+  readingBasisOf,
   Settlement,
 } from "../../../_shared/record_rules.ts";
 
@@ -81,6 +84,9 @@ const Read = z.object({
   ),
   hard: z.boolean().default(false).describe(
     "The reader wants someone else to read it too",
+  ),
+  basis: ReadingBasis.optional().describe(
+    "Evidence revision (scan checksums, scope, dispute timestamp) captured before reading began",
   ),
 });
 const Settle = z.object({
@@ -155,6 +161,43 @@ function refuseToShareTheLiving(
     throw new Error(
       `${context.definition.name} names a living person, so it stays private.`,
     );
+  }
+}
+
+async function refuseCyclicLinks(
+  context: Context,
+  self: string,
+  copyOf?: string,
+  partOf?: string,
+) {
+  const first = copyOf ?? partOf;
+  if (!first) return;
+  if (copyOf === self || partOf === self) {
+    throw new Error(`${self} cannot be a copy or part of itself.`);
+  }
+  const citations = await context.queryData(
+    'modelType == "@josh/genealogy/record" && specName == "citation" && dataType == "resource"',
+  );
+  const parentOf = new Map<string, string>();
+  for (const item of citations) {
+    const parsed = z.string().trim().min(1).safeParse(
+      item.attributes.copyOf ?? item.attributes.partOf,
+    );
+    if (parsed.success) {
+      parentOf.set(item.modelName, parsed.data);
+    }
+  }
+  parentOf.set(self, first);
+  const trail = [self];
+  const visited = new Set<string>([self]);
+  for (let at: string | undefined = first; at; at = parentOf.get(at)) {
+    trail.push(at);
+    if (visited.has(at)) {
+      throw new Error(
+        `Cyclic copyOf/partOf link: ${trail.join(" -> ")}.`,
+      );
+    }
+    visited.add(at);
   }
 }
 
@@ -234,6 +277,12 @@ export const behavior = {
           context,
           args.visibility,
           all(data, "name"),
+        );
+        await refuseCyclicLinks(
+          context,
+          context.definition.name,
+          args.copyOf,
+          args.partOf,
         );
         return {
           dataHandles: [
@@ -345,6 +394,15 @@ export const behavior = {
       execute: async (args: z.infer<typeof Read>, context: Context) => {
         if (!await context.readResource("citation")) {
           throw new Error("Cite the record before reading it.");
+        }
+        if (args.basis) {
+          const data = await context.readModelData(context.definition.name);
+          const currentBasis = readingBasisOf(data);
+          if (!basisMatches(args.basis, currentBasis)) {
+            throw new Error(
+              "The record changed while it was being read (new page, scope, or dispute). Read it again.",
+            );
+          }
         }
         return {
           dataHandles: [

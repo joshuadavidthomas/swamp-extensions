@@ -8,6 +8,7 @@ import {
   type Job,
   type State,
 } from "./jobs.ts";
+import { readDeskSettings } from "./desk_settings.ts";
 import { openHandouts } from "./handouts.ts";
 import {
   currentFiling,
@@ -15,6 +16,7 @@ import {
   loadHolds,
   loadStates,
 } from "./queue_data.ts";
+import { resolveSites } from "./site_registry.ts";
 import {
   currentReadings,
   readingsLeft,
@@ -109,12 +111,15 @@ export async function wakeCandidate<G>(
   const outstanding = early
     ? pending
     : pending.filter((j) => i.waitingFor.includes(j.id));
+  const deskSettings = await readDeskSettings(context);
+  const sites = resolveSites(deskSettings?.sites);
   const at = new Date().toISOString();
   for (const [site, batch] of Map.groupBy(outstanding, (job) => job.site)) {
-    const holds = await loadHolds(context, site);
+    const entry = sites[site];
+    const holds = await loadHolds(context, site, entry?.modelType);
     if (
       batch.some((job) =>
-        dueAt(job, current(job, states.get(job.id)), holds) <= at
+        dueAt(job, current(job, states.get(job.id)), holds, entry) <= at
       )
     ) return null;
   }
@@ -206,11 +211,17 @@ export async function loadItems(
 ): Promise<Item[]> {
   if (!jobs.length) return [];
   const at = new Date();
-  const states = known ?? await loadStates(context);
+  const [states, deskSettings] = await Promise.all([
+    known ? Promise.resolve(known) : loadStates(context),
+    readDeskSettings(context),
+  ]);
+  const siteMap = resolveSites(deskSettings?.sites);
   const sites = [...new Set(jobs.map((j) => j.site))];
   const holds = new Map(
     await Promise.all(
-      sites.map(async (s) => [s, await loadHolds(context, s)] as const),
+      sites.map(async (s) =>
+        [s, await loadHolds(context, s, siteMap[s]?.modelType)] as const
+      ),
     ),
   );
   const filings = await loadFilings(context);
@@ -226,11 +237,12 @@ export async function loadItems(
       : [];
     const filing = currentFiling(filings.get(job.id), state);
     const since = unreadSince(record);
+    const siteEntry = siteMap[job.site];
     const siteHolds = holds.get(job.site)!;
     const item = itemOf(
       job,
       state,
-      dueAt(job, state, siteHolds),
+      dueAt(job, state, siteHolds, siteEntry),
       record,
       [
         ...(filing?.gaveUp ? [filing] : []),
@@ -241,7 +253,10 @@ export async function loadItems(
       at,
       handedOut.has(job.fileAs?.record ?? ""),
     );
-    if (item.stage === "queued" && siteHolds[heldBy(job)] > at.toISOString()) {
+    if (
+      item.stage === "queued" &&
+      siteHolds[heldBy(job, siteEntry)] > at.toISOString()
+    ) {
       item.held = true;
     }
     return item;

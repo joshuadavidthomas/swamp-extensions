@@ -115,8 +115,9 @@ function unmarkedSearches(
   jobs: Job[],
   states: Awaited<ReturnType<typeof loadStates>>,
 ) {
+  const scopeOf = (d: StoredRecord) => d.modelName || d.modelType;
   const marked = new Set(
-    verdicts.map((d) => `${d.modelType}/${d.attributes.id}`),
+    verdicts.map((d) => `${scopeOf(d)}/${d.attributes.id}`),
   );
   const asked = new Map<string, Set<string>>();
   for (const j of jobs) {
@@ -131,7 +132,7 @@ function unmarkedSearches(
     const { hits, question, at } = d.attributes;
     if (
       !Array.isArray(hits) || !hits.length ||
-      hits.some((h) => marked.has(`${d.modelType}/${h.id}`))
+      hits.some((h) => marked.has(`${scopeOf(d)}/${h.id}`))
     ) return [];
     const questions = asked.get(`${d.modelName}/${d.name}`) ??
       new Set<string>();

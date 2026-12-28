@@ -425,6 +425,26 @@ test("who else was at an event is only in the family's copy", () => {
   });
 });
 
+test("a record made private after the last tree build is excluded from public export", () => {
+  const { view, profiles } = family();
+  // View still marks "bible" as shareable, but live citations mark it private or omit it.
+  const privatized = new Map<string, boolean>([["bible", false]]);
+  expect(
+    buildExport(view, profiles, "public", NOW, undefined, privatized).tree
+      .records,
+  ).toEqual([]);
+  const missing = new Map<string, boolean>();
+  expect(
+    buildExport(view, profiles, "public", NOW, undefined, missing).tree.records,
+  ).toEqual([]);
+  // When live citations confirm shareable, it stays included.
+  const confirmed = new Map<string, boolean>([["bible", true]]);
+  expect(
+    buildExport(view, profiles, "public", NOW, undefined, confirmed).tree
+      .records.map((r) => r.title),
+  ).toEqual(["Family bible"]);
+});
+
 test("a CSV cell can hold anything, and never runs as a formula", () => {
   const { csv } = buildExport(
     viewOf("a", [person("a")]),

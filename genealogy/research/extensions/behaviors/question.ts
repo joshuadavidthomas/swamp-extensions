@@ -22,6 +22,8 @@ import {
   savedSettings,
 } from "../../../_shared/desk_settings.ts";
 import { notifierFor } from "../../../_shared/notifier.ts";
+import { completedSearch, savedSearches } from "../../../_shared/history.ts";
+import { current } from "../../../_shared/jobs.ts";
 import { loadJobs, loadStates } from "../../../_shared/queue_data.ts";
 import {
   Likely,
@@ -277,19 +279,42 @@ export const behavior = {
           const checks = all(await context.readModelData(person), "treeCheck");
           if (!checks.some((c) => String(c.at) > cutoff)) trees.push(person);
         }
-        const searches = (await context.queryData('specName == "search"'))
-          .filter(({ attributes: s }) =>
-            s.question === name &&
-            !["blocked", "failed"].includes(String(s.status))
-          );
-        const deskSettings = await readDeskSettings(context);
+        const [allSearches, jobs, states, deskSettings] = await Promise.all([
+          savedSearches(context),
+          loadJobs(context),
+          loadStates(context),
+          readDeskSettings(context),
+        ]);
+        const queuedResults = new Set<string>();
+        const searchedSites = new Set<string>();
+        for (const job of jobs) {
+          if (
+            !job.questions.includes(name) || !job.method.startsWith("search")
+          ) continue;
+          const state = current(job, states.get(job.id));
+          if (state?.status !== "done") continue;
+          if (state.result) {
+            queuedResults.add(`${job.site}/${state.result}`);
+          } else {
+            // Completed as "already saved" against an earlier fresh search.
+            searchedSites.add(job.site);
+          }
+        }
+        for (const item of allSearches) {
+          const s = item.attributes;
+          if (!completedSearch(item)) continue;
+          if (
+            s.question === name ||
+            queuedResults.has(`${item.modelName}/${item.name}`)
+          ) {
+            searchedSites.add(String(s.site ?? item.modelName));
+          }
+        }
         const places = searchableSites(resolveSites(deskSettings?.sites));
         const problems = notColdYet({
           work: workLeft(name, await context.readModelData(name), now())!,
           trees,
-          searched: new Set(
-            searches.map((s) => String(s.attributes.site ?? s.modelName)),
-          ),
+          searched: searchedSites,
           skipped: args.skipped.map((s) => s.site),
           sites: places,
         });

@@ -11,8 +11,8 @@ import {
   DialogTrigger,
   Spinner,
 } from "@swamp-club/ui";
-import { allProfiles, queryAll } from "../data/queries.ts";
-import { type Profile, readProfile } from "../data/stored.ts";
+import { allCitations, allProfiles, queryAll } from "../data/queries.ts";
+import { type Profile, readProfile, readShareable } from "../data/stored.ts";
 import type { View } from "../data/view.ts";
 import { count } from "../ui/text.ts";
 import { type Audience, buildExport, type Export } from "./export.ts";
@@ -23,19 +23,32 @@ export function ExportDialog(
   const { client } = useSwamp();
   const { supported, status, error: notSaved, save } = useSaveFile();
   const [profiles, setProfiles] = useState<Map<string, Profile> | null>(null);
+  const [shareableRecords, setShareableRecords] = useState<
+    Map<string, boolean> | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetched each time, since someone may just have been marked private.
+  // Fetched each time, since a person or record may just have been made private.
   const load = async () => {
     setProfiles(null);
+    setShareableRecords(null);
     setError(null);
     try {
-      const saved = await queryAll(client, allProfiles);
+      const [savedProfiles, savedCitations] = await Promise.all([
+        queryAll(client, allProfiles),
+        queryAll(client, allCitations),
+      ]);
       setProfiles(
-        new Map(saved.flatMap((item) => {
+        new Map(savedProfiles.flatMap((item) => {
           const profile = readProfile([item]);
           return profile ? [[item.modelName, profile] as const] : [];
         })),
+      );
+      setShareableRecords(
+        new Map(savedCitations.map((item) => [
+          item.modelName,
+          readShareable([item]),
+        ])),
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -44,11 +57,25 @@ export function ExportDialog(
   // Worked out ahead: the dashboard only takes a file straight after a click.
   const ready = useMemo(
     () =>
-      profiles && {
-        family: buildExport(view, profiles, "family", new Date(), root),
-        public: buildExport(view, profiles, "public", new Date(), root),
+      profiles && shareableRecords && {
+        family: buildExport(
+          view,
+          profiles,
+          "family",
+          new Date(),
+          root,
+          shareableRecords,
+        ),
+        public: buildExport(
+          view,
+          profiles,
+          "public",
+          new Date(),
+          root,
+          shareableRecords,
+        ),
       },
-    [view, profiles, root],
+    [view, profiles, shareableRecords, root],
   );
 
   const name = view.people.find((p) => p.id === root)?.name ?? root;

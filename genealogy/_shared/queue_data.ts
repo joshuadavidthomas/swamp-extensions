@@ -86,7 +86,8 @@ export async function loadHolds<G>(
   // The site's own pauses, and the gaps we leave between downloads.
   for (const spec of ["hold", "rest"]) {
     const found: StoredRecord[] = await loadByType(context, targetType, spec);
-    for (const { name, attributes } of found) {
+    for (const { modelName, name, attributes } of found) {
+      if (modelName && modelName !== site) continue;
       const what = name.replace(`${spec}-`, "");
       const until = String(attributes.until);
       if (until > (holds[what] ?? "")) holds[what] = until;

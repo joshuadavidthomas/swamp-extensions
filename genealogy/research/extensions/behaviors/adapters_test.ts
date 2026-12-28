@@ -17,9 +17,12 @@ import { visit } from "../../../_shared/site.ts";
 import {
   type BackendContext,
   backendFor,
+  defaultBackendName,
   ReaderSettings,
   upgradeReaderAttributes,
 } from "../../../_shared/reader_backends.ts";
+import { loadSearches, pastSearches } from "../../../_shared/history.ts";
+import { loadHolds } from "../../../_shared/queue_data.ts";
 import type { Context, StoredRecord } from "../../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
 import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
@@ -1306,4 +1309,220 @@ Deno.test("FamilySearch searches indexed records and keeps names, events and rel
     if (before === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
     else Deno.env.set("GENEALOGY_BROWSER_DRIVER", before);
   }
+});
+
+Deno.test("reader backend names are distinct across providers and parallel slots, and require a valid reading resource", async () => {
+  const codexName = defaultBackendName(
+    "reader-1",
+    "@josh/genealogy/readers/codex",
+    0,
+  );
+  const claudeName = defaultBackendName(
+    "reader-1",
+    "@josh/genealogy/readers/claude",
+    0,
+  );
+  const codexSlot2 = defaultBackendName(
+    "reader-1",
+    "@josh/genealogy/readers/codex",
+    1,
+  );
+  assertEquals(codexName !== claudeName, true);
+  assertEquals(codexName !== codexSlot2, true);
+  assertEquals(codexName.length <= 64, true);
+  assertEquals(codexSlot2.length <= 64, true);
+
+  // Non-reading resources or malformed payloads are rejected cleanly.
+  const badSpec = reading(
+    { provider: "behavior", modelType: "@example/my-reader" },
+    () => Promise.resolve({ ok: true, resources: [{ name: "other" }] }),
+    () => [{
+      ...item("x", "debug", { output: "hi", outOfUsage: false, sealed: true }),
+      name: "other",
+    }],
+  );
+  await assertRejects(
+    () => badSpec.ask(task),
+    Error,
+    "saved no reading resource",
+  );
+
+  const malformed = reading(
+    { provider: "behavior", modelType: "@example/my-reader" },
+    () => Promise.resolve({ ok: true, resources: [{ name: "reading" }] }),
+    () => [{
+      ...item("x", "reading", { wrong: true }),
+      name: "reading",
+    }],
+  );
+  await assertRejects(
+    () => malformed.ask(task),
+    Error,
+    "invalid reading resource",
+  );
+});
+
+Deno.test("third-party Site Contract works across loadSearches, pastSearches, loadHolds, and question.go_cold", async () => {
+  const customSite = {
+    name: "irish-genealogy",
+    modelType: "@example/irish-genealogy/records",
+    methods: ["search", "download"],
+    searchable: true,
+    laneBy: "none" as const,
+    methodLanes: {},
+    idPrefixLanes: {},
+  };
+  const at = "2026-12-01T00:00:00Z";
+  const searchRec: StoredRecord = {
+    modelType: customSite.modelType,
+    modelName: "irish-genealogy",
+    specName: "search",
+    name: "search-murphy-1",
+    attributes: {
+      fields: { text: "Murphy" },
+      url: "https://example.ie/search?q=Murphy",
+      by: "agent",
+      at,
+      status: "complete",
+      total: 1,
+      hits: [{
+        id: "hit-1",
+        title: "John Murphy",
+        url: "https://example.ie/1",
+        isNew: true,
+      }],
+    },
+  };
+  const verdictRec: StoredRecord = {
+    modelType: customSite.modelType,
+    modelName: "irish-genealogy",
+    specName: "verdict",
+    name: "verdict-hit-1",
+    attributes: { id: "hit-1", verdict: "ours", note: "match", by: "a", at },
+  };
+  const otherInstanceHold: StoredRecord = {
+    modelType: customSite.modelType,
+    modelName: "other-irish",
+    specName: "hold",
+    name: "hold-search",
+    attributes: { until: "2099-01-01T00:00:00Z" },
+  };
+  const ownHold: StoredRecord = {
+    modelType: customSite.modelType,
+    modelName: "irish-genealogy",
+    specName: "hold",
+    name: "hold-search",
+    attributes: { until: "2026-12-02T00:00:00Z" },
+  };
+  const jobRec: StoredRecord = {
+    modelType: "@josh/genealogy/queue",
+    modelName: "queue",
+    specName: "job",
+    name: "job-1",
+    attributes: {
+      id: "irish-1",
+      site: "irish-genealogy",
+      method: "search",
+      arguments: { text: "Murphy", by: "agent" },
+      questions: ["who-is-murphy"],
+      urgent: false,
+      by: "agent",
+      at,
+    },
+  };
+  const stateRec: StoredRecord = {
+    modelType: "@josh/genealogy/runner",
+    modelName: "runner-irish-genealogy",
+    specName: "state",
+    name: "state-irish-1",
+    attributes: {
+      job: "irish-1",
+      status: "done",
+      tries: 1,
+      notBefore: null,
+      note: "complete: 1 of 1 saved",
+      result: "search-murphy-1",
+      at,
+    },
+  };
+  const saved = new Map<string, Data>([[
+    "question",
+    {
+      asks: "Who was Murphy?",
+      about: [],
+      status: "in_progress",
+      note: "",
+      claims: [],
+      takenBy: "agent",
+      takenUntil: "2099-01-01T00:00:00Z",
+      at,
+    },
+  ]]);
+  const context = mockContext({
+    definition: { name: "who-is-murphy" },
+    readResource: (name) => Promise.resolve(saved.get(name) ?? null),
+    writeResource: (_, name, data) => {
+      saved.set(name, data);
+      return Promise.resolve({ name });
+    },
+    readModelData: (owner) => {
+      if (owner === "desk") {
+        return Promise.resolve([
+          item("desk", "settings", { sites: [customSite] }),
+        ]);
+      }
+      if (owner === "who-is-murphy") {
+        return Promise.resolve([
+          item("who-is-murphy", "question", saved.get("question")!),
+        ]);
+      }
+      return Promise.resolve([]);
+    },
+    queryData: (predicate) => {
+      if (predicate.includes(customSite.modelType)) {
+        if (predicate.includes('"search"')) return Promise.resolve([searchRec]);
+        if (predicate.includes('"verdict"')) {
+          return Promise.resolve([verdictRec]);
+        }
+        if (predicate.includes('"hold"')) {
+          return Promise.resolve([otherInstanceHold, ownHold]);
+        }
+      }
+      if (predicate.includes('"job"')) return Promise.resolve([jobRec]);
+      if (predicate.includes('"state"')) return Promise.resolve([stateRec]);
+      return Promise.resolve([]);
+    },
+  });
+
+  const { searches, verdicts } = await loadSearches(context);
+  assertEquals(searches.length, 1);
+  assertEquals(verdicts.length, 1);
+  const found = pastSearches(
+    { name: "Murphy", spellings: [] },
+    searches,
+    verdicts,
+  );
+  // Site name comes from modelName ("irish-genealogy"), never the type tail ("records").
+  assertEquals(found[0].site, "irish-genealogy");
+  assertEquals(found[0].ours, 1);
+
+  // loadHolds isolates multiple instances sharing one modelType.
+  const holds = await loadHolds(
+    context,
+    "irish-genealogy",
+    customSite.modelType,
+  );
+  assertEquals(holds.search, "2026-12-02T00:00:00Z");
+
+  // go_cold attributes the queued search via job.questions + state.result even
+  // though searchRec.attributes.question was omitted.
+  await question.methods.go_cold.execute(
+    question.methods.go_cold.arguments.parse({
+      by: "agent",
+      why: "No parish books survive",
+      warmedBy: "New church registers digitized",
+    }),
+    context,
+  );
+  assertEquals(saved.get("question")?.status, "cold");
 });

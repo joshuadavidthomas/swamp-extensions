@@ -5,7 +5,11 @@ import {
 } from "jsr:@std/assert@1.0.15";
 import { z } from "npm:zod@4";
 import { behavior } from "./record.ts";
-import { autoSettlement } from "../../../_shared/record_rules.ts";
+import { wholeOf } from "../../../_shared/claim_rules.ts";
+import {
+  autoSettlement,
+  readingBasisOf,
+} from "../../../_shared/record_rules.ts";
 import type { Context, JsonRecord } from "../../../_shared/runtime.ts";
 
 function mockContext(overrides: Partial<Context> = {}): Context {
@@ -288,4 +292,119 @@ Deno.test("auto-settle compares only independent, current readings and preserves
   context.readModelData = () => Promise.resolve(pair());
   await behavior.methods.settle.execute(agreed, context);
   assertEquals(stored.get("settlement")?.text, text);
+});
+
+Deno.test("record.read rejects a reading whose evidence basis changed while reading was in flight", async () => {
+  const { stored, context } = fake();
+  stored.set("citation", { title: "Will", form: "image" });
+  const initialData = [
+    {
+      name: "citation",
+      modelType: behavior.type,
+      modelName: "will",
+      specName: "citation",
+      attributes: { title: "Will", form: "image" },
+    },
+    {
+      name: "info-p1.jpg",
+      modelType: behavior.type,
+      modelName: "will",
+      specName: "scanInfo",
+      attributes: { file: "p1.jpg", sha256: "aaa", read: true, at: "1" },
+    },
+  ];
+  const capturedBasis = readingBasisOf(initialData);
+  // A second page arrives before the reader finishes saving its transcription.
+  const updatedData = [
+    ...initialData,
+    {
+      name: "info-p2.jpg",
+      modelType: behavior.type,
+      modelName: "will",
+      specName: "scanInfo",
+      attributes: { file: "p2.jpg", sha256: "bbb", read: true, at: "2" },
+    },
+  ];
+  context.readModelData = () => Promise.resolve(updatedData);
+  await assertRejects(
+    () =>
+      behavior.methods.read.execute(
+        behavior.methods.read.arguments.parse({
+          reader: "reader-1 (m)",
+          text: "Only saw page 1",
+          blind: true,
+          basis: capturedBasis,
+        }),
+        context,
+      ),
+    Error,
+    "changed while it was being read",
+  );
+  assertEquals(stored.has("reading-reader-1-m"), false);
+
+  // Reading with the current basis succeeds.
+  await behavior.methods.read.execute(
+    behavior.methods.read.arguments.parse({
+      reader: "reader-1 (m)",
+      text: "Saw both pages",
+      blind: true,
+      basis: readingBasisOf(updatedData),
+    }),
+    context,
+  );
+  assertEquals(stored.get("reading-reader-1-m")?.text, "Saw both pages");
+});
+
+Deno.test("cyclic copyOf/partOf links are rejected on cite and collapse to one original in wholeOf", async () => {
+  const { cite, context } = fake();
+  // Direct self-reference is rejected.
+  await assertRejects(
+    () => cite({ title: "Will", form: "image", copyOf: "will" }),
+    Error,
+    "cannot be a copy or part of itself",
+  );
+  // Two-node cycle A -> B -> A is rejected on cite.
+  context.queryData = () =>
+    Promise.resolve([{
+      name: "citation",
+      modelType: behavior.type,
+      modelName: "other-will",
+      specName: "citation",
+      attributes: { title: "Other", form: "image", copyOf: "will" },
+    }]);
+  await assertRejects(
+    () => cite({ title: "Will", form: "image", copyOf: "other-will" }),
+    Error,
+    "Cyclic copyOf/partOf link",
+  );
+  // Legacy cyclic data collapses to a single canonical original ID.
+  const cyclicRecords = new Map([
+    ["rec-a", {
+      form: "image" as const,
+      copyOf: "rec-b",
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-b", {
+      form: "image" as const,
+      copyOf: "rec-a",
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+  ]);
+  assertEquals(
+    wholeOf("rec-a", cyclicRecords),
+    wholeOf("rec-b", cyclicRecords),
+  );
+  assertEquals(
+    new Set([
+      wholeOf("rec-a", cyclicRecords),
+      wholeOf("rec-b", cyclicRecords),
+    ]).size,
+    1,
+  );
 });

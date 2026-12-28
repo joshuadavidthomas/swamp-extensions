@@ -1,7 +1,7 @@
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { runCommand } from "./command.ts";
-import { type Context, JsonObject, type JsonRecord } from "./runtime.ts";
+import { type Context, JsonObject, type JsonRecord, slug } from "./runtime.ts";
 
 /** Common rate/usage limit phrases across AI model CLIs and APIs. */
 export const OUT_OF_USAGE =
@@ -172,10 +172,53 @@ export function upgradeReaderAttributes(attrs: JsonRecord): JsonRecord {
   return top;
 }
 
+/** Stable key for one configured choice, even if two choices share a model name. */
+export function choiceKey(choice: Choice, index: number): string {
+  return `${index}:${choice.provider}:${choice.modelType ?? ""}:${
+    choice.behaviorName ?? ""
+  }:${choice.model}`;
+}
+
+function shortHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
+}
+
+/**
+ * Deterministic Swamp definition name for a behavior-backed reader choice.
+ * Includes a hash of `modelType` so primary and fallback providers never
+ * collide on the same definition name, and a slot suffix when `atOnce > 1`
+ * so parallel reads do not contend on one instance lock.
+ */
+export function defaultBackendName(
+  readerName: string,
+  modelType: string,
+  slot = 0,
+): string {
+  const tail = slug(modelType.split("/").at(-1) || "backend").slice(0, 16) ||
+    "backend";
+  const suffix = `-${tail}-${shortHash(modelType)}${
+    slot > 0 ? `-s${slot + 1}` : ""
+  }`;
+  const prefix = slug(readerName).slice(0, Math.max(1, 64 - suffix.length));
+  return `${prefix}${suffix}`;
+}
+
+function slotBehaviorName(explicit: string, slot: number): string {
+  if (slot <= 0) return explicit;
+  const suffix = `-s${slot + 1}`;
+  return `${explicit.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
+}
+
 /** Resolve a reader choice into an executable backend. */
 export function backendFor(
   settings: Choice,
   context: BackendContext,
+  slot = 0,
 ): Backend {
   switch (settings.provider) {
     case "behavior": {
@@ -186,8 +229,13 @@ export function backendFor(
       }
       return behaviorBackend({
         modelType: settings.modelType,
-        behaviorName: settings.behaviorName ??
-          `${context.definition.name}-backend`,
+        behaviorName: settings.behaviorName
+          ? slotBehaviorName(settings.behaviorName, slot)
+          : defaultBackendName(
+            context.definition.name,
+            settings.modelType,
+            slot,
+          ),
         method: settings.method,
         model: settings.model,
         effort: settings.effort,
@@ -238,26 +286,22 @@ function behaviorBackend(
       if (!result.ok) throw new Error(result.error.message);
       const names = new Set(result.resources.map((r) => r.name));
       const saved = (await context.readModelData(config.behaviorName))
-        .find((d) => names.has(d.name))?.attributes;
+        .find((d) => d.specName === "reading" && names.has(d.name))?.attributes;
       if (!saved) {
         throw new Error(
-          `${config.modelType} ${config.method} saved no reading result.`,
+          `${config.modelType} ${config.method} saved no reading resource.`,
         );
       }
       const parsed = ReaderResult.safeParse(saved);
-      if (parsed.success) {
-        return {
-          output: parsed.data.output,
-          outOfUsage: parsed.data.outOfUsage,
-          sealed: parsed.data.sealed,
-        };
+      if (!parsed.success) {
+        throw new Error(
+          `${config.modelType} ${config.method} saved an invalid reading resource: ${parsed.error.message}`,
+        );
       }
       return {
-        output: String(saved.output ?? ""),
-        outOfUsage: Boolean(saved.outOfUsage ?? saved.capacityStop),
-        sealed: z.boolean().safeParse(saved.sealed).success
-          ? Boolean(saved.sealed)
-          : config.defaultSealed,
+        output: parsed.data.output,
+        outOfUsage: parsed.data.outOfUsage,
+        sealed: parsed.data.sealed,
       };
     },
   };

@@ -1,6 +1,6 @@
 import { type Claim } from "./claim_rules.ts";
 import { describe, type File, nameOf } from "./file.ts";
-import { pastSearches, soundex } from "./history.ts";
+import { isCompletedSearchStatus, pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
 import { isLiving } from "./domain/person_status.ts";
 import { rawOf } from "./domain/raw.ts";
@@ -127,14 +127,16 @@ export function searchesFor(
   return [...tried.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-/** Nobody has looked for anyone in it. The living aren't searched for. */
+/** Nobody has completed a search for anyone in it. The living aren't searched for. */
 export const neverSearched = (
   file: File,
   claim: Claim,
   around: Pick<Around, "searches" | "verdicts">,
 ): boolean =>
   !peopleOf(claim).some((p) => isLiving(one(file.people.get(p), "profile"))) &&
-  !searchesFor(file, claim, around).some((s) => s.spelling === "same");
+  !searchesFor(file, claim, around).some((s) =>
+    s.spelling === "same" && isCompletedSearchStatus(s.status)
+  );
 
 /** Everything needed to judge a claim, as one page to read. */
 export function packet(

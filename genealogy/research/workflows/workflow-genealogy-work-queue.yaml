@@ -32,7 +32,7 @@ jobs:
             minutes: ${{ inputs.minutes }}
         dependsOn: []
         weight: 0
-        allowFailure: true
+        allowFailure: false
     dependsOn: []
     weight: 0
 version: 1

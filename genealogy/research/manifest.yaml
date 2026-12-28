@@ -43,3 +43,5 @@ labels:
   - genealogy
   - research
   - workflows
+dependencies:
+  - "@josh/genealogy/core"

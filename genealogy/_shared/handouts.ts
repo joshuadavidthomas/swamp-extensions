@@ -1,5 +1,6 @@
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
+import { ReadingBasis } from "./record_rules.ts";
 import type { JsonRecord, StoredRecord } from "./runtime.ts";
 
 /**
@@ -11,6 +12,9 @@ export const Handout = z.object({
   folder: z.string(),
   tasks: z.array(z.string()).describe("Task files. Each needs its own agent"),
   model: z.string(),
+  basis: ReadingBasis.optional().describe(
+    "Scan checksums, scope, and dispute revision captured when the handout was prepared",
+  ),
   startWith: z.record(z.string(), z.unknown()).describe(
     "How to start the agent, as the reader's settings give it",
   ),
