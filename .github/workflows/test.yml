@@ -137,10 +137,6 @@ jobs:
         working-directory: ${{ matrix.app }}
         run: bun install --frozen-lockfile
 
-      - name: Type check app
-        working-directory: ${{ matrix.app }}
-        run: bunx tsc --noEmit
-
       - name: Test app
         working-directory: ${{ matrix.app }}
         run: bun test
@@ -163,3 +159,8 @@ jobs:
           SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         working-directory: ${{ matrix.app }}
         run: swamp app build
+
+      - name: Type check app
+        if: steps.auth.outputs.available == 'true'
+        working-directory: ${{ matrix.app }}
+        run: bunx tsc --noEmit
