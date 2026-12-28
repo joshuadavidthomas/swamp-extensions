@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart, Network, X } from "lucide-react";
-import { useDataChanges, useRequest, useAppLink } from "@swamp-club/app-sdk/react";
+import { useAppLink, useDataChanges } from "@swamp-club/app-sdk/react";
 import { Badge, Button, Skeleton } from "@swamp-club/ui";
-import { type LoadedDetails, useDetails } from "../data/hooks.ts";
+import { type LoadedDetails, useDetails, useQueryAll } from "../data/hooks.ts";
 import { ownedBy, storiesOf, TYPE } from "../data/queries.ts";
 import {
   byOwner,
@@ -86,16 +86,13 @@ export function PersonPanel(
   const summary = family.people.get(person);
   const ids = idsOf(family, person);
   const claims = useMemo(() => claimsAbout(family, person), [family, person]);
-  const { data, error, refetch } = useRequest("data.query", {
-    predicate: ownedBy("person", ids),
-    limit: 500,
-  });
+  const { data, error, refetch } = useQueryAll(ownedBy("person", ids));
   const { version } = useDataChanges({ behaviors: ids, types: [TYPE.person] });
   useEffect(() => {
     if (version > 0) refetch();
   }, [version, refetch]);
   const saved = useMemo(
-    () => byOwner(data?.data.results ?? []),
+    () => byOwner(data ?? []),
     [data],
   );
   const profiles = ids.flatMap((id) => {
@@ -108,17 +105,14 @@ export function PersonPanel(
   const life = profiles.flatMap(({ id, profile }) =>
     profile.story ? [{ id, story: profile.story }] : []
   );
-  const told = useRequest("data.query", {
-    predicate: storiesOf(ids),
-    limit: 500,
-  });
+  const told = useQueryAll(storiesOf(ids));
   const chronicle = useDataChanges({ types: [TYPE.chronicle] });
   const { refetch: askForStories } = told;
   useEffect(() => {
     if (chronicle.version > 0) askForStories();
   }, [chronicle.version, askForStories]);
   const stories = useMemo(
-    () => readStories(told.data?.data.results ?? []),
+    () => readStories(told.data ?? []),
     [told.data],
   );
   const children = childrenOf(family, person);
@@ -375,6 +369,7 @@ export function PersonPanel(
                     {c.why.length > 0 && c.status !== "signed_off" && (
                       <ul className="mb-2 list-disc pl-5 text-sm text-muted-foreground">
                         {c.why.map((w) => <li key={w}>{w}</li>)}
+                        {c.whyTruncated && <li>More issues not shown here.</li>}
                       </ul>
                     )}
                     <div className="mb-3 empty:hidden">{approve(c)}</div>

@@ -45,6 +45,39 @@ test("the basis follows what is on the page", () => {
   ) expect(sameBasis(shown, basisShown(claim, will(change)))).toBe(false);
 });
 
+test('a record named "case" does not collide with the argument timestamp', () => {
+  const makeClaim = (caseAt: string) =>
+    readClaim(
+      "c",
+      items(
+        ["proposal", { reason: "r" }],
+        ["case", { at: caseAt }],
+        ["evidence", { record: "case", effect: "supports", at: day(4) }],
+      ),
+    );
+  const makeRecords = (readingAt: string) =>
+    new Map([[
+      "case",
+      readRecord(
+        "case",
+        items(
+          ["citation", { title: "Probate case", form: "image" }],
+          ["scanInfo", { file: "a.jpg", at: day(1) }],
+          ["reading", { reader: "a", text: "x", at: readingAt }],
+        ),
+      ),
+    ]]);
+  const shown = basisShown(makeClaim(day(5)), makeRecords(day(2)));
+  expect(shown).toEqual({
+    case: day(5),
+    "record:case": `supports ${day(4)} ${day(2)}`,
+  });
+  expect(sameBasis(shown, basisShown(makeClaim(day(6)), makeRecords(day(2)))))
+    .toBe(false);
+  expect(sameBasis(shown, basisShown(makeClaim(day(5)), makeRecords(day(3)))))
+    .toBe(false);
+});
+
 test("a refusal says which claims to look at again", () => {
   const { byClaim, rest } = readRefusal(
     "Nothing was approved.\n- one: changed since it was shown (will).\n- one: it is draft.\n- two and three can't both stand.",

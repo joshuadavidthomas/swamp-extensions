@@ -47,6 +47,79 @@ extract_version() {
   sed -nE 's/^version:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n 1
 }
 
+extract_dependencies() {
+  python3 - "$1" <<'PY'
+import sys
+
+
+def parse_scalar(raw: str) -> str:
+    s = raw.strip()
+    if not s:
+        return ""
+    if s[0] in ("'", '"'):
+        quote = s[0]
+        end = s.find(quote, 1)
+        return s[1:end] if end != -1 else s[1:]
+    for i, ch in enumerate(s):
+        if ch == "#" and (i == 0 or s[i - 1].isspace()):
+            s = s[:i]
+            break
+    return s.strip()
+
+
+in_deps = False
+with open(sys.argv[1], encoding="utf-8") as fh:
+    for raw_line in fh:
+        line = raw_line.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line[0].isspace():
+            if in_deps and line.startswith("-"):
+                val = parse_scalar(line[1:])
+                if val:
+                    print(val)
+                continue
+            in_deps = False
+            if line.startswith("dependencies:"):
+                rest = line[len("dependencies:"):].strip()
+                if rest.startswith("["):
+                    inner = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
+                    for item in inner.split(","):
+                        val = parse_scalar(item)
+                        if val:
+                            print(val)
+                elif not rest or rest.startswith("#"):
+                    in_deps = True
+            continue
+        if in_deps and stripped.startswith("-"):
+            val = parse_scalar(stripped[1:])
+            if val:
+                print(val)
+PY
+}
+
+verify_dependencies() {
+  local manifest=$1
+  local ext_name=$2
+  local dep dep_name dep_json
+
+  while IFS= read -r dep; do
+    [[ -n "$dep" ]] || continue
+    if [[ "$dep" == @* ]]; then
+      dep_name="${dep#@}"
+      dep_name="@${dep_name%%@*}"
+    else
+      dep_name="${dep%%@*}"
+    fi
+    if ! dep_json=$(swamp extension version "$dep_name" --json) || \
+      ! jq -e '(.currentPublished // "") != ""' <<< "$dep_json" >/dev/null 2>&1; then
+      echo "::error::Prerequisite dependency $dep is not published in the Swamp registry yet; cannot publish $ext_name."
+      exit 1
+    fi
+  done < <(extract_dependencies "$manifest")
+}
+
 case "$cmd" in
   check-auth)
     [[ $# -ge 1 ]] || usage
@@ -236,6 +309,7 @@ EOF
         ' "$out"
       } | append_summary
     else
+      verify_dependencies "$manifest" "$ext_name"
       swamp extension push "$manifest" --yes --json | tee "$out"
       {
         echo ""

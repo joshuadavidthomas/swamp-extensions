@@ -3,9 +3,9 @@ import { browse } from "../../../../_shared/browse.ts";
 import { type Context } from "../../../../_shared/runtime.ts";
 import {
   asking,
+  browserDownloadResources,
   download,
   downloadFiles,
-  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -121,7 +121,7 @@ export const behavior = {
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),
-  resources: { ...searchResources, ...downloadResources },
+  resources: { ...searchResources, ...browserDownloadResources },
   files: downloadFiles,
   methods: {
     ...siteMethods,

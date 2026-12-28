@@ -85,6 +85,61 @@ test("read and settled mean the record as it is now", () => {
   // A page only stored for later doesn't undo what was read.
   expect(state([...marks, settled], [page(1), page(6, { read: false })]))
     .toBe("settled");
+
+  // Changing citation.part + adding a fresh reading never resurrects an obsolete settlement.
+  const stateWithCitation = (
+    citation: JsonRecord,
+    recordMarks: Mark[],
+    pages = [page(1, { sha256: "aaa" })],
+  ) =>
+    list({
+      citation: [["r", 1, citation]],
+      page: pages.map((p) => ["r", 1, p]),
+      mark: recordMarks,
+    })[0].state;
+  const oldBasis = { scans: ["aaa"], part: "lines 1-10", disputeAt: null };
+  const newBasis = { scans: ["aaa"], part: "lines 20-30", disputeAt: null };
+  const oldReading: Mark = ["r", 2, { spec: "reading", basis: oldBasis }];
+  const oldSettlement: Mark = ["r", 3, { spec: "settlement", basis: oldBasis }];
+  const freshReading: Mark = ["r", 5, { spec: "reading", basis: newBasis }];
+  const freshSettlement: Mark = [
+    "r",
+    6,
+    { spec: "settlement", basis: newBasis },
+  ];
+
+  // Immediately after part changes: unread.
+  expect(
+    stateWithCitation(
+      { part: "lines 20-30", partChangedAt: day(4) },
+      [oldReading, oldSettlement],
+    ),
+  ).toBe("unread");
+  // After adding a fresh reading: read, NOT settled.
+  expect(
+    stateWithCitation(
+      { part: "lines 20-30", partChangedAt: day(4) },
+      [oldReading, oldSettlement, freshReading],
+    ),
+  ).toBe("read");
+  // Even if an obsolete settlement is stamped later or partChangedAt is absent, basis mismatch blocks it.
+  expect(
+    stateWithCitation(
+      { part: "lines 20-30" },
+      [
+        oldReading,
+        ["r", 7, { spec: "settlement", basis: oldBasis }],
+        freshReading,
+      ],
+    ),
+  ).toBe("read");
+  // Once settled on the new basis, it becomes settled again.
+  expect(
+    stateWithCitation(
+      { part: "lines 20-30", partChangedAt: day(4) },
+      [oldReading, oldSettlement, freshReading, freshSettlement],
+    ),
+  ).toBe("settled");
 });
 
 test("what rests on a record is kept apart from who it may be about", () => {

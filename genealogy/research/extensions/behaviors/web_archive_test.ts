@@ -14,7 +14,7 @@ import {
   settle,
 } from "../../../_shared/jobs.ts";
 import type { JsonRecord } from "../../../_shared/runtime.ts";
-import { SavedSearch } from "../../../_shared/saved_search.ts";
+import { ManualSavedSearch } from "../../../_shared/saved_search.ts";
 import {
   BUILTIN_PLACES,
   BUILTIN_SITES,
@@ -279,7 +279,7 @@ Deno.test("web_archive: a search that found nothing is remembered under its host
         context,
       );
     await log();
-    const search = SavedSearch.parse(saved("search")[0]);
+    const search = ManualSavedSearch.parse(saved("search")[0]);
     assertEquals(
       [search.status, search.total, search.site],
       ["complete", 0, "wills.example.org"],

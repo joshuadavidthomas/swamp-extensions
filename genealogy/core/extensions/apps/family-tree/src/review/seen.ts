@@ -14,6 +14,9 @@ const changedAt = (record: RecordDetail | undefined) =>
     record.dispute?.at,
   ]);
 
+const basisRecordKey = (record: string) =>
+  record === "case" ? "record:case" : record;
+
 /**
  * Worked out from what is being shown, never from the tree's summary, so that
  * approving can't cover something the page didn't have.
@@ -25,7 +28,7 @@ export function basisShown(
   return Object.fromEntries([
     ["case", claim.case?.at ?? ""],
     ...claim.evidence.map((e) => [
-      e.record,
+      basisRecordKey(e.record),
       `${e.effect} ${e.at} ${changedAt(records.get(e.record))}`,
     ]),
   ]);

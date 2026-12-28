@@ -14,8 +14,8 @@ import {
   asking,
   checkHold,
   downloadFiles,
-  downloadResources,
   fetchScan,
+  httpDownloadResources,
   search,
   searchResources,
   siteMethods,
@@ -503,7 +503,7 @@ export const behavior = {
   globalArguments: Settings,
   resources: {
     ...searchResources,
-    ...downloadResources,
+    ...httpDownloadResources,
     record: {
       description: "One Catalog record, where it sits, and its pictures",
       schema: z.object({

@@ -1288,7 +1288,7 @@ Deno.test("FamilySearch searches indexed records and keeps names, events and rel
     );
     assertEquals(
       (await search.execute({ ...args, limit: 2 }, context)).dataHandles,
-      [],
+      [{ name: "last-cache-hit" }],
     );
     assertEquals(visits, 1);
     assertEquals(

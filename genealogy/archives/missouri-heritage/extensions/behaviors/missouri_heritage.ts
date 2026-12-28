@@ -30,8 +30,8 @@ import {
   asking,
   checkHold,
   downloadFiles,
-  downloadResources,
   fetchScan,
+  httpDownloadResources,
   search,
   searchResources,
   siteMethods,
@@ -415,7 +415,7 @@ export const behavior = {
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
-    ...downloadResources,
+    ...httpDownloadResources,
     record: {
       description: "What one record's own page says, and its pictures",
       schema: z.object({

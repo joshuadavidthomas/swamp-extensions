@@ -260,6 +260,7 @@ const StoredSettlementSchema = z.object({
   by: z.string().default(""),
   differences: z.string().default(""),
   text: z.string().default(""),
+  basis: StoredReadingBasisSchema.optional(),
   at: z.string(),
 });
 export type Settlement = z.infer<typeof StoredSettlementSchema>;
@@ -279,6 +280,7 @@ const StoredCitationSchema = z.object({
   url: z.string().optional().catch(undefined),
   copyOf: z.string().optional().catch(undefined),
   part: z.string().optional().catch(undefined),
+  partChangedAt: z.string().optional().catch(undefined),
   note: z.string().optional().catch(undefined),
 });
 export type Citation = z.infer<typeof StoredCitationSchema>;
@@ -508,11 +510,20 @@ function currentBasisOf(
   };
 }
 
-function basisMatches(a: ReadingBasis, b: ReadingBasis): boolean {
+export function basisMatches(a: ReadingBasis, b: ReadingBasis): boolean {
   return (a.part ?? null) === (b.part ?? null) &&
     (a.disputeAt ?? null) === (b.disputeAt ?? null) &&
     a.scans.length === b.scans.length &&
     a.scans.every((s, i) => s === b.scans[i]);
+}
+
+export function basisCurrent(
+  raw: JsonValue,
+  expected: ReadingBasis,
+): boolean {
+  if (raw === undefined || raw === null) return true;
+  const parsed = StoredReadingBasisSchema.safeParse(raw);
+  return parsed.success && basisMatches(parsed.data, expected);
 }
 
 const toScans = (
@@ -534,6 +545,7 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
   const copies = allParsed(data, "workingCopy", StoredScanInfoSchema);
   const since = latestTimestamp([
     dispute?.at,
+    citation?.partChangedAt,
     ...pages.filter((p) => p.read !== false).map((p) => p.at),
   ]);
   const basis = currentBasisOf(pages, citation, dispute);
@@ -543,8 +555,10 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
   );
   const rawSettlement = firstParsed(data, "settlement", StoredSettlementSchema);
   const readingsStillCurrent = allReadings.length === 0 || readings.length > 0;
+  const settlementBasisCurrent = !rawSettlement?.basis ||
+    basisMatches(rawSettlement.basis, basis);
   const settlement = rawSettlement && (!since || rawSettlement.at > since) &&
-      readingsStillCurrent
+      readingsStillCurrent && settlementBasisCurrent
     ? rawSettlement
     : null;
   return {

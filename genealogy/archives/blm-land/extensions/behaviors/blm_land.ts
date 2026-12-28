@@ -5,9 +5,9 @@ import { decodeStoredPlace } from "../../../../_shared/storage.ts";
 import { type Context } from "../../../../_shared/runtime.ts";
 import {
   asking,
+  browserDownloadResources,
   download,
   downloadFiles,
-  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -267,7 +267,10 @@ export const behavior = {
   description:
     "Federal land patents and township survey plats at the Bureau of Land Management, in your own browser.",
   globalArguments: z.object({}),
-  resources: { ...searchResources, ...downloadResources },
+  resources: {
+    ...searchResources,
+    download: browserDownloadResources.download,
+  },
   files: downloadFiles,
   methods: {
     ...siteMethods,

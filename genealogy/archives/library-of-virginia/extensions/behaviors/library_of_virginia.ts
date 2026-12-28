@@ -15,8 +15,8 @@ import {
   asking,
   checkHold,
   downloadFiles,
-  downloadResources,
   fetchScan,
+  httpDownloadResources,
   search,
   searchResources,
   siteMethods,
@@ -306,7 +306,7 @@ export const behavior = {
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
-    ...downloadResources,
+    ...httpDownloadResources,
     cause: {
       description:
         "What the index says of one chancery cause, and its pictures",

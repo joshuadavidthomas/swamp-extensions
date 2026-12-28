@@ -18,7 +18,6 @@ export const SavedSearch = z.object({
   question: z.string().optional(),
   by: z.string(),
   at: z.string(),
-  site: z.string().optional().describe("Set when it was logged by hand"),
   status: z.enum(["complete", "partial", "blocked", "failed", "not_saved"])
     .describe("not_saved: it was run, but nobody kept the results"),
   reason: z.string().optional().describe("Why it was not complete"),
@@ -28,6 +27,12 @@ export const SavedSearch = z.object({
   hits: z.array(Hit),
 });
 export type SavedSearch = z.infer<typeof SavedSearch>;
+
+/** A search logged manually or against an arbitrary web host, carrying its site name. */
+export const ManualSavedSearch = SavedSearch.extend({
+  site: z.string().describe("Set when it was logged by hand or on web-archive"),
+});
+export type ManualSavedSearch = z.infer<typeof ManualSavedSearch>;
 
 export const FRESH_DAYS = 182;
 

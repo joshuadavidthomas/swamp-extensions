@@ -460,11 +460,12 @@ export const behavior = {
       execute: async (args: z.infer<typeof About>, context: Context) => {
         const about = args.about ?? null;
         const overlap = sharedNames(await loadFile(context), about, now());
-        const name = about ? `shared-${about}` : "shared";
+        const resourceName = about ? `shared-about-${about}` : "shared";
+        const fileName = about ? `shared-about-${about}-page` : "shared-page";
         return {
           dataHandles: [
-            await context.writeResource("shared", name, overlap),
-            await context.createFileWriter("sharedPage", `${name}-page`)
+            await context.writeResource("shared", resourceName, overlap),
+            await context.createFileWriter("sharedPage", fileName)
               .writeText(sharedPage(overlap)),
           ],
         };

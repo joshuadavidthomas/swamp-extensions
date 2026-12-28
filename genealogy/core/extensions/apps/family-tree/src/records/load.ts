@@ -34,13 +34,22 @@ type PartSpec = { where: string; select: Record<string, string> };
 const PARTS = {
   citation: {
     where: specs(TYPE.record, "citation"),
-    select: fields("title", "form", "date", "repository", "url", "note"),
+    select: fields(
+      "title",
+      "form",
+      "date",
+      "repository",
+      "url",
+      "part",
+      "partChangedAt",
+      "note",
+    ),
   },
   page: {
     where: specs(TYPE.record, "scanInfo", "workingCopy"),
     select: {
       spec: "specName",
-      ...fields("file", "made"),
+      ...fields("file", "sha256", "made"),
       bytes: field("bytes", "0"),
       read: field("read", "true"),
       // A file from disk gives its whole path, which is long and of no use here.
@@ -49,10 +58,14 @@ const PARTS = {
       added: field("at"),
     },
   },
-  // Readings are long, so nothing that would open one is asked for.
+  // Readings are long, so only their timestamp and evidence basis are asked for.
   mark: {
     where: specs(TYPE.record, "reading", "settlement", "dispute"),
-    select: { spec: "specName" },
+    select: {
+      spec: "specName",
+      recordedAt: field("at"),
+      basis: field("basis", "null"),
+    },
   },
   mayBe: {
     where: specs(TYPE.record, "mayBeAbout"),

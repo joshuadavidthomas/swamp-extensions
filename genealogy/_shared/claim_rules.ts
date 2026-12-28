@@ -375,6 +375,13 @@ export const unnamedInformants = (claim: Claim): string[] =>
 
 export type Basis = Record<string, string>;
 
+/** Key for a cited record inside a claim basis, avoiding collision with `"case"`. */
+export const basisRecordKey = (record: string): string =>
+  record === "case" ? "record:case" : record;
+
+const basisDisplayKey = (key: string): string =>
+  key === "record:case" ? "case" : key;
+
 /** What a sign-off covers. If any of it changes, the sign-off lapses. */
 export function basisOf(
   claim: Claim,
@@ -383,7 +390,7 @@ export function basisOf(
   return Object.fromEntries([
     ["case", claim.case?.at ?? ""],
     ...claim.evidence.map((e) => [
-      e.record,
+      basisRecordKey(e.record),
       `${e.effect} ${e.at} ${records.get(e.record)?.changedAt ?? ""}`,
     ]),
   ]);
@@ -417,7 +424,7 @@ export function notAsSeen(
       ...new Set([...Object.keys(previous), ...Object.keys(current)]),
     ]
       .filter((k) => previous[k] !== current[k])
-      .map((k) => k === "case" ? "the argument" : k);
+      .map((k) => k === "case" ? "the argument" : basisDisplayKey(k));
     return changed.length > 0
       ? [`${claim.name}: changed since it was shown (${changed.join(", ")}).`]
       : [];
@@ -431,10 +438,11 @@ const againstSince = (
 ) =>
   Object.keys(current)
     .filter((k) =>
+      k !== "case" &&
       current[k].startsWith("contradicts") &&
       !signed[k]?.startsWith("contradicts")
     )
-    .map((k) => `${k} now speaks against it.`);
+    .map((k) => `${basisDisplayKey(k)} now speaks against it.`);
 
 /** Extra support leaves a sign-off alone. Anything else reopens it. */
 export function changesSince(
@@ -444,11 +452,15 @@ export function changesSince(
   return [
     ...Object.keys(signed).filter((k) => signed[k] !== current[k])
       .map((k) =>
-        k === "case" ? "The argument was rewritten." : `${k} changed.`
+        k === "case"
+          ? "The argument was rewritten."
+          : `${basisDisplayKey(k)} changed.`
       ),
     ...Object.keys(current)
-      .filter((k) => !(k in signed) && current[k].startsWith("contradicts"))
-      .map((k) => `${k} now speaks against it.`),
+      .filter((k) =>
+        k !== "case" && !(k in signed) && current[k].startsWith("contradicts")
+      )
+      .map((k) => `${basisDisplayKey(k)} now speaks against it.`),
   ];
 }
 

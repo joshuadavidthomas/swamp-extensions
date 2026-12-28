@@ -55,6 +55,8 @@ export const State = z.object({
 });
 export type State = z.infer<typeof State>;
 
+const MAX_BATCH_ERRORS = 10;
+
 /** Summary of one runner or reader batch, distinguishing idle, deferred, partial, and total failure. */
 export const RunSummary = z.object({
   status: z.enum(["idle", "ok", "deferred", "partial", "failed"]),
@@ -63,6 +65,7 @@ export const RunSummary = z.object({
   deferred: z.number().int().min(0),
   failed: z.number().int().min(0),
   errors: z.array(z.string()),
+  errorsTruncated: z.boolean(),
   at: z.string(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
@@ -91,13 +94,15 @@ export function summarizeBatch(counts: {
 }): RunSummary {
   const { attempted, succeeded, deferred, failed } = counts;
   const status = batchStatus(attempted, succeeded, deferred, failed);
+  const errors = [...new Set(counts.errors)];
   return {
     status,
     attempted,
     succeeded,
     deferred,
     failed,
-    errors: [...new Set(counts.errors)].slice(0, 10),
+    errors: errors.slice(0, MAX_BATCH_ERRORS),
+    errorsTruncated: errors.length > MAX_BATCH_ERRORS,
     at: counts.at,
   };
 }
@@ -194,9 +199,18 @@ export function settle(
   }
 
   const hold = ran.saved.find((r) => r.specName === "hold");
+  const cached = ran.saved.find((r) => r.specName === "cacheHit");
+  if (cached && !hold) {
+    return state({
+      status: "done",
+      tries: before?.tries ?? 0,
+      result: String(cached.attributes.search),
+      note: "already saved",
+    });
+  }
   // A place looked up on the way isn't what the job was for.
   const main = ran.saved.find((r) =>
-    !["hold", "place", "rest", "visit"].includes(r.specName)
+    !["hold", "place", "rest", "visit", "cacheHit"].includes(r.specName)
   );
   const { status, reason, hits, total } = main?.attributes ?? {};
   if (hold?.attributes.told === false) {

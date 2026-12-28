@@ -48,7 +48,9 @@ test("the whole list is read a page at a time, and never a transcription", async
   ]);
   expect(titles(await loadRows(client, null))).toEqual(["a", "b"]);
   const readings = asked.find((q) => q.predicate.includes('"reading"'))!;
-  expect(readings.select).not.toContain("attributes");
+  expect(readings.select).toContain("attributes.basis");
+  expect(readings.select).not.toContain("differences");
+  expect(readings.select).not.toContain("unclear");
   expect(asked.some((q) => q.select.includes("text"))).toBe(false);
 });
 

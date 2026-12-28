@@ -12,10 +12,11 @@ import {
 import { blockIn } from "../../../../_shared/saved_search.ts";
 import {
   asking,
+  BrowserDownload,
+  browserDownloadResources,
   checkHold,
   download,
   downloadFiles,
-  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -367,7 +368,10 @@ export const behavior = {
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
-    ...downloadResources,
+    download: {
+      ...browserDownloadResources.download,
+      schema: BrowserDownload.omit({ answers: true }),
+    },
     place: {
       description: "The site's own number for a place",
       schema: Place,

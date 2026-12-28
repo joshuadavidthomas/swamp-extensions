@@ -8,8 +8,8 @@ import {
   API,
   asking,
   downloadFiles,
-  downloadResources,
   fetchScan,
+  httpDownloadResources,
   search,
   searchResources,
   siteMethods,
@@ -103,7 +103,7 @@ export const behavior = {
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
-  resources: { ...searchResources, ...downloadResources },
+  resources: { ...searchResources, ...httpDownloadResources },
   files: downloadFiles,
   methods: {
     ...siteMethods,

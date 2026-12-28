@@ -3,7 +3,6 @@ import { ExternalLink } from "lucide-react";
 import {
   useAppLink,
   useDataChanges,
-  useRequest,
   useSwamp,
 } from "@swamp-club/app-sdk/react";
 import {
@@ -16,7 +15,7 @@ import {
   Spinner,
   toast,
 } from "@swamp-club/ui";
-import type { useMethods } from "../data/hooks.ts";
+import { type useMethods, useQueryAll } from "../data/hooks.ts";
 import { allCorrections, TYPE } from "../data/queries.ts";
 import { readCorrections, type SavedCorrection } from "../data/stored.ts";
 import type { LinkTo } from "../routes.ts";
@@ -44,10 +43,7 @@ function headingText(loaded: boolean, openCount: number): string {
 export function CorrectionsPage(
   { family, linkTo, mark }: { family: Family; linkTo: LinkTo; mark: Mark },
 ) {
-  const { data, error, refetch } = useRequest("data.query", {
-    predicate: allCorrections,
-    limit: 1000,
-  });
+  const { data, error, refetch } = useQueryAll(allCorrections);
   const { version } = useDataChanges({ types: [TYPE.person] });
   useEffect(() => {
     if (version === 0) return;
@@ -55,7 +51,7 @@ export function CorrectionsPage(
     return () => clearTimeout(timer);
   }, [version, refetch]);
   const all = useMemo(
-    () => readCorrections(data?.data.results ?? []),
+    () => readCorrections(data ?? []),
     [data],
   );
   const list = (...statuses: Status[]) =>

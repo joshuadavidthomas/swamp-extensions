@@ -42,8 +42,8 @@ export const Category = z.enum([
   "other",
 ]);
 
-/** A citation as it is saved. */
-export const Citation = z.object({
+/** Shared citation fields accepted on input and stored on the record. */
+const CitationBase = z.object({
   title: z.string(),
   form: Form.describe("What we hold or can reach, not what we wish we had"),
   legibility: z.enum(["handwritten", "damaged", "clear_print"])
@@ -75,9 +75,16 @@ export const Citation = z.object({
   ),
   note: z.string().optional(),
 });
+
+/** A citation as it is saved. */
+export const Citation = CitationBase.extend({
+  partChangedAt: z.string().optional().describe(
+    "When citation.part last changed, invalidating earlier readings and settlements",
+  ),
+});
 export type Citation = z.infer<typeof Citation>;
 /** A citation as a person or an agent gives it. Unclear dates are refused. */
-export const Cite = Citation.extend({
+export const Cite = CitationBase.extend({
   date: DateInput.optional().describe("As the record has it: by 2 May 1952"),
   place: PlaceInput.optional().describe("Smallest part first"),
 }).refine(
@@ -162,6 +169,9 @@ export const Settlement = z.object({
     "How the readings differ and why this one, or 'none that matter'",
   ),
   text: z.string().min(1).describe("The reading to use"),
+  basis: ReadingBasis.optional().describe(
+    "Evidence snapshot (scan checksums, scope, dispute revision) when settled",
+  ),
   at: z.string(),
 });
 export type Settlement = z.infer<typeof Settlement>;
@@ -197,14 +207,15 @@ const latestTimestamp = (values: string[]): string =>
   values.reduce((max, value) => (value > max ? value : max), "");
 
 /**
- * When the record last needed reading afresh: a dispute, or a page added to it.
- * Readings and failures from before then no longer count.
+ * When the record last needed reading afresh: a dispute, a scope change, or a
+ * page added to it. Readings and failures from before then no longer count.
  */
 export function unreadSince(data: StoredRecord[]): string {
   const pages = all(data, "scanInfo").filter((s) => s.read !== false);
-  return latestTimestamp(
-    [one(data, "dispute"), ...pages].map((d) => String(d?.at ?? "")),
-  );
+  return latestTimestamp([
+    String(one(data, "citation")?.partChangedAt ?? ""),
+    ...[one(data, "dispute"), ...pages].map((d) => String(d?.at ?? "")),
+  ]);
 }
 
 /** Readings of the record as it is now. ISO times compare as text. */
@@ -215,7 +226,7 @@ export function currentReadings(data: StoredRecord[]): Reading[] {
     .filter((r) => r.at > since && (!r.basis || basisMatches(r.basis, basis)));
 }
 
-/** The current settlement, if it post-dates the latest page/dispute and readings remain current. */
+/** The current settlement, if it post-dates the latest page/scope/dispute and matches the current basis. */
 export function currentSettlement(data: StoredRecord[]): Settlement | null {
   const stored = one(data, "settlement");
   if (!stored) return null;
@@ -223,6 +234,11 @@ export function currentSettlement(data: StoredRecord[]): Settlement | null {
   if (!parsed.success) return null;
   const since = unreadSince(data);
   if (since && parsed.data.at <= since) return null;
+  if (
+    parsed.data.basis && !basisMatches(parsed.data.basis, readingBasisOf(data))
+  ) {
+    return null;
+  }
   if (all(data, "reading").length > 0 && currentReadings(data).length === 0) {
     return null;
   }

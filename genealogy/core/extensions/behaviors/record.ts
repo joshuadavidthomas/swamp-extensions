@@ -217,6 +217,18 @@ async function refuseCyclicLinks(
   walk(self, [self]);
 }
 
+function nextPartChangedAt(
+  existing: JsonRecord | null,
+  part?: string,
+): string | undefined {
+  if (!existing) return undefined;
+  const prev = String(existing.part ?? "").trim() || null;
+  const next = part?.trim() || null;
+  if (prev !== next) return now();
+  const kept = z.string().min(1).safeParse(existing.partChangedAt);
+  return kept.success ? kept.data : undefined;
+}
+
 /** Behavior definition for a historical record, its scans, readings, and named people. */
 export const behavior = {
   type: "@josh/genealogy/record",
@@ -292,9 +304,12 @@ export const behavior = {
           args.copyOf,
           args.partOf,
         );
+        const existing = await context.readResource("citation");
+        const partChangedAt = nextPartChangedAt(existing, args.part);
+        const citation = partChangedAt ? { ...args, partChangedAt } : args;
         return {
           dataHandles: [
-            await context.writeResource("citation", "citation", args),
+            await context.writeResource("citation", "citation", citation),
           ],
         };
       },
@@ -388,21 +403,19 @@ export const behavior = {
         if (!await context.readResource("citation")) {
           throw new Error("Cite the record before reading it.");
         }
-        if (args.basis) {
-          const data = await context.readModelData(context.definition.name);
-          const currentBasis = readingBasisOf(data);
-          if (!basisMatches(args.basis, currentBasis)) {
-            throw new Error(
-              "The record changed while it was being read (new page, scope, or dispute). Read it again.",
-            );
-          }
+        const data = await context.readModelData(context.definition.name);
+        const currentBasis = readingBasisOf(data);
+        if (args.basis && !basisMatches(args.basis, currentBasis)) {
+          throw new Error(
+            "The record changed while it was being read (new page, scope, or dispute). Read it again.",
+          );
         }
         return {
           dataHandles: [
             await context.writeResource(
               "reading",
               `reading-${slug(args.reader)}`,
-              { ...args, at: now() },
+              { ...args, basis: args.basis ?? currentBasis, at: now() },
             ),
           ],
         };
@@ -431,6 +444,7 @@ export const behavior = {
           dataHandles: [
             await context.writeResource("settlement", "settlement", {
               ...settlement,
+              basis: readingBasisOf(data),
               at: now(),
             }),
           ],

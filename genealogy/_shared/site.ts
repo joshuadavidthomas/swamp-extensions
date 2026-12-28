@@ -106,7 +106,7 @@ const Answer = z.object({
 });
 export type Answer = z.infer<typeof Answer>;
 
-const Download = z.object({
+const DownloadBase = z.object({
   id: z.string(),
   url: z.string(),
   title: z.string(),
@@ -114,16 +114,35 @@ const Download = z.object({
   at: z.string(),
   status: z.enum(["saved", "refused"]),
   reason: z.string().optional(),
-  path: z.string().optional().describe("Give this to a record's attach"),
   sha256: z.string().optional(),
+});
+
+export const HttpDownload = DownloadBase.extend({
   sameAs: z.string().optional().describe(
     "The ID of an earlier download that is the very same file",
   ),
+});
+export type HttpDownload = z.infer<typeof HttpDownload>;
+
+export const BrowserDownload = DownloadBase.extend({
+  path: z.string().optional().describe("Give this to a record's attach"),
   answers: z.array(Answer).optional().describe(
     "What the site answered after the button was pressed, when no file came",
   ),
 });
+export type BrowserDownload = z.infer<typeof BrowserDownload>;
+
+export const Download = BrowserDownload.extend({
+  sameAs: z.string().optional().describe(
+    "The ID of an earlier download that is the very same file",
+  ),
+});
 type Download = z.infer<typeof Download>;
+
+const CacheHit = z.object({
+  search: z.string(),
+  at: z.string(),
+});
 
 export const searchResources = {
   search: {
@@ -131,6 +150,12 @@ export const searchResources = {
       "One search, its filters, and what came back. Each rerun is a new version",
     schema: SavedSearch,
     ...KEEP_EVERYTHING,
+  },
+  cacheHit: {
+    description: "Most recent saved search reused without re-querying the site",
+    schema: CacheHit,
+    lifetime: "infinite" as const,
+    garbageCollection: 1,
   },
   verdict: {
     description: "What we made of one result",
@@ -149,18 +174,25 @@ export const searchResources = {
     garbageCollection: 1,
   },
 };
-export const downloadResources = {
-  download: {
-    description: "One download, or the refusal we got",
-    schema: Download,
-    ...KEEP_EVERYTHING,
-  },
+const downloadSpec = (schema: z.ZodType) => ({
+  description: "One download, or the refusal we got",
+  schema,
+  ...KEEP_EVERYTHING,
+});
+export const httpDownloadResources = {
+  download: downloadSpec(HttpDownload),
+};
+export const browserDownloadResources = {
+  download: downloadSpec(BrowserDownload),
   rest: {
     description: "Our own gap between downloads. The site refused nothing",
     schema: Visit,
     lifetime: "infinite" as const,
     garbageCollection: 5,
   },
+};
+export const downloadResources = {
+  download: downloadSpec(Download),
 };
 export const downloadFiles = {
   scan: {
@@ -362,7 +394,7 @@ export async function fetchScan<G>(
     },
     { pace: API, lane, others: web?.others },
   );
-  const save = (rest: Partial<Download>) =>
+  const save = (rest: Partial<HttpDownload>) =>
     context.writeResource("download", name, {
       id,
       url: String(found.file.url),
@@ -446,7 +478,16 @@ export async function search<G>(
   const name = await searchName(fields);
   const stored = await context.readResource(name);
   const last = stored ? SavedSearch.parse(stored) : null;
-  if (!again && reusable(last, new Date(), limit)) return { dataHandles: [] };
+  if (!again && reusable(last, new Date(), limit)) {
+    return {
+      dataHandles: [
+        await context.writeResource("cacheHit", "last-cache-hit", {
+          search: name,
+          at: now(),
+        }),
+      ],
+    };
+  }
   await checkHold(context, "search", lane);
   let page: Page;
   let visited: Handle[] = [];
@@ -711,7 +752,7 @@ export async function download(
       }),
     );
   }
-  const save = (rest: Partial<Download>) =>
+  const save = (rest: Partial<BrowserDownload>) =>
     context.writeResource("download", name, {
       id,
       url,
@@ -743,7 +784,7 @@ export async function download(
   const limit = detectLimit(files, locked, loaded, text, answers);
   const reason = refusalReason(limit, files, locked);
   const silent = reason === NOTHING && silentRefusal(id, earlier);
-  const refused: Partial<Download> = { status: "refused", reason };
+  const refused: Partial<BrowserDownload> = { status: "refused", reason };
   if (answers.length > 0) refused.answers = answers;
   const lastSaved = earlier
     .filter((d) => d.status === "saved")

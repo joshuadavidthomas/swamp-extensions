@@ -8,10 +8,10 @@ import {
 import { blockIn } from "../../../../_shared/saved_search.ts";
 import {
   asking,
+  browserDownloadResources,
   checkHold,
   download,
   downloadFiles,
-  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -69,6 +69,12 @@ const File = z.object({
   total: z.number().nullable().describe("How many images the site says it has"),
   images: z.array(z.string()).describe(
     "Give each to download. Fewer than the total means some weren't listed",
+  ),
+  truncated: z.boolean().describe(
+    "True when scrolling stopped before all images could be confirmed",
+  ),
+  reason: z.string().optional().describe(
+    "Why the listed images may be incomplete",
   ),
   info: z.string().describe("What the site says about the file"),
   at: z.string(),
@@ -170,7 +176,8 @@ const text = await page.evaluate(() => document.body.innerText);
 const said = /Total Images\\s+([\\d,]+)/.exec(text);
 const total = said ? Number(said[1].replaceAll(",", "")) : null;
 let unchangedPolls = 0;
-for (let i = 0; i < 60 && unchangedPolls < 4; i++) {
+let polls = 0;
+for (; polls < 60 && unchangedPolls < 4; polls++) {
   const before = seen.size;
   for (const image of await read()) seen.add(image);
   if (total !== null && seen.size >= total) break;
@@ -178,12 +185,23 @@ for (let i = 0; i < 60 && unchangedPolls < 4; i++) {
   await page.screenshot();
   await page.waitForTimeout(400);
 }
+const truncated = total === null || seen.size < total || polls >= 60;
+let reason;
+if (total === null) {
+  reason = "Could not confirm total image count after " + polls + " scroll polls";
+} else if (seen.size < total) {
+  reason = "Loaded " + seen.size + " of " + total + " images before scrolling stopped";
+} else if (polls >= 60) {
+  reason = "Reached scroll poll limit (60)";
+}
 const from = text.search(/^Total Images/m);
 const info = from < 0 ? "" : text.slice(from, from + 2000).split(/^(?:Contributions|Annotations|Report a)/m)[0];
 return {
   title: await page.evaluate(() => document.title),
   total,
   images: [...seen],
+  truncated,
+  ...(reason ? { reason } : {}),
   info: info.split("\\n").map((l) => l.trim()).filter((l) => l && !/Social Security Number|^[\\d*]{3}-[\\d*]{2}-\\d{4}$/i.test(l)).join(" | "),
   text: text.slice(0, 3000),
 };`;
@@ -234,7 +252,7 @@ export const behavior = {
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
-    ...downloadResources,
+    download: browserDownloadResources.download,
     file: {
       description: "What one file is, and the images in it",
       schema: File,
@@ -288,15 +306,26 @@ export const behavior = {
           }
           throw new Error(`File ${args.id} listed no images. Nothing saved.`);
         }
+        const truncated = file.truncated || file.total === null ||
+          file.images.length < file.total;
+        const reason = truncated
+          ? (file.reason ??
+            (file.total === null
+              ? "Could not confirm total image count"
+              : `Loaded ${file.images.length} of ${file.total} images`))
+          : undefined;
+        const payload: z.infer<typeof File> = {
+          id: args.id,
+          url: `https://www.fold3.com/file/${args.id}`,
+          ...file,
+          truncated,
+          at: now(),
+        };
+        if (reason) payload.reason = reason;
         return {
           dataHandles: [
             ...handles,
-            await context.writeResource("file", name, {
-              id: args.id,
-              url: `https://www.fold3.com/file/${args.id}`,
-              ...file,
-              at: now(),
-            }),
+            await context.writeResource("file", name, payload),
           ],
         };
       },

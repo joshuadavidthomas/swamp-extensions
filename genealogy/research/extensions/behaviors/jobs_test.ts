@@ -5,9 +5,11 @@ import {
   Job,
   nextUp,
   type Ran,
+  RunSummary,
   sameWork,
   settle,
   type State,
+  summarizeBatch,
 } from "../../../_shared/jobs.ts";
 
 const T = new Date("2020-01-01T12:00:00Z");
@@ -166,4 +168,56 @@ Deno.test("urgent jobs go first, and paused downloads don't hold up searches", (
     next([job("first", { at: "2020-01-01T12:00:01Z" })], [done]),
     "first",
   );
+});
+
+Deno.test("settle records the cached search resource name on a cacheHit without spending a try", () => {
+  const state = settle(
+    job("cached-1"),
+    null,
+    {
+      ok: true,
+      saved: [
+        saved("cacheHit", {
+          search: "search-ann-example-missouri-abc123",
+          at: T.toISOString(),
+        }),
+      ],
+    },
+    T,
+  );
+  assertEquals(state, {
+    job: "cached-1",
+    status: "done",
+    tries: 0,
+    notBefore: null,
+    note: "already saved",
+    result: "search-ann-example-missouri-abc123",
+    at: T.toISOString(),
+  });
+});
+
+Deno.test("summarizeBatch sets errorsTruncated only when distinct errors exceed the cap", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `err-${i}`);
+  const exact = RunSummary.parse(summarizeBatch({
+    attempted: 10,
+    succeeded: 0,
+    deferred: 0,
+    failed: 10,
+    errors: [...ten, "err-0"],
+    at: T.toISOString(),
+  }));
+  assertEquals(exact.errors.length, 10);
+  assertEquals(exact.errorsTruncated, false);
+
+  const eleven = [...ten, "err-10"];
+  const truncated = RunSummary.parse(summarizeBatch({
+    attempted: 11,
+    succeeded: 0,
+    deferred: 0,
+    failed: 11,
+    errors: eleven,
+    at: T.toISOString(),
+  }));
+  assertEquals(truncated.errors.length, 10);
+  assertEquals(truncated.errorsTruncated, true);
 });

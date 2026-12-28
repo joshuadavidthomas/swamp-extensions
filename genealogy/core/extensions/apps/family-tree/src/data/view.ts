@@ -49,6 +49,7 @@ const ViewClaimSchema = z.object({
   rejected: z.boolean().optional(),
   votes: z.string().optional(),
   why: z.array(z.string()),
+  whyTruncated: z.boolean().optional(),
   supports: z.array(z.string()),
   contradicts: z.array(z.string()),
 });

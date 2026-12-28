@@ -156,6 +156,9 @@ jobs:
 
       - name: Check extension formatting and lint
         if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh fmt "$EXTENSION"
 
       - name: Run extension quality checks

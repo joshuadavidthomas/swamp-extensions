@@ -8,7 +8,10 @@ import {
 } from "../../../_shared/runtime.ts";
 import { readDeskSettings } from "../../../_shared/desk_settings.ts";
 import { loadSearches, pastSearches } from "../../../_shared/history.ts";
-import { SavedSearch } from "../../../_shared/saved_search.ts";
+import {
+  ManualSavedSearch,
+  SavedSearch,
+} from "../../../_shared/saved_search.ts";
 import { Year } from "../../../_shared/site.ts";
 import {
   resolveSites,
@@ -25,6 +28,7 @@ const Find = z.object({
   to: Year.optional(),
 });
 const Tried = z.object({
+  spelling: z.enum(["same", "similar"]),
   site: z.string(),
   status: SavedSearch.shape.status,
   fields: SavedSearch.shape.fields,
@@ -71,7 +75,7 @@ export const behavior = {
     search: {
       description:
         "A search someone ran by hand, or before searches were saved",
-      schema: SavedSearch,
+      schema: ManualSavedSearch,
       ...KEEP_EVERYTHING,
     },
     answer: {

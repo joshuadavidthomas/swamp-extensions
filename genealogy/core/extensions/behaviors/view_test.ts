@@ -148,4 +148,31 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
   for (const heavy of ["Every word of it", "A long argument"]) {
     assertEquals(text.includes(heavy), false, heavy);
   }
+  assertEquals(father.whyTruncated, undefined);
+});
+
+Deno.test("buildView marks whyTruncated when a claim has more reasons than shown", () => {
+  const many = items(
+    "father-ann-abel",
+    ["proposal", {
+      statement: { kind: "father", subject: "ann", object: "abel" },
+      reason: "r",
+    }],
+    ...["r1", "r2", "r3", "r4", "r5"].map((record): [string, JsonRecord] => [
+      "evidence",
+      { record, effect: "supports", direct: true, says: "s", at: day(2) },
+    ]),
+  );
+  const file = buildFile(
+    new Map([items("ann", ["profile", { name: "Ann Example" }])]),
+    new Map(),
+    new Map([many]),
+    [],
+  );
+  const view = View.parse(buildView(
+    file,
+    buildTree(file, { proband: "ann", probands: [], recheckDays: 90 }, day(9)),
+  ));
+  assertEquals(view.claims[0].why.length, 4);
+  assertEquals(view.claims[0].whyTruncated, true);
 });

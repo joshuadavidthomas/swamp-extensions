@@ -6,6 +6,7 @@ import {
   type Context,
   KEEP_EVERYTHING,
   now,
+  sha256,
   slug,
 } from "../../../_shared/runtime.ts";
 import {
@@ -135,6 +136,13 @@ function sameStatement(a: Statement, b: Statement): boolean {
   if (a.kind === "fact" && b.kind === "fact") return a.fact === b.fact;
   if (a.kind !== "fact" && b.kind !== "fact") return a.object === b.object;
   return false;
+}
+
+async function evidenceResourceName(record: string): Promise<string> {
+  const base = slug(record);
+  if (base === record) return `evidence-${base}`;
+  const digest = await sha256(new TextEncoder().encode(record));
+  return `evidence-${base}-${digest.slice(0, 8)}`;
 }
 
 /** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
@@ -335,7 +343,7 @@ export const behavior = {
           dataHandles: [
             await context.writeResource(
               "evidence",
-              `evidence-${slug(args.record)}`,
+              await evidenceResourceName(args.record),
               { ...args, at: now() },
             ),
           ],

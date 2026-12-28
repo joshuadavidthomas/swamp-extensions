@@ -1,11 +1,19 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.15";
-import type { JsonRecord, StoredRecord } from "../../../_shared/runtime.ts";
+import type {
+  Context,
+  JsonRecord,
+  StoredRecord,
+} from "../../../_shared/runtime.ts";
 import { standingOf } from "../../../_shared/record_rules.ts";
 import {
+  basisOf,
+  basisRecordKey,
   type Decision,
+  notAsSeen,
   problemsWith,
   Statement,
 } from "../../../_shared/claim_rules.ts";
+import { evidenceNow } from "../../../_shared/trial.ts";
 import {
   buildFile,
   type ByOwner,
@@ -15,6 +23,7 @@ import {
 import type { Work } from "../../../_shared/leads.ts";
 import { decide } from "../../../_shared/decide.ts";
 import { decodeStoredPerson } from "../../../_shared/storage.ts";
+import { behavior as claimBehavior } from "./claim.ts";
 import { buildTree, personPage } from "./tree.ts";
 import { holder } from "../../../research/extensions/behaviors/question.ts";
 import { addTo } from "./person.ts";
@@ -646,4 +655,122 @@ Deno.test("drafting a person again adds to them and loses nothing", () => {
     addTo(living, { name: "Bob Example", status: "deceased" }).status,
     "deceased",
   );
+});
+
+Deno.test("citing will_a and will-a stores both evidence resources without colliding", async () => {
+  const written = new Map<string, JsonRecord>();
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  const context: Context = {
+    globalArgs: {},
+    definition: { name: "claim-1" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name, data) => {
+      written.set(name, data);
+      return Promise.resolve({ name });
+    },
+    createFileWriter: unused,
+    readModelData: (record) => Promise.resolve(items(record, good)),
+    queryData: () => Promise.resolve([]),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+  };
+
+  for (const record of ["will-a", "will_a"]) {
+    await claimBehavior.methods.cite.execute(
+      claimBehavior.methods.cite.arguments.parse({
+        record,
+        effect: "supports",
+        direct: true,
+        says: `From ${record}`,
+      }),
+      context,
+    );
+  }
+
+  assertEquals(written.size, 2);
+  assertEquals(written.has("evidence-will-a"), true);
+  assertEquals(written.get("evidence-will-a")?.record, "will-a");
+  const hashedKey = [...written.keys()].find((k) => k !== "evidence-will-a");
+  assertEquals(hashedKey?.startsWith("evidence-will-a-"), true);
+  assertEquals(written.get(hashedKey!)?.record, "will_a");
+});
+
+Deno.test("a record named 'case' keeps argument invalidation and trial evidence intact", () => {
+  const recs = records([["case", good]]);
+  const c = claim("father", "c", "p", evidence("case"), argued());
+  const f = file({ claims: [c] }, recs);
+  const basis = basisOf(f.claims[0], f.records);
+
+  assertEquals(basisRecordKey("case"), "record:case");
+  assertEquals(basisRecordKey("r1"), "r1");
+  assertEquals(basis, {
+    case: day(6),
+    "record:case": `supports ${day(5)} ${day(3)}`,
+  });
+
+  const decision: Decision = {
+    claim: c[0],
+    from: "owner",
+    decision: "approved",
+    by: "owner",
+    reason: "",
+    basis,
+    at: day(7),
+  };
+  const signed = file({ claims: [c], decisions: [decision] }, recs);
+  assertEquals(statusOf(signed, c[0]), "signed_off");
+
+  // Rewriting the claim argument changes basisOf and invalidates approval.
+  const rewritten = claim(
+    "father",
+    "c",
+    "p",
+    evidence("case"),
+    argued({ at: day(8) }),
+  );
+  const afterRewrite = file(
+    { claims: [rewritten], decisions: [decision] },
+    recs,
+  );
+  assertEquals(statusOf(afterRewrite, rewritten[0]), "changed");
+  assertEquals(afterRewrite.claims[0].why, ["The argument was rewritten."]);
+  assertEquals(
+    notAsSeen(afterRewrite.claims, afterRewrite.records, { [c[0]]: basis }),
+    [`${c[0]}: changed since it was shown (the argument).`],
+  );
+
+  // Changing the record named "case" also invalidates approval and reports "case".
+  const reread = records([[
+    "case",
+    [...good.slice(0, -1), read("c", 9), settle(10)],
+  ]]);
+  const afterReread = file({ claims: [c], decisions: [decision] }, reread);
+  assertEquals(statusOf(afterReread, c[0]), "changed");
+  assertEquals(afterReread.claims[0].why, ["case changed."]);
+  assertEquals(
+    notAsSeen(afterReread.claims, afterReread.records, { [c[0]]: basis }),
+    [`${c[0]}: changed since it was shown (case).`],
+  );
+
+  // evidenceNow strips only the argument timestamp ("case") and keeps record "case".
+  const evBefore = evidenceNow(f.claims[0], f.records);
+  const evAfterRewrite = evidenceNow(
+    afterRewrite.claims[0],
+    afterRewrite.records,
+  );
+  const evAfterReread = evidenceNow(
+    afterReread.claims[0],
+    afterReread.records,
+  );
+  assertEquals(
+    evBefore,
+    JSON.stringify([["record:case", basis["record:case"]]]),
+  );
+  assertEquals(evAfterRewrite, evBefore);
+  assertEquals(evAfterReread !== evBefore, true);
 });

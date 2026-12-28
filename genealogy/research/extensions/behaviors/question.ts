@@ -194,6 +194,7 @@ async function stop(context: Context, why: string) {
     ? [
       await saveInvestigation(context, {
         ...investigation,
+        reservationId: investigation.reservationId,
         waitingFor: [],
         stopped: why,
       }),
@@ -410,38 +411,47 @@ export const behavior = {
       arguments: Assign,
       execute: async (args: z.infer<typeof Assign>, context: Context) => {
         await load(context);
+        const before = await loadInvestigation(context);
         const deskData = await context.readModelData("desk");
         const hasDesk = deskData.some((d) =>
           d.specName === "desk" || d.specName === "settings" ||
           d.specName === "reservation"
         );
-        const reserved = deskData.some((d) =>
-          d.specName === "reservation" &&
-          d.attributes.question === context.definition.name &&
-          d.attributes.mainThread === args.mainThread &&
-          d.attributes.childThread === args.childThread &&
-          d.attributes.maxRounds === args.maxRounds
-        );
-        if (hasDesk && !reserved) {
+        const reservation = deskData.find((d) => {
+          if (
+            d.specName !== "reservation" ||
+            d.attributes.question !== context.definition.name ||
+            d.attributes.mainThread !== args.mainThread ||
+            d.attributes.childThread !== args.childThread ||
+            d.attributes.maxRounds !== args.maxRounds
+          ) return false;
+          const id = z.string().min(1).safeParse(d.attributes.reservationId);
+          return id.success && id.data !== before?.reservationId;
+        });
+        if (hasDesk && !reservation) {
           throw new Error(
             "Use desk.assign_investigation to assign an investigator so maxInvestigations and overlapping people are serialized under the desk lock.",
           );
         }
-        const before = await loadInvestigation(context);
+        const reservationId = reservation
+          ? z.string().min(1).parse(reservation.attributes.reservationId)
+          : undefined;
+        const nextInvestigation: Investigation = {
+          mainThread: args.mainThread,
+          childThread: args.childThread,
+          maxRounds: args.maxRounds,
+          round: 1,
+          assignedAt: now(),
+          // Work already queued still wakes whoever takes over.
+          waitingFor: before?.waitingFor ?? [],
+          lastWake: null,
+          stopped: null,
+          at: "",
+        };
+        if (reservationId) nextInvestigation.reservationId = reservationId;
         return {
           dataHandles: [
-            await saveInvestigation(context, {
-              mainThread: args.mainThread,
-              childThread: args.childThread,
-              maxRounds: args.maxRounds,
-              round: 1,
-              assignedAt: now(),
-              // Work already queued still wakes whoever takes over.
-              waitingFor: before?.waitingFor ?? [],
-              lastWake: null,
-              stopped: null,
-              at: "",
-            }),
+            await saveInvestigation(context, nextInvestigation),
           ],
         };
       },
@@ -585,7 +595,7 @@ export const behavior = {
             role: "main",
             question: name,
             message:
-              `${news}\n\nThis came to you because ${error}. Start a new investigator for ${name} from what is saved, then run assign.`,
+              `${news}\n\nThis came to you because ${error}. Start a new investigator for ${name} from what is saved, then run desk assign_investigation.`,
           });
           // Still waiting, so the next run tries again.
           if (failed) throw new Error(`Nobody could be told: ${failed}`);

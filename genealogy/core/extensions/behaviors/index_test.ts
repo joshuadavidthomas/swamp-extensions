@@ -7,9 +7,14 @@ import {
 } from "../../../archives/findagrave/extensions/behaviors/findagrave.ts";
 import { couldBeSameName } from "../../../_shared/names.ts";
 import { buildFile, type ByOwner } from "../../../_shared/file.ts";
-import type { JsonRecord, StoredRecord } from "../../../_shared/runtime.ts";
+import type {
+  Context,
+  JsonRecord,
+  StoredRecord,
+} from "../../../_shared/runtime.ts";
 import { BUILTIN_SITES } from "../../../_shared/site_registry.ts";
 import {
+  behavior as indexBehavior,
   enslavedPage,
   enslavedPeople,
   sharedNames,
@@ -258,4 +263,52 @@ Deno.test("each site's name in the registry maps to its canonical Swamp type", (
       : `@josh/genealogy/archives/${name}`;
     assertEquals(site.modelType, expected);
   }
+});
+
+Deno.test("shared_names with about: 'page' uses distinct resource and file names from unfiltered shared-page", async () => {
+  const resources: string[] = [];
+  const files: string[] = [];
+  const unused = () => {
+    throw new Error("unused in test");
+  };
+  const personRecord: StoredRecord = {
+    modelType: "@josh/genealogy/person",
+    name: "profile",
+    specName: "profile",
+    modelName: "page",
+    attributes: { name: "Page Example" },
+  };
+  const context: Context = {
+    globalArgs: {},
+    definition: { name: "index" },
+    signal: new AbortController().signal,
+    repoDir: "",
+    extensionFile: unused,
+    readResource: () => Promise.resolve(null),
+    writeResource: (_spec, name) => {
+      resources.push(name);
+      return Promise.resolve({ name });
+    },
+    createFileWriter: (_spec, name) => ({
+      writeAll: unused,
+      writeText: () => {
+        files.push(name);
+        return Promise.resolve({ name });
+      },
+    }),
+    readModelData: () => Promise.resolve([]),
+    queryData: (q) =>
+      Promise.resolve(
+        q.includes("@josh/genealogy/person") ? [personRecord] : [],
+      ),
+    dataRepository: { getContent: () => Promise.resolve(null) },
+    runModel: () => Promise.resolve({ ok: true, resources: [] }),
+  };
+
+  await indexBehavior.methods.shared_names.execute({}, context);
+  await indexBehavior.methods.shared_names.execute({ about: "page" }, context);
+
+  assertEquals(resources, ["shared", "shared-about-page"]);
+  assertEquals(files, ["shared-page", "shared-about-page-page"]);
+  assertEquals(new Set([...resources, ...files]).size, 4);
 });

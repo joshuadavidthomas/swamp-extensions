@@ -78,6 +78,10 @@ Deno.test("participants need a role and somebody, and a birth lasts no years", (
     problem({ type: "marriage", participants: [participant] });
   assertEquals(event({ person: "ann", role: "bride" }), "");
   assertEquals(event({ nameRef: "bible#m2", role: "witness" }), "");
+  assertEquals(
+    event({ person: "ann", nameRef: "bible#m2", role: "witness" }),
+    "Give either a person or a nameRef, not both.",
+  );
   assertEquals(event({ role: "witness" }), "Give a person or a nameRef.");
   assertEquals(event({ person: "ann" }) !== "", true);
   assertStringIncludes(

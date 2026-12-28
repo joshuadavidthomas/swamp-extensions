@@ -1,6 +1,6 @@
 import { readDeskSettings } from "./desk_settings.ts";
 import type { Context, StoredRecord } from "./runtime.ts";
-import { SavedSearch } from "./saved_search.ts";
+import { ManualSavedSearch, SavedSearch } from "./saved_search.ts";
 import { resolveSites } from "./site_registry.ts";
 
 const SOUNDEX_DIGITS = new Map<string, string>([
@@ -139,7 +139,10 @@ export function pastSearches(
     ) => [`${scopeOf(v)} ${v.attributes.id}`, v.attributes.verdict]),
   );
   return searches.flatMap((stored) => {
-    const past = SavedSearch.parse(stored.attributes);
+    const manual = ManualSavedSearch.safeParse(stored.attributes);
+    const past = manual.success
+      ? manual.data
+      : SavedSearch.parse(stored.attributes);
     const match = compare(asked, past);
     if (!match) return [];
     const scope = scopeOf(stored);
@@ -149,8 +152,9 @@ export function pastSearches(
     return [{
       spelling: match.spelling,
       status: past.status,
-      site: past.site ??
-        (stored.modelName || stored.modelType.split("/").at(-1)!),
+      site: manual.success
+        ? manual.data.site
+        : (stored.modelName || stored.modelType.split("/").at(-1)!),
       fields: past.fields,
       at: past.at,
       by: past.by,

@@ -45,6 +45,7 @@ const Desk = z.object({
 });
 /** Tries before a download that can't be filed is left for a person. */
 const MOST_FILINGS = 4;
+const MAX_UNMARKED_SEARCHES = 25;
 const SWAMP_MAX_NESTED_RUNS = 100;
 const MAX_FILINGS_PER_RUN = 20;
 const MAX_SETTLEMENTS_PER_RUN = 20;
@@ -75,6 +76,9 @@ const Summary = Review.extend({
   }).default({ total: 0, searches: [] }).describe(
     "Finished searches with hits nobody has marked. Oldest 25 first, with the site and saved data name",
   ),
+  untouchedTruncated: z.boolean().default(false).describe(
+    "True when more than 25 unmarked searches exist and unmarkedSearches.searches was truncated",
+  ),
   resultsIn: z.array(z.string()).default([]).describe(
     "Questions whose results are in, with nobody told. Their investigators can carry on",
   ),
@@ -85,6 +89,9 @@ const Summary = Review.extend({
     why: z.string(),
   })).default([]).describe(
     "Dead ends most worth investigating next, from the last tree refresh. Ask the owner before opening one",
+  ),
+  nextUpTruncated: z.boolean().default(false).describe(
+    "True when more open hot/warm dead ends exist than nextUp lists",
   ),
   toHandOut: z.array(z.object({
     reader: z.string(),
@@ -152,7 +159,10 @@ function unmarkedSearches(
       at: String(at),
     }];
   }).sort((a, b) => a.at.localeCompare(b.at) || a.name.localeCompare(b.name));
-  return { total: pending.length, searches: pending.slice(0, 25) };
+  return {
+    total: pending.length,
+    searches: pending.slice(0, MAX_UNMARKED_SEARCHES),
+  };
 }
 
 const Look = z.object({
@@ -171,6 +181,7 @@ const AssignInvestigation = z.object({
 });
 
 const Reservation = AssignInvestigation.extend({
+  reservationId: z.string(),
   at: z.string(),
 });
 
@@ -354,11 +365,12 @@ export const behavior = {
             }. Release one before starting another, or raise the desk's maxInvestigations.`,
           );
         }
+        const reservationId = crypto.randomUUID();
         handles.push(
           await context.writeResource(
             "reservation",
             `reservation-${args.question}`,
-            { ...args, at: now() },
+            { ...args, reservationId, at: now() },
           ),
         );
         const assigned = await context.runModel({
@@ -486,6 +498,10 @@ export const behavior = {
         const { maxInvestigations } = settings;
         const deadEnds = (one(await context.readModelData("tree"), "tree")
           ?.deadEnds ?? []) as Record<string, string>[];
+        const openCandidates = deadEnds.filter((d) =>
+          ["hot", "warm"].includes(d.rank) && !d.investigating
+        );
+        const untouched = unmarkedSearches(history, jobs, states);
         const mainThread = args.mainThread ??
           (await context.readResource("desk"))?.mainThread;
         const stored = await context.readResource("summary");
@@ -494,7 +510,8 @@ export const behavior = {
           ...await saveSettings(context),
           await context.writeResource("summary", "summary", {
             ...board,
-            unmarkedSearches: unmarkedSearches(history, jobs, states),
+            unmarkedSearches: untouched,
+            untouchedTruncated: untouched.total > MAX_UNMARKED_SEARCHES,
             resultsIn: asked.filter((d) =>
               d.specName === "investigation" &&
               isUncollected(Investigation.parse(d.attributes))
@@ -513,9 +530,7 @@ export const behavior = {
                     told: told !== null && toldTo === mainThread,
                   }))
               ),
-            nextUp: deadEnds.filter((d) =>
-              ["hot", "warm"].includes(d.rank) && !d.investigating
-            ).slice(0, maxInvestigations).map((
+            nextUp: openCandidates.slice(0, maxInvestigations).map((
               { person, name, rank, why },
             ) => ({
               person,
@@ -523,6 +538,7 @@ export const behavior = {
               rank,
               why,
             })),
+            nextUpTruncated: openCandidates.length > maxInvestigations,
             toOrder: all(asked, "toGet").filter((t) =>
               !t.outcome && ["order", "in_person"].includes(String(t.access))
             ).map((t) => `${t.what} (${t.where})`),

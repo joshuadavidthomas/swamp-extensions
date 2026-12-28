@@ -100,6 +100,65 @@ export function useTree(): Tree {
   };
 }
 
+export type QueryAllState = {
+  data: Stored[] | null;
+  error: string | null;
+  refetch: () => void;
+};
+
+type QueryState = {
+  predicate: string;
+  data: Stored[] | null;
+  error: string | null;
+};
+
+const EMPTY_QUERY: QueryState = { predicate: "", data: null, error: null };
+
+const errorMessage = (cause: unknown) =>
+  cause instanceof Error ? cause.message : String(cause);
+
+const failedQuery = (
+  was: QueryState,
+  predicate: string,
+  error: string,
+): QueryState => ({
+  predicate,
+  data: was.predicate === predicate ? was.data : null,
+  error,
+});
+
+/** Loads every page of a `data.query` predicate without truncating at a single page. */
+export function useQueryAll(predicate: string): QueryAllState {
+  const { client, connected } = useSwamp();
+  const [state, setState] = useState<QueryState>(EMPTY_QUERY);
+  const [again, setAgain] = useState(0);
+  const refetch = useCallback(() => setAgain((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!connected) return;
+    let current = true;
+    const onDone = (data: Stored[]) => {
+      if (current) setState({ predicate, data, error: null });
+    };
+    const onFail = (cause: unknown) => {
+      if (current) {
+        setState((was) => failedQuery(was, predicate, errorMessage(cause)));
+      }
+    };
+    void queryAll(client, predicate).then(onDone, onFail);
+    return () => {
+      current = false;
+    };
+  }, [client, connected, predicate, again]);
+
+  const fresh = state.predicate === predicate;
+  return {
+    data: fresh ? state.data : null,
+    error: fresh ? state.error : null,
+    refetch,
+  };
+}
+
 export type Details = {
   claims: Map<string, ClaimDetail>;
   records: Map<string, RecordDetail>;

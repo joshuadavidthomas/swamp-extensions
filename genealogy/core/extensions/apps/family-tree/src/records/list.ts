@@ -1,9 +1,11 @@
 import {
+  basisCurrent,
   earliestTimestamp,
   isString,
   type JsonValue,
   latestTimestamp,
   rawOf,
+  type ReadingBasis,
   type Scan,
 } from "../data/stored.ts";
 import { plain } from "../ui/text.ts";
@@ -88,21 +90,56 @@ function byOwner(rows: Iterable<Row>, key: (row: Row) => string) {
   return owners;
 }
 
-/** As the extension counts it: a dispute or a new page makes old readings void. */
-function stateOf(pages: Row[], marks: Row[]): ReadState {
+const markAt = (m: Row) => text(m.recordedAt) || m.at;
+
+function rowBasis(
+  citation: Row,
+  scanPages: Row[],
+  readablePages: Row[],
+  disputeAt: string,
+): ReadingBasis {
+  const chosen = readablePages.length > 0 ? readablePages : scanPages;
+  return {
+    scans: chosen.map((p) => text(p.sha256) || text(p.file)).sort(),
+    part: text(citation.part).trim() || null,
+    disputeAt: disputeAt || null,
+  };
+}
+
+const isCurrentMark = (
+  mark: Row,
+  spec: "reading" | "settlement",
+  since: string,
+  basis: ReadingBasis,
+) =>
+  mark.spec === spec &&
+  (!since || markAt(mark) > since) &&
+  basisCurrent(mark.basis, basis);
+
+/** As the extension counts it: a dispute, part change, or new page makes old readings void. */
+function stateOf(citation: Row, pages: Row[], marks: Row[]): ReadState {
+  const scanPages = pages.filter((p) => p.spec === "scanInfo");
+  const readablePages = scanPages.filter((p) => p.read !== false);
+  const disputeAt = latestTimestamp(
+    marks.filter((m) => m.spec === "dispute").map(markAt),
+  );
   const since = latestTimestamp([
-    ...marks.filter((m) => m.spec === "dispute").map((m) => m.at),
-    ...pages.filter((p) => p.spec === "scanInfo" && p.read !== false)
-      .map((p) => text(p.added)),
+    disputeAt,
+    text(citation.partChangedAt),
+    ...readablePages.map((p) => text(p.added)),
   ]);
-  const readings = marks.filter((m) => m.spec === "reading" && m.at > since);
+  const basis = rowBasis(citation, scanPages, readablePages, disputeAt);
+  const readings = marks.filter((m) =>
+    isCurrentMark(m, "reading", since, basis)
+  );
   if (readings.length === 0) {
-    return pages.some((p) => p.spec === "scanInfo") ? "unread" : "none";
+    return scanPages.length > 0 ? "unread" : "none";
   }
   const settled = latestTimestamp(
-    marks.filter((m) => m.spec === "settlement").map((m) => m.at),
+    marks.filter((m) => isCurrentMark(m, "settlement", since, basis))
+      .map(markAt),
   );
-  return settled >= latestTimestamp(readings.map((m) => m.at))
+  return Boolean(settled) && settled >= latestTimestamp(readings.map(markAt))
     ? "settled"
     : "read";
 }
@@ -155,7 +192,7 @@ export function buildList(
           made: text(p.made) || undefined,
         };
       }),
-      state: stateOf(theirs, marks.get(record) ?? []),
+      state: stateOf(c, theirs, marks.get(record) ?? []),
       claims: [...new Set((evidence.get(record) ?? []).map(own))],
       events: [...events.get(record) ?? []],
       mayBe: mayBe

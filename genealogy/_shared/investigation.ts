@@ -32,6 +32,7 @@ export const Investigation = z.object({
   ),
   round: z.number().int(),
   maxRounds: z.number().int().min(1).max(50).default(6),
+  reservationId: z.string().optional(),
   waitingFor: z.array(z.string()).describe("Job IDs. Empty: not waiting"),
   assignedAt: z.string().optional(),
   reportedSearches: z.record(z.string(), z.string()).optional().describe(

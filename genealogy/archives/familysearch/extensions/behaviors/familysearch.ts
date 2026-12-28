@@ -11,10 +11,10 @@ import {
 import { blockIn } from "../../../../_shared/saved_search.ts";
 import {
   asking,
+  browserDownloadResources,
   checkHold,
   download,
   downloadFiles,
-  downloadResources,
   search,
   searchResources,
   siteMethods,
@@ -405,7 +405,7 @@ export const behavior = {
       schema: PageText,
       ...KEEP_EVERYTHING,
     },
-    ...downloadResources,
+    ...browserDownloadResources,
   },
   files: downloadFiles,
   methods: {

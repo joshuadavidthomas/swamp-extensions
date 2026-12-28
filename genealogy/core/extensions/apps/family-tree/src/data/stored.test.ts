@@ -168,33 +168,85 @@ test("readRecord suppresses stale settlements and readings with an outdated basi
     "Fresh reading of both pages",
   ]);
 
-  // Changing citation part also invalidates all old readings and the old settlement.
+  // Changing citation part also invalidates all old readings and the old settlement,
+  // and adding a fresh reading never resurrects the obsolete settlement.
+  const scanP1 = item(
+    "scanInfo",
+    { file: "p1.jpg", sha256: "aaa", read: true, at: "2026-01-01T00:00:00Z" },
+    "info-p1",
+  );
+  const oldReading = item(
+    "reading",
+    {
+      reader: "reader-1 (m)",
+      text: "Old lines 1-10",
+      at: "2026-01-02T00:00:00Z",
+      basis: { scans: ["aaa"], part: "lines 1-10", disputeAt: null },
+    },
+    "reading-1",
+  );
+  const freshReading = item(
+    "reading",
+    {
+      reader: "reader-2 (m)",
+      text: "Fresh lines 20-30",
+      at: "2026-01-05T00:00:00Z",
+      basis: { scans: ["aaa"], part: "lines 20-30", disputeAt: null },
+    },
+    "reading-2",
+  );
+  const oldSettlement = item("settlement", {
+    by: "owner",
+    differences: "none",
+    text: "Old settled text",
+    at: "2026-01-03T00:00:00Z",
+  });
+  const partCitation = item("citation", {
+    title: "Will",
+    form: "image",
+    part: "lines 20-30",
+    partChangedAt: "2026-01-04T00:00:00Z",
+  });
+
   const partChanged = readRecord("will", [
+    partCitation,
+    scanP1,
+    oldReading,
+    oldSettlement,
+  ]);
+  expect(partChanged.readings).toEqual([]);
+  expect(partChanged.settlement).toBeNull();
+
+  // Adding a fresh reading after partChangedAt never resurrects a legacy settlement.
+  const withFreshByTimestamp = readRecord("will", [
+    partCitation,
+    scanP1,
+    oldReading,
+    oldSettlement,
+    freshReading,
+  ]);
+  expect(withFreshByTimestamp.readings.map((r) => r.text)).toEqual([
+    "Fresh lines 20-30",
+  ]);
+  expect(withFreshByTimestamp.settlement).toBeNull();
+
+  // Even without partChangedAt, settlement.basis mismatch blocks resurrection.
+  const withFreshByBasis = readRecord("will", [
     item("citation", { title: "Will", form: "image", part: "lines 20-30" }),
-    item(
-      "scanInfo",
-      { file: "p1.jpg", sha256: "aaa", read: true, at: "2026-01-01T00:00:00Z" },
-      "info-p1",
-    ),
-    item(
-      "reading",
-      {
-        reader: "reader-1 (m)",
-        text: "Old lines 1-10",
-        at: "2026-01-02T00:00:00Z",
-        basis: { scans: ["aaa"], part: "lines 1-10", disputeAt: null },
-      },
-      "reading-1",
-    ),
+    scanP1,
     item("settlement", {
       by: "owner",
       differences: "none",
       text: "Old settled text",
+      basis: { scans: ["aaa"], part: "lines 1-10", disputeAt: null },
       at: "2026-01-03T00:00:00Z",
     }),
+    freshReading,
   ]);
-  expect(partChanged.readings).toEqual([]);
-  expect(partChanged.settlement).toBeNull();
+  expect(withFreshByBasis.readings.map((r) => r.text)).toEqual([
+    "Fresh lines 20-30",
+  ]);
+  expect(withFreshByBasis.settlement).toBeNull();
 });
 
 test("readEvent decodes strict person/nameRef participants and drops malformed ones", () => {
@@ -288,13 +340,25 @@ test("readView validates views and requires canonical person status", () => {
       { ...basePerson, id: "living-person", status: "living" },
       { ...basePerson, id: "unprofiled-person", status: null },
     ],
-    claims: [],
+    claims: [{
+      claim: "c1",
+      says: "Ann is Bob's mother",
+      kind: "mother",
+      subject: "bob",
+      object: "ann",
+      status: "draft",
+      why: ["reason 1"],
+      whyTruncated: true,
+      supports: [],
+      contradicts: [],
+    }],
     toReview: [],
     onTrial: [],
     deadEnds: [],
     records: [],
   });
   expect(view).not.toBeNull();
+  expect(view!.claims[0].whyTruncated).toBe(true);
   expect(view!.people.map((p) => [p.id, p.status])).toEqual([
     ["deceased-person", "deceased"],
     ["living-person", "living"],

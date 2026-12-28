@@ -16,7 +16,12 @@ import {
   slug,
 } from "../../../_shared/runtime.ts";
 import { scanType } from "../../../_shared/scan.ts";
-import { Hit, judge, SavedSearch } from "../../../_shared/saved_search.ts";
+import {
+  Hit,
+  judge,
+  ManualSavedSearch,
+  SavedSearch,
+} from "../../../_shared/saved_search.ts";
 import {
   anyHost,
   API,
@@ -256,7 +261,15 @@ export const behavior = {
     "Any public archive that has no behavior of its own: write down searches, keep pages and save files.",
   globalArguments: z.object({}),
   resources: {
-    ...searchResources,
+    search: {
+      description:
+        "One search, its filters, and what came back. Each rerun is a new version",
+      schema: ManualSavedSearch,
+      ...KEEP_EVERYTHING,
+    },
+    verdict: searchResources.verdict,
+    hold: searchResources.hold,
+    visit: searchResources.visit,
     ...downloadResources,
     page: {
       description: "What a page said and linked to. Each refetch is a version",

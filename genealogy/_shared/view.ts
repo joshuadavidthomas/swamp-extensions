@@ -62,6 +62,7 @@ export const View = z.object({
     ),
     votes: z.string().optional(),
     why: z.array(z.string()),
+    whyTruncated: z.boolean().optional(),
     supports: z.array(z.string()).describe("Records cited for it"),
     contradicts: z.array(z.string()),
   })),
@@ -164,6 +165,7 @@ export function buildView(
         c.ruling.at >= (c.case?.at ?? ""),
       votes: c.ruling?.votes,
       why: c.why.slice(0, MOST_REASONS),
+      whyTruncated: c.why.length > MOST_REASONS ? true : undefined,
       supports: cited("supports"),
       contradicts: cited("contradicts"),
     };

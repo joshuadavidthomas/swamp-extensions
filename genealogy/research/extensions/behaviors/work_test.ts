@@ -25,7 +25,13 @@ import { behavior as newspapersCom } from "../../../archives/newspapers-com/exte
 import { behavior as queue } from "./queue.ts";
 import { behavior as runner } from "./runner.ts";
 import { behavior as question } from "./question.ts";
+import { behavior as searchHistory } from "./search_history.ts";
 import { behavior as webArchive } from "./web_archive.ts";
+import { searchName } from "../../../_shared/site.ts";
+import {
+  ManualSavedSearch,
+  SavedSearch,
+} from "../../../_shared/saved_search.ts";
 import { SITE_PRESETS } from "../../../_shared/site_registry.ts";
 import { stillToRead, worthReading } from "../../../_shared/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
@@ -419,6 +425,8 @@ Deno.test("what to look into next covers the dead ends of every root", async () 
     (saved.summary.nextUp as { person: string }[]).map((n) => n.person),
     ["her-dad", "mum"],
   );
+  assertEquals(saved.summary.nextUpTruncated, true);
+  assertEquals(saved.summary.untouchedTruncated, false);
 });
 
 Deno.test("Codex's own error is what gets reported", () => {
@@ -833,7 +841,11 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
   await desk.methods.where_are_we.execute({}, context);
   const summary = desk.resources.summary.schema.parse(saved.summary);
   const { total, searches: listed } = summary.unmarkedSearches;
-  assertEquals([total, listed.length], [26, 25]);
+  assertEquals([total, listed.length, summary.untouchedTruncated], [
+    26,
+    25,
+    true,
+  ]);
   assertEquals(listed[0], {
     site: "familysearch",
     name: "s-4",
@@ -1295,4 +1307,339 @@ Deno.test("every queued method across all SITE_PRESETS declares a by argument", 
       );
     }
   }
+});
+
+Deno.test("desk reservations cannot be replayed via question.assign after release", async () => {
+  const store = new Map<string, Map<string, StoredRecord>>();
+  const put = (
+    modelType: string,
+    modelName: string,
+    specName: string,
+    name: string,
+    attributes: JsonRecord,
+  ) => {
+    let bucket = store.get(modelName);
+    if (!bucket) {
+      bucket = new Map();
+      store.set(modelName, bucket);
+    }
+    bucket.set(name, { modelType, modelName, specName, name, attributes });
+  };
+  const readModel = (
+    modelName: string,
+  ) => [...(store.get(modelName)?.values() ?? [])];
+  const queryAll = (q: string) => {
+    const allRecords = [...store.values()].flatMap((b) => [...b.values()]);
+    if (q.includes('/question"')) {
+      return allRecords.filter((r) =>
+        r.modelType === "@josh/genealogy/question"
+      );
+    }
+    return allRecords;
+  };
+  const qCtx = (name: string) =>
+    mockContext({
+      definition: { name },
+      readResource: (resName) =>
+        Promise.resolve(store.get(name)?.get(resName)?.attributes ?? null),
+      writeResource: (spec, resName, data) => {
+        put("@josh/genealogy/question", name, spec, resName, data);
+        return Promise.resolve({ name: resName });
+      },
+      readModelData: (owner) => Promise.resolve(readModel(owner)),
+      queryData: (q) => Promise.resolve(queryAll(q)),
+    });
+  const dCtx = deskContext({
+    readResource: (resName) =>
+      Promise.resolve(store.get("desk")?.get(resName)?.attributes ?? null),
+    writeResource: (spec, resName, data) => {
+      put("@josh/genealogy/desk", "desk", spec, resName, data);
+      return Promise.resolve({ name: resName });
+    },
+    readModelData: (owner) => Promise.resolve(readModel(owner)),
+    queryData: (q) => Promise.resolve(queryAll(q)),
+    runModel: async ({ modelType, name, method, arguments: args }) => {
+      if (modelType === "@josh/genealogy/question" && method === "assign") {
+        await question.methods.assign.execute(
+          question.methods.assign.arguments.parse(args),
+          qCtx(name),
+        );
+        return { ok: true, resources: [{ name: "investigation" }] };
+      }
+      return { ok: true, resources: [] };
+    },
+  }, { maxInvestigations: 2 });
+
+  // Open two questions about the same person.
+  await question.methods.open.execute(
+    { asks: "Question A?", about: ["ann-example"] },
+    qCtx("q-a"),
+  );
+  await question.methods.open.execute(
+    { asks: "Question B?", about: ["ann-example"] },
+    qCtx("q-b"),
+  );
+
+  const assignAArgs = {
+    mainThread: "main-1",
+    childThread: "child-a",
+    maxRounds: 6,
+  };
+  // Assign A through desk.assign_investigation -> consumes reservation A.
+  await desk.methods.assign_investigation.execute(
+    { question: "q-a", ...assignAArgs },
+    dCtx,
+  );
+  const invAfterAssign = store.get("q-a")?.get("investigation")?.attributes;
+  const firstReservationId = z.string().min(1).parse(
+    invAfterAssign?.reservationId,
+  );
+
+  // Release A -> stopped investigation preserves reservationId.
+  await question.methods.take.execute({ by: "child-a", hours: 4 }, qCtx("q-a"));
+  await question.methods.release.execute({ by: "child-a" }, qCtx("q-a"));
+  const invAfterRelease = store.get("q-a")?.get("investigation")?.attributes;
+  assertEquals(invAfterRelease?.reservationId, firstReservationId);
+  assertEquals(invAfterRelease?.stopped, "Released");
+
+  // Assign overlapping B via desk.assign_investigation -> succeeds.
+  await desk.methods.assign_investigation.execute(
+    {
+      question: "q-b",
+      mainThread: "main-1",
+      childThread: "child-b",
+      maxRounds: 6,
+    },
+    dCtx,
+  );
+
+  // Replaying A's question.assign directly MUST be rejected even though desk still holds reservation-q-a.
+  await assertRejects(
+    () => question.methods.assign.execute(assignAArgs, qCtx("q-a")),
+    Error,
+    "desk.assign_investigation",
+  );
+
+  // Once B is released, a fresh desk.assign_investigation for A writes a new reservationId and succeeds.
+  await question.methods.release.execute({ by: "child-b" }, qCtx("q-b"));
+  await desk.methods.assign_investigation.execute(
+    { question: "q-a", ...assignAArgs },
+    dCtx,
+  );
+  const invAfterReassign = store.get("q-a")?.get("investigation")?.attributes;
+  assertEquals(invAfterReassign?.stopped, null);
+  assertEquals(
+    invAfterReassign?.reservationId !== firstReservationId,
+    true,
+  );
+});
+
+Deno.test("cached census-1950 search records cacheHit so runner saves result and go_cold succeeds", async () => {
+  const fields = {
+    text: "Ann Example",
+    place: "Missouri",
+    from: 1950,
+    to: 1950,
+  };
+  const savedSearchName = await searchName(fields);
+  const nowIso = new Date().toISOString();
+  const censusData = new Map<string, StoredRecord>([[
+    savedSearchName,
+    {
+      modelType: "@josh/genealogy/archives/census-1950",
+      modelName: "census-1950",
+      specName: "search",
+      name: savedSearchName,
+      attributes: {
+        fields,
+        url:
+          "https://1950census.archives.gov/api/search?state=MO&name=Ann+Example",
+        by: "earlier-agent",
+        at: nowIso,
+        status: "complete",
+        total: 0,
+        hits: [],
+      },
+    },
+  ]]);
+  const queueJobs: StoredRecord[] = [
+    item(
+      "queue",
+      "job",
+      job("census-1", {
+        site: "census-1950",
+        method: "search",
+        arguments: {
+          name: "Ann Example",
+          state: "MO",
+          by: "investigator",
+          question: "q-census",
+          again: false,
+          limit: 500,
+        },
+        questions: ["q-census"],
+        at: minutes(-10),
+      }),
+      "queue",
+    ),
+  ];
+  const runnerStates: StoredRecord[] = [];
+  const deskRecords: StoredRecord[] = [
+    item("desk", "settings", { sites: ["census-1950"] }, "desk"),
+  ];
+  const censusCtx = mockContext({
+    definition: { name: "census-1950" },
+    readResource: (name) =>
+      Promise.resolve(censusData.get(name)?.attributes ?? null),
+    writeResource: (spec, name, data) => {
+      censusData.set(name, {
+        modelType: "@josh/genealogy/archives/census-1950",
+        modelName: "census-1950",
+        specName: spec,
+        name,
+        attributes: data,
+      });
+      return Promise.resolve({ name });
+    },
+  });
+  const runnerCtx = mockContextWith({}, {
+    definition: { name: "runner-census-1950" },
+    readModelData: (owner) => {
+      if (owner === "desk") return Promise.resolve(deskRecords);
+      if (owner === "census-1950") {
+        return Promise.resolve([...censusData.values()]);
+      }
+      return Promise.resolve([]);
+    },
+    queryData: (predicate) => {
+      if (predicate.includes('"job"')) return Promise.resolve(queueJobs);
+      if (predicate.includes('"state"')) return Promise.resolve(runnerStates);
+      return Promise.resolve([]);
+    },
+    runModel: async ({ method, arguments: args }) => {
+      assertEquals(method, "search");
+      const res = await census1950.methods.search.execute(
+        census1950.methods.search.arguments.parse(args),
+        censusCtx,
+      );
+      return { ok: true, resources: res.dataHandles };
+    },
+    writeResource: (spec, name, data) => {
+      if (spec === "state") {
+        runnerStates.push({
+          modelType: "@josh/genealogy/runner",
+          modelName: "runner-census-1950",
+          specName: spec,
+          name,
+          attributes: data,
+        });
+      }
+      return Promise.resolve({ name });
+    },
+  });
+
+  await runner.methods.work.execute({ minutes: 1 }, runnerCtx);
+  assertEquals(runnerStates.length, 1);
+  assertEquals(runnerStates[0].attributes.status, "done");
+  assertEquals(runnerStates[0].attributes.result, savedSearchName);
+  assertEquals(runnerStates[0].attributes.note, "already saved");
+
+  const qState: JsonRecord = {
+    asks: "Where was Ann Example in 1950?",
+    about: [],
+    status: "in_progress",
+    note: "",
+    claims: [],
+    takenBy: "investigator",
+    takenUntil: minutes(60),
+    at: nowIso,
+  };
+  const savedQuestions: JsonRecord[] = [];
+  const qCtx = mockContext({
+    definition: { name: "q-census" },
+    readResource: (name) =>
+      Promise.resolve(name === "question" ? qState : null),
+    writeResource: (spec, name, data) => {
+      if (spec === "question") savedQuestions.push(data);
+      return Promise.resolve({ name });
+    },
+    readModelData: (owner) => {
+      if (owner === "desk") return Promise.resolve(deskRecords);
+      if (owner === "q-census") {
+        return Promise.resolve([
+          item("q-census", "question", qState, "question"),
+        ]);
+      }
+      return Promise.resolve([]);
+    },
+    queryData: (predicate) => {
+      if (predicate.includes('"search"')) {
+        return Promise.resolve(
+          [...censusData.values()].filter((d) => d.specName === "search"),
+        );
+      }
+      if (predicate.includes('"job"')) return Promise.resolve(queueJobs);
+      if (predicate.includes('"state"')) return Promise.resolve(runnerStates);
+      return Promise.resolve([]);
+    },
+  });
+
+  await question.methods.go_cold.execute(
+    question.methods.go_cold.arguments.parse({
+      by: "investigator",
+      why: "Checked 1950 census, no match found",
+      warmedBy: "New state census indexes",
+    }),
+    qCtx,
+  );
+  assertEquals(savedQuestions.length, 1);
+  assertEquals(savedQuestions[0].status, "cold");
+});
+
+Deno.test("archive and search-history resource schemas only declare reachable outputs", () => {
+  const fieldsOf = (schema: z.ZodType) =>
+    schema instanceof z.ZodObject ? schema.shape : {};
+  assertEquals("site" in SavedSearch.shape, false);
+  assertEquals("site" in ManualSavedSearch.shape, true);
+  assertEquals(searchHistory.resources.search.schema, ManualSavedSearch);
+  assertEquals(webArchive.resources.search.schema, ManualSavedSearch);
+  assertEquals("cacheHit" in webArchive.resources, false);
+  assertEquals("rest" in webArchive.resources, false);
+
+  const httpArchives = [
+    census1950,
+    libraryOfVirginia,
+    missouriHeritage,
+    nationalArchives,
+  ];
+  for (const archive of httpArchives) {
+    assertEquals("rest" in archive.resources, false, archive.type);
+    const fields = fieldsOf(archive.resources.download.schema);
+    assertEquals("path" in fields, false, archive.type);
+    assertEquals("answers" in fields, false, archive.type);
+    assertEquals("sameAs" in fields, true, archive.type);
+  }
+
+  const browserWithRest = [familysearch, newspapersCom];
+  for (const archive of browserWithRest) {
+    assertEquals("rest" in archive.resources, true, archive.type);
+    const fields = fieldsOf(archive.resources.download.schema);
+    assertEquals("sameAs" in fields, false, archive.type);
+    assertEquals("path" in fields, true, archive.type);
+    assertEquals("answers" in fields, true, archive.type);
+  }
+
+  for (const archive of [blmLand, fold3]) {
+    assertEquals("rest" in archive.resources, false, archive.type);
+    const fields = fieldsOf(archive.resources.download.schema);
+    assertEquals("sameAs" in fields, false, archive.type);
+    assertEquals("path" in fields, true, archive.type);
+    assertEquals("answers" in fields, true, archive.type);
+  }
+
+  assertEquals("rest" in findagrave.resources, false);
+  const fgFields = fieldsOf(findagrave.resources.download.schema);
+  assertEquals("sameAs" in fgFields, false);
+  assertEquals("answers" in fgFields, false);
+  assertEquals("path" in fgFields, true);
 });

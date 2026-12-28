@@ -44,11 +44,13 @@ Do this only for a question the owner has agreed to.
    the question's name and the repository's path. It points to
    [references/free-archives.md](references/free-archives.md), which lists free
    archives by state and country.
-3. Straight away, run `question assign <name>` with `mainThread`, `childThread` (how
-   to reach the investigator) and `maxRounds` (6 unless the owner says otherwise).
+3. Straight away, run `desk assign_investigation desk` with `question` (`<name>`),
+   `mainThread`, `childThread` (how to reach the investigator) and `maxRounds` (6
+   unless the owner says otherwise).
 
 The desk's `maxInvestigations` says how many can run at once. Give each a separate
-person or branch: `assign` refuses one about somebody already being investigated.
+person or branch: `desk assign_investigation` refuses one about somebody already
+being investigated.
 Lines that need different sites go fastest side by side, because everyone using a
 site shares one queue for it. To run more than one, the repository needs a server
 (`serverAddress` in `.swamp.yaml`), started with `SWAMP_LOCK_TIMEOUT_MS=300000` so
@@ -293,7 +295,7 @@ shorthand):
 
 - `mainThread` is `$T3CODE_THREAD_ID`.
 - Start investigators and judges with `delegate_task` (`mode: "async"`), and pass
-  the returned `childThreadId` as `childThread` to `question assign`. Never start
+  the returned `childThreadId` as `childThread` to `desk assign_investigation`. Never start
   an investigator outside `delegate_task` if you want it attached to this thread.
 - For `handout` readers, start each task with `delegate_task` (`mode: "async"`),
   passing `startWith` and `model` as `target`.

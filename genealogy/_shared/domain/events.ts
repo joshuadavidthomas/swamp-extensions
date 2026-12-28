@@ -80,6 +80,13 @@ export const ParticipantInput = z.object({
   ),
   role: Role,
 }).transform((p, ctx): Participant => {
+  if (p.person && p.nameRef) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Give either a person or a nameRef, not both.",
+    });
+    return z.NEVER;
+  }
   if (p.person) return { person: p.person, role: p.role };
   if (p.nameRef) return { nameRef: p.nameRef, role: p.role };
   ctx.addIssue({ code: "custom", message: "Give a person or a nameRef." });

@@ -32,6 +32,125 @@ find_all_manifests() {
     | LC_ALL=C sort
 }
 
+# Topologically sort extension directories using manifest.yaml `name:` and
+# `dependencies:` so prerequisites always precede dependents, breaking ties
+# alphabetically (ASCII/C order).
+sort_extensions() {
+  python3 - "$@" <<'PY'
+import heapq
+import os
+import sys
+
+
+def parse_scalar(raw: str) -> str:
+    s = raw.strip()
+    if not s:
+        return ""
+    if s[0] in ("'", '"'):
+        quote = s[0]
+        end = s.find(quote, 1)
+        return s[1:end] if end != -1 else s[1:]
+    for i, ch in enumerate(s):
+        if ch == "#" and (i == 0 or s[i - 1].isspace()):
+            s = s[:i]
+            break
+    return s.strip()
+
+
+def normalize_dep_name(dep: str) -> str:
+    if dep.startswith("@"):
+        return "@" + dep[1:].split("@", 1)[0]
+    return dep.split("@", 1)[0]
+
+
+def parse_manifest(path: str) -> tuple[str, list[str]]:
+    name = ""
+    deps: list[str] = []
+    in_deps = False
+    with open(path, encoding="utf-8") as fh:
+        for raw_line in fh:
+            line = raw_line.rstrip("\r\n")
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not line[0].isspace():
+                if in_deps and line.startswith("-"):
+                    val = parse_scalar(line[1:])
+                    if val:
+                        deps.append(val)
+                    continue
+                in_deps = False
+                if line.startswith("name:"):
+                    name = parse_scalar(line[len("name:"):])
+                elif line.startswith("dependencies:"):
+                    rest = line[len("dependencies:"):].strip()
+                    if rest.startswith("["):
+                        inner = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
+                        for item in inner.split(","):
+                            val = parse_scalar(item)
+                            if val:
+                                deps.append(val)
+                    elif not rest or rest.startswith("#"):
+                        in_deps = True
+                continue
+            if in_deps and stripped.startswith("-"):
+                val = parse_scalar(stripped[1:])
+                if val:
+                    deps.append(val)
+    return name, deps
+
+
+dirs = sorted(set(d for d in sys.argv[1:] if d))
+name_to_dir: dict[str, str] = {}
+raw_deps: dict[str, list[str]] = {}
+
+for d in dirs:
+    manifest = os.path.join(d, "manifest.yaml")
+    if not os.path.isfile(manifest):
+        raw_deps[d] = []
+        continue
+    name, deps = parse_manifest(manifest)
+    if name:
+        name_to_dir[name] = d
+    raw_deps[d] = deps
+
+adj: dict[str, set[str]] = {d: set() for d in dirs}
+in_degree: dict[str, int] = {d: 0 for d in dirs}
+
+for d in dirs:
+    seen_prereqs: set[str] = set()
+    for dep in raw_deps[d]:
+        prereq = name_to_dir.get(normalize_dep_name(dep))
+        if prereq and prereq != d and prereq not in seen_prereqs:
+            seen_prereqs.add(prereq)
+            adj[prereq].add(d)
+            in_degree[d] += 1
+
+heap = [d for d in dirs if in_degree[d] == 0]
+heapq.heapify(heap)
+ordered: list[str] = []
+
+while heap:
+    u = heapq.heappop(heap)
+    ordered.append(u)
+    for v in sorted(adj[u]):
+        in_degree[v] -= 1
+        if in_degree[v] == 0:
+            heapq.heappush(heap, v)
+
+if len(ordered) < len(dirs):
+    remaining = sorted(set(dirs) - set(ordered))
+    print(
+        f"::warning::Dependency cycle detected among extensions: {', '.join(remaining)}",
+        file=sys.stderr,
+    )
+    ordered.extend(remaining)
+
+for d in ordered:
+    print(d)
+PY
+}
+
 candidates=()
 
 case "$mode" in
@@ -147,7 +266,7 @@ if [ "${#candidates[@]}" -gt 0 ]; then
         fi
       done < <(find "$ext/extensions/apps" -mindepth 2 -maxdepth 2 -name app.yaml | LC_ALL=C sort)
     fi
-  done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u)
+  done < <(sort_extensions "${candidates[@]}")
 fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then

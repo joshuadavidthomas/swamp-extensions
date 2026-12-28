@@ -3,6 +3,7 @@ import {
   type Asked,
   compare,
   type Past,
+  pastSearches,
   soundex,
 } from "../../../_shared/history.ts";
 import {
@@ -13,6 +14,7 @@ import {
   silentRefusal,
 } from "../../../_shared/site.ts";
 import { scanType } from "../../../_shared/scan.ts";
+import { behavior as searchHistory } from "./search_history.ts";
 
 const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
   fields,
@@ -186,4 +188,50 @@ Deno.test("a site with an hourly limit is left alone until the hour frees a plac
   assertEquals(nextAllowed(tries, 3, at), "2026-12-01T12:20:00.000Z");
   assertEquals(nextAllowed(tries, 4, at), null);
   assertEquals(nextAllowed(tries, 5, at), null);
+});
+
+Deno.test("search_history Answer schema preserves spelling on tried searches", () => {
+  const records = [
+    {
+      name: "search-same",
+      specName: "search",
+      modelName: "fold3",
+      modelType: "@josh/genealogy/archives/fold3",
+      attributes: past({ text: "Smith" }),
+    },
+    {
+      name: "search-partly",
+      specName: "search",
+      modelName: "census-1950",
+      modelType: "@josh/genealogy/archives/census-1950",
+      attributes: past({ text: "Smith", from: 1850, to: 1860 }),
+    },
+    {
+      name: "search-similar",
+      specName: "search",
+      modelName: "findagrave",
+      modelType: "@josh/genealogy/archives/findagrave",
+      attributes: past({ text: "Smyth" }),
+    },
+  ];
+  const found = pastSearches(
+    ask("Smith", { from: 1800, to: 1900 }),
+    records,
+    [],
+  );
+  const same = found.filter((f) => f.spelling === "same");
+  const parsed = searchHistory.resources.answer.schema.parse({
+    name: "Smith",
+    spellings: [],
+    from: 1800,
+    to: 1900,
+    answered: same.filter((f) => f.gaps.length === 0),
+    partly: same.filter((f) => f.gaps.length > 0),
+    similar: found.filter((f) => f.spelling === "similar"),
+    notTried: [],
+    at: "2026-12-01T00:00:00Z",
+  });
+  assertEquals(parsed.answered.map((t) => t.spelling), ["same"]);
+  assertEquals(parsed.partly.map((t) => t.spelling), ["same"]);
+  assertEquals(parsed.similar.map((t) => t.spelling), ["similar"]);
 });

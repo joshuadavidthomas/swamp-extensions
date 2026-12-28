@@ -8,6 +8,7 @@ import { behavior } from "./record.ts";
 import { independentOriginals, wholeOf } from "../../../_shared/claim_rules.ts";
 import {
   autoSettlement,
+  currentReadings,
   currentSettlement,
   readingBasisOf,
 } from "../../../_shared/record_rules.ts";
@@ -530,4 +531,139 @@ Deno.test("changing citation part invalidates both readings and the old settleme
     }),
   ];
   assertEquals(currentSettlement(afterPartEdit), null);
+});
+
+Deno.test("manual readings and settlements stamp basis and part changes never resurrect old settlements", async () => {
+  const resources = new Map<string, { specName: string; data: JsonRecord }>();
+  const asRows = () =>
+    [...resources.entries()].map(([name, { specName, data }]) => ({
+      name,
+      modelType: behavior.type,
+      modelName: "will",
+      specName,
+      attributes: data,
+    }));
+  const context = mockContext({
+    definition: { name: "will" },
+    readResource: (name) => Promise.resolve(resources.get(name)?.data ?? null),
+    writeResource: (specName, name, data) => {
+      resources.set(name, { specName, data });
+      return Promise.resolve({ name });
+    },
+    readModelData: () => Promise.resolve(asRows()),
+  });
+
+  await behavior.methods.cite.execute(
+    behavior.methods.cite.arguments.parse({
+      title: "Will",
+      form: "image",
+      part: "lines 1-10",
+    }),
+    context,
+  );
+  resources.set("info-p1.jpg", {
+    specName: "scanInfo",
+    data: {
+      file: "p1.jpg",
+      sha256: "aaa",
+      read: true,
+      at: "2026-01-01T00:00:00.000Z",
+    },
+  });
+
+  // Case 1: manual readings (no explicit basis arg) still stamp basis.
+  await behavior.methods.read.execute(
+    behavior.methods.read.arguments.parse({
+      reader: "reader-1 (claude)",
+      text: "Old lines 1-10",
+      blind: true,
+    }),
+    context,
+  );
+  await behavior.methods.read.execute(
+    behavior.methods.read.arguments.parse({
+      reader: "reader-2 (gpt)",
+      text: "Old lines 1-10",
+      blind: true,
+    }),
+    context,
+  );
+  const firstReading = resources.get("reading-reader-1-claude")?.data;
+  assertEquals(firstReading?.basis, {
+    scans: ["aaa"],
+    part: "lines 1-10",
+    disputeAt: null,
+  });
+
+  // Settle under the old part — settlement also stamps basis.
+  await behavior.methods.settle.execute(
+    behavior.methods.settle.arguments.parse({
+      by: "owner",
+      differences: "none",
+      text: "Old lines 1-10",
+    }),
+    context,
+  );
+  const oldSettlement = resources.get("settlement")?.data;
+  assertEquals(oldSettlement?.basis, {
+    scans: ["aaa"],
+    part: "lines 1-10",
+    disputeAt: null,
+  });
+  assertEquals(currentSettlement(asRows())?.text, "Old lines 1-10");
+
+  // Changing citation.part stamps partChangedAt and invalidates manual readings + settlement.
+  await behavior.methods.cite.execute(
+    behavior.methods.cite.arguments.parse({
+      title: "Will",
+      form: "image",
+      part: "lines 20-30",
+    }),
+    context,
+  );
+  const partChangedAt = String(
+    resources.get("citation")?.data.partChangedAt ?? "",
+  );
+  assertEquals(partChangedAt.length > 0, true);
+  assertEquals(currentReadings(asRows()), []);
+  assertEquals(currentSettlement(asRows()), null);
+
+  // Unrelated citation edits preserve partChangedAt.
+  await behavior.methods.cite.execute(
+    behavior.methods.cite.arguments.parse({
+      title: "Will (updated title)",
+      form: "image",
+      part: "lines 20-30",
+    }),
+    context,
+  );
+  assertEquals(resources.get("citation")?.data.partChangedAt, partChangedAt);
+
+  // Case 2: adding one fresh reading under the new part does NOT resurrect the old settlement.
+  resources.set("reading-reader-3", {
+    specName: "reading",
+    data: {
+      reader: "reader-3 (gemini)",
+      text: "New lines 20-30",
+      blind: true,
+      basis: { scans: ["aaa"], part: "lines 20-30", disputeAt: null },
+      at: "9999-01-01T00:00:00.000Z",
+    },
+  });
+  assertEquals(currentReadings(asRows()).length, 1);
+  assertEquals(currentSettlement(asRows()), null);
+
+  // Legacy settlements (without basis) also stay invalidated after a fresh reading
+  // because partChangedAt advances unreadSince past settlement.at.
+  resources.set("settlement", {
+    specName: "settlement",
+    data: {
+      by: "owner",
+      differences: "none",
+      text: "Legacy settled text",
+      at: "2026-01-02T00:00:00.000Z",
+    },
+  });
+  assertEquals(currentReadings(asRows()).length, 1);
+  assertEquals(currentSettlement(asRows()), null);
 });
