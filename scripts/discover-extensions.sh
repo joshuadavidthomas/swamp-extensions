@@ -42,19 +42,55 @@ import os
 import sys
 
 
+def strip_comment(raw: str) -> str:
+    quote = ""
+    for i, ch in enumerate(raw):
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i]
+    return raw
+
+
 def parse_scalar(raw: str) -> str:
-    s = raw.strip()
+    s = strip_comment(raw).strip()
     if not s:
         return ""
     if s[0] in ("'", '"'):
         quote = s[0]
         end = s.find(quote, 1)
         return s[1:end] if end != -1 else s[1:]
-    for i, ch in enumerate(s):
-        if ch == "#" and (i == 0 or s[i - 1].isspace()):
-            s = s[:i]
-            break
-    return s.strip()
+    return s
+
+
+def parse_flow_items(buf: str) -> list[str]:
+    items: list[str] = []
+    cur: list[str] = []
+    quote = ""
+    for ch in buf:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            cur.append(ch)
+        elif ch == ",":
+            val = parse_scalar("".join(cur))
+            if val:
+                items.append(val)
+            cur = []
+        else:
+            cur.append(ch)
+    val = parse_scalar("".join(cur))
+    if val:
+        items.append(val)
+    return items
 
 
 def normalize_dep_name(dep: str) -> str:
@@ -67,9 +103,22 @@ def parse_manifest(path: str) -> tuple[str, list[str]]:
     name = ""
     deps: list[str] = []
     in_deps = False
+    in_flow = False
+    flow_buf: list[str] = []
     with open(path, encoding="utf-8") as fh:
         for raw_line in fh:
             line = raw_line.rstrip("\r\n")
+            if in_flow:
+                cleaned = strip_comment(line)
+                if "]" in cleaned:
+                    before, _ = cleaned.split("]", 1)
+                    flow_buf.append(before)
+                    deps.extend(parse_flow_items("\n".join(flow_buf)))
+                    flow_buf = []
+                    in_flow = False
+                else:
+                    flow_buf.append(cleaned)
+                continue
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
@@ -83,20 +132,25 @@ def parse_manifest(path: str) -> tuple[str, list[str]]:
                 if line.startswith("name:"):
                     name = parse_scalar(line[len("name:"):])
                 elif line.startswith("dependencies:"):
-                    rest = line[len("dependencies:"):].strip()
+                    rest = strip_comment(line[len("dependencies:"):]).strip()
                     if rest.startswith("["):
-                        inner = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
-                        for item in inner.split(","):
-                            val = parse_scalar(item)
-                            if val:
-                                deps.append(val)
-                    elif not rest or rest.startswith("#"):
+                        after = rest[1:]
+                        if "]" in after:
+                            inner, _ = after.split("]", 1)
+                            deps.extend(parse_flow_items(inner))
+                        else:
+                            in_flow = True
+                            flow_buf = [after]
+                    elif not rest:
                         in_deps = True
                 continue
             if in_deps and stripped.startswith("-"):
                 val = parse_scalar(stripped[1:])
                 if val:
                     deps.append(val)
+    if in_flow:
+        print(f"Unclosed flow sequence in {path}", file=sys.stderr)
+        sys.exit(1)
     return name, deps
 
 
@@ -241,6 +295,10 @@ deno_extensions_json="[]"
 app_extensions_json="[]"
 
 if [ "${#candidates[@]}" -gt 0 ]; then
+  if ! sorted_exts=$(sort_extensions "${candidates[@]}"); then
+    echo "::error::Failed to topologically sort extension manifests."
+    exit 1
+  fi
   while IFS= read -r ext; do
     [[ -n "$ext" ]] || continue
     extensions_json=$(jq -c --arg ext "$ext" '. + [$ext]' <<< "$extensions_json")
@@ -266,7 +324,7 @@ if [ "${#candidates[@]}" -gt 0 ]; then
         fi
       done < <(find "$ext/extensions/apps" -mindepth 2 -maxdepth 2 -name app.yaml | LC_ALL=C sort)
     fi
-  done < <(sort_extensions "${candidates[@]}")
+  done <<< "$sorted_exts"
 fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then

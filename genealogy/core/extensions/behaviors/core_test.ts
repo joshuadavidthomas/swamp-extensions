@@ -696,8 +696,77 @@ Deno.test("citing will_a and will-a stores both evidence resources without colli
   assertEquals(written.has("evidence-will-a"), true);
   assertEquals(written.get("evidence-will-a")?.record, "will-a");
   const hashedKey = [...written.keys()].find((k) => k !== "evidence-will-a");
-  assertEquals(hashedKey?.startsWith("evidence-will-a-"), true);
+  assertEquals(hashedKey?.startsWith("evidence--will-a-"), true);
   assertEquals(written.get(hashedKey!)?.record, "will_a");
+  // Even a clean record whose name matches the hashed slug+digest stays disjoint.
+  const lookalike = hashedKey!.replace(/^evidence--/, "");
+  await claimBehavior.methods.cite.execute(
+    claimBehavior.methods.cite.arguments.parse({
+      record: lookalike,
+      effect: "supports",
+      direct: true,
+      by: "a",
+      says: "lookalike clean record",
+    }),
+    context,
+  );
+  assertEquals(written.size, 3);
+  assertEquals(written.get(`evidence-${lookalike}`)?.record, lookalike);
+  assertEquals(written.get(hashedKey!)?.record, "will_a");
+});
+
+Deno.test("a record named 'constructor' invalidates both standard and firsthand approvals safely", () => {
+  const recs = records([["r1", good], ["constructor", good]]);
+  const baseClaim = claim("father", "c", "p", evidence("r1"), argued());
+  const fBefore = file({ claims: [baseClaim] }, recs);
+  const basis = basisOf(fBefore.claims[0], fBefore.records);
+
+  const standardDecision: Decision = {
+    claim: baseClaim[0],
+    from: "owner",
+    decision: "approved",
+    by: "owner",
+    reason: "",
+    basis,
+    at: day(7),
+  };
+  const firsthandDecision: Decision = {
+    ...standardDecision,
+    firsthand: true,
+  };
+
+  const withContra = claim(
+    "father",
+    "c",
+    "p",
+    evidence("r1"),
+    evidence("constructor", { effect: "contradicts", at: day(8) }),
+    argued(),
+  );
+  const afterStandard = file(
+    { claims: [withContra], decisions: [standardDecision] },
+    recs,
+  );
+  assertEquals(statusOf(afterStandard, withContra[0]), "changed");
+  assertEquals(afterStandard.claims[0].why, [
+    "constructor now speaks against it.",
+    "constructor: contradicts the claim and is unanswered.",
+  ]);
+  assertEquals(
+    notAsSeen(afterStandard.claims, afterStandard.records, {
+      [baseClaim[0]]: basis,
+    }),
+    [`${baseClaim[0]}: changed since it was shown (constructor).`],
+  );
+
+  const afterFirsthand = file(
+    { claims: [withContra], decisions: [firsthandDecision] },
+    recs,
+  );
+  assertEquals(statusOf(afterFirsthand, withContra[0]), "changed");
+  assertEquals(afterFirsthand.claims[0].why, [
+    "constructor now speaks against it.",
+  ]);
 });
 
 Deno.test("a record named 'case' keeps argument invalidation and trial evidence intact", () => {

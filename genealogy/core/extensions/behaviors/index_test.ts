@@ -271,13 +271,15 @@ Deno.test("shared_names with about: 'page' uses distinct resource and file names
   const unused = () => {
     throw new Error("unused in test");
   };
-  const personRecord: StoredRecord = {
-    modelType: "@josh/genealogy/person",
-    name: "profile",
-    specName: "profile",
-    modelName: "page",
-    attributes: { name: "Page Example" },
-  };
+  const personRecords: StoredRecord[] = ["page", "ann", "ann-page"].map(
+    (modelName) => ({
+      modelType: "@josh/genealogy/person",
+      name: "profile",
+      specName: "profile",
+      modelName,
+      attributes: { name: `Example ${modelName}` },
+    }),
+  );
   const context: Context = {
     globalArgs: {},
     definition: { name: "index" },
@@ -299,7 +301,7 @@ Deno.test("shared_names with about: 'page' uses distinct resource and file names
     readModelData: () => Promise.resolve([]),
     queryData: (q) =>
       Promise.resolve(
-        q.includes("@josh/genealogy/person") ? [personRecord] : [],
+        q.includes("@josh/genealogy/person") ? personRecords : [],
       ),
     dataRepository: { getContent: () => Promise.resolve(null) },
     runModel: () => Promise.resolve({ ok: true, resources: [] }),
@@ -307,8 +309,23 @@ Deno.test("shared_names with about: 'page' uses distinct resource and file names
 
   await indexBehavior.methods.shared_names.execute({}, context);
   await indexBehavior.methods.shared_names.execute({ about: "page" }, context);
+  await indexBehavior.methods.shared_names.execute({ about: "ann" }, context);
+  await indexBehavior.methods.shared_names.execute(
+    { about: "ann-page" },
+    context,
+  );
 
-  assertEquals(resources, ["shared", "shared-about-page"]);
-  assertEquals(files, ["shared-page", "shared-about-page-page"]);
-  assertEquals(new Set([...resources, ...files]).size, 4);
+  assertEquals(resources, [
+    "shared",
+    "shared-about-page",
+    "shared-about-ann",
+    "shared-about-ann-page",
+  ]);
+  assertEquals(files, [
+    "shared-page",
+    "shared-page-about-page",
+    "shared-page-about-ann",
+    "shared-page-about-ann-page",
+  ]);
+  assertEquals(new Set([...resources, ...files]).size, 8);
 });

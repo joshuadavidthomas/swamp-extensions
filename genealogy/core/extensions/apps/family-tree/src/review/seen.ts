@@ -36,7 +36,7 @@ export function basisShown(
 
 export const sameBasis = (a: Basis, b: Basis) =>
   Object.keys(a).length === Object.keys(b).length &&
-  Object.keys(a).every((key) => a[key] === b[key]);
+  Object.keys(a).every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
 
 export type Refusal = {
   /** What the method said about each claim. */

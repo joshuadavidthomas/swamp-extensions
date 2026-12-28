@@ -182,6 +182,7 @@ const AssignInvestigation = z.object({
 
 const Reservation = AssignInvestigation.extend({
   reservationId: z.string(),
+  status: z.enum(["open", "closed"]),
   at: z.string(),
 });
 
@@ -305,7 +306,7 @@ export const behavior = {
         "Serialized investigation admission written under the desk lock before assigning a question",
       schema: Reservation,
       lifetime: "infinite" as const,
-      garbageCollection: 10,
+      garbageCollection: 1,
     },
   },
   methods: {
@@ -369,21 +370,31 @@ export const behavior = {
         handles.push(
           await context.writeResource(
             "reservation",
-            `reservation-${args.question}`,
-            { ...args, reservationId, at: now() },
+            "reservation-active",
+            { ...args, reservationId, status: "open", at: now() },
           ),
         );
-        const assigned = await context.runModel({
-          modelType: "@josh/genealogy/question",
-          name: args.question,
-          method: "assign",
-          arguments: {
-            mainThread: args.mainThread,
-            childThread: args.childThread,
-            maxRounds: args.maxRounds,
-          },
-        });
-        if (!assigned.ok) throw new Error(assigned.error.message);
+        try {
+          const assigned = await context.runModel({
+            modelType: "@josh/genealogy/question",
+            name: args.question,
+            method: "assign",
+            arguments: {
+              mainThread: args.mainThread,
+              childThread: args.childThread,
+              maxRounds: args.maxRounds,
+            },
+          });
+          if (!assigned.ok) throw new Error(assigned.error.message);
+        } finally {
+          handles.push(
+            await context.writeResource(
+              "reservation",
+              "reservation-active",
+              { ...args, reservationId, status: "closed", at: now() },
+            ),
+          );
+        }
         return { dataHandles: handles };
       },
     },

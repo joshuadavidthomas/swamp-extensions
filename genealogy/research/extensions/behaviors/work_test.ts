@@ -1434,6 +1434,118 @@ Deno.test("desk reservations cannot be replayed via question.assign after releas
   );
 });
 
+Deno.test("failed desk.assign_investigation closes reservation so direct replay cannot bypass admission", async () => {
+  const store = new Map<string, Map<string, StoredRecord>>();
+  const put = (
+    modelType: string,
+    modelName: string,
+    specName: string,
+    name: string,
+    attributes: JsonRecord,
+  ) => {
+    let bucket = store.get(modelName);
+    if (!bucket) {
+      bucket = new Map();
+      store.set(modelName, bucket);
+    }
+    bucket.set(name, { modelType, modelName, specName, name, attributes });
+  };
+  const readModel = (
+    modelName: string,
+  ) => [...(store.get(modelName)?.values() ?? [])];
+  const queryAll = (q: string) => {
+    const allRecords = [...store.values()].flatMap((b) => [...b.values()]);
+    if (q.includes('/question"')) {
+      return allRecords.filter((r) =>
+        r.modelType === "@josh/genealogy/question"
+      );
+    }
+    return allRecords;
+  };
+  const qCtx = (name: string) =>
+    mockContext({
+      definition: { name },
+      readResource: (resName) =>
+        Promise.resolve(store.get(name)?.get(resName)?.attributes ?? null),
+      writeResource: (spec, resName, data) => {
+        put("@josh/genealogy/question", name, spec, resName, data);
+        return Promise.resolve({ name: resName });
+      },
+      readModelData: (owner) => Promise.resolve(readModel(owner)),
+      queryData: (q) => Promise.resolve(queryAll(q)),
+    });
+  let failNext = true;
+  const dCtx = deskContext({
+    readResource: (resName) =>
+      Promise.resolve(store.get("desk")?.get(resName)?.attributes ?? null),
+    writeResource: (spec, resName, data) => {
+      put("@josh/genealogy/desk", "desk", spec, resName, data);
+      return Promise.resolve({ name: resName });
+    },
+    readModelData: (owner) => Promise.resolve(readModel(owner)),
+    queryData: (q) => Promise.resolve(queryAll(q)),
+    runModel: async ({ modelType, name, method, arguments: args }) => {
+      if (failNext) {
+        failNext = false;
+        return { ok: false, error: { message: "timed out" } };
+      }
+      if (modelType === "@josh/genealogy/question" && method === "assign") {
+        await question.methods.assign.execute(
+          question.methods.assign.arguments.parse(args),
+          qCtx(name),
+        );
+        return { ok: true, resources: [{ name: "investigation" }] };
+      }
+      return { ok: true, resources: [] };
+    },
+  }, { maxInvestigations: 1 });
+
+  await question.methods.open.execute(
+    { asks: "Question A?", about: ["ann-example"] },
+    qCtx("q-a"),
+  );
+  await question.methods.open.execute(
+    { asks: "Question B?", about: ["ann-example"] },
+    qCtx("q-b"),
+  );
+
+  const assignAArgs = {
+    mainThread: "main-1",
+    childThread: "child-a",
+    maxRounds: 6,
+  };
+  await assertRejects(
+    () =>
+      desk.methods.assign_investigation.execute(
+        { question: "q-a", ...assignAArgs },
+        dCtx,
+      ),
+    Error,
+    "timed out",
+  );
+  // Reservation must be closed immediately after the failed assignment.
+  assertEquals(
+    store.get("desk")?.get("reservation-active")?.attributes.status,
+    "closed",
+  );
+  // Assign overlapping B -> succeeds.
+  await desk.methods.assign_investigation.execute(
+    {
+      question: "q-b",
+      mainThread: "main-1",
+      childThread: "child-b",
+      maxRounds: 6,
+    },
+    dCtx,
+  );
+  // Replaying A directly MUST be rejected so A and B cannot both become active.
+  await assertRejects(
+    () => question.methods.assign.execute(assignAArgs, qCtx("q-a")),
+    Error,
+    "desk.assign_investigation",
+  );
+});
+
 Deno.test("cached census-1950 search records cacheHit so runner saves result and go_cold succeeds", async () => {
   const fields = {
     text: "Ann Example",
@@ -1520,6 +1632,40 @@ Deno.test("cached census-1950 search records cacheHit so runner saves result and
       assertEquals(method, "search");
       const res = await census1950.methods.search.execute(
         census1950.methods.search.arguments.parse(args),
+        censusCtx,
+      );
+      // Interleave a concurrent cached search for Bob before runner rereads site data.
+      const bobFields = {
+        text: "Bob Other",
+        place: "Missouri",
+        from: 1950,
+        to: 1950,
+      };
+      const bobSearchName = await searchName(bobFields);
+      censusData.set(bobSearchName, {
+        modelType: "@josh/genealogy/archives/census-1950",
+        modelName: "census-1950",
+        specName: "search",
+        name: bobSearchName,
+        attributes: {
+          fields: bobFields,
+          url:
+            "https://1950census.archives.gov/api/search?state=MO&name=Bob+Other",
+          by: "earlier-agent",
+          at: nowIso,
+          status: "complete",
+          total: 0,
+          hits: [],
+        },
+      });
+      await census1950.methods.search.execute(
+        census1950.methods.search.arguments.parse({
+          name: "Bob Other",
+          state: "MO",
+          by: "other-agent",
+          again: false,
+          limit: 500,
+        }),
         censusCtx,
       );
       return { ok: true, resources: res.dataHandles };

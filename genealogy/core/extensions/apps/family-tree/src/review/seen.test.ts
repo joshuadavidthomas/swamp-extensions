@@ -76,6 +76,11 @@ test('a record named "case" does not collide with the argument timestamp', () =>
     .toBe(false);
   expect(sameBasis(shown, basisShown(makeClaim(day(5)), makeRecords(day(3)))))
     .toBe(false);
+  expect(
+    sameBasis({ case: day(5), constructor: "contradicts t1 t2" }, {
+      case: day(5),
+    }),
+  ).toBe(false);
 });
 
 test("a refusal says which claims to look at again", () => {

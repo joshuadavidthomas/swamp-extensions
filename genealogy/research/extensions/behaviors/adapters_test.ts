@@ -1286,9 +1286,11 @@ Deno.test("FamilySearch searches indexed records and keeps names, events and rel
       second.url,
       "https://www.familysearch.org/ark:/61903/3:1:PAGE",
     );
+    const cached = await search.execute({ ...args, limit: 2 }, context);
+    assertEquals(cached.dataHandles.length, 1);
     assertEquals(
-      (await search.execute({ ...args, limit: 2 }, context)).dataHandles,
-      [{ name: "last-cache-hit" }],
+      cached.dataHandles[0].name.startsWith("cache-hit-search-"),
+      true,
     );
     assertEquals(visits, 1);
     assertEquals(
@@ -1706,13 +1708,15 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
   );
   assertEquals(assignedCalls.length, 0);
 
-  // With capacity available, desk writes a reservation and delegates unidirectionally.
-  const writtenReservations: string[] = [];
-  const okCtx = {
+  // With capacity available, desk writes an open reservation, delegates unidirectionally, and closes it.
+  const writtenReservations: Array<{ name: string; status: unknown }> = [];
+  const okCtx: typeof dCtx = {
     ...dCtx,
     globalArgs: DeskSettings.parse({ maxInvestigations: 2 }),
-    writeResource: (spec: string, name: string) => {
-      if (spec === "reservation") writtenReservations.push(name);
+    writeResource: (spec, name, data) => {
+      if (spec === "reservation") {
+        writtenReservations.push({ name, status: data.status });
+      }
       return Promise.resolve({ name });
     },
   };
@@ -1725,7 +1729,10 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
     },
     okCtx,
   );
-  assertEquals(writtenReservations, ["reservation-q-new"]);
+  assertEquals(writtenReservations, [
+    { name: "reservation-active", status: "open" },
+    { name: "reservation-active", status: "closed" },
+  ]);
   assertEquals(assignedCalls, [{
     modelType: "@josh/genealogy/question",
     name: "q-new",

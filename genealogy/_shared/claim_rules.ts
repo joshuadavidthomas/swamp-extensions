@@ -410,6 +410,9 @@ export function confidenceOf(
 export const Seen = z.record(z.string(), Decision.shape.basis);
 export type Seen = z.infer<typeof Seen>;
 
+const ownValue = <T>(record: Record<string, T>, key: string): T | undefined =>
+  Object.hasOwn(record, key) ? record[key] : undefined;
+
 /** Claims that aren't as they were shown. Even new support counts: nobody saw it. */
 export function notAsSeen(
   claims: Claim[],
@@ -417,13 +420,13 @@ export function notAsSeen(
   seen: Seen,
 ): string[] {
   return claims.flatMap((claim) => {
-    const previous = seen[claim.name];
+    const previous = ownValue(seen, claim.name);
     const current = basisOf(claim, records);
     if (!previous) return [`${claim.name}: it wasn't shown.`];
     const changed = [
       ...new Set([...Object.keys(previous), ...Object.keys(current)]),
     ]
-      .filter((k) => previous[k] !== current[k])
+      .filter((k) => ownValue(previous, k) !== ownValue(current, k))
       .map((k) => k === "case" ? "the argument" : basisDisplayKey(k));
     return changed.length > 0
       ? [`${claim.name}: changed since it was shown (${changed.join(", ")}).`]
@@ -440,7 +443,7 @@ const againstSince = (
     .filter((k) =>
       k !== "case" &&
       current[k].startsWith("contradicts") &&
-      !signed[k]?.startsWith("contradicts")
+      !ownValue(signed, k)?.startsWith("contradicts")
     )
     .map((k) => `${basisDisplayKey(k)} now speaks against it.`);
 
@@ -450,7 +453,7 @@ export function changesSince(
   current: Record<string, string>,
 ): string[] {
   return [
-    ...Object.keys(signed).filter((k) => signed[k] !== current[k])
+    ...Object.keys(signed).filter((k) => signed[k] !== ownValue(current, k))
       .map((k) =>
         k === "case"
           ? "The argument was rewritten."
@@ -458,7 +461,8 @@ export function changesSince(
       ),
     ...Object.keys(current)
       .filter((k) =>
-        k !== "case" && !(k in signed) && current[k].startsWith("contradicts")
+        k !== "case" && !Object.hasOwn(signed, k) &&
+        current[k].startsWith("contradicts")
       )
       .map((k) => `${basisDisplayKey(k)} now speaks against it.`),
   ];

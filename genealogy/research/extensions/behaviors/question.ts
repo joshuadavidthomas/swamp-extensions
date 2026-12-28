@@ -420,6 +420,8 @@ export const behavior = {
         const reservation = deskData.find((d) => {
           if (
             d.specName !== "reservation" ||
+            d.name !== "reservation-active" ||
+            d.attributes.status !== "open" ||
             d.attributes.question !== context.definition.name ||
             d.attributes.mainThread !== args.mainThread ||
             d.attributes.childThread !== args.childThread ||

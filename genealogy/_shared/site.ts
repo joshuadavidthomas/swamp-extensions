@@ -481,7 +481,7 @@ export async function search<G>(
   if (!again && reusable(last, new Date(), limit)) {
     return {
       dataHandles: [
-        await context.writeResource("cacheHit", "last-cache-hit", {
+        await context.writeResource("cacheHit", `cache-hit-${name}`, {
           search: name,
           at: now(),
         }),

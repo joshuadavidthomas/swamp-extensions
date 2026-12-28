@@ -461,7 +461,7 @@ export const behavior = {
         const about = args.about ?? null;
         const overlap = sharedNames(await loadFile(context), about, now());
         const resourceName = about ? `shared-about-${about}` : "shared";
-        const fileName = about ? `shared-about-${about}-page` : "shared-page";
+        const fileName = about ? `shared-page-about-${about}` : "shared-page";
         return {
           dataHandles: [
             await context.writeResource("shared", resourceName, overlap),

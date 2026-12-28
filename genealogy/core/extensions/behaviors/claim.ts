@@ -142,7 +142,7 @@ async function evidenceResourceName(record: string): Promise<string> {
   const base = slug(record);
   if (base === record) return `evidence-${base}`;
   const digest = await sha256(new TextEncoder().encode(record));
-  return `evidence-${base}-${digest.slice(0, 8)}`;
+  return `evidence--${base.slice(0, 60)}-${digest.slice(0, 12)}`;
 }
 
 /** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
