@@ -13,7 +13,7 @@ const given = (e: JsonRecord) => EventInput.parse(e);
 const problem = (e: JsonRecord) =>
   EventInput.safeParse(e).error?.issues[0].message ?? "";
 
-Deno.test("an old event type becomes one on the list, and its words stay", () => {
+Deno.test("canonical event types are accepted and unrecognized types require other + label", () => {
   const typed = (type: string) => {
     const e = decodeStoredEvent({ type });
     return [e.type, e.label];
@@ -21,19 +21,17 @@ Deno.test("an old event type becomes one on the list, and its words stay", () =>
   for (const type of EventType.options) {
     assertEquals(typed(type), [type, undefined]);
   }
-  assertEquals(typed("draft registration"), ["military", "draft registration"]);
-  assertEquals(typed("Christening"), ["baptism", "Christening"]);
-  assertEquals(typed("will"), ["probate", "will"]);
-  assertEquals(typed("church"), ["other", "church"]);
-  // One nobody thought of is kept as it is. Only an agent is asked for another.
+  // Unrecognized stored types fall back to other + label; EventInput rejects them.
   assertEquals(typed("ballooning"), ["other", "ballooning"]);
   assertStringIncludes(problem({ type: "ballooning" }), "birth, baptism");
   assertEquals(
     given({ type: "other", label: "ballooning" }).label,
     "ballooning",
   );
-  assertEquals(given({ type: "will" }).type, "probate");
-  // Words that every object answers to are no alias.
+  assertEquals(
+    given({ type: "military", label: "draft registration" }).label,
+    "draft registration",
+  );
   assertEquals(typed("constructor"), ["other", "constructor"]);
 });
 
@@ -139,7 +137,9 @@ Deno.test("a timeline goes by date, and what has none comes last", () => {
     ["by 1870", "May 1880", "1900", "1913 or 1915", undefined],
   );
   assertEquals(
-    titleOf(decodeStoredEvent({ type: "draft registration" })),
+    titleOf(
+      decodeStoredEvent({ type: "military", label: "draft registration" }),
+    ),
     "draft registration",
   );
   assertEquals(titleOf(decodeStoredEvent({ type: "birth" })), "birth");

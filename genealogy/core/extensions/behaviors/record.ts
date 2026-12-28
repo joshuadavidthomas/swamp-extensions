@@ -6,7 +6,6 @@ import {
   type JsonRecord,
   type JsonValue,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   sha256,
   slug,
@@ -221,18 +220,10 @@ async function refuseCyclicLinks(
 /** Behavior definition for a historical record, its scans, readings, and named people. */
 export const behavior = {
   type: "@josh/genealogy/record",
-  version: "2026.12.27.3",
+  version: "2026.12.27.1",
   description:
     "One historical document: citation, scans, separate readings and everyone named in it.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.3",
-      description:
-        "Support @josh/genealogy/archives/* and custom archive modelTypes on attach",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     citation: {
       description: "What the document is and where it is held",

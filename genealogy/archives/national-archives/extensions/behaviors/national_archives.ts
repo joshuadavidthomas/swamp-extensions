@@ -5,7 +5,6 @@ import { type Ask, session, textOf } from "../../../../_shared/http.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../../_shared/runtime.ts";
@@ -498,17 +497,10 @@ function searchPeople(
 /** Behavior definition for searching the U.S. National Archives Catalog and AAD databases. */
 export const behavior = {
   type: "@josh/genealogy/archives/national-archives",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "The United States National Archives: its Catalog, and its databases of people such as NUMIDENT and army enlistments.",
   globalArguments: Settings,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,

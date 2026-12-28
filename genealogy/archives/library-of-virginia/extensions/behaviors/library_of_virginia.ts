@@ -6,7 +6,6 @@ import {
   type Context,
   type JsonValue,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../../_shared/runtime.ts";
@@ -301,17 +300,10 @@ async function landScan(ask: Ask, id: string, n: number) {
 /** Behavior definition for searching Library of Virginia chancery causes and land grants. */
 export const behavior = {
   type: "@josh/genealogy/archives/library-of-virginia",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "The Library of Virginia: chancery causes, land patents and grants, and the Northern Neck.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,

@@ -6,7 +6,6 @@ import {
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   sha256,
 } from "../../../_shared/runtime.ts";
@@ -79,17 +78,10 @@ const Board = z.object({
 /** Behavior definition for the shared site search and download job queue. */
 export const behavior = {
   type: "@josh/genealogy/queue",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Searches and downloads to run. Add them and carry on: a runner for each site does the work.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump for open site registry support",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     job: {
       description: "One search or download to run",

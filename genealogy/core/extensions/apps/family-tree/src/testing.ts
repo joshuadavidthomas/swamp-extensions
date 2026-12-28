@@ -44,6 +44,7 @@ export const viewOf = (
   over: Partial<View> = {},
 ): View => ({
   proband,
+  probands: [proband],
   at: "2026-01-01T00:00:00Z",
   people,
   claims,

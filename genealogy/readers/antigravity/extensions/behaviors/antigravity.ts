@@ -5,7 +5,6 @@ import {
   type Context,
   JsonObject,
   type JsonRecord,
-  keepAttributes,
   now,
 } from "../../../../_shared/runtime.ts";
 import {
@@ -196,13 +195,6 @@ export const behavior = {
   description:
     "Blind scan reader powered by Google Antigravity CLI (`agy`) with sandbox, tool deny rules, and stray-tool rejection.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.1",
-      description: "Initial version",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     reading: {
       description: "Structured result of one blind scan reading",

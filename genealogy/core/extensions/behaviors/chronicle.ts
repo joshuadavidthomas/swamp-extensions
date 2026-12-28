@@ -10,7 +10,6 @@ import { mention } from "../../../_shared/packet.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../_shared/runtime.ts";
@@ -123,17 +122,10 @@ async function refuseToShareTheLiving(context: Context, story: Story) {
 /** Behavior definition for family stories kept beside evidence. */
 export const behavior = {
   type: "@josh/genealogy/chronicle",
-  version: "2026.12.24.1",
+  version: "2026.12.27.1",
   description:
     'Written stories about the family, each with who is in it and what it draws on. Make one, called "chronicle".',
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.24.1",
-      description: "Initial version upgrade entry",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     story: {
       description: "One story. Not evidence: no claim looks at it",

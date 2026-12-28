@@ -73,9 +73,10 @@ const MOST_PLACES = 5000;
 /** The people a tree is kept for, the default first and nobody twice. */
 export function rootsOf(view: View): string[] {
   const sameAs = new Map(view.people.map((p) => [p.id, p.sameAs]));
-  const listed = Array.isArray(view.probands) ? view.probands : [];
   return [
-    ...new Set([view.proband, ...listed].map((id) => sameAs.get(id) ?? id)),
+    ...new Set(
+      [view.proband, ...view.probands].map((id) => sameAs.get(id) ?? id),
+    ),
   ];
 }
 

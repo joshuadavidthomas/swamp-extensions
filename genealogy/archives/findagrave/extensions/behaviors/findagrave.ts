@@ -6,7 +6,6 @@ import {
   type Context,
   JsonValueSchema,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../../_shared/runtime.ts";
@@ -362,17 +361,10 @@ export function searchUrl(
 /** Behavior definition for searching Find a Grave memorials and downloading gravestone photos. */
 export const behavior = {
   type: "@josh/genealogy/archives/findagrave",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search Find a Grave, open memorials and save photos, in your own browser.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,

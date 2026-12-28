@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { all, type JsonValue, one } from "./runtime.ts";
+import { all } from "./runtime.ts";
 import { Confidence, confidenceOf, Kind, peopleIn } from "./claim_rules.ts";
 import {
   canKnowFirsthand,
@@ -82,7 +82,7 @@ export const View = z.object({
     title: z.string(),
     form: z.string(),
     date: z.string().optional(),
-    shareable: z.boolean().nullable(),
+    shareable: z.boolean(),
     problem: z.string().nullable(),
     scans: z.array(z.object({
       data: z.string().describe("Name of the stored file"),
@@ -101,18 +101,6 @@ function shorten(text: string): string {
   if (flat.length <= SHORT) return flat;
   const cut = flat.lastIndexOf(" ", SHORT);
   return `${flat.slice(0, cut >= 0 ? cut : SHORT).trim()}…`;
-}
-
-/** Swamp stores what it was given, so an old record may have no flag at all. */
-function shareable(value: JsonValue | undefined): boolean | null {
-  switch (value) {
-    case "shareable":
-      return true;
-    case "private":
-      return false;
-    default:
-      return null;
-  }
 }
 
 export function buildView(
@@ -189,7 +177,6 @@ export function buildView(
     const data = file.recordData.get(record);
     if (!rec || !data) return [];
     const citation = rec.citation;
-    const rawVisibility = one(data, "citation")?.visibility;
     const scans = (spec: string, prefix: string, copy: boolean) =>
       all(data, spec).map((s) => ({
         data: `${prefix}-${s.file}`,
@@ -201,7 +188,7 @@ export function buildView(
       title: citation?.title ?? record,
       form: citation?.form ?? "unknown",
       date: citation?.date?.raw,
-      shareable: shareable(rawVisibility),
+      shareable: citation?.visibility === "shareable",
       problem: rec.standing?.problem ?? null,
       scans: [
         ...scans("scanInfo", "scan", false),

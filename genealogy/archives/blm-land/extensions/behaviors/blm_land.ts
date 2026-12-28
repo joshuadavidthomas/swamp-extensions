@@ -2,7 +2,7 @@ import { z } from "npm:zod@4";
 import { browse } from "../../../../_shared/browse.ts";
 import { siteDate } from "../../../../_shared/domain/dates.ts";
 import { decodeStoredPlace } from "../../../../_shared/storage.ts";
-import { type Context, keepAttributes } from "../../../../_shared/runtime.ts";
+import { type Context } from "../../../../_shared/runtime.ts";
 import {
   asking,
   download,
@@ -263,17 +263,10 @@ return {
 /** Behavior definition for searching BLM federal land patents and township plats. */
 export const behavior = {
   type: "@josh/genealogy/archives/blm-land",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Federal land patents and township survey plats at the Bureau of Land Management, in your own browser.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

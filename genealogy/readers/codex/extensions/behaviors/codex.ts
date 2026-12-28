@@ -4,7 +4,6 @@ import {
   type Context,
   JsonObject,
   type JsonRecord,
-  keepAttributes,
   now,
 } from "../../../../_shared/runtime.ts";
 import {
@@ -173,13 +172,6 @@ export const behavior = {
   description:
     "Sealed blind scan reader powered by OpenAI Codex CLI with shell, network, web search, and external tools disabled.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.1",
-      description: "Initial version",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     reading: {
       description: "Structured result of one blind scan reading",

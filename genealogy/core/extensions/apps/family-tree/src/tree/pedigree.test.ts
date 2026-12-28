@@ -102,21 +102,20 @@ test("a tree can start from anyone, and counts from them", () => {
   expect(numbers("loner")).toEqual(["1 loner"]);
 });
 
-test("the people a tree is kept for, in views old and new", () => {
+test("the people a tree is kept for, deduplicated across aliases", () => {
   const people = [
     person("me"),
     person("wife"),
     person("wife-again", { sameAs: "wife" }),
   ];
-  const old = viewOf("me", people);
-  expect("probands" in old).toBe(false);
-  expect(rootsOf(old)).toEqual(["me"]);
+  const single = viewOf("me", people);
+  expect(rootsOf(single)).toEqual(["me"]);
   const probands = ["me", "wife-again", "wife"];
   expect(rootsOf(viewOf("me", people, [], { probands })))
     .toEqual(["me", "wife"]);
-  expect(rootFor(old, "wife-again")).toBe("wife");
-  expect(buildFamily(old, "wife-again").root.person).toBe("wife");
-  expect(rootFor(old, "nobody")).toBe(null);
+  expect(rootFor(single, "wife-again")).toBe("wife");
+  expect(buildFamily(single, "wife-again").root.person).toBe("wife");
+  expect(rootFor(single, "nobody")).toBe(null);
 });
 
 test("a fan of bad drafts can't hang the page", () => {

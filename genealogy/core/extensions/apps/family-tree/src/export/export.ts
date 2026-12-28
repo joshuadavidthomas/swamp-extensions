@@ -55,7 +55,7 @@ type Source = {
   date?: string;
   url?: string;
   problem?: string | null;
-  shareable?: boolean | null;
+  shareable?: boolean;
 };
 export type Tree = {
   version: Audience;

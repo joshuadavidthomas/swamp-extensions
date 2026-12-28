@@ -139,7 +139,7 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
   assertEquals(view.toReview.map((c) => c.claim), [mother.claim]);
 
   assertEquals(view.records.map((r) => r.record), ["letter", "stone"]);
-  assertEquals(view.records.map((r) => r.shareable), [null, false]);
+  assertEquals(view.records.map((r) => r.shareable), [false, false]);
   assertEquals(view.records[0].scans, [
     { data: "scan-letter 1.pdf", bytes: 12, copy: false },
     { data: "working-scan-crop.png", bytes: 3, copy: true },

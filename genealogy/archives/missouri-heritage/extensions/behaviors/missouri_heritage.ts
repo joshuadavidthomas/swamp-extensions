@@ -21,7 +21,6 @@ import {
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../../_shared/runtime.ts";
@@ -410,17 +409,10 @@ async function pictureOf(ask: Ask, id: string, signal: AbortSignal) {
 /** Behavior definition for searching Missouri State Archives collections and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/archives/missouri-heritage",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "The Missouri State Archives online: death certificates, earlier births and deaths, soldiers and land.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,

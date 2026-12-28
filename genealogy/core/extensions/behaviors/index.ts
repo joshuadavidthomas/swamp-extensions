@@ -5,7 +5,6 @@ import { couldBeSameName, nameWords } from "../../../_shared/names.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
 } from "../../../_shared/runtime.ts";
 import { decodeStoredDate } from "../../../_shared/storage.ts";
@@ -416,17 +415,10 @@ const page = {
 /** Behavior definition for cross-record indexes of enslaved people and shared names. */
 export const behavior = {
   type: "@josh/genealogy/index",
-  version: "2026.12.24.1",
+  version: "2026.12.27.1",
   description:
     'Lists drawn from every record: enslaved people, and names that keep turning up. Make one, called "index".',
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.24.1",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     enslaved: {
       description: "Every enslaved person named in a record",

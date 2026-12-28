@@ -3,7 +3,6 @@ import { z } from "npm:zod@4";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
 } from "../../../_shared/runtime.ts";
 import {
@@ -349,17 +348,10 @@ export function personPage(file: File, person: string): string {
 /** Behavior definition for the computed family tree, app view, dead ends, and person pages. */
 export const behavior = {
   type: "@josh/genealogy/tree",
-  version: "2026.12.24.7",
+  version: "2026.12.27.1",
   description:
     "The tree, worked out from approved claims, with drafts, the review list and the dead ends of every root.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.24.7",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     tree: {
       description: "Signed-off positions, drafts, claims to review, dead ends",

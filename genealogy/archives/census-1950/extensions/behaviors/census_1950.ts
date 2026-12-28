@@ -3,11 +3,7 @@ import {
   decodeStoredDate,
   decodeStoredPlace,
 } from "../../../../_shared/storage.ts";
-import {
-  type Context,
-  getJson,
-  keepAttributes,
-} from "../../../../_shared/runtime.ts";
+import { type Context, getJson } from "../../../../_shared/runtime.ts";
 import {
   API,
   asking,
@@ -103,17 +99,10 @@ const imageUrl = (id: string) => {
 /** Behavior definition for searching and downloading 1950 U.S. Census schedules. */
 export const behavior = {
   type: "@josh/genealogy/archives/census-1950",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search the 1950 United States census at the National Archives and save its pages.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

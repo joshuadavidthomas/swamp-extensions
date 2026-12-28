@@ -8,7 +8,6 @@ import {
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -265,18 +264,10 @@ async function saveSettings(context: Context<DeskSettings>) {
 /** Behavior definition for the central research desk, status summary, and background errands. */
 export const behavior = {
   type: "@josh/genealogy/desk",
-  version: "2026.12.27.3",
+  version: "2026.12.27.1",
   description:
     'Where everything stands, and the errands between steps. Make one, called "desk".',
   globalArguments: DeskSettings,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.3",
-      description:
-        "Migrate desk definitions to current version; new settings (sites, behavior notifier) use schema defaults",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     desk: {
       description: "The main thread",

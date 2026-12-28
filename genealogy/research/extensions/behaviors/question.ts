@@ -6,7 +6,6 @@ import {
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   one,
   slug,
@@ -205,17 +204,10 @@ async function stop(context: Context, why: string) {
 /** Behavior definition for a genealogy research question, leads, candidates, and investigator wakes. */
 export const behavior = {
   type: "@josh/genealogy/question",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "One thing we want to know: candidates, leads, records to get, and who is working on it.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     question: {
       description: "What we want to know and where it stands",

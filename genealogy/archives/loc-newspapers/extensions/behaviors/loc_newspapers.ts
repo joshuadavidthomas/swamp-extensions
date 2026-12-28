@@ -1,10 +1,6 @@
 import { z } from "npm:zod@4";
 import { decodeStoredDate } from "../../../../_shared/storage.ts";
-import {
-  type Context,
-  getJson,
-  keepAttributes,
-} from "../../../../_shared/runtime.ts";
+import { type Context, getJson } from "../../../../_shared/runtime.ts";
 import {
   API,
   asking,
@@ -39,17 +35,10 @@ const Response = z.object({
 /** Behavior definition for searching Library of Congress Chronicling America newspapers. */
 export const behavior = {
   type: "@josh/genealogy/archives/loc-newspapers",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search American newspapers to 1963 at the Library of Congress (Chronicling America).",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: searchResources,
   methods: {
     ...siteMethods,

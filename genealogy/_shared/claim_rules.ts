@@ -253,7 +253,7 @@ function reachableAncestors(record: string, records: Records): Set<string> {
 /**
  * Count independent original documents among cited records. Two records that
  * share any reachable `copyOf`/`partOf` ancestor belong to the same connected
- * document component and count once, even under legacy dual-linked graphs.
+ * document component and count once, even under dual-linked or cyclic graphs.
  */
 export function independentOriginals(
   recordNames: string[],
@@ -287,9 +287,9 @@ export function independentOriginals(
 
 /**
  * The document a record belongs to. Copies and further pages aren't new ones.
- * Follows both `copyOf` and `partOf` links; if legacy data contains a cycle
- * or dual-linked graph, every node in that subgraph maps to the same canonical
- * ID so cyclic copies can never count as two independent originals.
+ * Follows both `copyOf` and `partOf` links; if a graph contains a cycle or
+ * dual links, every node in that subgraph maps to the same canonical ID so
+ * cyclic copies can never count as two independent originals.
  */
 export function wholeOf(record: string, records: Records): string {
   const roots = new Set<string>();

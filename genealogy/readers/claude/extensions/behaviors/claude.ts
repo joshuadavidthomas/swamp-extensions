@@ -1,10 +1,5 @@
 import { z } from "npm:zod@4";
-import {
-  type Context,
-  JsonObject,
-  keepAttributes,
-  now,
-} from "../../../../_shared/runtime.ts";
+import { type Context, JsonObject, now } from "../../../../_shared/runtime.ts";
 import {
   ReaderResult,
   shortHash,
@@ -95,13 +90,6 @@ export const behavior = {
   description:
     "Sealed blind scan reader powered by Claude through @swamp/agent-runner. All tools except Read are disabled.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.1",
-      description: "Initial version",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     reading: {
       description: "Structured result of one blind scan reading",
@@ -128,42 +116,29 @@ export const behavior = {
           );
         }
         const agent = agentNameFor(context.definition.name);
-        const baseArgs = {
-          version,
-          auth: settings.auth,
-          provider: "claude",
-          model: args.model,
-          effort: args.effort,
-          workingDir: args.folder,
-          persistSession: false,
-          outputSchema: args.schema,
-          prompt: args.prompt,
-          providerConfig: {
-            claude: {
-              allowedTools: ["Read"],
-              disallowedTools: NOT_FOR_READERS,
-            },
-          },
-        };
-        let result = await context.runModel({
+        const result = await context.runModel({
           modelType: "@swamp/agent-runner",
           name: agent,
           method: "run",
-          arguments: { ...baseArgs, timeLimitMinutes: args.minutes },
+          arguments: {
+            version,
+            auth: settings.auth,
+            provider: "claude",
+            model: args.model,
+            effort: args.effort,
+            workingDir: args.folder,
+            persistSession: false,
+            outputSchema: args.schema,
+            prompt: args.prompt,
+            timeLimitMinutes: args.minutes,
+            providerConfig: {
+              claude: {
+                allowedTools: ["Read"],
+                disallowedTools: NOT_FOR_READERS,
+              },
+            },
+          },
         });
-        // Older @swamp/agent-runner releases (< 2026.12.27.1) did not declare
-        // timeLimitMinutes on run; fall back cleanly when rejected as unknown.
-        if (
-          !result.ok &&
-          /unknown argument.*timeLimitMinutes/i.test(result.error.message)
-        ) {
-          result = await context.runModel({
-            modelType: "@swamp/agent-runner",
-            name: agent,
-            method: "run",
-            arguments: baseArgs,
-          });
-        }
         if (!result.ok) throw new Error(result.error.message);
         const names = new Set(result.resources.map((r) => r.name));
         const saved = (await context.readModelData(agent))

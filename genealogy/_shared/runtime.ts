@@ -14,9 +14,6 @@ export const JsonObject: z.ZodType<JsonRecord> = z.record(
   z.json().optional(),
 );
 
-/** No-op attribute migration for version bumps with compatible globalArguments. */
-export const keepAttributes = (old: JsonRecord): JsonRecord => old;
-
 export type Handle = { name: string };
 
 export type StoredRecord = {

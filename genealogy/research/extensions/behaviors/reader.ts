@@ -8,7 +8,6 @@ import {
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -192,12 +191,11 @@ class BudgetReached extends Error {}
 
 /**
  * Nested-call cost for one part on this choice (Claude delegates to
- * `@swamp/agent-runner` and may perform one compatibility retry on older
- * runner releases, taking up to 3 nested calls per part).
+ * `@swamp/agent-runner`, taking 2 nested calls per part).
  */
 function nestedCostPerPart(choice: Choice): number {
   if (choice.provider !== "behavior") return 0;
-  return choice.modelType === "@josh/genealogy/readers/claude" ? 3 : 1;
+  return choice.modelType === "@josh/genealogy/readers/claude" ? 2 : 1;
 }
 
 /** Lay the scan out for reading. Returns a folder and a prompt for each part. */
@@ -389,17 +387,10 @@ const isStaleBasisError = (cause: unknown) =>
 /** Behavior definition for a blind scan reader with fallback providers and handout collection. */
 export const behavior = {
   type: "@josh/genealogy/reader",
-  version: "2026.12.27.3",
+  version: "2026.12.27.1",
   description:
     "Reads scans with an agent that sees only the scan. Run two, so hard records get two separate readings.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.3",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     attempt: {
       description: "A reading that failed, and when to try again",

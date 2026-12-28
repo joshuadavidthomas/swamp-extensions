@@ -3,7 +3,6 @@ import {
   type Context,
   JsonObject,
   type JsonRecord,
-  keepAttributes,
 } from "../../../_shared/runtime.ts";
 
 /** Drafts only. Evidence, readings and sign-offs need someone to look first. */
@@ -91,17 +90,10 @@ async function runAll(context: Context, turns: Run[][], atOnce: number) {
 /** Behavior definition for saving many genealogy drafts in one run. */
 export const behavior = {
   type: "@josh/genealogy/bulk",
-  version: "2026.12.24.4",
+  version: "2026.12.27.1",
   description:
     "Save many drafts in one run, to bring in research done elsewhere.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.24.4",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     result: {
       description: "What the last run saved, and what it could not",

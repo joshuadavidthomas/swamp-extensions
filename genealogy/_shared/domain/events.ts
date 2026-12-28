@@ -23,40 +23,6 @@ export const EventType = z.enum([
 ]);
 export type EventType = z.infer<typeof EventType>;
 
-/** Legacy event labels mapped onto canonical `EventType`s; the original words stay as `label`. */
-export const EVENT_TYPE_ALIASES: Readonly<Record<string, EventType>> = {
-  christening: "baptism",
-  wedding: "marriage",
-  work: "occupation",
-  "census taker": "occupation",
-  move: "migration",
-  property: "land",
-  will: "probate",
-  estate: "probate",
-  "estate account": "probate",
-  "estate administrator": "probate",
-  "estate sale": "probate",
-  "military service": "military",
-  "military registration": "military",
-  "draft registration": "military",
-  pension: "military",
-  captured: "military",
-  released: "military",
-  // A child's place is in a claim. Here it is only something to know them by.
-  child: "other",
-  "death of a son": "other",
-  church: "other",
-  "civic role": "other",
-  court: "other",
-  engagement: "other",
-  event: "other",
-  fact: "other",
-  "family visit": "other",
-  newspaper: "other",
-  remembered: "other",
-  speech: "other",
-};
-
 export const SINGLE_OCCURRENCE_EVENTS: readonly EventType[] = [
   "birth",
   "baptism",
@@ -66,16 +32,14 @@ export const SINGLE_OCCURRENCE_EVENTS: readonly EventType[] = [
 
 export type ParsedEventType = { type: EventType; label?: string };
 
-/** Parses an event type string or known alias. Null when it matches neither. */
+/** Parses a canonical `EventType`. Null when the string is not a recognized event type. */
 export function parseEventType(
   words: string,
   label?: string,
 ): ParsedEventType | null {
   const plain = words.trim().toLowerCase();
   const exact = EventType.safeParse(plain);
-  if (exact.success) return { type: exact.data, label };
-  if (!Object.hasOwn(EVENT_TYPE_ALIASES, plain)) return null;
-  return { type: EVENT_TYPE_ALIASES[plain], label: label ?? words.trim() };
+  return exact.success ? { type: exact.data, label } : null;
 }
 
 /** A name in a record: will-1820#m1. */

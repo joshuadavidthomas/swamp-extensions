@@ -1,10 +1,6 @@
 import { z } from "npm:zod@4";
 import { decodeStoredDate } from "../../../../_shared/storage.ts";
-import {
-  type Context,
-  getJson,
-  keepAttributes,
-} from "../../../../_shared/runtime.ts";
+import { type Context, getJson } from "../../../../_shared/runtime.ts";
 import {
   API,
   asking,
@@ -57,17 +53,10 @@ const Matches = z.object({
 /** Behavior definition for searching Archive.org items and full text. */
 export const behavior = {
   type: "@josh/genealogy/archives/archive-org",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Find books, films and county histories on archive.org, and search their text.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: searchResources,
   methods: {
     ...siteMethods,

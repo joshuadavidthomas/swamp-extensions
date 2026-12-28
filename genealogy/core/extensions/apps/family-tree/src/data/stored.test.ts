@@ -281,6 +281,7 @@ test("readView validates views and requires canonical person status", () => {
   };
   const view = readView({
     proband: "ann",
+    probands: ["ann"],
     at: "2026-01-01T00:00:00Z",
     people: [
       { ...basePerson, id: "deceased-person", status: "deceased" },

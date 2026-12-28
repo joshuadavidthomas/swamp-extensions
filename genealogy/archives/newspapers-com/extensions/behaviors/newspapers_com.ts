@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4";
 import { browse } from "../../../../_shared/browse.ts";
-import { type Context, keepAttributes } from "../../../../_shared/runtime.ts";
+import { type Context } from "../../../../_shared/runtime.ts";
 import {
   asking,
   download,
@@ -117,17 +117,10 @@ return { loaded, title, text: (await text()).slice(-3000), answers };`;
 /** Behavior definition for searching Newspapers.com and saving page images. */
 export const behavior = {
   type: "@josh/genealogy/archives/newspapers-com",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search Newspapers.com and save pages, in your own signed-in browser.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: { ...searchResources, ...downloadResources },
   files: downloadFiles,
   methods: {

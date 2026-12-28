@@ -97,7 +97,7 @@ const ViewRecordSchema = z.object({
   title: z.string(),
   form: z.string(),
   date: z.string().optional(),
-  shareable: z.boolean().nullable(),
+  shareable: z.boolean(),
   problem: z.string().nullable(),
   scans: z.array(ViewScanSchema),
 });
@@ -105,8 +105,8 @@ export type ViewRecord = z.infer<typeof ViewRecordSchema>;
 
 export const ViewSchema = z.object({
   proband: z.string(),
-  /** Everyone whose ancestors are researched. Missing in an older view. */
-  probands: z.array(z.string()).optional(),
+  /** Everyone whose ancestors are researched. */
+  probands: z.array(z.string()),
   at: z.string(),
   people: z.array(ViewPersonSchema),
   claims: z.array(ViewClaimSchema),
@@ -117,7 +117,7 @@ export const ViewSchema = z.object({
 });
 export type View = z.infer<typeof ViewSchema>;
 
-/** An older version of the extension may have written something else. */
+/** Decode a stored tree view resource into a validated `View`. */
 export function readView(content: JsonValue): View | null {
   const parsed = ViewSchema.safeParse(content);
   return parsed.success ? parsed.data : null;

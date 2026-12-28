@@ -5,7 +5,6 @@ import {
   all,
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../_shared/runtime.ts";
@@ -141,17 +140,10 @@ function sameStatement(a: Statement, b: Statement): boolean {
 /** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
 export const behavior = {
   type: "@josh/genealogy/claim",
-  version: "2026.12.25.1",
+  version: "2026.12.27.1",
   description:
     "One statement, with the evidence for and against it. It counts once the judges all find it proven, or the owner signs it off.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.25.1",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     proposal: {
       description: "The statement, who suggested it and why",

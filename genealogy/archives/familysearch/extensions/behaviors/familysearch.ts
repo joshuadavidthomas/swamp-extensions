@@ -5,7 +5,6 @@ import {
   type JsonValue,
   JsonValueSchema,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   slug,
 } from "../../../../_shared/runtime.ts";
@@ -395,17 +394,10 @@ async function openAndSave(context: Context, from: string, number?: number) {
 /** Behavior definition for searching FamilySearch indexed and full-text records and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/archives/familysearch",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search FamilySearch's indexed records and full text and save page images, in your own signed-in browser.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     page: {

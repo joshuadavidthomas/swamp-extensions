@@ -11,7 +11,6 @@ import {
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   sha256,
   slug,
@@ -252,17 +251,10 @@ const FromBrowser = z.object({
 /** Behavior definition for logging searches, fetching pages, and downloading files from any public archive. */
 export const behavior = {
   type: "@josh/genealogy/web-archive",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Any public archive that has no behavior of its own: write down searches, keep pages and save files.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,

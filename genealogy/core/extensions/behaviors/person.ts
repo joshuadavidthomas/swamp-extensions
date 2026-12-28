@@ -6,7 +6,6 @@ import { checkNamed } from "../../../_shared/on_file.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
   sha256,
   slug,
@@ -121,17 +120,10 @@ async function correctionName(
 /** Behavior definition for a drafted person profile and public-tree notes. */
 export const behavior = {
   type: "@josh/genealogy/person",
-  version: "2026.12.27.4",
+  version: "2026.12.27.1",
   description:
     "One person. Anyone may draft one. They join the tree only through a signed-off claim.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.4",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     profile: {
       description: "Names, undisputed events and story",

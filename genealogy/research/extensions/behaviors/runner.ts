@@ -3,7 +3,6 @@ import { z } from "npm:zod@4";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
 } from "../../../_shared/runtime.ts";
 import { readDeskSettings } from "../../../_shared/desk_settings.ts";
@@ -44,18 +43,10 @@ const MOST_JOBS = 80;
 /** Behavior definition for a per-site queue runner that executes due jobs sequentially. */
 export const behavior = {
   type: "@josh/genealogy/runner",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Does one site's queued jobs, one at a time. Name it runner-<site> or configure site/modelType explicitly.",
   globalArguments: GlobalArgs,
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description:
-        "Add optional site and modelType globalArguments for custom archive behaviors",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     state: {
       description: "Where one job stands: tries, next try, and what came back",

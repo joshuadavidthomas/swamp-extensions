@@ -173,7 +173,6 @@ function family(): FamilyFixture {
       records: [
         record("bible", { title: "Family bible" }),
         record("secret", { title: "Census", shareable: false }),
-        record("flagless", { title: "Stone", shareable: null }),
         record("obituary-robin-secretto", { title: "Obituary" }),
         record("unused", { title: "Nobody cites this" }),
       ],
@@ -274,7 +273,7 @@ test("the family version has everything about the line, and nobody else", () => 
   expect([abel.numbers, abel.children, abel.link])
     .toEqual([["4"], ["pat-hushwell"], "approved by the owner"]);
   // One is cited by nobody.
-  expect(tree.records.length).toBe(4);
+  expect(tree.records.length).toBe(3);
   expect(csv.split("\r\n")[0]).toContain("Evidence needed");
   expect(csv).toContain("No father suggested. Ask Robin");
   expect(names).toEqual({

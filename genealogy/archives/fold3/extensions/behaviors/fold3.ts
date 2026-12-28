@@ -3,7 +3,6 @@ import { browse } from "../../../../_shared/browse.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
-  keepAttributes,
   now,
 } from "../../../../_shared/runtime.ts";
 import { blockIn } from "../../../../_shared/saved_search.ts";
@@ -229,17 +228,10 @@ export function namedAfter(file: string, title: string): boolean {
 /** Behavior definition for searching Fold3 military records and downloading images. */
 export const behavior = {
   type: "@josh/genealogy/archives/fold3",
-  version: "2026.12.27.2",
+  version: "2026.12.27.1",
   description:
     "Search Fold3's military records and save images, in your own signed-in browser.",
   globalArguments: z.object({}),
-  upgrades: [
-    {
-      toVersion: "2026.12.27.2",
-      description: "Version bump, no globalArguments schema changes",
-      upgradeAttributes: keepAttributes,
-    },
-  ],
   resources: {
     ...searchResources,
     ...downloadResources,
