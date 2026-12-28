@@ -21,20 +21,34 @@ import pymupdf
 from PIL import Image, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 400_000_000
-WHOLE, WIDE, TALL, OVERLAP = 1800, 1500, 1300, 120
+WHOLE = 1800
+WIDE = 1500
+TALL = 1300
+OVERLAP = 120
 
 
 def pages(path):
-    if path.read_bytes()[:4] == b"%PDF":
-        for page in pymupdf.open(path):
-            pixels = page.get_pixmap(dpi=300)
-            yield Image.frombytes("RGB", (pixels.width, pixels.height), pixels.samples)
+    with path.open("rb") as f:
+        is_pdf = f.read(4) == b"%PDF"
+    if is_pdf:
+        with pymupdf.open(path) as document:
+            for page in document:
+                pixels = page.get_pixmap(dpi=300)
+                yield Image.frombytes(
+                    "RGB", (pixels.width, pixels.height), pixels.samples
+                )
     else:
-        yield ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+        with Image.open(path) as image:
+            yield ImageOps.exif_transpose(image).convert("RGB")
 
 
-source, output = Path(sys.argv[1]), Path(sys.argv[2])
-most, per_part = int(sys.argv[3]), int(sys.argv[4])
+if len(sys.argv) < 5:
+    sys.exit(__doc__)
+
+source = Path(sys.argv[1])
+output = Path(sys.argv[2])
+most = int(sys.argv[3])
+per_part = int(sys.argv[4])
 parts = []
 
 
@@ -59,14 +73,15 @@ for path in sorted(source.iterdir()):
         save(whole, f"page{count}-whole.jpg")
         columns = math.ceil(page.width / WIDE)
         rows = math.ceil(page.height / TALL)
-        wide, tall = page.width / columns, page.height / rows
+        tile_width = page.width / columns
+        tile_height = page.height / rows
         for row in range(rows):
             for column in range(columns):
                 box = (
-                    max(0, column * wide - OVERLAP),
-                    max(0, row * tall - OVERLAP),
-                    min(page.width, (column + 1) * wide + OVERLAP),
-                    min(page.height, (row + 1) * tall + OVERLAP),
+                    max(0, column * tile_width - OVERLAP),
+                    max(0, row * tile_height - OVERLAP),
+                    min(page.width, (column + 1) * tile_width + OVERLAP),
+                    min(page.height, (row + 1) * tile_height + OVERLAP),
                 )
                 piece = page.crop(tuple(map(int, box)))
                 save(piece, f"page{count}-row{row + 1}-col{column + 1}.jpg")

@@ -46,7 +46,9 @@ export function buildFile(
   const byOwner = new Map(decisions.map((d) => [d.claim, d]));
   const claims = [...claimData].flatMap(([name, data]) => {
     const claim = readClaim(name, data);
-    return claim ? { ...claim, decision: latest(byOwner.get(name), data) } : [];
+    return claim
+      ? [{ ...claim, decision: latest(byOwner.get(name), data) }]
+      : [];
   });
   return { people, recordData, records, ...judgeAll(claims, records) };
 }
@@ -135,14 +137,16 @@ export const nameOf = ({ people }: File, person: string) =>
   String(one(people.get(person), "profile")?.name ?? person);
 
 export function describe(file: File, s: Statement): string {
-  const [subject, object] = [s.subject, s.object ?? ""].map((id) => {
+  const formatId = (id: string) => {
     const [record, mention] = id.split("#");
     if (!mention) return nameOf(file, id);
     const name = file.recordData.get(record)?.find((d) =>
       d.specName === "name" && d.attributes.id === id
     )?.attributes.name;
     return `${name ?? id} (${id})`;
-  });
+  };
+  const subject = formatId(s.subject);
+  const object = formatId(s.object ?? "");
   switch (s.kind) {
     case "father":
     case "mother":
@@ -177,10 +181,12 @@ export function canKnowFirsthand(
   return stated || peopleIn(claim.statement).every((person) => {
     const profile = one(file.people.get(person), "profile");
     if (isLiving(profile)) return true;
-    return eventsOf(profile).some((e) =>
-      (e.type === "death" || e.type === "burial") &&
-      Number(/\b\d{4}\b/.exec(e.date?.raw ?? "")?.[0] ?? 0) >= oldest
-    );
+    return eventsOf(profile).some((e) => {
+      if (e.type !== "death" && e.type !== "burial") return false;
+      const year = e.date?.end?.year ?? e.date?.start?.year ??
+        Number(e.date?.sort?.slice(0, 4) ?? 0);
+      return year >= oldest;
+    });
   });
 }
 
@@ -193,7 +199,8 @@ export function identities(claims: JudgedClaim[]): (id: string) => string {
   };
   for (const { statement: s, status } of claims) {
     if (s.kind !== "same_person" || status !== "signed_off") continue;
-    const [from, to] = [root(s.subject), root(s.object!)];
+    const from = root(s.subject);
+    const to = root(s.object!);
     if (from !== to) next.set(from, to);
   }
   return root;
@@ -289,10 +296,9 @@ export function contradictions(file: File): string[] {
     for (const a of others) {
       const same = a.object === b.object;
       const oneOnly = ["father", "mother", "is"].includes(a.kind);
-      const kinds = [a.kind, b.kind].sort().join();
-      if (
-        oneOnly && a.kind === b.kind && !same || kinds === "is,is_not" && same
-      ) {
+      const isVsIsNot = (a.kind === "is" && b.kind === "is_not") ||
+        (a.kind === "is_not" && b.kind === "is");
+      if ((oneOnly && a.kind === b.kind && !same) || (isVsIsNot && same)) {
         found.push(
           `${a.claim.name} (${
             describe(file, a.claim.statement)

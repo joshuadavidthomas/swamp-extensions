@@ -17,11 +17,11 @@ import { tally, votesOn } from "./trial.ts";
  */
 export const beforeProven = (claim: JudgedClaim, unsearched: boolean) => [
   ...unnamedInformants(claim),
-  ...unsearched
+  ...(unsearched
     ? [
       "No saved search looks for these names. Search for records that could go against it first.",
     ]
-    : [],
+    : []),
 ];
 
 /** Why this judge can't vote now, or null. */
@@ -50,7 +50,7 @@ export function cannotVote(
       file.records,
       file.ruledOut,
     ),
-    ...verdict.vote === "proven" ? beforeProven(claim, unsearched) : [],
+    ...(verdict.vote === "proven" ? beforeProven(claim, unsearched) : []),
   ];
   return problems.length > 0
     ? `This can't be called ${verdict.vote} yet:\n${
@@ -88,7 +88,8 @@ export type Hearing = {
 
 /** Add a verdict, and settle the claim if that decides it. */
 export function hear(file: File, name: string, verdict: Verdict): Hearing {
-  const claim = file.claims.find((c) => c.name === name)!;
+  const claim = file.claims.find((c) => c.name === name);
+  if (!claim) throw new Error(`There is no claim called ${name}.`);
   const votes = [...votesOn(claim, file.records), verdict];
   const result = tally(votes);
   const nothing = { ruling: null, case: null, admission: null, leads: [] };

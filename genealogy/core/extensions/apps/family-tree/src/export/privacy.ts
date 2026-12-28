@@ -19,10 +19,36 @@ const words = (text: string) =>
   text.normalize("NFKD").replace(/['’]s\b/gi, "")
     .replace(/[\u0300-\u036f'’]/g, "").toLowerCase()
     .match(/\p{L}+/gu) ?? [];
-const NOT_NAMES = new Set(
-  "mr mrs miss ms dr rev col capt jr sr ii iii iv the of unknown wife husband widow son daughter child mother father"
-    .split(" "),
-);
+const NOT_NAMES = new Set([
+  // Titles and honorifics
+  "mr",
+  "mrs",
+  "miss",
+  "ms",
+  "dr",
+  "rev",
+  "col",
+  "capt",
+  // Generational suffixes
+  "jr",
+  "sr",
+  "ii",
+  "iii",
+  "iv",
+  // Articles and placeholders
+  "the",
+  "of",
+  "unknown",
+  // Relationship descriptors
+  "wife",
+  "husband",
+  "widow",
+  "son",
+  "daughter",
+  "child",
+  "mother",
+  "father",
+]);
 /** How far apart a first name and surname may be: "Ann B. C. Example". */
 const APART = 4;
 

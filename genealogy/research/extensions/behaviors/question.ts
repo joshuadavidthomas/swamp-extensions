@@ -153,6 +153,16 @@ export function holder(q: Question, at: string): string | null {
   return q.takenBy && q.takenUntil && q.takenUntil > at ? q.takenBy : null;
 }
 
+async function assertUnheld(context: Context): Promise<void> {
+  const stored = await context.readResource("question");
+  if (!stored) return;
+  const question = Question.parse(stored);
+  const held = holder(question, now());
+  if (held) {
+    throw new Error(`${held} is working on this until ${question.takenUntil}.`);
+  }
+}
+
 async function load(context: Context, by?: string): Promise<Question> {
   const stored = await context.readResource("question");
   if (!stored) throw new Error("Open the question first.");
@@ -166,17 +176,29 @@ async function load(context: Context, by?: string): Promise<Question> {
 const save = (context: Context, question: Question) =>
   context.writeResource("question", "question", { ...question, at: now() });
 
-async function investigation(context: Context) {
+async function loadInvestigation(context: Context) {
   const stored = await context.readResource("investigation");
   return stored ? Investigation.parse(stored) : null;
 }
-const saveInvestigation = (context: Context, i: Investigation) =>
-  context.writeResource("investigation", "investigation", { ...i, at: now() });
+const saveInvestigation = (
+  context: Context,
+  investigation: Investigation,
+) =>
+  context.writeResource("investigation", "investigation", {
+    ...investigation,
+    at: now(),
+  });
 /** Free the investigator's place when the question is put down. */
 async function stop(context: Context, why: string) {
-  const i = await investigation(context);
-  return i && !i.stopped
-    ? [await saveInvestigation(context, { ...i, waitingFor: [], stopped: why })]
+  const investigation = await loadInvestigation(context);
+  return investigation && !investigation.stopped
+    ? [
+      await saveInvestigation(context, {
+        ...investigation,
+        waitingFor: [],
+        stopped: why,
+      }),
+    ]
     : [];
 }
 
@@ -227,7 +249,7 @@ export const behavior = {
       description: "Ask the question, or open it again",
       arguments: Open,
       execute: async (args: z.infer<typeof Open>, context: Context) => {
-        if (await context.readResource("question")) await load(context, "");
+        await assertUnheld(context);
         return {
           dataHandles: [
             await save(context, {
@@ -353,7 +375,9 @@ export const behavior = {
         const note = [
           args.why,
           `Come back for: ${args.warmedBy}`,
-          ...skipped.length ? [`Not searched: ${skipped.join(", ")}`] : [],
+          ...(skipped.length > 0
+            ? [`Not searched: ${skipped.join(", ")}`]
+            : []),
         ].join(" ");
         return {
           dataHandles: [
@@ -411,7 +435,7 @@ export const behavior = {
             "Use desk.assign_investigation to assign an investigator so maxInvestigations and overlapping people are serialized under the desk lock.",
           );
         }
-        const before = await investigation(context);
+        const before = await loadInvestigation(context);
         return {
           dataHandles: [
             await saveInvestigation(context, {
@@ -437,8 +461,10 @@ export const behavior = {
       arguments: Wait,
       execute: async (args: z.infer<typeof Wait>, context: Context) => {
         await load(context, args.by);
-        const i = await investigation(context);
-        if (!i) throw new Error("No thread is assigned to this question.");
+        const investigation = await loadInvestigation(context);
+        if (!investigation) {
+          throw new Error("No thread is assigned to this question.");
+        }
         const mine = (await loadJobs(context)).filter((j) =>
           j.questions.includes(context.definition.name)
         );
@@ -449,9 +475,14 @@ export const behavior = {
         if (waitingFor.length === 0) {
           throw new Error("Nothing is outstanding, so carry on.");
         }
-        if (i.round >= i.maxRounds) {
-          const stopped = `Reached its limit of ${i.maxRounds} rounds`;
-          await saveInvestigation(context, { ...i, waitingFor: [], stopped });
+        if (investigation.round >= investigation.maxRounds) {
+          const stopped =
+            `Reached its limit of ${investigation.maxRounds} rounds`;
+          await saveInvestigation(context, {
+            ...investigation,
+            waitingFor: [],
+            stopped,
+          });
           throw new Error(
             `${stopped}. Release the question and report what you found.`,
           );
@@ -459,10 +490,12 @@ export const behavior = {
         return {
           dataHandles: [
             await saveInvestigation(context, {
-              ...i,
+              ...investigation,
               waitingFor,
-              assignedAt: i.assignedAt ?? i.at,
-              lastWake: i.lastWake?.to === "nobody" ? null : i.lastWake,
+              assignedAt: investigation.assignedAt ?? investigation.at,
+              lastWake: investigation.lastWake?.to === "nobody"
+                ? null
+                : investigation.lastWake,
               stopped: null,
             }),
           ],
@@ -475,8 +508,11 @@ export const behavior = {
         "Tell the investigator when searches finish or the rest of their work is ready. Swamp runs this. Safe to repeat",
       arguments: z.object({}),
       execute: async (_args: Record<string, never>, context: Context) => {
-        const i = await investigation(context);
-        if (!i || i.stopped || i.round >= i.maxRounds) {
+        const investigation = await loadInvestigation(context);
+        if (
+          !investigation || investigation.stopped ||
+          investigation.round >= investigation.maxRounds
+        ) {
           return { dataHandles: [] };
         }
         const name = context.definition.name;
@@ -487,13 +523,13 @@ export const behavior = {
         const found = await wakeCandidate(
           context,
           name,
-          i,
+          investigation,
           jobs,
           states,
         );
         if (!found) return { dataHandles: [] };
         const wanted = jobs.filter((j) =>
-          i.waitingFor.includes(j.id) || found.ids.has(j.id)
+          investigation.waitingFor.includes(j.id) || found.ids.has(j.id)
         );
         const items = await loadItems(context, wanted, states);
         const { early } = found;
@@ -502,24 +538,24 @@ export const behavior = {
         }
         // A finished search needn't wait hours for a scan. Keep the rest
         // of the explicit wait, so it can still wake us when it finishes.
-        const round = i.round + 1;
-        const waitingFor = early && round < i.maxRounds
+        const round = investigation.round + 1;
+        const waitingFor = early && round < investigation.maxRounds
           ? items.filter((x) => x.stage !== "finished").map((x) => x.job.id)
           : [];
         const next = {
-          ...i,
+          ...investigation,
           waitingFor,
-          assignedAt: i.assignedAt ?? i.at,
+          assignedAt: investigation.assignedAt ?? investigation.at,
           reportedSearches: found.reported,
         };
         const desk = one(await context.readModelData("desk"), "desk");
-        const mainNow = String(desk?.mainThread ?? i.mainThread);
+        const mainNow = String(desk?.mainThread ?? investigation.mainThread);
         const { notifier: config, repository } = await savedSettings(context);
         const repoDir = repository ?? context.repoDir;
         const news = wakeMessage(
           name,
           round,
-          i.maxRounds,
+          investigation.maxRounds,
           early ? items.filter((x) => x.stage === "finished") : items,
           repoDir,
           found.notes,
@@ -541,11 +577,11 @@ export const behavior = {
             ],
           };
         }
-        const moved = mainNow !== i.mainThread;
+        const moved = mainNow !== investigation.mainThread;
         let error = moved
           ? "the investigator belongs to an earlier main thread"
           : await notifier.send({
-            to: i.childThread,
+            to: investigation.childThread,
             role: "investigator",
             question: name,
             message: news,

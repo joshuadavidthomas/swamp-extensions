@@ -4,6 +4,7 @@ import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
   keepAttributes,
@@ -11,6 +12,7 @@ import {
   one,
   type StoredRecord,
 } from "../../../_shared/runtime.ts";
+import { jsonEqual } from "../../../_shared/domain/upgrade.ts";
 import { loadFile, Review, reviewLists } from "../../../_shared/file.ts";
 import { DeskSettings } from "../../../_shared/desk_settings.ts";
 import { openHandouts } from "../../../_shared/handouts.ts";
@@ -49,6 +51,11 @@ const Desk = z.object({
 });
 /** Tries before a download that can't be filed is left for a person. */
 const MOST_FILINGS = 4;
+const SWAMP_MAX_NESTED_RUNS = 100;
+const MAX_FILINGS_PER_RUN = 20;
+const MAX_SETTLEMENTS_PER_RUN = 20;
+const CALLS_PER_FILING = 3;
+const CALLS_PER_WAKE = 3;
 const Summary = Review.extend({
   notStarted: z.number().default(0).describe(
     "Claims with no evidence cited yet, such as an imported tree. Not listed",
@@ -89,7 +96,7 @@ const Summary = Review.extend({
     reader: z.string(),
     tasks: z.array(z.string()),
     model: z.string(),
-    startWith: z.record(z.string(), z.unknown()),
+    startWith: JsonObject,
     since: z.string(),
     told: z.boolean().describe("This main thread was already asked"),
   })).default([]).describe(
@@ -128,11 +135,16 @@ function unmarkedSearches(
     for (const question of j.questions) names.add(question);
     asked.set(key, names);
   }
+  const HitId = z.object({ id: z.string() });
   const pending = searches.filter(completedSearch).flatMap((d) => {
     const { hits, question, at } = d.attributes;
     if (
       !Array.isArray(hits) || !hits.length ||
-      hits.some((h) => marked.has(`${scopeOf(d)}/${h.id}`))
+      hits.some((h) => {
+        const parsedHit = HitId.safeParse(h);
+        return parsedHit.success &&
+          marked.has(`${scopeOf(d)}/${parsedHit.data.id}`);
+      })
     ) return [];
     const questions = asked.get(`${d.modelName}/${d.name}`) ??
       new Set<string>();
@@ -251,9 +263,7 @@ async function file<G>(
 async function saveSettings(context: Context<DeskSettings>) {
   const settings = DeskSettings.parse(context.globalArgs);
   const last = await context.readResource("settings");
-  const same = (a: DeskSettings, b: DeskSettings) =>
-    JSON.stringify(a) === JSON.stringify(b);
-  if (last && same(DeskSettings.parse(last), settings)) return [];
+  if (last && jsonEqual(DeskSettings.parse(last), settings)) return [];
   return [await context.writeResource("settings", "settings", settings)];
 }
 
@@ -409,16 +419,20 @@ export const behavior = {
           const data = asked.filter((d) => d.modelName === name);
           const q = one(data, "question");
           const stored = one(data, "investigation");
-          const i = stored ? Investigation.parse(stored) : null;
+          const investigation = stored ? Investigation.parse(stored) : null;
           return q
             ? [{
               question: name,
               asks: String(q.asks),
               status: String(q.status),
-              note: i?.stopped || String(q.note),
-              investigator: i && !i.stopped ? i.childThread : null,
-              round: i ? `${i.round} of ${i.maxRounds}` : "",
-              waitingFor: (i?.waitingFor ?? []).filter((id) =>
+              note: investigation?.stopped || String(q.note),
+              investigator: investigation && !investigation.stopped
+                ? investigation.childThread
+                : null,
+              round: investigation
+                ? `${investigation.round} of ${investigation.maxRounds}`
+                : "",
+              waitingFor: (investigation?.waitingFor ?? []).filter((id) =>
                 open.has(id)
               ).length,
             }]
@@ -564,15 +578,19 @@ export const behavior = {
         const settings = DeskSettings.parse(context.globalArgs);
         const sites = resolveSites(settings.sites);
         const handles = await saveSettings(context);
-        // Swamp allows 100 nested runs, and filing takes up to three.
+        // Swamp caps nested runs per execution, and each filing takes up to CALLS_PER_FILING.
+        const currentAt = now();
         let filed = 0;
         for (const job of jobs) {
           const name = job.fileAs?.record;
-          if (!name || filed >= 20) continue;
+          if (!name || filed >= MAX_FILINGS_PER_RUN) continue;
           const state = current(job, states.get(job.id));
           if (state?.status !== "done") continue;
           const before = currentFiling(filings.get(job.id), state);
-          if (before?.gaveUp || (before?.notBefore ?? "") > now()) continue;
+          if (
+            before?.gaveUp ||
+            (before?.notBefore != null && before.notBefore > currentAt)
+          ) continue;
           const record = await context.readModelData(name);
           if (isFiled(job, record)) continue;
           filed++;
@@ -600,14 +618,26 @@ export const behavior = {
         );
         const waiting = [];
         for (const d of active) {
-          const i = Investigation.parse(d.attributes);
-          if (i.round >= i.maxRounds) continue;
-          if (await wakeCandidate(context, d.modelName, i, jobs, states)) {
+          const investigation = Investigation.parse(d.attributes);
+          if (investigation.round >= investigation.maxRounds) continue;
+          if (
+            await wakeCandidate(
+              context,
+              d.modelName,
+              investigation,
+              jobs,
+              states,
+            )
+          ) {
             waiting.push(d);
           }
         }
         // Leave space for each wake and its notifier, including a fallback.
-        let room = Math.min(20, 100 - filed * 3 - waiting.length * 3);
+        let room = Math.min(
+          MAX_SETTLEMENTS_PER_RUN,
+          SWAMP_MAX_NESTED_RUNS - filed * CALLS_PER_FILING -
+            waiting.length * CALLS_PER_WAKE,
+        );
         const records = Map.groupBy(
           await query(context, "record"),
           (d) => d.modelName,

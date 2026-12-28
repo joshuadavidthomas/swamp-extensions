@@ -30,9 +30,15 @@ import { RecordPanel } from "./records/RecordPanel.tsx";
 import { EVERYTHING, RecordsPage } from "./records/RecordsPage.tsx";
 import { useRecordList } from "./records/useRecordList.ts";
 import { ReviewPage } from "./review/ReviewPage.tsx";
-import { type LinkTo, pathOf, readPath } from "./routes.ts";
+import { type LinkTo, pathOf, readPath, type Route } from "./routes.ts";
 import { ScanViewer, type Showing } from "./scan/ScanViewer.tsx";
-import { buildFamily, nameOf, rootFor, rootsOf } from "./tree/pedigree.ts";
+import {
+  buildFamily,
+  type Family,
+  nameOf,
+  rootFor,
+  rootsOf,
+} from "./tree/pedigree.ts";
 import { RootPicker } from "./tree/RootPicker.tsx";
 import { type Folds, TreePage } from "./tree/TreePage.tsx";
 import { timeText } from "./ui/text.ts";
@@ -40,6 +46,33 @@ import { timeText } from "./ui/text.ts";
 /** Matches the person panel's width from `md` up. */
 const PANEL = 440;
 const NO_FOLDS: Folds = new Map();
+
+function rebuildLabel(
+  building: boolean,
+  stale: boolean,
+  builtAt: string,
+): string {
+  if (building) return "Rebuilding";
+  if (stale) return "New research, rebuild";
+  return `Built ${timeText(builtAt)}`;
+}
+
+function pageTitle(
+  page: Route["page"],
+  family: Family,
+  root: string,
+): string {
+  switch (page) {
+    case "review":
+      return "Review";
+    case "corrections":
+      return "Corrections";
+    case "records":
+      return "Records";
+    default:
+      return `Tree for ${nameOf(family, root)}`;
+  }
+}
 
 export function App() {
   const { app } = useSwamp();
@@ -128,10 +161,10 @@ function Shell(
   /** What is folded in each tree, for when they come back to it. */
   const [allFolds, setAllFolds] = useState<Map<string, Folds>>(new Map());
   const folds = allFolds.get(root) ?? NO_FOLDS;
-  const setFolds = useCallback((change: React.SetStateAction<Folds>) => {
+  const setFolds = useCallback((update: (old: Folds) => Folds) => {
     setAllFolds((was) => {
       const old = was.get(root) ?? NO_FOLDS;
-      const now = typeof change === "function" ? change(old) : change;
+      const now = update(old);
       return now === old ? was : new Map(was).set(root, now);
     });
   }, [root]);
@@ -178,6 +211,56 @@ function Shell(
   }, [person, record, showing, close]);
 
   const wide = useWide();
+  const renderPage = () => {
+    switch (page) {
+      case "review":
+        return (
+          <ReviewPage
+            view={view}
+            family={family}
+            known={known}
+            onScan={setShowing}
+            signOff={signOff}
+            onDecided={rebuild}
+          />
+        );
+      case "corrections":
+        return (
+          <CorrectionsPage
+            family={family}
+            linkTo={linkTo}
+            mark={markCorrection}
+          />
+        );
+      case "records":
+        return (
+          <RecordsPage
+            records={records}
+            family={family}
+            linkTo={linkTo}
+            open={record}
+            sought={sought}
+            setSought={setSought}
+          />
+        );
+      default:
+        return (
+          <TreePage
+            // The panel beside it can be for the same person.
+            key={`tree ${root}`}
+            view={view}
+            family={family}
+            outline={page === "outline"}
+            person={person}
+            covered={person && wide ? PANEL : 0}
+            folds={folds}
+            setFolds={setFolds}
+            linkTo={linkTo}
+            onOpen={open}
+          />
+        );
+    }
+  };
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5 sm:gap-2 sm:px-3">
@@ -247,11 +330,7 @@ function Shell(
           >
             {building ? <Spinner /> : <RefreshCw aria-hidden />}
             <span className="hidden sm:inline">
-              {building
-                ? "Rebuilding"
-                : stale
-                ? "New research, rebuild"
-                : `Built ${timeText(view.at)}`}
+              {rebuildLabel(building, stale, view.at)}
             </span>
             {stale && !building && (
               <span
@@ -275,60 +354,10 @@ function Shell(
       <main
         ref={main}
         tabIndex={-1}
-        aria-label={page === "review"
-          ? "Review"
-          : page === "corrections"
-          ? "Corrections"
-          : page === "records"
-          ? "Records"
-          : `Tree for ${nameOf(family, root)}`}
+        aria-label={pageTitle(page, family, root)}
         className="relative min-h-0 flex-1 overflow-hidden outline-none"
       >
-        {page === "review"
-          ? (
-            <ReviewPage
-              view={view}
-              family={family}
-              known={known}
-              onScan={setShowing}
-              signOff={signOff}
-              onDecided={rebuild}
-            />
-          )
-          : page === "corrections"
-          ? (
-            <CorrectionsPage
-              family={family}
-              linkTo={linkTo}
-              mark={markCorrection}
-            />
-          )
-          : page === "records"
-          ? (
-            <RecordsPage
-              records={records}
-              family={family}
-              linkTo={linkTo}
-              open={record}
-              sought={sought}
-              setSought={setSought}
-            />
-          )
-          : (
-            <TreePage
-              // The panel beside it can be for the same person.
-              key={`tree ${root}`}
-              view={view}
-              family={family}
-              outline={page === "outline"}
-              person={person}
-              covered={person && wide ? PANEL : 0}
-              folds={folds}
-              setFolds={setFolds}
-              linkTo={linkTo}
-              onOpen={open}
-            />
-          )}
+        {renderPage()}
         {person && (page === "tree" || page === "outline") && (
           <PersonPanel
             key={person}

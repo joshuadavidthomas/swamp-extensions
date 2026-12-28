@@ -16,6 +16,7 @@ import {
   now,
   sha256,
   slug,
+  statOrNull,
 } from "./runtime.ts";
 import { scanType } from "./scan.ts";
 import { guardOn } from "./html.ts";
@@ -288,7 +289,7 @@ export async function checkHold<G>(
       }.`,
     );
   }
-  const rest = await context.readResource(`rest-${what}`);
+  const rest = await context.readResource(inLane(`rest-${what}`, lane));
   if (rest && Visit.parse(rest).until > now()) {
     throw new Error(
       `No ${what} here until ${rest.until}. We space them out. The queue waits for you.`,
@@ -438,9 +439,10 @@ export async function search<G>(
   pace?: Pace,
   lane?: string,
 ) {
-  const fields = Object.fromEntries(
-    Object.entries(filters).filter(([, v]) => v !== undefined),
-  ) as SavedSearch["fields"];
+  const fields: SavedSearch["fields"] = {};
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) fields[key] = value;
+  }
   const name = await searchName(fields);
   const stored = await context.readResource(name);
   const last = stored ? SavedSearch.parse(stored) : null;
@@ -532,6 +534,10 @@ export const siteMethods = {
   },
 };
 
+const POLL_INTERVAL_MS = 500;
+const START_WAIT_MS = 10_000;
+const FINISH_WAIT_MS = 120_000;
+
 /**
  * Finished pictures and PDFs that turned up in the folder since then. Each site
  * names its files its own way, so two sites can download at once.
@@ -541,8 +547,11 @@ export async function arrivals(folder: string, since: number, named: RegExp) {
   for await (const { name, isFile } of Deno.readDir(folder)) {
     if (!isFile || !/^\.(jpe?g|png|pdf)$/i.test(extname(name))) continue;
     if (!named.test(name)) continue;
-    const { mtime, birthtime } = await Deno.stat(join(folder, name));
-    if (Math.max(+(mtime ?? 0), +(birthtime ?? 0)) >= since) {
+    const info = await statOrNull(join(folder, name));
+    if (!info) continue;
+    const modified = info.mtime?.getTime() ?? 0;
+    const created = info.birthtime?.getTime() ?? 0;
+    if (Math.max(modified, created) >= since) {
       found.push(join(folder, name));
     }
   }
@@ -552,21 +561,21 @@ export async function arrivals(folder: string, since: number, named: RegExp) {
 const partly = async (folder: string, since: number) => {
   for await (const { name } of Deno.readDir(folder)) {
     if (extname(name) !== ".crdownload") continue;
-    const { mtime } = await Deno.stat(join(folder, name)).catch(() => ({
-      mtime: null,
-    }));
-    if (+(mtime ?? 0) >= since) return true;
+    const info = await statOrNull(join(folder, name));
+    if ((info?.mtime?.getTime() ?? 0) >= since) return true;
   }
   return false;
 };
 /** Ten seconds for a file to turn up, or two minutes once one has started. */
 async function waitForFile(since: number, named: RegExp) {
   const folder = downloadsFolder();
-  for (let i = 0; i < 240; i++) {
+  const maxPolls = FINISH_WAIT_MS / POLL_INTERVAL_MS;
+  const startWaitPolls = START_WAIT_MS / POLL_INTERVAL_MS;
+  for (let i = 0; i < maxPolls; i++) {
     const files = await arrivals(folder, since, named);
     if (files.length > 0) return files;
-    if (i >= 20 && !await partly(folder, since)) break;
-    await new Promise((done) => setTimeout(done, 500));
+    if (i >= startWaitPolls && !await partly(folder, since)) break;
+    await new Promise((done) => setTimeout(done, POLL_INTERVAL_MS));
   }
   return [];
 }
@@ -594,6 +603,51 @@ export function refusalIn(answers: Answer[]): string | null {
   return refused
     ? `The site refused with ${refused.status} from ${refused.from}`
     : null;
+}
+
+function restUntil(
+  earlier: Download[],
+  gap?: number,
+  perHour?: number,
+): string | null {
+  if (gap) return new Date(Date.now() + gap * 60_000).toISOString();
+  if (perHour) {
+    return nextAllowed(
+      [...earlier.map((d) => d.at), now()],
+      perHour,
+      new Date(),
+    );
+  }
+  return null;
+}
+
+function detectLimit(
+  files: string[],
+  locked: string | null,
+  loaded: boolean,
+  text: string,
+  answers: Answer[],
+): string | null {
+  if (files.length > 0 || locked) return null;
+  if (loaded) {
+    return /rate limit|too many (?:requests|downloads)/i.exec(text)?.[0] ??
+      refusalIn(answers);
+  }
+  return blockIn(text);
+}
+
+function refusalReason(
+  limit: string | null,
+  files: string[],
+  locked: string | null,
+): string {
+  if (limit) return limit;
+  if (files.length > 1) {
+    return `${files.length} files arrived at once. Look in ${downloadsFolder()}`;
+  }
+  if (files.length === 1) return "What arrived was not a picture or PDF";
+  if (locked) return `This page can't be downloaded here: ${locked}`;
+  return NOTHING;
 }
 
 /**
@@ -649,14 +703,12 @@ export async function download(
   )).map((d) => Download.parse(d.attributes)).filter((d) =>
     !lane || laneOf(d.url) === laneOf(url)
   );
-  const until = gap
-    ? new Date(Date.now() + gap * 60_000).toISOString()
-    : perHour
-    ? nextAllowed([...earlier.map((d) => d.at), now()], perHour, new Date())
-    : null;
+  const until = restUntil(earlier, gap, perHour);
   if (until) {
     handles.push(
-      await context.writeResource("rest", "rest-download", { until }),
+      await context.writeResource("rest", inLane("rest-download", lane), {
+        until,
+      }),
     );
   }
   const save = (rest: Partial<Download>) =>
@@ -688,23 +740,14 @@ export async function download(
     }
   }
   // A page that loaded shows old newsprint, which can say anything.
-  const limit = files.length > 0 || locked
-    ? null
-    : loaded
-    ? /rate limit|too many (?:requests|downloads)/i.exec(text)?.[0] ??
-      refusalIn(answers)
-    : blockIn(text);
-  const reason = limit ??
-    (files.length > 1
-      ? `${files.length} files arrived at once. Look in ${downloadsFolder()}`
-      : files.length === 1
-      ? "What arrived was not a picture or PDF"
-      : locked
-      ? `This page can't be downloaded here: ${locked}`
-      : NOTHING);
+  const limit = detectLimit(files, locked, loaded, text, answers);
+  const reason = refusalReason(limit, files, locked);
   const silent = reason === NOTHING && silentRefusal(id, earlier);
   const refused: Partial<Download> = { status: "refused", reason };
   if (answers.length > 0) refused.answers = answers;
+  const lastSaved = earlier
+    .filter((d) => d.status === "saved")
+    .reduce((max, d) => (d.at > max ? d.at : max), "");
   return {
     dataHandles: [
       await save(refused),
@@ -716,8 +759,7 @@ export async function download(
             "download",
             limit ?? "Two files in a row never arrived",
             !silent,
-            earlier.filter((d) => d.status === "saved").map((d) => d.at).sort()
-              .at(-1),
+            lastSaved,
             lane,
           ),
         ]

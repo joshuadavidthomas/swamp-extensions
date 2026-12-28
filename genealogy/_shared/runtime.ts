@@ -1,9 +1,18 @@
 import { z } from "npm:zod@4";
 
+/** Any JSON value stored in Swamp resources or method arguments. */
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue =
+  | JsonPrimitive
+  | (JsonValue | undefined)[]
+  | { [key: string]: JsonValue | undefined };
+export const JsonValueSchema: z.ZodType<JsonValue> = z.json();
 /** Any JSON object stored in Swamp resources or method arguments. */
-export const JsonObject = z.record(z.string(), z.unknown());
-/** Parsed JSON object, for stored records and dynamic Swamp payloads. */
-export type JsonRecord = z.output<typeof JsonObject>;
+export type JsonRecord = { [key: string]: JsonValue | undefined };
+export const JsonObject: z.ZodType<JsonRecord> = z.record(
+  z.string(),
+  z.json().optional(),
+);
 
 /** No-op attribute migration for version bumps with compatible globalArguments. */
 export const keepAttributes = (old: JsonRecord): JsonRecord => old;
@@ -74,6 +83,15 @@ export const KEEP_EVERYTHING = {
 };
 
 export const now = () => new Date().toISOString();
+
+export async function statOrNull(path: string): Promise<Deno.FileInfo | null> {
+  try {
+    return await Deno.stat(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    throw error;
+  }
+}
 
 /** Resources of one behavior, by the kind of resource they are. */
 export const all = (data: StoredRecord[] | undefined, spec: string) =>

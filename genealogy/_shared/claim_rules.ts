@@ -297,7 +297,8 @@ export function wholeOf(record: string, records: Records): string {
     return [...roots][0]!;
   }
   const canonical = [...roots, ...cycleMembers];
-  return (canonical.length > 0 ? canonical : [record]).sort()[0]!;
+  if (canonical.length === 0) return record;
+  return canonical.reduce((min, item) => (item < min ? item : min));
 }
 
 function provenProblems(
@@ -383,12 +384,13 @@ export function notAsSeen(
   seen: Seen,
 ): string[] {
   return claims.flatMap((claim) => {
-    const [then, current] = [seen[claim.name], basisOf(claim, records)];
-    if (!then) return [`${claim.name}: it wasn't shown.`];
+    const previous = seen[claim.name];
+    const current = basisOf(claim, records);
+    if (!previous) return [`${claim.name}: it wasn't shown.`];
     const changed = [
-      ...new Set([...Object.keys(then), ...Object.keys(current)]),
+      ...new Set([...Object.keys(previous), ...Object.keys(current)]),
     ]
-      .filter((k) => then[k] !== current[k])
+      .filter((k) => previous[k] !== current[k])
       .map((k) => k === "case" ? "the argument" : k);
     return changed.length > 0
       ? [`${claim.name}: changed since it was shown (${changed.join(", ")}).`]

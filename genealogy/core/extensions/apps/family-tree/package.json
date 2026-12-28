@@ -11,7 +11,8 @@
   "dependencies": {
     "lucide-react": "^1.96.0",
     "pdfjs-dist": "^6.5.438",
-    "utif2": "^4.1.0"
+    "utif2": "^4.1.0",
+    "zod": "^4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

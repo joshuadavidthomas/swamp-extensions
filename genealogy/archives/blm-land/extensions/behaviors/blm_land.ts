@@ -39,7 +39,7 @@ export const Search = z.object({
   limit: z.number().int().min(1).max(40).default(20).describe(
     "Stop after about this many. Narrow the search rather than raise it",
   ),
-}).refine((s) => s.name || s.text || s.state && s.county, {
+}).refine((s) => s.name || s.text || (s.state && s.county), {
   message: "Give a name, words, or a state and county.",
 }).refine((s) => !s.county || s.state, {
   message: "A county needs its state.",
@@ -71,9 +71,16 @@ export function searchUrl(args: z.infer<typeof Search>): URL {
 /** The records are drawn by a page inside the page. */
 const FRAME = `
 const frame = page.frameLocator('iframe[src*="glo-entry-prod"]');
-const said = () => frame.locator("body").innerText({ timeout: 1000 }).catch(() => "");
+const isTimeout = (error) => /timeout/i.test(String(error));
+const said = () => frame.locator("body").innerText({ timeout: 1000 }).catch((error) => {
+  if (isTimeout(error)) return "";
+  throw error;
+});
 const text = async () =>
-  (await page.evaluate(() => document.body.innerText).catch(() => "") + " " + await said()).slice(0, 3000);
+  (await page.evaluate(() => document.body.innerText).catch((error) => {
+    if (isTimeout(error)) return "";
+    throw error;
+  }) + " " + await said()).slice(0, 3000);
 // Only the part after the # changes, so start from an empty page to load it.
 const open = async (url) => {
   await page.goto("about:blank");
@@ -106,7 +113,29 @@ for (let n = 1; n <= ${pages}; n++) {
   const answer = exchanges.filter((x) =>
     /\\/api\\/search\\?/.test(x.request.url) && x.response?.status === 200
   ).at(-1)?.response.body;
-  const ids = [...String(answer?.text ?? answer ?? "").matchAll(/"documentID":\\s*"?(\\d+)/g)].map((m) => m[1]);
+  const rawBody = answer?.text ?? answer ?? "";
+  const ids = [];
+  const collectIds = (value) => {
+    if (Array.isArray(value)) {
+      for (const item of value) collectIds(item);
+      return;
+    }
+    if (value && Object.getPrototypeOf(value) === Object.prototype) {
+      if ("documentID" in value && value.documentID != null) {
+        ids.push(String(value.documentID));
+      }
+      for (const child of Object.values(value)) collectIds(child);
+    }
+  };
+  if (rawBody && rawBody.trim) {
+    try {
+      collectIds(JSON.parse(rawBody));
+    } catch {
+      // Non-JSON responses surface as a count mismatch in hitsOn.
+    }
+  } else {
+    collectIds(rawBody);
+  }
   hits.push({ body, ids: [...new Set(ids)] });
   if (n * ${PER_PAGE} >= total) break;
 }
@@ -128,7 +157,9 @@ export function cardsOn(body: string): Record<string, string>[] {
       const next = /^([A-Z][\w/()# ]*):$/.exec(line)?.[1];
       if (next) heading = next;
       else if (heading && line && !/^-+$/.test(line)) {
-        (found[heading] ??= []).push(line.replace(/\t/g, " "));
+        const linesForHeading = found[heading] ?? [];
+        linesForHeading.push(line.replace(/\t/g, " "));
+        found[heading] = linesForHeading;
       }
     }
     return Object.fromEntries(
@@ -183,10 +214,14 @@ export function hitsOn({ body, ids }: { body: string; ids: string[] }) {
  */
 const imageScript = (id: string, name: string) =>
   `${FRAME}
-await open("${HOST}#/searchresults?documentid=${id}");
+await open(${JSON.stringify(`${HOST}#/searchresults?documentid=${id}`)});
 const viewer = frame.locator("#documentImageViewer");
-const source = () => viewer.getAttribute("src", { timeout: 300 }).catch(() => null);
-let before = null, same = 0;
+const source = () => viewer.getAttribute("src", { timeout: 300 }).catch((error) => {
+  if (isTimeout(error)) return null;
+  throw error;
+});
+let before = null;
+let same = 0;
 for (let i = 0; i < 60 && same < 4; i++) {
   await page.screenshot();
   const now = await source();
@@ -194,7 +229,9 @@ for (let i = 0; i < 60 && same < 4; i++) {
   before = now;
   await page.waitForTimeout(400);
 }
-if (!before) return { loaded: false, title: "${id}", text: await text() };
+if (!before) return { loaded: false, title: ${
+    JSON.stringify(id)
+  }, text: await text() };
 const words = await said();
 const got = await viewer.evaluate(async (frame, name) => {
   const reply = await fetch(frame.src);
@@ -208,7 +245,7 @@ const got = await viewer.evaluate(async (frame, name) => {
     link.click();
   }
   return { status: reply.status, from: host + pathname, type };
-}, "${name}");
+}, ${JSON.stringify(name)});
 const line = (heading) => {
   const lines = words.split("\\n").map((l) => l.trim()).filter(Boolean);
   const at = lines.findIndex((l) => l.replace(/:$/, "") === heading);
@@ -216,7 +253,9 @@ const line = (heading) => {
 };
 return {
   loaded: true,
-  title: ["Bureau of Land Management ${id}", line("Name(s)"), line("Accession #")].filter(Boolean).join(", "),
+  title: [${
+    JSON.stringify(`Bureau of Land Management ${id}`)
+  }, line("Name(s)"), line("Accession #")].filter(Boolean).join(", "),
   text: "",
   answers: [got],
 };`;

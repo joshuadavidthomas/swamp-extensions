@@ -90,11 +90,11 @@ type Request = {
   signal: AbortSignal;
 };
 
-const unpack: Partial<Record<string, typeof gunzipSync>> = {
-  gzip: gunzipSync,
-  deflate: inflateSync,
-  br: brotliDecompressSync,
-};
+const unpack = new Map<string, typeof gunzipSync>([
+  ["gzip", gunzipSync],
+  ["deflate", inflateSync],
+  ["br", brotliDecompressSync],
+]);
 
 /**
  * One request, with no redirects followed. The address we checked is the one we
@@ -132,7 +132,10 @@ function send({ url, headers, body, signal }: Request): Promise<Hop> {
             whole.set(part, at);
             at += part.length;
           }
-          const packed = unpack[String(response.headers["content-encoding"])];
+          const encoding = String(response.headers["content-encoding"] ?? "")
+            .trim()
+            .toLowerCase();
+          const packed = unpack.get(encoding);
           done({
             status: response.statusCode ?? 0,
             headers: response.headers,
@@ -176,6 +179,11 @@ export type Ask = (
   },
 ) => Promise<Reply>;
 
+function headerLines(value: string | string[] | undefined): string[] {
+  if (!value) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
 /**
  * Ask a site for pages, keeping its cookies between them as a browser would.
  * Every redirect is checked like the first address. `arriving` hears of each new
@@ -216,7 +224,7 @@ export function session(
         body,
         headers: reqHeaders,
       });
-      for (const line of [sent.headers["set-cookie"] ?? []].flat()) {
+      for (const line of headerLines(sent.headers["set-cookie"])) {
         const [, name, value] = /^([^=;]+)=([^;]*)/.exec(line) ?? [];
         if (name) jar.set(name.trim(), value);
       }

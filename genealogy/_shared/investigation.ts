@@ -62,9 +62,10 @@ const READING_HOURS = 2;
 const HANDOUT_HOURS = 12;
 
 /** Results came in with no notifier to say so. Someone has to pick them up. */
-export const isUncollected = (i: Investigation) =>
-  !i.stopped && i.lastWake?.to === "nobody" &&
-  (i.waitingFor.length === 0 || !!i.lastWake.moreComing);
+export const isUncollected = (investigation: Investigation) =>
+  !investigation.stopped && investigation.lastWake?.to === "nobody" &&
+  (investigation.waitingFor.length === 0 ||
+    !!investigation.lastWake.moreComing);
 
 /**
  * Decide whether a waiting investigator should be woken now.
@@ -76,16 +77,16 @@ export const isUncollected = (i: Investigation) =>
 export async function wakeCandidate<G>(
   context: Context<G>,
   name: string,
-  i: Investigation,
+  investigation: Investigation,
   jobs: Job[],
   states: Map<string, State>,
 ) {
-  if (i.waitingFor.length === 0) return null;
+  if (investigation.waitingFor.length === 0) return null;
   const pending: Job[] = [];
-  const reported = { ...i.reportedSearches };
+  const reported = { ...investigation.reportedSearches };
   const ids = new Set<string>();
   const fresh = (key: string, at: string) =>
-    at > (reported[key] ?? i.assignedAt ?? i.at);
+    at > (reported[key] ?? investigation.assignedAt ?? investigation.at);
   for (const job of jobs) {
     if (
       !job.questions.includes(name) ||
@@ -94,14 +95,18 @@ export async function wakeCandidate<G>(
     const state = current(job, states.get(job.id));
     if (!finished(state)) pending.push(job);
     if (state?.status !== "done") continue;
-    if (!i.waitingFor.includes(job.id) && !fresh(job.id, state.at)) continue;
+    if (
+      !investigation.waitingFor.includes(job.id) && !fresh(job.id, state.at)
+    ) {
+      continue;
+    }
     ids.add(job.id);
     reported[job.id] = state.at;
   }
   const early = ids.size > 0;
   if (
     !early && !jobs.some((job) =>
-      i.waitingFor.includes(job.id) &&
+      investigation.waitingFor.includes(job.id) &&
       finished(current(job, states.get(job.id)))
     )
   ) return null;
@@ -109,7 +114,7 @@ export async function wakeCandidate<G>(
   // Wait for the whole runnable queued-search batch before spending a round.
   const outstanding = early
     ? pending
-    : pending.filter((j) => i.waitingFor.includes(j.id));
+    : pending.filter((j) => investigation.waitingFor.includes(j.id));
   const deskSettings = await readDeskSettings(context);
   const sites = resolveSites(deskSettings?.sites);
   const at = new Date().toISOString();
@@ -136,6 +141,14 @@ export type Item = {
   ok: boolean;
   note: string;
 };
+
+function readingProgressNote(read: number, record: StoredRecord[]): string {
+  if (read === 1) return "read once";
+  if (standingOf(record)?.problem === UNCOMPARED) {
+    return `${read} readings to compare and settle`;
+  }
+  return "readings settled";
+}
 
 /** Where one job stands, all the way to its scan being read. */
 export function itemOf(
@@ -170,22 +183,13 @@ export function itemOf(
     all(record, "scanInfo").length > 0 && read > 0 &&
     readingsLeft(record) === 0
   ) {
-    return end(
-      true,
-      `record ${name}, ${
-        read === 1
-          ? "read once"
-          : standingOf(record)?.problem === UNCOMPARED
-          ? `${read} readings to compare and settle`
-          : "readings settled"
-      }`,
-    );
+    return end(true, `record ${name}, ${readingProgressNote(read, record)}`);
   }
   if (readingFailed.length > 0) {
     return end(false, `record ${name} couldn't be read: ${readingFailed[0]}`);
   }
   const hours = handedOut ? HANDOUT_HOURS : READING_HOURS;
-  if (+at - Date.parse(state!.at) > hours * 3_600_000) {
+  if (at.getTime() - Date.parse(state!.at) > hours * 3_600_000) {
     return end(false, `record ${name} is saved but still not read`);
   }
   return { job, stage: "reading", due: "", ok: false, note: `record ${name}` };
@@ -196,7 +200,7 @@ export function itemOf(
  * A long pause at one site doesn't hold back what the others found.
  */
 export function readyToWake(items: Item[], at: Date): boolean {
-  const soon = new Date(+at + SOON_MINUTES * 60_000).toISOString();
+  const soon = new Date(at.getTime() + SOON_MINUTES * 60_000).toISOString();
   return items.some((i) => i.stage === "finished") &&
     !items.some((i) =>
       i.stage === "reading" || i.stage === "queued" && !i.held && i.due <= soon

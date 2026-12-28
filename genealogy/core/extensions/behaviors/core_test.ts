@@ -290,11 +290,9 @@ Deno.test("a sign-off lapses when what it rested on changes, not when support is
 });
 
 Deno.test("nothing reaches the tree unsigned, and a fallen link detaches the rest", () => {
-  const [dad, gran, great] = [
-    claim("father", "me", "dad"),
-    claim("mother", "dad", "gran"),
-    claim("father", "gran", "great"),
-  ];
+  const dad = claim("father", "me", "dad");
+  const gran = claim("mother", "dad", "gran");
+  const great = claim("father", "gran", "great");
   const tree = (...signed: string[]) => {
     const f = file({
       claims: [dad, gran, great],
@@ -362,7 +360,9 @@ Deno.test("dead ends are found from every root, and say which ones they belong t
       id,
     ) => [id, items(id, [["profile", { name: id }]])]),
   );
-  const [meDad, , , , , , , same] = claims.map(([name]) => name);
+  const claimNames = claims.map(([name]) => name);
+  const meDad = claimNames[0];
+  const same = claimNames[7];
   const f = buildFile(
     people,
     records(),

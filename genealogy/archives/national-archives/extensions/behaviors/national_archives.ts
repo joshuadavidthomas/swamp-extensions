@@ -112,13 +112,18 @@ const CatalogAnswer = z.object({
 });
 
 const recordUrl = (id: string) => `${CATALOG}/id/${id}`;
-const spanOf = (r: CatalogRecord) =>
-  [
-    ...new Set(
-      [r.coverageStartDate, r.coverageEndDate, ...r.productionDates ?? []]
-        .flatMap((d) => d?.logicalDate ?? []),
-    ),
-  ].join(" to ");
+const spanOf = (r: CatalogRecord) => {
+  const dates = [
+    r.coverageStartDate,
+    r.coverageEndDate,
+    ...(r.productionDates ?? []),
+  ];
+  const values = new Set<string>();
+  for (const date of dates) {
+    if (date?.logicalDate) values.add(date.logicalDate);
+  }
+  return [...values].join(" to ");
+};
 /** From the record group down, as an archivist would cite it. */
 const partOf = (r: CatalogRecord) =>
   r.ancestors.toSorted((a, b) => b.distance - a.distance).map((a) =>
@@ -227,10 +232,16 @@ const NUMIDENT = {
 type Kind = keyof typeof NUMIDENT;
 /** Resolve the AAD NUMIDENT file number for a record kind and surname initial. */
 export const numidentFile = (kind: Kind, surname: string): number => {
-  const initial = surname.trim()[0].toUpperCase();
-  return (NUMIDENT[kind].find(([last]) =>
-    /[A-Z]/.test(initial) && initial <= last
-  ) ?? NUMIDENT[kind].at(-1)!)[1];
+  const trimmed = surname.trim();
+  if (!trimmed) {
+    throw new Error("Surname must contain at least one non-space character.");
+  }
+  const initial = trimmed[0].toUpperCase();
+  const table = NUMIDENT[kind];
+  const entry = /[A-Z]/.test(initial)
+    ? table.find(([last]) => initial <= last)
+    : undefined;
+  return (entry ?? table[table.length - 1])[1];
 };
 
 const FileNumber = z.number().int().min(1).describe(
@@ -256,7 +267,7 @@ const SearchNumident = z.object({
   kind: z.enum(["application", "death", "claim"]).describe(
     "application names the parents and birthplace. claim often gives other names",
   ),
-  last: z.string().min(1),
+  last: z.string().trim().min(1),
   first: z.string().optional(),
   born: Year.optional(),
   ...People,
@@ -306,6 +317,11 @@ async function database(ask: Ask, url: URL | string, signal: AbortSignal) {
 }
 
 type Column = { id: string; title: string; kind: "words" | "number" | "code" };
+
+const OP_ALL_WORDS = 0;
+const OP_EQUALS = 3;
+const OP_BETWEEN = 8;
+
 /** What a file can be searched by. */
 export function formFields(root: ReturnType<typeof page>) {
   const columns = root.querySelectorAll(".fielded-search tr").flatMap(
@@ -314,15 +330,14 @@ export function formFields(root: ReturnType<typeof page>) {
       if (!input) return [];
       const id = input.getAttribute("name")!.slice(4);
       const info = input.getAttribute("value") ?? "";
+      let kind: Column["kind"] = "words";
+      if (row.querySelector(`input[name="cl_${id}"]`)) kind = "code";
+      else if (info.startsWith("N")) kind = "number";
       return [{
         id,
         info,
         title: words(row.querySelector("td")),
-        kind: row.querySelector(`input[name="cl_${id}"]`)
-          ? "code"
-          : info.startsWith("N")
-          ? "number"
-          : "words",
+        kind,
       }];
     },
   );
@@ -369,8 +384,10 @@ export function peopleUrl(
       ? value.split("-").map((v) => v.trim())
       : [value];
     add(`nfo_${column.id}`, column.info);
-    // 0: with all of the words. 3: equals. 8: between.
-    add(`op_${column.id}`, column.kind === "words" ? 0 : high ? 8 : 3);
+    let operator = OP_EQUALS;
+    if (column.kind === "words") operator = OP_ALL_WORDS;
+    else if (high) operator = OP_BETWEEN;
+    add(`op_${column.id}`, operator);
     add(`txt_${column.id}`, low);
     if (column.kind === "number") add(`txt_${column.id}`, high ?? "");
   }
@@ -392,12 +409,13 @@ export function peopleOn(
   const total = count(
     /found\s+([\d,]+)\s+partial records?\b/i.exec(words(root))?.[1],
   );
-  if (total === null || missed.length > 0) {
+  if (total === null) {
     throw new Error(
-      total === null
-        ? `The databases showed no results page: ${words(root).slice(0, 200)}`
-        : `The databases ignored ${missed.join(", ")}`,
+      `The databases showed no results page: ${words(root).slice(0, 200)}`,
     );
+  }
+  if (missed.length > 0) {
+    throw new Error(`The databases ignored ${missed.join(", ")}`);
   }
   const table = root.querySelectorAll("table").find((t) =>
     t.querySelector('a[href*="rid="]')
@@ -560,8 +578,10 @@ export const behavior = {
               if (n > 1) await sleep(1500, context.signal);
               const next = await catalog(ask, {
                 q: args.text,
-                startDate: args.from && String(args.from) || undefined,
-                endDate: args.to && String(args.to) || undefined,
+                startDate: args.from !== undefined
+                  ? String(args.from)
+                  : undefined,
+                endDate: args.to !== undefined ? String(args.to) : undefined,
                 ancestorNaId: args.within,
                 availableOnline: args.online ? "true" : undefined,
                 limit: String(size),

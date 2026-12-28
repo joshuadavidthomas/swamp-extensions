@@ -127,24 +127,25 @@ const owner = (
 });
 
 Deno.test("only judges who all find it proven let a claim in", () => {
-  const cases: [string, string | undefined, string, boolean][] = [
-    ["proven", undefined, "draft", false],
-    ["proven proven", "proven", "signed_off", true],
-    ["probable probable", "probable", "ready", false],
-    ["proven probable", undefined, "draft", false],
-    ["proven probable proven", "proven", "ready", false],
-    ["proven probable probable", "probable", "ready", false],
-    ["proven reject probable", "probable", "ready", false],
-    ["proven reject proven", "proven", "ready", false],
-    ["reject probable reject", "reject", "draft", false],
-    ["reject reject", "reject", "draft", false],
+  const cases: [string[], string | undefined, string, boolean][] = [
+    [["proven"], undefined, "draft", false],
+    [["proven", "proven"], "proven", "signed_off", true],
+    [["probable", "probable"], "probable", "ready", false],
+    [["proven", "probable"], undefined, "draft", false],
+    [["proven", "probable", "proven"], "proven", "ready", false],
+    [["proven", "probable", "probable"], "probable", "ready", false],
+    [["proven", "reject", "probable"], "probable", "ready", false],
+    [["proven", "reject", "proven"], "proven", "ready", false],
+    [["reject", "probable", "reject"], "reject", "draft", false],
+    [["reject", "reject"], "reject", "draft", false],
   ];
   for (const [votes, outcome, status, admitted] of cases) {
-    const { heard, claim } = trial(votes.split(" "));
-    assertEquals(heard.ruling?.outcome, outcome, votes);
-    assertEquals(claim.status, status, votes);
-    assertEquals(heard.ruling?.admitted ?? false, admitted, votes);
-    assertEquals(heard.admission !== null, admitted, votes);
+    const label = votes.join(" ");
+    const { heard, claim } = trial(votes);
+    assertEquals(heard.ruling?.outcome, outcome, label);
+    assertEquals(claim.status, status, label);
+    assertEquals(heard.ruling?.admitted ?? false, admitted, label);
+    assertEquals(heard.admission !== null, admitted, label);
   }
 });
 

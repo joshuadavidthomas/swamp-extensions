@@ -186,8 +186,19 @@ test("the public version gives nobody living away", () => {
   const whole = `${json}${csv}`.toLowerCase();
   for (
     const secret of [
-      ..."robin secretto pat hushwell lee maybe".split(" "),
-      ..."tarrant eben not-on-file obituary unused census stone".split(" "),
+      "robin",
+      "secretto",
+      "pat",
+      "hushwell",
+      "lee",
+      "maybe",
+      "tarrant",
+      "eben",
+      "not-on-file",
+      "obituary",
+      "unused",
+      "census",
+      "stone",
       "mother of",
       "ask robin",
       "living",
@@ -351,7 +362,7 @@ test("a public copy names no living root, spouse or sibling, from any root", () 
         "cal-",
         "zed",
         "letters",
-        ...hughs ? ["osgood", "olive"] : ["quillfeather", "hugh", "tarn"],
+        ...(hughs ? ["osgood", "olive"] : ["quillfeather", "hugh", "tarn"]),
       ]
     ) {
       expect([root, secret, whole.includes(secret)])

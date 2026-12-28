@@ -214,7 +214,7 @@ test("children use the surest claim across aliases and never get ancestor number
 test("looping and converging draft lines show each descendant once", () => {
   const family = buildFamily(viewOf(
     "a",
-    "abcd".split("").map((id) => person(id)),
+    ["a", "b", "c", "d"].map((id) => person(id)),
     [
       link("a", "father", "a"),
       link("b", "father", "a"),

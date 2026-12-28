@@ -18,11 +18,9 @@ export const isSettled = (state: LinkState) =>
 export function linkNote(claim: ViewClaim): string {
   switch (claim.status) {
     case "signed_off":
-      return claim.confidence === "probable"
-        ? "approved as probable"
-        : claim.known
-        ? "known firsthand"
-        : "";
+      if (claim.confidence === "probable") return "approved as probable";
+      if (claim.known) return "known firsthand";
+      return "";
     case "ready":
       return "waiting for review";
     case "changed":
@@ -102,8 +100,10 @@ export function buildFamily(view: View, rootId = view.proband): Family {
     children.push(claim);
     byParent.set(id, children);
   }
-  const rank = (c: ViewClaim) =>
-    (c.kind === "mother" ? 10 : 0) + ORDER.indexOf(linkState(c));
+  const roleOrder = (c: ViewClaim) => (c.kind === "father" ? 0 : 1);
+  const compareParentClaims = (a: ViewClaim, b: ViewClaim) =>
+    roleOrder(a) - roleOrder(b) ||
+    ORDER.indexOf(linkState(a)) - ORDER.indexOf(linkState(b));
 
   const places = new Map<string, Place>();
   const whereIs = new Map<string, Place[]>();
@@ -138,7 +138,7 @@ export function buildFamily(view: View, rootId = view.proband): Family {
       line.add(p.person);
     }
     const claims = [...links.get(place.person) ?? []]
-      .sort((a, b) => rank(a) - rank(b));
+      .sort(compareParentClaims);
     const seen = new Set<string>();
     for (const via of claims) {
       const person = idOf(via.object!);
@@ -221,7 +221,8 @@ export function unlinked(family: Family, roots: string[]): ViewPerson[] {
   for (const { kind, subject, object, status } of family.claims.values()) {
     if (!object || status === "set_aside") continue;
     if (kind !== "father" && kind !== "mother" && kind !== "spouse") continue;
-    const [a, b] = [family.idOf(subject), family.idOf(object)];
+    const a = family.idOf(subject);
+    const b = family.idOf(object);
     next.set(a, [...next.get(a) ?? [], b]);
     next.set(b, [...next.get(b) ?? [], a]);
   }
@@ -248,7 +249,7 @@ export function lineBelow(family: Family, key: string): string[] {
   return line;
 }
 
-const ordinal = (n: number) => (n > 1 ? `${n}× ` : "");
+const greatPrefix = (n: number) => (n > 1 ? `${n}× ` : "");
 export function relationAt(place: Place): string {
   if (place.number !== null) return relationOf(place.number);
   const depth = place.generation - 1;
@@ -256,7 +257,14 @@ export function relationAt(place: Place): string {
   if (depth === 2) return "Grandchild";
   return depth === 3
     ? "Great-grandchild"
-    : `${ordinal(depth - 2)}great-grandchild`;
+    : `${greatPrefix(depth - 2)}great-grandchild`;
+}
+
+function ancestorWord(steps: number, last: "father" | "mother"): string {
+  if (steps === 1) return last;
+  const greats = steps - 2;
+  if (greats === 0) return `grand${last}`;
+  return `${greatPrefix(greats)}great-grand${last}`;
 }
 
 /** "Great-grandmother (father's mother's mother)". */
@@ -264,17 +272,31 @@ export function relationOf(number: string): string {
   const steps = BigInt(number).toString(2).slice(1);
   if (steps === "") return "Start of the tree";
   const last = steps.endsWith("1") ? "mother" : "father";
-  const greats = steps.length - 2;
-  const word = steps.length === 1
-    ? last
-    : greats === 0
-    ? `grand${last}`
-    : `${ordinal(greats)}great-grand${last}`;
+  const word = ancestorWord(steps.length, last);
   const path = [...steps].map((s) => s === "1" ? "mother" : "father");
   const named = word[0].toUpperCase() + word.slice(1);
   return path.length > 1 && path.length < 5
     ? `${named} (${path.join("'s ")})`
     : named;
+}
+
+function wordScore(
+  word: string,
+  name: string,
+  names: string,
+  facts: string,
+  story: string,
+): number {
+  if (name.split(/\s+/).some((w) => w.startsWith(word))) return 1;
+  if (names.includes(word)) return 2;
+  if (facts.includes(word)) return 4;
+  if (story.includes(word)) return 8;
+  return 0;
+}
+
+function compareNearness(a: number, b: number): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /** People matching every word, best first: names, then places, then stories. */
@@ -300,15 +322,7 @@ export function search(family: Family, text: string, most = 30): ViewPerson[] {
     const story = plain(person.story);
     let score = 0;
     for (const word of words) {
-      const found = name.split(/\s+/).some((w) => w.startsWith(word))
-        ? 1
-        : names.includes(word)
-        ? 2
-        : facts.includes(word)
-        ? 4
-        : story.includes(word)
-        ? 8
-        : 0;
+      const found = wordScore(word, name, names, facts, story);
       if (found === 0) {
         score = 0;
         break;
@@ -318,9 +332,10 @@ export function search(family: Family, text: string, most = 30): ViewPerson[] {
     if (score > 0) scored.push({ person, score });
   }
   const nearness = (p: ViewPerson) =>
-    family.whereIs.get(p.id)?.[0].generation ?? 1000;
+    family.whereIs.get(p.id)?.[0].generation ?? Infinity;
   return scored.sort((a, b) =>
-    a.score - b.score || nearness(a.person) - nearness(b.person) ||
+    a.score - b.score ||
+    compareNearness(nearness(a.person), nearness(b.person)) ||
     a.person.name.localeCompare(b.person.name)
   ).slice(0, most).map((s) => s.person);
 }

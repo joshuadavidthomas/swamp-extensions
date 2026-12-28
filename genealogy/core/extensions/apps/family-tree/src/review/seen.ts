@@ -1,14 +1,18 @@
-import type { ClaimDetail, RecordDetail } from "../data/stored.ts";
+import {
+  type ClaimDetail,
+  latestTimestamp,
+  type RecordDetail,
+} from "../data/stored.ts";
 
 /** When each thing on the page last changed. Matches `basisOf` in the extension. */
 export type Basis = Record<string, string>;
 
 const changedAt = (record: RecordDetail | undefined) =>
-  !record?.citation ? "" : [
+  !record?.citation ? "" : latestTimestamp([
     ...record.readings.map((r) => r.at),
-    record.settlement?.at ?? "",
-    record.dispute?.at ?? "",
-  ].sort().at(-1)!;
+    record.settlement?.at,
+    record.dispute?.at,
+  ]);
 
 /**
  * Worked out from what is being shown, never from the tree's summary, so that

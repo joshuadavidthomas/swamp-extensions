@@ -11,25 +11,13 @@ import {
   siteMethods,
   Year,
 } from "../../../../_shared/site.ts";
+import { STATES as US_STATES } from "../../../../_shared/states.ts";
 
-type StateCodes = Record<string, string>;
-
-// deno-fmt-ignore
-const STATES: StateCodes = {
-  alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca",
-  colorado: "co", connecticut: "ct", delaware: "de", "district of columbia": "dc",
-  florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il",
-  indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la",
-  maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi",
-  minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt",
-  nebraska: "ne", nevada: "nv", "new hampshire": "nh", "new jersey": "nj",
-  "new mexico": "nm", "new york": "ny", "north carolina": "nc",
-  "north dakota": "nd", ohio: "oh", oklahoma: "ok", oregon: "or",
-  pennsylvania: "pa", "rhode island": "ri", "south carolina": "sc",
-  "south dakota": "sd", tennessee: "tn", texas: "tx", utah: "ut",
-  vermont: "vt", virginia: "va", washington: "wa", "west virginia": "wv",
-  wisconsin: "wi", wyoming: "wy",
-};
+const STATES: Record<string, string> = Object.fromEntries(
+  Object.entries(US_STATES)
+    .filter(([code]) => code !== "PR")
+    .map(([code, name]) => [name.toLowerCase(), code.toLowerCase()]),
+);
 
 const Search = z.object({
   text: z.string().min(2).describe(
@@ -57,7 +45,8 @@ await page.waitForTimeout(1000);
 const count = () => page.evaluate(() => document.querySelectorAll("[class*=SearchResult_ArticleResult]").length);
 const deadline = Date.now() + 40000;
 let lost = 0;
-for (let n = await count(); n > 0 && n < ${limit} && lost < 2 && Date.now() < deadline; ) {
+let n = await count();
+while (n > 0 && n < ${limit} && lost < 2 && Date.now() < deadline) {
   // Pressed from inside the page: a mouse click can hang in a background tab.
   const pressed = await page.evaluate(() => {
     const more = [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Show more results");
@@ -76,9 +65,15 @@ for (let n = await count(); n > 0 && n < ${limit} && lost < 2 && Date.now() < de
 }
 return await page.evaluate(() => {
   const text = document.body.innerText;
-  const total = /^([\\d,]+) match(?:es)?$/m.exec(text);
+  const totalMatch = /^([\\d,]+) match(?:es)?$/m.exec(text);
+  let total = null;
+  if (totalMatch) {
+    total = Number(totalMatch[1].replaceAll(",", ""));
+  } else if (/No good matches/.test(text)) {
+    total = 0;
+  }
   return {
-    total: total ? Number(total[1].replaceAll(",", "")) : /No good matches/.test(text) ? 0 : null,
+    total,
     hits: [...document.querySelectorAll("[class*=SearchResult_ArticleResult]")].map((card) => {
       const id = /\\/image\\/(\\d+)/.exec(card.querySelector("a[href*='/image/']")?.getAttribute("href") ?? "")?.[1] ?? card.id;
       const spaces = (s) => (s ?? "").replace(/\\s+/g, " ").trim();

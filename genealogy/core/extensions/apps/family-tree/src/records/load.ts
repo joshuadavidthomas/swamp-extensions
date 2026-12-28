@@ -153,6 +153,7 @@ export class RowKeeper {
   #busy: Promise<void> | null = null;
   #again = false;
   #whole = false;
+  #stopped = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -162,14 +163,18 @@ export class RowKeeper {
 
   /** `whole` starts over, which is the only way to notice something deleted. */
   refresh(whole = false): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
     if (whole) this.#whole = true;
     this.#again = true;
-    this.#busy ??= this.#run().finally(() => this.#busy = null);
+    this.#busy ??= this.#run().finally(() => {
+      this.#busy = null;
+    });
     return this.#busy;
   }
 
   /** Soon, and once for everything that changes until then. */
   later(whole = false, ms = 1500) {
+    if (this.#stopped) return;
     if (whole) this.#whole = true;
     this.#timer ??= setTimeout(() => {
       this.#timer = null;
@@ -178,19 +183,23 @@ export class RowKeeper {
   }
 
   stop() {
+    this.#stopped = true;
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
   }
 
   async #run() {
-    while (this.#again) {
+    while (this.#again && !this.#stopped) {
       this.#again = false;
       const whole = this.#whole;
       this.#whole = false;
       try {
-        this.kept = await loadRows(this.client, whole ? null : this.kept);
+        const next = await loadRows(this.client, whole ? null : this.kept);
+        if (this.#stopped) return;
+        this.kept = next;
         this.onChange(this.kept, null);
       } catch (reason) {
+        if (this.#stopped) return;
         if (whole) this.#whole = true;
         this.onChange(
           this.kept,

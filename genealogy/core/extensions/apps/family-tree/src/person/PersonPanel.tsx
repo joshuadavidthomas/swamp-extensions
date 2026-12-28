@@ -46,6 +46,23 @@ type Props = Deciding & {
   onClose: () => void;
 };
 
+function keyEvents(events: Event[]): { key: string; event: Event }[] {
+  const seen = new Map<string, number>();
+  return events.map((event) => {
+    const base = [
+      event.type,
+      event.label ?? "",
+      event.date ?? "",
+      event.place ?? "",
+      event.note ?? "",
+      event.records.join(","),
+    ].join("\0");
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { key: n === 1 ? base : `${base}#${n}`, event };
+  });
+}
+
 export function PersonPanel(
   {
     view,
@@ -75,10 +92,16 @@ export function PersonPanel(
     () => byOwner(data?.data.results ?? []),
     [data],
   );
-  const profiles = ids.flatMap((id) => readProfile(saved.get(id) ?? []) ?? []);
-  const events = inOrder(profiles.flatMap((p) => p.events ?? []));
+  const profiles = ids.flatMap((id) => {
+    const profile = readProfile(saved.get(id) ?? []);
+    return profile ? [{ id, profile }] : [];
+  });
+  const events = inOrder(profiles.flatMap(({ profile }) => profile.events ?? []));
+  const keyedEvents = keyEvents(events);
   const checks = readTreeChecks([...saved.values()].flat());
-  const life = profiles.map((p) => p.story).filter(Boolean);
+  const life = profiles.flatMap(({ id, profile }) =>
+    profile.story ? [{ id, story: profile.story }] : []
+  );
   const told = useRequest("data.query", {
     predicate: storiesOf(ids),
     limit: 500,
@@ -121,8 +144,10 @@ export function PersonPanel(
 
   const places = family.whereIs.get(person) ?? [];
   const deadEnd = family.deadEnds.get(person);
-  const parentLinks = claims.filter((c) =>
-    (c.kind === "father" || c.kind === "mother") && c.status !== "set_aside"
+  const parentLinks = claims.filter((c): c is ViewClaim & { object: string } =>
+    (c.kind === "father" || c.kind === "mother") &&
+    c.status !== "set_aside" &&
+    Boolean(c.object)
   );
   const approve = (c: ViewClaim) => {
     const detail = details?.claims.get(c.claim);
@@ -217,7 +242,7 @@ export function PersonPanel(
                       key={c.claim}
                       family={family}
                       linkTo={linkTo}
-                      person={family.idOf(c.object!)}
+                      person={family.idOf(c.object)}
                       claim={c}
                       action={approve(c)}
                     />
@@ -299,11 +324,11 @@ export function PersonPanel(
         )}
         {!data && !error && <Skeleton className="mt-4 h-32" />}
 
-        {events.length > 0 && (
+        {keyedEvents.length > 0 && (
           <Section title="Events">
             <ul className="grid gap-2">
-              {events.map((event, i) => (
-                <EventView key={i} event={event} {...shared} />
+              {keyedEvents.map(({ key, event }) => (
+                <EventView key={key} event={event} {...shared} />
               ))}
             </ul>
           </Section>
@@ -311,8 +336,8 @@ export function PersonPanel(
 
         {life.length > 0 && (
           <Section title="Story">
-            {life.map((story, i) => (
-              <p key={i} className="leading-relaxed whitespace-pre-wrap">
+            {life.map(({ id, story }) => (
+              <p key={id} className="leading-relaxed whitespace-pre-wrap">
                 {story}
               </p>
             ))}
@@ -488,7 +513,7 @@ function EventView({ event, ...shared }: Shared & { event: Event }) {
       {event.participants.length > 0 && (
         <span className="block text-muted-foreground">
           With {event.participants.map((p, i) => (
-            <span key={i}>
+            <span key={`${p.person ?? p.nameRef ?? ""}-${p.role}-${i}`}>
               {i > 0 && "; "}
               {p.person
                 ? <Name family={family} linkTo={linkTo} person={p.person} />
@@ -542,6 +567,15 @@ function Name(
   );
 }
 
+function recordButtonLabel(
+  isOpen: boolean,
+  index: number,
+  total: number,
+): string {
+  if (isOpen) return "Hide the record";
+  return total > 1 ? `Record ${index + 1}` : "Record";
+}
+
 /** A button for each record something rests on, which opens it below. */
 function Records({ names, loaded, known, onScan }: Shared & { names: string[] }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -558,11 +592,7 @@ function Records({ names, loaded, known, onScan }: Shared & { names: string[] })
           className="mr-3 ml-1 cursor-pointer text-primary underline underline-offset-4"
           onClick={() => setOpen(open === name ? null : name)}
         >
-          {open === name
-            ? "Hide the record"
-            : names.length > 1
-            ? `Record ${i + 1}`
-            : "Record"}
+          {recordButtonLabel(open === name, i, names.length)}
         </button>
       ))}
       {open && (

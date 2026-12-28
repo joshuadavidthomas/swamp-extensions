@@ -100,7 +100,12 @@ export function inMemory(behaviors: Runs[]) {
           resources: find(`modelName == ${JSON.stringify(call.name)}`),
         };
       } catch (error) {
-        return { ok: false, error: { message: (error as Error).message } };
+        return {
+          ok: false,
+          error: {
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
       }
     },
   });

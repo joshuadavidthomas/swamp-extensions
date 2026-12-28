@@ -12,41 +12,46 @@ Deno.test("readers/antigravity declares its slash-scoped Swamp behavior type", (
 
 Deno.test("readers/antigravity rejects stray tool calls and outside-folder paths", () => {
   const folder = "/tmp/scan-xyz";
+  const call = (tool_name: string, parameters: Record<string, string>) => [{
+    step_update: {
+      step_type: "tool",
+      tool_name,
+      tool_info: { parameters },
+    },
+  }];
   assertEquals(
-    straying([
-      {
-        step_update: {
-          step_type: "tool",
-          tool_name: "read_file",
-          tool_info: { parameters: { Path: "/tmp/scan-xyz/page-1.png" } },
-        },
-      },
-    ], folder),
+    straying(call("read_file", { Path: "/tmp/scan-xyz/page-1.png" }), folder),
     null,
   );
   assertEquals(
-    straying([
-      {
-        step_update: {
-          step_type: "tool",
-          tool_name: "search_web",
-          tool_info: { parameters: { query: "who is this" } },
-        },
-      },
-    ], folder),
+    straying(call("search_web", { query: "who is this" }), folder),
     "search_web",
   );
   assertEquals(
-    straying([
-      {
-        step_update: {
-          step_type: "tool",
-          tool_name: "read_file",
-          tool_info: { parameters: { Path: "/etc/passwd" } },
-        },
-      },
-    ], folder),
+    straying(call("read_file", { Path: "/etc/passwd" }), folder),
     "read_file /etc/passwd",
+  );
+  assertEquals(
+    straying(call("read_file", { Path: "../secret.txt" }), folder),
+    "read_file ../secret.txt",
+  );
+  assertEquals(
+    straying(call("read_file", { Path: "sub/../../secret.txt" }), folder),
+    "read_file sub/../../secret.txt",
+  );
+  assertEquals(
+    straying(
+      call("read_file", { Path: "/tmp/scan-xyz/page-1.png" }),
+      `${folder}/`,
+    ),
+    null,
+  );
+  assertEquals(
+    straying(
+      call("read_file", { Path: "/tmp/scan-xyz-2/page-1.png" }),
+      `${folder}/`,
+    ),
+    "read_file /tmp/scan-xyz-2/page-1.png",
   );
 });
 

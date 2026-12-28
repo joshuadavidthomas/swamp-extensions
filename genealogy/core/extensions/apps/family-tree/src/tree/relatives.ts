@@ -18,7 +18,8 @@ export function spousesOf(family: Family, person: string): Spouse[] {
   const found = new Map<string, ViewClaim[]>();
   for (const c of family.claims.values()) {
     if (c.kind !== "spouse" || !c.object || !stands(c)) continue;
-    const [a, b] = [family.idOf(c.subject), family.idOf(c.object)];
+    const a = family.idOf(c.subject);
+    const b = family.idOf(c.object);
     if (a === b || a !== person && b !== person) continue;
     const other = a === person ? b : a;
     found.set(other, [...found.get(other) ?? [], c]);
@@ -44,21 +45,24 @@ export type Sibling = {
 export function siblingsOf(family: Family, person: string): Sibling[] {
   const links = new Map<string, ViewClaim[]>();
   // Two IDs that may turn out to be one person, by any chain of claims.
-  const next = new Map<string, string>();
-  const one = (id: string): string => {
-    const to = next.get(id);
-    return to === undefined ? id : one(to);
+  const canonical = new Map<string, string>();
+  const findRoot = (id: string): string => {
+    const to = canonical.get(id);
+    return to === undefined ? id : findRoot(to);
   };
   for (const c of family.claims.values()) {
     if (!c.object || !stands(c)) continue;
-    const [subject, object] = [family.idOf(c.subject), family.idOf(c.object)];
+    const subject = family.idOf(c.subject);
+    const object = family.idOf(c.object);
     if (c.kind === "father" || c.kind === "mother") {
       links.set(subject, [...links.get(subject) ?? [], c]);
-    } else if (c.kind === "same_person" && one(subject) !== one(object)) {
-      next.set(one(subject), one(object));
+    } else if (
+      c.kind === "same_person" && findRoot(subject) !== findRoot(object)
+    ) {
+      canonical.set(findRoot(subject), findRoot(object));
     }
   }
-  const maybeSame = (a: string, b: string) => one(a) === one(b);
+  const maybeSame = (a: string, b: string) => findRoot(a) === findRoot(b);
 
   const parentOf = (child: string, role: Role) => {
     const all = (links.get(child) ?? []).filter((c) => c.kind === role);

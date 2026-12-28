@@ -45,18 +45,28 @@ export async function checkNamed<G>(
   const unnamed = new Set(
     nameRefs.filter((n) => !names.has(n) && !nothing.has(n.split("#")[0])),
   );
-  const problems = [
-    nobody.size > 0 &&
-    `Nobody on file is called ${
-      list(nobody)
-    }. Draft them first, or correct the ID.`,
-    nothing.size > 0 &&
-    `No record on file is called ${
-      list(nothing)
-    }. Cite it first, or correct the name.`,
-    unnamed.size > 0 &&
-    `No record lists the name ${list(unnamed)}. List it first with list_names.`,
-  ].filter((p) => p !== false);
+  const problems: string[] = [];
+  if (nobody.size > 0) {
+    problems.push(
+      `Nobody on file is called ${
+        list(nobody)
+      }. Draft them first, or correct the ID.`,
+    );
+  }
+  if (nothing.size > 0) {
+    problems.push(
+      `No record on file is called ${
+        list(nothing)
+      }. Cite it first, or correct the name.`,
+    );
+  }
+  if (unnamed.size > 0) {
+    problems.push(
+      `No record lists the name ${
+        list(unnamed)
+      }. List it first with list_names.`,
+    );
+  }
   if (problems.length > 0) {
     throw new Error(`Nothing was saved. ${problems.join(" ")}`);
   }

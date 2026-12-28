@@ -131,6 +131,13 @@ const SetAsideArgs = z.object({
   reason: z.string().min(1),
 });
 
+function sameStatement(a: Statement, b: Statement): boolean {
+  return a.kind === b.kind &&
+    a.subject === b.subject &&
+    a.object === b.object &&
+    a.fact === b.fact;
+}
+
 /** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
 export const behavior = {
   type: "@josh/genealogy/claim",
@@ -272,9 +279,10 @@ export const behavior = {
       arguments: Propose,
       execute: async (args: z.infer<typeof Propose>, context: Context) => {
         const earlier = await context.readResource("proposal");
-        const same = (s: Statement) =>
-          JSON.stringify(Statement.parse(s)) === JSON.stringify(args.statement);
-        if (earlier && !same(earlier.statement as Statement)) {
+        if (
+          earlier &&
+          !sameStatement(Statement.parse(earlier.statement), args.statement)
+        ) {
           throw new Error(
             `${context.definition.name} already says something else. Start a new claim.`,
           );
@@ -289,8 +297,9 @@ export const behavior = {
               c.statement.subject === subject &&
               root(c.statement.object!) === root(object!)
             );
+            const detail = ruling?.case?.argument ?? ruling?.reason;
             throw new Error(
-              `Already ruled out in ${ruling?.name}: ${ruling?.case?.argument}`,
+              `Already ruled out in ${ruling?.name}: ${detail}`,
             );
           }
         }

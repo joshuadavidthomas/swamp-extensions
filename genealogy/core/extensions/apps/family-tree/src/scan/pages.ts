@@ -75,9 +75,14 @@ async function openPdf(data: Uint8Array): Promise<Opened> {
   };
 }
 
+const TIFF_IMAGE_WIDTH = "t256";
+const TIFF_IMAGE_LENGTH = "t257";
+
 async function openTiff(bytes: Uint8Array<ArrayBuffer>): Promise<Opened> {
   const { default: tiff } = await import("utif2");
-  const pages = tiff.decode(bytes.buffer).filter((p) => p.t256 && p.t257);
+  const pages = tiff.decode(bytes.buffer).filter((p) =>
+    p[TIFF_IMAGE_WIDTH] && p[TIFF_IMAGE_LENGTH]
+  );
   if (pages.length === 0) throw new Error("This TIFF has no pictures in it.");
   return {
     kind: "pages",

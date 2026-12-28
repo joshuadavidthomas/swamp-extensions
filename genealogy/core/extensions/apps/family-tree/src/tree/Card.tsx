@@ -125,7 +125,8 @@ export const Card = memo(function Card(
         if (!fold) return null;
         const { key, open, folded } = fold;
         const left = side === "children";
-        const Arrow = left === open ? ChevronRight : ChevronLeft;
+        const pointsRight = side === "children" ? open : !open;
+        const Arrow = pointsRight ? ChevronRight : ChevronLeft;
         return (
           <button
             key={side}

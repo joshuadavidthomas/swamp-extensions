@@ -4,6 +4,7 @@ import { readDate, siteDate } from "../../../../_shared/domain/dates.ts";
 import { StoredPlace } from "../../../../_shared/domain/places.ts";
 import {
   type Context,
+  JsonValueSchema,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -66,12 +67,12 @@ const GetPhoto = z.object({
 
 const Place = z.object({ asked: z.string(), id: z.string(), name: z.string() });
 /** An age may follow: "4 Jul 1899 (aged 72)". It stays in the words. */
-const DateOn = z.unknown().transform((said) => {
+const DateOn = JsonValueSchema.optional().transform((said) => {
   const parsed = z.string().safeParse(said);
   return parsed.success
     ? siteDate(parsed.data, parsed.data.replace(/ \(aged .*\)$/, ""))
     : readDate(said);
-}).optional();
+});
 const Memorial = z.object({
   id: z.string(),
   url: z.string(),
@@ -178,10 +179,48 @@ export const PHOTOS = `
 const photos = () => page.evaluate(() => {
   const found = new Map();
   let said = 0;
+  const marker = '{"__typename":"Photo","id":"';
+  const readObject = (text, start) => {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\\\") escaped = true;
+        else if (ch === '"') inString = false;
+      } else if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) return text.slice(start, i + 1);
+      }
+    }
+    return null;
+  };
   for (const { textContent } of document.scripts) {
-    for (const [json] of textContent.matchAll(/\\{"__typename":"Photo","id":"\\d+".*?"type":"[^"]*"/g)) {
-      const { id, path, caption, type } = JSON.parse(json + "}");
-      found.set(id, { id, path, caption: caption ?? "", type });
+    if (!textContent) continue;
+    let at = 0;
+    while ((at = textContent.indexOf(marker, at)) >= 0) {
+      const raw = readObject(textContent, at);
+      at += marker.length;
+      if (!raw) continue;
+      try {
+        const { id, path, caption, type } = JSON.parse(raw);
+        if (id && path && type) {
+          found.set(String(id), {
+            id: String(id),
+            path: String(path),
+            caption: caption ?? "",
+            type: String(type),
+          });
+        }
+      } catch {
+        // Ignore malformed inline script fragments.
+      }
     }
     for (const [, n] of textContent.matchAll(/photosCount'>([\\d,]+)</g)) {
       said = Math.max(said, Number(n.replaceAll(",", "")));
@@ -192,7 +231,9 @@ const photos = () => page.evaluate(() => {
 
 const memorialScript = (id: string) =>
   `${TEXT}${PHOTOS}
-await page.goto("${HOST}/memorial/${id}", { waitUntil: "domcontentloaded" });
+await page.goto(${
+    JSON.stringify(`${HOST}/memorial/${id}`)
+  }, { waitUntil: "domcontentloaded" });
 if (!await until(() => !!document.querySelector("#bio-name"))) return { memorial: null, text: await text() };
 const memorial = await page.evaluate(() => {
   const say = (selector) => (document.querySelector(selector)?.innerText ?? "").trim();
@@ -226,13 +267,17 @@ return {
 
 const photoScript = (memorial: string, photo: string) =>
   `${TEXT}${PHOTOS}
-await page.goto("${HOST}/memorial/${memorial}/-/photo", { waitUntil: "domcontentloaded" });
+await page.goto(${
+    JSON.stringify(`${HOST}/memorial/${memorial}/-/photo`)
+  }, { waitUntil: "domcontentloaded" });
 await until(() => /Memorial Photos|Add Photos/i.test(document.body.innerText));
 const title = await page.evaluate(() => document.title);
 const { list, said } = await photos();
-const wanted = list.find((p) => p.id === "${photo}");
+const wanted = list.find((p) => p.id === ${JSON.stringify(photo)});
 if (!wanted && said > list.length) {
-  throw new Error("The page gave only " + list.length + " of its " + said + " photos, and ${photo} isn't one of them. Save it by hand.");
+  throw new Error("The page gave only " + list.length + " of its " + said + " photos, and " + ${
+    JSON.stringify(photo)
+  } + " isn't one of them. Save it by hand.");
 }
 if (!wanted) return { loaded: false, title, text: await text() };
 // The page's own "View original" link, opened and then saved.
@@ -243,7 +288,9 @@ await page.evaluate((name) => {
   link.download = name;
   document.body.append(link);
   link.click();
-}, "findagrave-${memorial}-${photo}" + (/\\.(jpe?g|png)/i.exec(wanted.path)?.[0] ?? ".jpg"));
+}, ${
+    JSON.stringify(`findagrave-${memorial}-${photo}`)
+  } + (/\\.(jpe?g|png)/i.exec(wanted.path)?.[0] ?? ".jpg"));
 return {
   loaded: true,
   title: [title, wanted.type + " photo", wanted.caption].filter(Boolean).join(". "),
@@ -297,8 +344,9 @@ export function searchUrl(
       ? `${HOST}/cemetery/${args.cemetery}/memorial-search`
       : `${HOST}/memorial/search`,
   );
-  const add = (key: string, value?: string | number) =>
-    value !== undefined && url.searchParams.set(key, String(value));
+  const add = (key: string, value?: string | number) => {
+    if (value !== undefined) url.searchParams.set(key, String(value));
+  };
   add("firstname", args.first);
   add("lastname", args.last);
   add("locationId", locationId);

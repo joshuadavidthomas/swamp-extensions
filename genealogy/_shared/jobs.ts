@@ -3,11 +3,19 @@ import { OFFLINE } from "./browse.ts";
 import { readDate } from "./domain/dates.ts";
 import { readPlace } from "./domain/places.ts";
 import { Citation, MayBeAbout } from "./record_rules.ts";
-import type { JsonRecord, StoredRecord } from "./runtime.ts";
+import {
+  JsonObject,
+  type JsonRecord,
+  JsonValueSchema,
+  type StoredRecord,
+} from "./runtime.ts";
 import { BUILTIN_SITES, laneForJob, type SiteEntry } from "./site_registry.ts";
 
 /** As they were given. What can't be read is kept as words, and holds up nothing. */
-const Words = z.union([z.string(), z.looseObject({ raw: z.string() })]);
+const Words = z.union([
+  z.string(),
+  z.object({ raw: z.string() }).catchall(JsonValueSchema.optional()),
+]);
 /** Turn a finished download into a record. Leave out what we don't know. */
 export const FileAs = Citation.omit({ form: true }).extend({
   date: Words.transform(readDate).optional(),
@@ -28,7 +36,7 @@ export const Job = z.object({
   id: z.string(),
   site: z.string(),
   method: z.string(),
-  arguments: z.record(z.string(), z.unknown()),
+  arguments: JsonObject,
   questions: z.array(z.string()).default([]).describe("Who is waiting for it"),
   fileAs: FileAs.optional(),
   urgent: z.boolean(),
@@ -60,6 +68,19 @@ export const RunSummary = z.object({
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 
+function batchStatus(
+  attempted: number,
+  succeeded: number,
+  deferred: number,
+  failed: number,
+): RunSummary["status"] {
+  if (attempted === 0) return "idle";
+  if (failed === 0) {
+    return deferred > 0 && succeeded === 0 ? "deferred" : "ok";
+  }
+  return succeeded > 0 ? "partial" : "failed";
+}
+
 /** Classify one runner or reader batch into an observable summary. */
 export function summarizeBatch(counts: {
   attempted: number;
@@ -70,15 +91,7 @@ export function summarizeBatch(counts: {
   at: string;
 }): RunSummary {
   const { attempted, succeeded, deferred, failed } = counts;
-  const status: RunSummary["status"] = attempted === 0
-    ? "idle"
-    : failed === 0 && deferred > 0 && succeeded === 0
-    ? "deferred"
-    : failed === 0
-    ? "ok"
-    : succeeded > 0
-    ? "partial"
-    : "failed";
+  const status = batchStatus(attempted, succeeded, deferred, failed);
   return {
     status,
     attempted,
@@ -206,14 +219,13 @@ export function settle(
     if (isOffline(why)) return offline(main!.name);
     return again(why, main!.name);
   }
+  let note: string;
+  if (Array.isArray(hits)) note = `${status}: ${hits.length} of ${total} saved`;
+  else note = main ? "saved" : "already saved";
   return state({
     status: "done",
     tries: (before?.tries ?? 0) + 1,
-    note: Array.isArray(hits)
-      ? `${status}: ${hits.length} of ${total} saved`
-      : main
-      ? "saved"
-      : "already saved",
+    note,
     result: main?.name ?? null,
   });
 }
@@ -240,6 +252,8 @@ export function dueAt(
   return mine > siteHold ? mine : siteHold;
 }
 
+const flag = (value: boolean) => (value ? 1 : 0);
+
 /**
  * What to run now. What has failed least goes first, so one bad page can't use up
  * every turn after a pause. Then urgent, then first come, first served.
@@ -257,7 +271,7 @@ export function nextUp(
     return !finished(state) &&
       dueAt(job, state, holds, site) <= at.toISOString();
   }).sort((a, b) =>
-    tries(a) - tries(b) || Number(b.urgent) - Number(a.urgent) ||
+    tries(a) - tries(b) || flag(b.urgent) - flag(a.urgent) ||
     a.at.localeCompare(b.at) ||
     a.id.localeCompare(b.id)
   )[0] ?? null;

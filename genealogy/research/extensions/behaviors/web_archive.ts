@@ -55,7 +55,8 @@ function allowed(url: URL) {
 
 const Url = z.string().refine((s) => {
   try {
-    return !!publicUrl(s);
+    publicUrl(s);
+    return true;
   } catch {
     return false;
   }
@@ -191,13 +192,21 @@ const said = await page.evaluate(() => {
     .filter(([url]) => /^https?:/.test(url) && url.length < 500))]
     .map(([url, text]) => ({ url, text }));
   // Only so much can be handed back at once.
-  let room = 40000;
-  const kept = links.filter((l) => (room -= l.url.length + l.text.length + 24) > 0);
+  const PAGE_TEXT_LIMIT = 40000;
+  const PAGE_LINKS_BUDGET = 40000;
+  const LINK_ENTRY_OVERHEAD = 24;
+  let remaining = PAGE_LINKS_BUDGET;
+  const kept = [];
+  for (const link of links) {
+    remaining -= link.url.length + link.text.length + LINK_ENTRY_OVERHEAD;
+    if (remaining <= 0) break;
+    kept.push(link);
+  }
   return {
     title: document.title,
-    text: text.slice(0, 40000),
+    text: text.slice(0, PAGE_TEXT_LIMIT),
     links: kept,
-    cut: text.length > 40000 || kept.length < links.length,
+    cut: text.length > PAGE_TEXT_LIMIT || kept.length < links.length,
   };
 });
 return { address: page.url(), status: answer ? answer.status() : 200, said };`;
@@ -210,7 +219,12 @@ const got = await page.evaluate(async ([url, name]) => {
   const type = reply.headers.get("content-type") ?? "";
   const from = new URL(reply.url);
   const answer = { status: reply.status, from: from.host + from.pathname, type };
-  const kind = /pdf/.test(type) ? "pdf" : /png/.test(type) ? "png" : "jpg";
+  let kind = "jpg";
+  if (/pdf/.test(type)) {
+    kind = "pdf";
+  } else if (/png/.test(type)) {
+    kind = "png";
+  }
   const file = reply.ok && !/^text|html|json/.test(type) ? await reply.blob() : null;
   if (file) {
     const link = document.createElement("a");
@@ -276,10 +290,11 @@ export const behavior = {
       execute: async (args: z.infer<typeof LogSearch>, context: Context) => {
         const { url, text, place, from, to, collection, filters } = args;
         const site = new URL(url).host;
-        const fields = Object.fromEntries(
-          Object.entries({ ...filters, text, place, from, to, collection })
-            .filter(([, v]) => v !== undefined),
-        ) as SavedSearch["fields"];
+        const fields: SavedSearch["fields"] = { ...filters, text };
+        if (place !== undefined) fields.place = place;
+        if (from !== undefined) fields.from = from;
+        if (to !== undefined) fields.to = to;
+        if (collection !== undefined) fields.collection = collection;
         const name = await searchName({ site, ...fields });
         const stored = await context.readResource(name);
         const outcome = args.total === null
@@ -360,7 +375,10 @@ export const behavior = {
         if (raw && !refused && scanType(raw.bytes)) {
           throw new Error("That is a picture or PDF. Use download.");
         }
-        if (raw && !refused && !/html|text|json|xml|^$/.test(raw.type)) {
+        if (
+          raw && !refused && raw.type !== "" &&
+          !/html|text|json|xml/.test(raw.type)
+        ) {
           throw new Error(`${raw.url.host} sent ${raw.type}, not a page.`);
         }
         const said = raw

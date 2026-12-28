@@ -5,6 +5,7 @@ import {
   all,
   type Context,
   type Handle,
+  JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
   now,
@@ -84,6 +85,7 @@ export const Attempt = z.object({
 /** Type of a recorded reader attempt and backoff state. */
 export type Attempt = z.infer<typeof Attempt>;
 const MAX_TRIES = 3;
+const OUT_OF_USAGE_WAIT_MINUTES = 30;
 const MOST_PAGES = 72;
 /** A long file is read a part at a time, so no agent has to hold it all. */
 const PAGES_AT_ONCE = 12;
@@ -266,7 +268,7 @@ async function readScan(
     for (const part of parts) {
       const answer = await backend.ask({
         ...part,
-        schema: strict(z.toJSONSchema(Seen)),
+        schema: withoutSchemaKey(JsonObject.parse(z.toJSONSchema(Seen))),
       });
       if (answer.outOfUsage) throw new OutOfUsage(answer.output);
       if (!(answer.sealed ?? backend.sealed)) sealed = false;
@@ -290,7 +292,7 @@ async function handOut(
     const basis = readingBasisOf(data);
     const tasks = [];
     for (const part of await layOut(context, record, data, folder)) {
-      const schema = strict(z.toJSONSchema(Seen));
+      const schema = withoutSchemaKey(JsonObject.parse(z.toJSONSchema(Seen)));
       tasks.push(await writeTask(part.folder, part.prompt, schema));
     }
     return {
@@ -349,7 +351,7 @@ export function understand(output: string): z.infer<typeof Seen> {
 }
 
 /** Codex refuses a schema with extra keys such as $schema. */
-function strict({ $schema: _, ...schema }: JsonRecord) {
+function withoutSchemaKey({ $schema: _, ...schema }: JsonRecord) {
   return schema;
 }
 
@@ -512,13 +514,16 @@ export const behavior = {
         };
         const saveFailure = async (record: string, cause: unknown) => {
           context.signal.throwIfAborted();
-          const full = cause instanceof OutOfUsage;
-          const tries = ((await lastTry(record))?.tries ?? 0) + (full ? 0 : 1);
-          const wait = full ? 30 : backoffMinutes(tries);
+          const outOfUsage = cause instanceof OutOfUsage;
+          const tries = ((await lastTry(record))?.tries ?? 0) +
+            (outOfUsage ? 0 : 1);
+          const wait = outOfUsage
+            ? OUT_OF_USAGE_WAIT_MINUTES
+            : backoffMinutes(tries);
           const message = cause instanceof Error
             ? cause.message
             : String(cause);
-          if (full) {
+          if (outOfUsage) {
             counts.deferred++;
           } else {
             counts.failed++;
@@ -534,7 +539,7 @@ export const behavior = {
               at: now(),
             }),
           );
-          return full;
+          return outOfUsage;
         };
         const saveHandout = async (handout: Handout) => {
           handles.push(
@@ -621,9 +626,11 @@ export const behavior = {
         );
         const fresh = new Set<Handout>();
         let read = out.length;
-        const queue = new Set(
-          args.records ?? worthReading(jobs, cited, records),
-        ).values();
+        const pending = [
+          ...new Set(args.records ?? worthReading(jobs, cited, records)),
+        ];
+        // Concurrent worker slots pull the next record from this shared list.
+        const takeNext = () => pending.shift();
         let stopped = false;
         const canStartRecord = async (
           record: string,
@@ -662,8 +669,10 @@ export const behavior = {
           }
         };
         const readOn = async (slot: number) => {
-          for (const record of queue) {
+          while (true) {
             if (stopped || read >= args.most) return;
+            const record = takeNext();
+            if (record === undefined) return;
             const data = records.get(record) ?? [];
             if (!await canStartRecord(record, data)) continue;
             if (stopped || read >= args.most) return;

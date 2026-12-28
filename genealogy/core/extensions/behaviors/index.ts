@@ -6,7 +6,7 @@ import { couldBeSameName, nameWords } from "../../../_shared/names.ts";
 import {
   all,
   type Context,
-  type JsonRecord,
+  type JsonValue,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -85,12 +85,20 @@ const About = z.object({
 });
 
 const ENSLAVED = /\b(enslaved|slave|freed(man|woman|person)?)\b/i;
-const ENSLAVER = /\b(enslaver|slave ?(holder|owner|trader)|enslaved by)\b/i;
+const SLAVE_HOLDER = /slave ?(holder|owner|trader)/i;
+const ENSLAVER = /\benslaver\b/i;
+const isEnslaver = (role: string) =>
+  ENSLAVER.test(role) || SLAVE_HOLDER.test(role);
 const isEnslaved = (role: string) =>
-  ENSLAVED.test(role) && !/slave ?(holder|owner|trader)/i.test(role);
+  ENSLAVED.test(role) && !SLAVE_HOLDER.test(role);
 const HOLDER = /\b(testator|owner|seller|grantor|mortgagor|decedent)\b/i;
 
-const text = (value: JsonRecord[string]) => String(value ?? "");
+const text = (value: JsonValue | undefined) => String(value ?? "");
+function heldByFrom(stated: string, byRole: string): "stated" | "role" | "" {
+  if (stated) return "stated";
+  if (byRole) return "role";
+  return "";
+}
 /** Never list anyone living, whatever else the record says. */
 const namesIn = (file: File, record: string) =>
   all(file.recordData.get(record), "name").filter((n) => !n.living)
@@ -111,7 +119,7 @@ export function enslavedPeople(file: File, at: string): Enslaved {
     const people = names.filter((n) => isEnslaved(text(n.role)));
     if (people.length === 0) return [];
     const others = names.filter((n) => !isEnslaved(text(n.role)));
-    const enslavers = others.filter((n) => ENSLAVER.test(text(n.role)));
+    const enslavers = others.filter((n) => isEnslaver(text(n.role)));
     const likely = enslavers.length > 0
       ? enslavers
       : others.filter((n) => HOLDER.test(text(n.role)));
@@ -134,11 +142,7 @@ export function enslavedPeople(file: File, at: string): Enslaved {
           name: text(n.name),
           details: text(n.details),
           heldBy: stated || byRole,
-          heldByFrom: stated
-            ? "stated" as const
-            : byRole
-            ? "role" as const
-            : "" as const,
+          heldByFrom: heldByFrom(stated, byRole),
         };
       }),
     }];
@@ -155,8 +159,8 @@ const cell = (value: string) =>
 const table = (head: string[], rows: string[][]) =>
   [head, head.map(() => "---"), ...rows.map((r) => r.map(cell))]
     .map((r) => `| ${r.join(" | ")} |`);
-const count = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
+const count = (n: number, singular: string, many: string) =>
+  `${n} ${n === 1 ? singular : many}`;
 
 /** Render the enslaved-people index as a Markdown page. */
 export function enslavedPage(index: Enslaved): string {
@@ -200,6 +204,16 @@ function countyOf(place: string): string | null {
 }
 
 const distinct = <T>(items: T[]) => [...new Set(items)];
+const variantsOf = (value: JsonValue | undefined): string[] =>
+  Array.isArray(value) ? value.map(String) : [];
+
+function formatYearSpan(dates: string[]): string {
+  const years = dates.flatMap((d) => /\d{4}/.exec(d) ?? []);
+  if (years.length === 0) return "";
+  const first = years.reduce((min, y) => (y < min ? y : min));
+  const last = years.reduce((max, y) => (y > max ? y : max));
+  return first === last ? first : `${first} to ${last}`;
+}
 
 /** Build the cross-record index of shared witnesses, neighbors, surnames, and counties. */
 export function sharedNames(
@@ -223,14 +237,14 @@ export function sharedNames(
   );
   const ours = [...file.people.values()].flatMap((data) => {
     const p = one(data, "profile");
-    return p ? [p.name, ...(p.variants ?? []) as string[]].map(text) : [];
+    return p ? [text(p.name), ...variantsOf(p.variants)] : [];
   });
 
   // A transcript and its original are one record, however often it is copied.
-  const original = (record: string, line: string[] = []): string => {
+  const original = (record: string, visited: string[] = []): string => {
     const from = one(file.recordData.get(record), "citation")?.copyOf;
-    return from && !line.includes(record)
-      ? original(String(from), [...line, record])
+    return from && !visited.includes(record)
+      ? original(String(from), [...visited, record])
       : record;
   };
   const documents = (seen: { record: string }[]) =>
@@ -242,7 +256,8 @@ export function sharedNames(
     const citation = one(data, "citation");
     for (const n of namesIn(file, record)) {
       if (isEnslaved(text(n.role))) continue;
-      const [id, name] = [text(n.id), text(n.name)];
+      const id = text(n.id);
+      const name = text(n.name);
       const sounds = !notOurs.has(id) &&
         ours.some((o) => couldBeSameName(o, name));
       if (tied.has(id) || sounds) {
@@ -262,13 +277,17 @@ export function sharedNames(
   }
   seen.sort(byDate);
 
-  const theirs = about === null ? null : new Set([
-    ...[...tied].filter(([, person]) => person === root(about))
-      .map(([id]) => original(id.split("#")[0])),
-    ...open.filter(({ statement: s }) =>
-      [s.subject, s.object ?? ""].some((id) => root(id) === root(about))
-    ).flatMap((c) => c.evidence.map((e) => original(e.record))),
-  ]);
+  const recordsForPerson = (person: string): Set<string> => {
+    const target = root(person);
+    return new Set([
+      ...[...tied].filter(([, owner]) => owner === target)
+        .map(([id]) => original(id.split("#")[0])),
+      ...open.filter(({ statement: s }) =>
+        [s.subject, s.object ?? ""].some((id) => root(id) === target)
+      ).flatMap((c) => c.evidence.map((e) => original(e.record))),
+    ]);
+  };
+  const theirs = about === null ? null : recordsForPerson(about);
   const shared = (group: Seen[]) => {
     const found = documents(group);
     return found.length > 1 &&
@@ -281,20 +300,20 @@ export function sharedNames(
   const longestFirst = seen.toSorted((a, b) =>
     nameWords(b.name).length - nameWords(a.name).length
   );
-  for (const one of longestFirst) {
+  for (const entry of longestFirst) {
     const fits = groups.filter((g) =>
-      g.every((other) => couldBeSameName(other.name, one.name))
+      g.every((other) => couldBeSameName(other.name, entry.name))
     );
-    if (fits.length === 0) groups.push([one]);
-    for (const g of fits) g.push(one);
+    if (fits.length === 0) groups.push([entry]);
+    for (const g of fits) g.push(entry);
   }
 
   const ourWords = new Set(ours.flatMap((name) => nameWords(name).slice(-1)));
   const written = seen.map((s) => nameWords(s.name)).filter((w) =>
     w.length > 1
   );
-  const times = (word: string, at: number) =>
-    written.filter((w) => w.at(at) === word).length;
+  const times = (word: string, index: number) =>
+    written.filter((w) => w.at(index) === word).length;
   // A census writes the surname first, so a last word may be a first name.
   // A surname comes last more often than it comes first.
   const surnames = distinct(written.map((w) => w.at(-1)!)).filter((s) =>
@@ -317,14 +336,17 @@ export function sharedNames(
     about,
     people: groups.filter(shared).map((group) => {
       const sorted = group.toSorted(byDate);
-      const years = sorted.flatMap((s) => /\d{4}/.exec(s.date) ?? []).sort();
-      const at = (county: string) =>
+      const inCounty = (county: string) =>
         sorted.filter((s) => countyOf(s.place) === county);
+      const counties = distinct(
+        sorted.map((s) => countyOf(s.place)).filter((c): c is string =>
+          c !== null
+        ),
+      ).filter((c) => documents(inCounty(c)).length > 1);
       return {
         names: distinct(sorted.map((s) => s.name)),
-        counties: distinct(sorted.flatMap((s) => countyOf(s.place) ?? []))
-          .filter((c) => documents(at(c)).length > 1),
-        years: distinct([years[0], years.at(-1)]).filter(Boolean).join(" to "),
+        counties,
+        years: formatYearSpan(sorted.map((s) => s.date)),
         seen: sorted,
       };
     }).sort(most),

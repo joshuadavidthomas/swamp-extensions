@@ -123,7 +123,8 @@ const file = (said: boolean): File => {
 };
 
 Deno.test("who a record may be about changes no claim, trial or tree", () => {
-  const [before, after] = [file(false), file(true)];
+  const before = file(false);
+  const after = file(true);
   assertEquals(after.claims, before.claims);
   assertEquals(after.claims[0].status, "signed_off");
   assertEquals(after.records, before.records);
@@ -162,7 +163,8 @@ Deno.test("nor what a judge or the owner is given to read", () => {
 });
 
 Deno.test("nor what gets read, and nobody is sent to read one because of it", () => {
-  const [before, after] = [records(false), records(true)];
+  const before = records(false);
+  const after = records(true);
   const waiting = (all: typeof before) => worthReading([], ["will"], all);
   assertEquals(waiting(after), waiting(before));
   assertEquals(waiting(after), ["will", "waiting"]);

@@ -2,12 +2,14 @@
 import { z } from "npm:zod@4";
 import {
   type Context,
+  JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
   sha256,
 } from "../../../_shared/runtime.ts";
+import { jsonEqual } from "../../../_shared/domain/upgrade.ts";
 import {
   combine,
   current,
@@ -32,7 +34,7 @@ const Add = z.object({
       "Configured site name (e.g. familysearch, fold3, web-archive, or a custom site)",
     ),
     method: z.string().describe("e.g. search or download"),
-    arguments: z.record(z.string(), z.unknown()).describe(
+    arguments: JsonObject.describe(
       "What that site's method takes",
     ),
     urgent: z.boolean().default(false).describe("Goes ahead of the others"),
@@ -64,7 +66,7 @@ const Board = z.object({
     id: z.string(),
     site: z.string(),
     method: z.string(),
-    arguments: z.record(z.string(), z.unknown()),
+    arguments: JsonObject,
     status: z.string(),
     tries: z.number(),
     notBefore: z.string().nullable(),
@@ -163,7 +165,7 @@ export const behavior = {
           const job = before
             ? combine(asked, before, jobs.has(id) || waiting(before))
             : asked;
-          if (JSON.stringify(job) !== JSON.stringify(board.get(id))) {
+          if (!jsonEqual(job, board.get(id))) {
             jobs.set(id, job);
           }
         }

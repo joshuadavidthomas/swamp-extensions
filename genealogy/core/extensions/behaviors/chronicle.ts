@@ -14,16 +14,18 @@ import {
   slug,
 } from "../../../_shared/runtime.ts";
 
+const StoryKind = z.enum([
+  "biography",
+  "anecdote",
+  "military",
+  "oral_history",
+  "poem",
+  "profile",
+]);
+
 const Story = z.object({
   title: z.string().min(1),
-  kind: z.enum([
-    "biography",
-    "anecdote",
-    "military",
-    "oral_history",
-    "poem",
-    "profile",
-  ]),
+  kind: StoryKind,
   date: StoredDate.optional().describe(
     "When it happened, not when it was told",
   ),
@@ -45,14 +47,7 @@ const Write = z.object({
     "Its short name, such as the-flood. Made from the title when left out",
   ),
   title: z.string().min(1).optional(),
-  kind: z.enum([
-    "biography",
-    "anecdote",
-    "military",
-    "oral_history",
-    "poem",
-    "profile",
-  ]).optional(),
+  kind: StoryKind.optional(),
   date: DateInput.optional(),
   place: PlaceInput.optional(),
   people: z.array(PersonId).optional().describe(
@@ -112,7 +107,7 @@ async function refuseToShareTheLiving(context: Context, story: Story) {
     (story.people.includes(modelName) ||
       mention(words, [
         String(p.name ?? ""),
-        ...(p.variants ?? []) as string[],
+        ...(Array.isArray(p.variants) ? p.variants.map(String) : []),
       ]))
   );
   if (living.length > 0) {

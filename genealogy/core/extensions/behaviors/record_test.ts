@@ -97,27 +97,31 @@ function fake(
 
 Deno.test("a working copy never replaces the scan it came from", async () => {
   const dir = await Deno.makeTempDir();
-  await Deno.mkdir(`${dir}/cropped`);
-  await Deno.writeFile(`${dir}/page.jpg`, bytes(1));
-  await Deno.writeFile(`${dir}/cropped/page.jpg`, bytes(2));
-  await Deno.writeTextFile(`${dir}/error.jpg`, "<!DOCTYPE HTML>");
-  const { attach, stored, files } = fake();
-  await attach({ path: `${dir}/page.jpg` });
-  await attach({ path: `${dir}/cropped/page.jpg`, workingCopy: "cropped" });
-  assertEquals(files.get("scan-page.jpg"), bytes(1));
-  assertEquals(files.get("working-scan-page.jpg"), bytes(2));
-  assertEquals([...stored.keys()], ["info-page.jpg", "working-page.jpg"]);
-  // Nor does another scan that happens to share its name.
-  await assertRejects(
-    () => attach({ path: `${dir}/cropped/page.jpg` }),
-    Error,
-    "already stored",
-  );
-  await assertRejects(
-    () => attach({ path: `${dir}/error.jpg` }),
-    Error,
-    "not a picture",
-  );
+  try {
+    await Deno.mkdir(`${dir}/cropped`);
+    await Deno.writeFile(`${dir}/page.jpg`, bytes(1));
+    await Deno.writeFile(`${dir}/cropped/page.jpg`, bytes(2));
+    await Deno.writeTextFile(`${dir}/error.jpg`, "<!DOCTYPE HTML>");
+    const { attach, stored, files } = fake();
+    await attach({ path: `${dir}/page.jpg` });
+    await attach({ path: `${dir}/cropped/page.jpg`, workingCopy: "cropped" });
+    assertEquals(files.get("scan-page.jpg"), bytes(1));
+    assertEquals(files.get("working-scan-page.jpg"), bytes(2));
+    assertEquals([...stored.keys()], ["info-page.jpg", "working-page.jpg"]);
+    // Nor does another scan that happens to share its name.
+    await assertRejects(
+      () => attach({ path: `${dir}/cropped/page.jpg` }),
+      Error,
+      "already stored",
+    );
+    await assertRejects(
+      () => attach({ path: `${dir}/error.jpg` }),
+      Error,
+      "not a picture",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("a download is filed from Swamp's copy, not the Downloads folder", async () => {

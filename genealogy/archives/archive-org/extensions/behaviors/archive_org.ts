@@ -89,7 +89,9 @@ export const behavior = {
             total: response.numFound,
             hits: response.docs.map((d) => ({
               id: d.identifier,
-              title: [d.title ?? d.identifier].flat().join("; "),
+              title: Array.isArray(d.title)
+                ? d.title.join("; ")
+                : (d.title ?? d.identifier),
               url: `https://archive.org/details/${d.identifier}`,
               preview: String(d.year ?? ""),
               date: readDate(String(d.year ?? "")),

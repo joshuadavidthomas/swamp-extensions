@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import type { JsonRecord } from "../runtime.ts";
+import { type JsonValue, JsonValueSchema } from "../runtime.ts";
 import { STATES } from "../states.ts";
 import { filled, rawOf } from "./raw.ts";
 
@@ -27,8 +27,27 @@ const US = "United States";
 const COUNTRIES = new Map(
   [
     US,
-    ..."Austria Bavaria Belgium Canada Denmark England France Germany Ireland Italy Mexico Netherlands Norway Poland Prussia Russia Scotland Spain Sweden Switzerland Wales"
-      .split(" "),
+    "Austria",
+    "Bavaria",
+    "Belgium",
+    "Canada",
+    "Denmark",
+    "England",
+    "France",
+    "Germany",
+    "Ireland",
+    "Italy",
+    "Mexico",
+    "Netherlands",
+    "Norway",
+    "Poland",
+    "Prussia",
+    "Russia",
+    "Scotland",
+    "Spain",
+    "Sweden",
+    "Switzerland",
+    "Wales",
   ].map((name) => [name.toLowerCase(), name]),
 );
 for (const other of ["usa", "u.s.a.", "united states of america"]) {
@@ -51,7 +70,7 @@ export function parsePlace(raw: string): Place | null {
     : undefined;
   const counties = parts.flatMap((p) => {
     const m = COUNTY.exec(p);
-    return m ? [m[2] === "Co." ? `${m[1]} County` : p] : [];
+    return m ? [m[2].toLowerCase() === "co." ? `${m[1]} County` : p] : [];
   });
   return filled({
     raw,
@@ -65,7 +84,7 @@ export function parsePlace(raw: string): Place | null {
 }
 
 /** Whatever is saved, or whatever a site said. Never fails. */
-export function readPlace(stored: JsonRecord[string]): Place | undefined {
+export function readPlace(stored: JsonValue | undefined): Place | undefined {
   const given = Place.safeParse(stored);
   if (given.success) return filled(given.data);
   const raw = rawOf(stored);
@@ -73,7 +92,7 @@ export function readPlace(stored: JsonRecord[string]): Place | undefined {
 }
 
 /** For reading what is saved, and for what our sites bring in. */
-export const StoredPlace = z.unknown().transform(readPlace);
+export const StoredPlace = JsonValueSchema.optional().transform(readPlace);
 
 /** For what a person or an agent writes. */
 export const PlaceInput = z.union([z.string(), Place]).transform(

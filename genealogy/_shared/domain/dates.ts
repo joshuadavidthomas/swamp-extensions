@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import type { JsonRecord } from "../runtime.ts";
+import { type JsonValue, JsonValueSchema } from "../runtime.ts";
 import { filled, rawOf } from "./raw.ts";
 
 /** As much of a date as is known: a year, a month in it, or a day. */
@@ -32,16 +32,35 @@ export const GenealogyDate = z.object({
 });
 export type GenealogyDate = z.infer<typeof GenealogyDate>;
 
-const MONTHS =
-  "january february march april may june july august september october november december"
-    .split(" ");
-const monthOf = (word: string) =>
-  word.length < 3
-    ? undefined
-    : MONTHS.findIndex((m) => m.startsWith(word)) + 1 || undefined;
+const MONTHS = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+] as const;
+
+function monthOf(word: string): number | undefined {
+  if (word.length < 3) return undefined;
+  const index = MONTHS.findIndex((m) => m.startsWith(word));
+  return index >= 0 ? index + 1 : undefined;
+}
+
 const pad = (n: number, to = 2) => String(n).padStart(to, "0");
-const sortOf = ({ year, month, day }: Part) =>
-  [pad(year, 4), ...[month, day].flatMap((n) => n ? pad(n) : [])].join("-");
+
+function sortOf({ year, month, day }: Part): string {
+  const parts = [pad(year, 4)];
+  if (month) parts.push(pad(month));
+  if (day) parts.push(pad(day));
+  return parts.join("-");
+}
 
 /** Whether the calendar has it. No 31 June, and no day without its month. */
 function isReal({ year, month, day }: Part): boolean {
@@ -81,17 +100,20 @@ function readPart(text: string): Part | null {
 function readPair(first: string, last: string): [Part, Part] | null {
   const end = readPart(last);
   if (!end) return null;
+  const direct = readPart(first);
+  if (direct) return [direct, end];
   const words = last.split(" ");
-  const start = [
-    first,
-    ...words.map((_, i) => `${first} ${words.slice(i + 1).join(" ")}`),
-  ].map(readPart).find((p) => p);
-  return start ? [start, end] : null;
+  for (let i = 1; i < words.length; i++) {
+    const start = readPart(`${first} ${words.slice(i).join(" ")}`);
+    if (start) return [start, end];
+  }
+  return null;
 }
 
 /** Backwards only if it is so as far as both of them say. */
 function inOrder(start: Part, end: Part): boolean {
-  const [a, b] = [sortOf(start), sortOf(end)];
+  const a = sortOf(start);
+  const b = sortOf(end);
   const known = Math.min(a.length, b.length);
   return a.slice(0, known) <= b.slice(0, known);
 }
@@ -153,7 +175,8 @@ function check(given: GenealogyDate): GenealogyDate | null {
   if (kind === "phrase") return start || end ? null : phrase(raw, sort);
   const two = kind === "between" || kind === "from_to";
   if (!start || !isReal(start) || (end && !isReal(end))) return null;
-  if (end ? !two || !inOrder(start, end) : kind === "between") return null;
+  if (end && (!two || !inOrder(start, end))) return null;
+  if (!end && kind === "between") return null;
   return filled({ raw, kind, start, end, sort: sortOf(start) });
 }
 
@@ -162,7 +185,7 @@ function check(given: GenealogyDate): GenealogyDate | null {
  * come back as a phrase. Undefined when there is nothing.
  */
 export function readDate(
-  stored: JsonRecord[string],
+  stored: JsonValue | undefined,
 ): GenealogyDate | undefined {
   const given = GenealogyDate.safeParse(stored);
   if (given.success) return check(given.data) ?? phrase(given.data.raw);
@@ -180,7 +203,7 @@ export const siteDate = (
 };
 
 /** For reading what is saved, and for what our sites bring in. */
-export const StoredDate = z.unknown().transform(readDate);
+export const StoredDate = JsonValueSchema.optional().transform(readDate);
 
 /** For what a person or an agent writes. Words that aren't a date are refused. */
 export const DateInput = z.union([z.string(), GenealogyDate]).transform(
@@ -218,7 +241,7 @@ export function sameDate(a?: GenealogyDate, b?: GenealogyDate): boolean {
   if (!a || !b) return a === b;
   if (a.raw === b.raw) return true;
   const said = ({ kind, start, end }: GenealogyDate) =>
-    [kind, start && sortOf(start), end && sortOf(end)].join();
+    [kind, start ? sortOf(start) : "", end ? sortOf(end) : ""].join("|");
   return a.kind !== "phrase" && said(a) === said(b) && by(a) === by(b);
 }
 
@@ -235,7 +258,8 @@ export function toGedcomDate(
     [day, month && MONTHS[month - 1].slice(0, 3).toUpperCase(), year]
       .filter(Boolean).join(" ");
   const { raw, kind } = date;
-  const [start, end] = [date.start, date.end].map((p) => p ? say(p) : "");
+  const start = date.start ? say(date.start) : "";
+  const end = date.end ? say(date.end) : "";
   const words = {
     exact: start,
     about: `ABT ${start}`,
@@ -245,7 +269,7 @@ export function toGedcomDate(
     from_to: end ? `FROM ${start} TO ${end}` : `FROM ${start}`,
     phrase: "",
   } satisfies Record<GenealogyDate["kind"], string>;
-  return kind === "exact" && parseDate(raw)
+  return kind === "exact" && parseDate(raw)?.kind === "exact"
     ? { date: words.exact }
     : { date: words[kind], phrase: raw };
 }

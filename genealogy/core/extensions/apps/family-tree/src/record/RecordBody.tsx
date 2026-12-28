@@ -111,6 +111,14 @@ export function RecordBody(
   );
 }
 
+function scanLabel(scan: Scan, index: number, several: boolean): string {
+  if (/\.mp3$/i.test(scan.data)) {
+    return scan.copy ? "Recording, one part" : "Recording";
+  }
+  if (scan.copy) return "Working copy";
+  return several ? `Scan ${index + 1}` : "Scan";
+}
+
 /** Each scan is fetched only when its button is pressed. */
 export function ScanButtons(
   { record, title, scans, onScan }: Omit<Showing, "at"> & {
@@ -118,31 +126,26 @@ export function ScanButtons(
   },
 ) {
   const several = scans.filter((s) => !s.copy).length > 1;
-  const label = (scan: Scan, at: number) =>
-    /\.mp3$/i.test(scan.data)
-      ? scan.copy ? "Recording, one part" : "Recording"
-      : scan.copy
-      ? "Working copy"
-      : several
-      ? `Scan ${at + 1}`
-      : "Scan";
   return (
     <div className="flex flex-wrap gap-2">
-      {scans.map((scan, at) => (
-        <Button
-          key={scan.data}
-          variant="outline"
-          size="sm"
-          aria-label={`${label(scan, at)} of ${title}, ${sizeText(scan.bytes)}`}
-          onClick={() => onScan({ record, title, scans, at })}
-        >
-          <ScanText aria-hidden />
-          {label(scan, at)}
-          <span className="font-normal text-muted-foreground">
-            {sizeText(scan.bytes)}
-          </span>
-        </Button>
-      ))}
+      {scans.map((scan, at) => {
+        const label = scanLabel(scan, at, several);
+        return (
+          <Button
+            key={scan.data}
+            variant="outline"
+            size="sm"
+            aria-label={`${label} of ${title}, ${sizeText(scan.bytes)}`}
+            onClick={() => onScan({ record, title, scans, at })}
+          >
+            <ScanText aria-hidden />
+            {label}
+            <span className="font-normal text-muted-foreground">
+              {sizeText(scan.bytes)}
+            </span>
+          </Button>
+        );
+      })}
     </div>
   );
 }

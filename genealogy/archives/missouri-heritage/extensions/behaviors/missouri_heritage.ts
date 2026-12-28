@@ -389,10 +389,15 @@ async function pictureOf(ask: Ask, id: string, signal: AbortSignal) {
   if (collection === "deaths") {
     return `${FILES}/deathcerts/${a.slice(0, 4)}/${a}.PDF`;
   }
-  const pictures = collection === "land"
-    ? await landImages(ask, a)
-    : (await openRecord(ask, id, signal)).pictures.map((p) => p.url);
-  const url = pictures[collection === "land" ? Number(n) - 1 : 0];
+  let pictures: string[];
+  let index = 0;
+  if (collection === "land") {
+    pictures = await landImages(ask, a);
+    index = Number(n) - 1;
+  } else {
+    pictures = (await openRecord(ask, id, signal)).pictures.map((p) => p.url);
+  }
+  const url = pictures[index];
   if (!url) {
     throw new Error(`${id} has no such picture. It has ${pictures.length}.`);
   }

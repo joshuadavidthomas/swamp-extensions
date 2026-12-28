@@ -10,10 +10,21 @@ import {
   shortHash,
 } from "../../../../_shared/reader_backends.ts";
 
+const MAX_AGENT_NAME_LENGTH = 64;
+const SUFFIX = "-agent";
+const HASH_LENGTH = 6;
+const MAX_PLAIN_NAME_LENGTH = MAX_AGENT_NAME_LENGTH - SUFFIX.length;
+const MAX_HASHED_PREFIX_LENGTH = MAX_AGENT_NAME_LENGTH - SUFFIX.length -
+  HASH_LENGTH - 1;
+
 /** Derive a <= 64-char @swamp/agent-runner instance name without truncating away distinctiveness. */
 export function agentNameFor(definitionName: string): string {
-  if (definitionName.length <= 58) return `${definitionName}-agent`;
-  return `${definitionName.slice(0, 51)}-${shortHash(definitionName)}-agent`;
+  if (definitionName.length <= MAX_PLAIN_NAME_LENGTH) {
+    return `${definitionName}${SUFFIX}`;
+  }
+  return `${definitionName.slice(0, MAX_HASHED_PREFIX_LENGTH)}-${
+    shortHash(definitionName)
+  }${SUFFIX}`;
 }
 
 /** Tools that could show Claude more than the scan images, or act on anything. */

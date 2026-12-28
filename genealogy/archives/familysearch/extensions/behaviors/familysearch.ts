@@ -2,7 +2,8 @@ import { z } from "npm:zod@4";
 import { browse } from "../../../../_shared/browse.ts";
 import {
   type Context,
-  type JsonRecord,
+  type JsonValue,
+  JsonValueSchema,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -144,7 +145,13 @@ function recordEvent(events: string, wanted: Records["eventType"]) {
   return { date: match?.[1], place: match?.[2]?.trim() || undefined };
 }
 
-function recordResults(found: JsonRecord[string], args: Records) {
+const hitTitle = (names: string[]) => {
+  const first = names[0];
+  const last = names.at(-1);
+  return last && last !== first ? `${first} — ${last}` : first;
+};
+
+function recordResults(found: JsonValue | undefined, args: Records) {
   const { path, text, rows } = Results.parse(found);
   // Signed-out visitors can see a convincing table of 1950 census results.
   if (
@@ -163,10 +170,9 @@ function recordResults(found: JsonRecord[string], args: Records) {
     const names = cells[0]?.split(/\n+/).map((s) => s.trim()).filter(Boolean);
     if (!id || !names?.length || seen.has(id)) return [];
     seen.add(id);
-    const title = [...new Set([names[0], names.at(-1)])].join(" — ");
     return [{
       id,
-      title,
+      title: hitTitle(names),
       url: `https://www.familysearch.org/ark:/61903/${id}`,
       preview: cells.join(" · ").replace(/\s+/g, " ").slice(0, 1000),
       ...recordEvent(cells[1] ?? "", args.eventType),
@@ -177,7 +183,7 @@ function recordResults(found: JsonRecord[string], args: Records) {
   }
   // Missing rows or an unrecognised layout must never cache a false negative.
   return {
-    total: hits.length && total ? total : null,
+    total: hits.length > 0 && total !== null ? total : null,
     hits,
     text: text.slice(0, 1000),
   };
@@ -254,9 +260,10 @@ const words = async (not = "") => {
     await page.screenshot();
     const found = await page.evaluate(() => {
       const all = document.body.innerText;
-      const at = all.indexOf("LEARN MORE");
+      const marker = "LEARN MORE";
+      const at = all.indexOf(marker);
       if (at < 0) return "";
-      return all.slice(at + 10).replace(/Show Translation|Feedback/g, "").trim();
+      return all.slice(at + marker.length).replace(/Show Translation|Feedback/g, "").trim();
     });
     if (found && found !== not) return found;
     await page.waitForTimeout(400);
@@ -429,7 +436,9 @@ export const behavior = {
           url,
           async () =>
             recordResults(
-              await browse(recordsScript(url.href), context.signal),
+              JsonValueSchema.optional().parse(
+                await browse(recordsScript(url.href), context.signal),
+              ),
               args,
             ),
         );

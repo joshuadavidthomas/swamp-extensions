@@ -183,30 +183,30 @@ function asking(others: number, settings: Data) {
         );
       }
       const at = "2026-01-01T00:00:00Z";
-      return Promise.resolve(
-        q.includes('"job"')
-          ? [item("queue", "job", {
-            id: "1",
-            site: "fold3",
-            method: "search",
-            arguments: { text: "x" },
-            questions: ["who"],
-            urgent: false,
-            by: "a",
-            at,
-          })]
-          : q.includes('"state"')
-          ? [item("runner-fold3", "state", {
-            job: "1",
-            status: "done",
-            tries: 1,
-            notBefore: null,
-            note: "2 of 2 saved",
-            result: null,
-            at,
-          })]
-          : [],
-      );
+      if (q.includes('"job"')) {
+        return Promise.resolve([item("queue", "job", {
+          id: "1",
+          site: "fold3",
+          method: "search",
+          arguments: { text: "x" },
+          questions: ["who"],
+          urgent: false,
+          by: "a",
+          at,
+        })]);
+      }
+      if (q.includes('"state"')) {
+        return Promise.resolve([item("runner-fold3", "state", {
+          job: "1",
+          status: "done",
+          tries: 1,
+          notBefore: null,
+          note: "2 of 2 saved",
+          result: null,
+          at,
+        })]);
+      }
+      return Promise.resolve([]);
     },
     runModel: () => {
       throw new Error("question must not call back into desk");
@@ -609,17 +609,18 @@ async function handedOut(
       dataRepository: {
         getContent: () => Promise.resolve(new Uint8Array([1])),
       },
-      readModelData: (name) =>
-        Promise.resolve(
-          name === "desk"
-            ? [
-              item("desk", "desk", { mainThread }),
-              item("desk", "settings", { notifier: { kind: "t3code" } }),
-            ]
-            : name === "reader-1"
-            ? [item("reader-1", "handout", handout)]
-            : [],
-        ),
+      readModelData: (name) => {
+        if (name === "desk") {
+          return Promise.resolve([
+            item("desk", "desk", { mainThread }),
+            item("desk", "settings", { notifier: { kind: "t3code" } }),
+          ]);
+        }
+        if (name === "reader-1") {
+          return Promise.resolve([item("reader-1", "handout", handout)]);
+        }
+        return Promise.resolve([]);
+      },
       writeResource: (spec, name, data) => {
         if (spec === "handout") handout = data;
         if (spec !== "run") saved.push({ spec, ...data });
@@ -649,7 +650,14 @@ async function handedOut(
       moveTo: (thread) => mainThread = thread,
     });
   } finally {
-    await Deno.remove(folder, { recursive: true }).catch(() => {});
+    await removeDirIfPresent(folder);
+  }
+}
+async function removeDirIfPresent(path: string) {
+  try {
+    await Deno.remove(path, { recursive: true });
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
   }
 }
 const answer = JSON.stringify({
@@ -753,17 +761,13 @@ Deno.test("an agent that never answers counts as a try, and the next scan takes 
       await run();
       assertEquals(await exists(folder), false);
       assertEquals(
-        saved.map((s) => [
-          s.spec,
-          s.record,
-          s.closed === undefined
-            ? "none"
-            : s.closed === null
-            ? "open"
-            : z.string().safeParse(s.closed).success
-            ? "closed"
-            : "other",
-        ]),
+        saved.map((s) => {
+          let state = "other";
+          if (s.closed === undefined) state = "none";
+          else if (s.closed === null) state = "open";
+          else if (z.string().safeParse(s.closed).success) state = "closed";
+          return [s.spec, s.record, state];
+        }),
         [
           ["attempt", "will", "none"],
           ["handout", "will", "closed"],
@@ -1119,7 +1123,8 @@ Deno.test("a Fold3 file is known by the title of its page", () => {
 Deno.test("a reader reads several scans side by side, each once, and no more than asked", async () => {
   const names = ["a", "b", "c", "d", "e"];
   const failed: string[] = [];
-  let [now, most] = [0, 0];
+  let now = 0;
+  let most = 0;
   const context = mockContextWith(
     reader.globalArguments.parse({
       pass: 1,

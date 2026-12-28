@@ -84,3 +84,16 @@ test("a list that can't be read keeps what it had and says why", async () => {
   await keeper.refresh();
   expect(seen).toEqual([[null, expect.stringContaining("no capability")]]);
 });
+
+test("stopping a keeper drops in-flight updates", async () => {
+  const { client } = await open(() => [[row("a", "2026-01-01T00:00:00.000Z")]]);
+  let calls = 0;
+  const keeper = new RowKeeper(client, () => {
+    calls++;
+  });
+  const pending = keeper.refresh();
+  keeper.stop();
+  await pending;
+  expect(calls).toBe(0);
+  expect(keeper.kept).toBeNull();
+});

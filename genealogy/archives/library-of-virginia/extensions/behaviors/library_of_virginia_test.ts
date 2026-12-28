@@ -22,20 +22,17 @@ const sample = (name: string) =>
   Deno.readTextFileSync(new URL(`./testdata/${name}.txt`, import.meta.url));
 Deno.test("Virginia: chancery causes are searched, opened and saved from", async () => {
   await trying(
-    (url, form) =>
-      url.pathname.endsWith(".pdf") ? { type: "application/pdf", body: PDF } : {
-        body: sample(
-          url.pathname.includes("case_images")
-            ? "va-images"
-            : url.pathname.includes("case_detail")
-            ? "va-case"
-            : form?.get("surname1") === "Nobody"
-            ? "va-none"
-            : form
-            ? "va-causes"
-            : "va-form",
-        ),
-      },
+    (url, form) => {
+      if (url.pathname.endsWith(".pdf")) {
+        return { type: "application/pdf", body: PDF };
+      }
+      let fixture = "va-form";
+      if (url.pathname.includes("case_images")) fixture = "va-images";
+      else if (url.pathname.includes("case_detail")) fixture = "va-case";
+      else if (form?.get("surname1") === "Nobody") fixture = "va-none";
+      else if (form) fixture = "va-causes";
+      return { body: sample(fixture) };
+    },
     async ({ context, saved, files, names }) => {
       const { search_chancery, open_case, download } = virginia.methods;
       const look = (over = {}) =>

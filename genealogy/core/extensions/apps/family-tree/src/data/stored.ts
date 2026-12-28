@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** The part of a `DataRecord` this app reads. */
 export type Stored = {
   name: string;
@@ -15,16 +17,39 @@ export type JsonValue =
   | { readonly [key: string]: JsonValue };
 export type JsonRecord = { readonly [key: string]: JsonValue };
 
+const ObjectSchema = z.looseObject({});
+const StringSchema = z.string();
+const NumberSchema = z.number();
+
 export const isRecord = (value: JsonValue): value is JsonRecord =>
-  value !== null && value !== undefined && Object(value) === value &&
-  !Array.isArray(value);
+  ObjectSchema.safeParse(value).success;
 
 export const isString = (value: JsonValue): value is string =>
-  value !== null && value !== undefined && Object(value) !== value &&
-  value.constructor === String;
+  StringSchema.safeParse(value).success;
 
 const isNumber = (value: JsonValue): value is number =>
-  Number.isFinite(value);
+  NumberSchema.safeParse(value).success;
+
+export function latestTimestamp(
+  values: readonly (string | undefined)[],
+): string {
+  let latest = "";
+  for (const value of values) {
+    if (value && value > latest) latest = value;
+  }
+  return latest;
+}
+
+export function earliestTimestamp(
+  values: readonly (string | undefined)[],
+): string | undefined {
+  let earliest: string | undefined;
+  for (const value of values) {
+    if (!value) continue;
+    if (earliest === undefined || value < earliest) earliest = value;
+  }
+  return earliest;
+}
 
 export type Participant = { person?: string; nameRef?: string; role: string };
 /** As the app shows it, whether it was saved in the old shape or the new. */
@@ -177,11 +202,12 @@ export type RecordDetail = {
   people: { id: string; name: string; role: string; details?: string }[];
 };
 
+const hasObjectContent = (d: Stored): boolean =>
+  ObjectSchema.safeParse(d.content).success;
+
 const all = <T>(data: Stored[], spec: string) =>
-  data.filter((d) =>
-    d.specName === spec && d.content !== null &&
-    Object(d.content) === d.content
-  ).map((d) => d.content as T);
+  data.filter((d) => d.specName === spec && hasObjectContent(d))
+    .map((d) => d.content as T);
 const one = <T>(data: Stored[], spec: string): T | null =>
   all<T>(data, spec)[0] ?? null;
 
@@ -226,13 +252,16 @@ function readDate(stored: JsonValue): Pick<Event, "date" | "sort" | "years"> {
 
 export function readEvent(stored: JsonValue): Event {
   const e = isRecord(stored) ? stored : undefined;
+  const recordSet = new Set(texts(e?.records));
+  const singleRecord = text(e?.record);
+  if (singleRecord) recordSet.add(singleRecord);
   return {
     type: text(e?.type) ?? "event",
     label: text(e?.label),
     ...readDate(e?.date),
     place: rawOf(e?.place),
     note: text(e?.note),
-    records: [...new Set([...texts(e?.records), ...texts([e?.record])])],
+    records: [...recordSet],
     participants: Array.isArray(e?.participants)
       ? e.participants as Participant[]
       : [],
@@ -241,9 +270,12 @@ export function readEvent(stored: JsonValue): Event {
 
 /** Earliest first. What has no date goes last. */
 export const inOrder = <T extends { sort?: string }>(items: T[]): T[] =>
-  [...items].sort((a, b) =>
-    (a.sort ?? "9999").localeCompare(b.sort ?? "9999")
-  );
+  [...items].sort((a, b) => {
+    if (a.sort && b.sort) return a.sort.localeCompare(b.sort);
+    if (a.sort) return -1;
+    if (b.sort) return 1;
+    return 0;
+  });
 
 function profileStatus(profile: JsonRecord): "living" | "deceased" {
   if (profile.status === "deceased") return "deceased";
@@ -271,10 +303,8 @@ export function readProfile(data: Stored[]): Profile | null {
 
 export const readStories = (data: Stored[]): Story[] =>
   inOrder(
-    data.filter((d) =>
-      d.specName === "story" && d.content !== null &&
-      Object(d.content) === d.content
-    ).map((d): Story => {
+    data.filter((d) => d.specName === "story" && hasObjectContent(d))
+      .map((d): Story => {
       const s = d.content as JsonRecord;
       const { date, sort } = readDate(s.date);
       return {
@@ -307,10 +337,8 @@ export const readTreeChecks = (data: Stored[]) =>
 
 /** Each with whose it is and its own name, by site and then by person. */
 export const readCorrections = (data: Stored[]) =>
-  data.filter((d) =>
-    d.specName === "correction" && d.content !== null &&
-    Object(d.content) === d.content
-  ).map((d) => ({
+  data.filter((d) => d.specName === "correction" && hasObjectContent(d))
+    .map((d) => ({
     ...d.content as Correction,
     person: d.modelName,
     name: d.name,
@@ -360,8 +388,10 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
   const citation = readCitation(data);
   const dispute = one<RecordDetail["dispute"] & object>(data, "dispute");
   const pages = all<JsonRecord>(data, "scanInfo");
-  const since = [dispute?.at, ...pages.filter((p) => p.read !== false)
-    .map((p) => p.at)].map((at) => String(at ?? "")).sort().at(-1)!;
+  const since = latestTimestamp([
+    dispute?.at,
+    ...pages.filter((p) => p.read !== false).map((p) => text(p.at)),
+  ]);
   const basis = currentBasisOf(pages, citation, dispute);
   const scans = (spec: string, prefix: string, copy: boolean) =>
     all<JsonRecord>(data, spec).map((s): Scan => ({
@@ -375,8 +405,9 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
     r.at > since && (!r.basis || basisMatches(r.basis, basis))
   );
   const rawSettlement = one<Settlement>(data, "settlement");
+  const readingsStillCurrent = allReadings.length === 0 || readings.length > 0;
   const settlement = rawSettlement && (!since || rawSettlement.at > since) &&
-      !(allReadings.length > 0 && readings.length === 0)
+      readingsStillCurrent
     ? rawSettlement
     : null;
   return {

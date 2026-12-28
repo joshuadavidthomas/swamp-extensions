@@ -26,6 +26,7 @@ const DENY = [
   "write_file(*)",
 ];
 const LOOKING = ["read_file", "view_file", "list_dir", "find_by_name"];
+const MAX_ERROR_TAIL_CHARS = 500;
 
 const Event = z.object({
   event: z.string().optional(),
@@ -54,23 +55,31 @@ function eventsIn(printed: string): Event[] {
   });
 }
 
+// A Mac's temporary folder goes by two names, with and without /private.
+const plain = (path: string) =>
+  path.replace(/^\/private(?=\/|$)/, "").replace(/\/+$/, "");
+
+function isOutsideFolder(value: string, root: string): boolean {
+  if (value.split(/[\\/]/).includes("..")) return true;
+  if (value === "~" || value.startsWith("~/")) return true;
+  if (!value.startsWith("/")) return false;
+  const normalized = plain(value);
+  return normalized !== root && !normalized.startsWith(`${root}/`);
+}
+
 /** The first thing the agent did besides looking in its folder, if anything. */
 export function straying(events: Event[], folder: string): string | null {
+  const root = plain(folder);
   for (const { step_update: step } of events) {
     if (step?.step_type !== "tool") continue;
     const tool = step.tool_name ?? "a tool without a name";
     if (!LOOKING.includes(tool)) return tool;
-    const paths = Object.values(step.tool_info?.parameters ?? {})
+    const values = Object.values(step.tool_info?.parameters ?? {})
       .flatMap((v) => {
         const text = z.string().safeParse(v);
-        return text.success && text.data.startsWith("/") ? [text.data] : [];
+        return text.success ? [text.data] : [];
       });
-    // A Mac's temporary folder goes by two names, with and without /private.
-    const plain = (path: string) => path.replace(/^\/private\//, "/");
-    const outside = paths.find((path) =>
-      path.split("/").includes("..") ||
-      !`${plain(path)}/`.startsWith(`${plain(folder)}/`)
-    );
+    const outside = values.find((value) => isOutsideFolder(value, root));
     if (outside) return `${tool} ${outside}`;
   }
   return null;
@@ -83,7 +92,9 @@ async function findAntigravity(binary?: string): Promise<string> {
   const isFile = (path: string) =>
     Deno.stat(path).then((s) => s.isFile, () => false);
   for (const folder of (Deno.env.get("PATH") ?? "").split(":")) {
-    if (folder && await isFile(join(folder, "agy"))) return join(folder, "agy");
+    if (!folder) continue;
+    const candidate = join(folder, "agy");
+    if (await isFile(candidate)) return candidate;
   }
   throw new Error(
     "Install Antigravity's `agy` CLI on PATH or set GENEALOGY_AGY_BIN / binary.",
@@ -150,7 +161,7 @@ export async function askAntigravity(
       const text = z.string().safeParse(part);
       return text.success ? text.data : JSON.stringify(part);
     })
-    .join(": ").slice(-500) || "Antigravity said nothing.";
+    .join(": ").slice(-MAX_ERROR_TAIL_CHARS) || "Antigravity said nothing.";
   if (OUT_OF_USAGE.test(said) || await isEmpty(command, signal)) {
     return { output: said, outOfUsage: true };
   }

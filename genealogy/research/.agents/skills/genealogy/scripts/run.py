@@ -33,7 +33,9 @@ BUSY = re.compile(
 
 def documents(text):
     """Swamp may print notices around its answer. Return every JSON object."""
-    found, decoder, at = [], json.JSONDecoder(), 0
+    found = []
+    decoder = json.JSONDecoder()
+    at = 0
     while (at := text.find("{", at)) >= 0:
         try:
             value, at = decoder.raw_decode(text, at)
@@ -43,13 +45,25 @@ def documents(text):
     return found
 
 
+def recent_timestamps(text, now):
+    recent = []
+    for token in text.split():
+        try:
+            timestamp = float(token)
+        except ValueError:
+            continue
+        if now - 60 < timestamp <= now:
+            recent.append(timestamp)
+    return recent
+
+
 def wait_for_a_turn():
     with open(Path(tempfile.gettempdir()) / "genealogy-calls", "a+") as shared:
         while True:
             fcntl.flock(shared, fcntl.LOCK_EX)
             shared.seek(0)
             now = time.time()
-            recent = [t for t in map(float, shared.read().split()) if now - 60 < t <= now]
+            recent = recent_timestamps(shared.read(), now)
             if len(recent) < CALLS_A_MINUTE:
                 shared.seek(0)
                 shared.truncate()
@@ -57,7 +71,7 @@ def wait_for_a_turn():
                 shared.flush()
                 return
             fcntl.flock(shared, fcntl.LOCK_UN)
-            time.sleep(recent[0] + 60 - now + 0.1)
+            time.sleep(max(0.1, recent[0] + 60 - now + 0.1))
 
 
 def main():
@@ -79,17 +93,28 @@ def main():
     )
     model_type = kind if kind.startswith("@") else f"@josh/genealogy/{kind}"
     command = [
-        "swamp", "behavior", "run", model_type, method, name,
-        "--input", given, "--literal-inputs", "--skip-reports", "--json",
-        *(["--server", server[1]] if server else []),
+        "swamp",
+        "behavior",
+        "run",
+        model_type,
+        method,
+        name,
+        "--input",
+        given,
+        "--literal-inputs",
+        "--skip-reports",
+        "--json",
     ]
-    for wait in [*WAITS, None]:
+    if server:
+        command.extend(["--server", server[1]])
+
+    for attempt in range(len(WAITS) + 1):
         wait_for_a_turn()
         done = subprocess.run(command, cwd=repo, capture_output=True, text=True)
         said = done.stdout + done.stderr
-        if done.returncode == 0 or wait is None or not BUSY.search(said):
+        if done.returncode == 0 or attempt == len(WAITS) or not BUSY.search(said):
             break
-        time.sleep(wait)
+        time.sleep(WAITS[attempt])
 
     answers = documents(done.stdout) + documents(done.stderr)
     if done.returncode != 0:
@@ -102,4 +127,5 @@ def main():
     ))
 
 
-main()
+if __name__ == "__main__":
+    main()

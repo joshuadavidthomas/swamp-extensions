@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { all, type JsonRecord, one } from "./runtime.ts";
+import { all, type JsonValue, one } from "./runtime.ts";
 import { Confidence, confidenceOf, Kind } from "./claim_rules.ts";
 import {
   canKnowFirsthand,
@@ -101,12 +101,21 @@ const MOST_REASONS = 4;
 function shorten(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= SHORT) return flat;
-  return `${flat.slice(0, flat.lastIndexOf(" ", SHORT) + 1 || SHORT).trim()}…`;
+  const cut = flat.lastIndexOf(" ", SHORT);
+  return `${flat.slice(0, cut >= 0 ? cut : SHORT).trim()}…`;
 }
 
 /** Swamp stores what it was given, so an old record may have no flag at all. */
-const shareable = (value: JsonRecord[string]): boolean | null =>
-  value === "shareable" ? true : value === "private" ? false : null;
+function shareable(value: JsonValue | undefined): boolean | null {
+  switch (value) {
+    case "shareable":
+      return true;
+    case "private":
+      return false;
+    default:
+      return null;
+  }
+}
 
 export function buildView(
   file: File,
@@ -140,7 +149,11 @@ export function buildView(
         status: personStatus(profile),
         born: first("birth", "baptism"),
         died: first("death", "burial"),
-        places: [...new Set(events.flatMap((e) => e.place?.raw ?? []))],
+        places: [
+          ...new Set(
+            events.flatMap((e) => (e.place?.raw ? [e.place.raw] : [])),
+          ),
+        ],
         story: shorten(String(profile?.story ?? "")),
         records: [...new Set(events.flatMap((e) => e.records))],
       };

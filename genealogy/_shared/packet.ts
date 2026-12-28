@@ -10,7 +10,13 @@ import {
   currentSettlement,
 } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
-import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
+import {
+  all,
+  type JsonRecord,
+  type JsonValue,
+  one,
+  type StoredRecord,
+} from "./runtime.ts";
 import { BUILTIN_PLACES } from "./site_registry.ts";
 
 export type Around = {
@@ -70,24 +76,32 @@ export function uncited(file: File, claim: Claim) {
     const listed = all(data, "name").map((n) => `${n.name} (${n.role})`);
     const read = currentSettlement(data)?.text ??
       currentReadings(data).map((r) => r.text).join("\n");
-    const places = [listed.join("; "), title, note, String(read)];
+    const fields = [
+      { field: "names", rank: 0, text: listed.join("; ") },
+      { field: "title", rank: 1, text: title },
+      { field: "note", rank: 2, text: note },
+      { field: "reading", rank: 3, text: String(read) },
+    ] as const;
     const found = people.map((names) =>
-      places.flatMap((text, i) => {
+      fields.flatMap(({ field, rank, text }) => {
         const words = mention(text, names);
-        return words ? [{ place: i, words }] : [];
+        return words ? [{ field, rank, words }] : [];
       })[0]
     );
     const hits = found.filter((f) => f !== undefined);
     if (hits.length === 0) return [];
     const said = [
-      ...new Set(hits.filter((h) => h.place !== 1).map((h) => h.words)),
+      ...new Set(hits.filter((h) => h.field !== "title").map((h) => h.words)),
     ].join(" / ");
-    const order = -10 * hits.length + Math.min(...hits.map((h) => h.place));
-    return [{ record, title, form, said, order }];
-  }).sort((a, b) => a.order - b.order);
+    const matches = hits.length;
+    const bestRank = Math.min(...hits.map((h) => h.rank));
+    return [{ record, title, form, said, matches, bestRank }];
+  })
+    .sort((a, b) => b.matches - a.matches || a.bestRank - b.bestRank)
+    .map(({ record, title, form, said }) => ({ record, title, form, said }));
 }
 
-const line = (text: JsonRecord[string]) =>
+const line = (text: JsonValue | undefined) =>
   String(text ?? "").replace(/\s+/g, " ").trim();
 const some = (items: string[], none = "None.", left = "") =>
   items.length === 0 ? none : [
@@ -320,12 +334,12 @@ function renderQuestionSection(
   const q = one(data, "question");
   const promise = (l: JsonRecord) =>
     Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
+  const closedLast = (a: JsonRecord, b: JsonRecord) =>
+    (a.outcome ? 1 : 0) - (b.outcome ? 1 : 0);
   const leads = all(data, "lead").sort((a, b) =>
-    Number(!!a.outcome) - Number(!!b.outcome) || promise(a) - promise(b)
+    closedLast(a, b) || promise(a) - promise(b)
   );
-  const toGet = all(data, "toGet").sort((a, b) =>
-    Number(!!a.outcome) - Number(!!b.outcome)
-  );
+  const toGet = all(data, "toGet").sort(closedLast);
   return [
     `### Question \`${question}\`: ${q?.asks} (${q?.status})`,
     q?.note ? line(q.note) : "",
@@ -398,10 +412,11 @@ export function packet(
     ),
     "Other claims about them:",
     some(
-      others.toSorted((a, b) => Number(rival(b)) - Number(rival(a))).map((c) =>
-        `${rival(c) ? "**Rival.** " : ""}\`${c.name}\` (${c.status}): ${
-          describe(file, c.statement)
-        }`
+      others.toSorted((a, b) => boolFlag(rival(b)) - boolFlag(rival(a))).map(
+        (c) =>
+          `${rival(c) ? "**Rival.** " : ""}\`${c.name}\` (${c.status}): ${
+            describe(file, c.statement)
+          }`,
       ),
     ),
     ...renderSearchSection(file, people, searched, places),
@@ -410,6 +425,8 @@ export function packet(
     ),
   ].filter(Boolean).join("\n\n") + "\n";
 }
+
+const boolFlag = (value: boolean) => (value ? 1 : 0);
 
 const quote = (text: string) =>
   text.trim().split("\n").map((l) => `> ${l}`).join("\n");

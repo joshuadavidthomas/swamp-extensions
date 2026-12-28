@@ -3,6 +3,27 @@ import type { Context, StoredRecord } from "./runtime.ts";
 import { SavedSearch } from "./saved_search.ts";
 import { resolveSites } from "./site_registry.ts";
 
+const SOUNDEX_DIGITS = new Map<string, string>([
+  ["B", "1"],
+  ["F", "1"],
+  ["P", "1"],
+  ["V", "1"],
+  ["C", "2"],
+  ["G", "2"],
+  ["J", "2"],
+  ["K", "2"],
+  ["Q", "2"],
+  ["S", "2"],
+  ["X", "2"],
+  ["Z", "2"],
+  ["D", "3"],
+  ["T", "3"],
+  ["L", "4"],
+  ["M", "5"],
+  ["N", "5"],
+  ["R", "6"],
+]);
+
 /**
  * Soundex, the code census indexes use for names that sound alike. It ignores
  * vowels and doubled letters, so old spellings of a name usually share one.
@@ -10,17 +31,13 @@ import { resolveSites } from "./site_registry.ts";
 export function soundex(word: string): string {
   const letters = word.toUpperCase().normalize("NFKD").replace(/[^A-Z]/g, "");
   if (!letters) return "";
-  const code = (c: string) =>
-    ["", "BFPV", "CGJKQSXZ", "DT", "L", "MN", "R"].findIndex((g) =>
-      g.includes(c)
-    );
   let out = letters[0];
-  let last = code(letters[0]);
+  let last = SOUNDEX_DIGITS.get(letters[0]) ?? "";
   for (const c of letters.slice(1)) {
-    const digit = code(c);
-    if (digit > 0 && digit !== last) out += digit;
+    const digit = SOUNDEX_DIGITS.get(c) ?? "";
+    if (digit && digit !== last) out += digit;
     // H and W don't separate two letters with the same code. Vowels do.
-    if (!"HW".includes(c)) last = digit;
+    if (c !== "H" && c !== "W") last = digit;
   }
   return out.padEnd(4, "0").slice(0, 4);
 }
@@ -72,11 +89,13 @@ export function compare(asked: Asked, past: Past): Match | null {
   }
   if (item) gaps.push(`only inside ${item}`);
   if (place) {
-    const [there, here] = [words(place), words(asked.place)];
+    const there = words(place);
+    const here = words(asked.place);
     if (here.length > 0 && !here.some((w) => there.includes(w))) return null;
     if (!there.every((w) => here.includes(w))) gaps.push(`only ${place}`);
   }
-  const start = Number(from ?? -Infinity), end = Number(to ?? Infinity);
+  const start = Number(from ?? -Infinity);
+  const end = Number(to ?? Infinity);
   if (start > (asked.to ?? Infinity) || end < (asked.from ?? -Infinity)) {
     return null;
   }

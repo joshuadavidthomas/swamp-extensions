@@ -8,7 +8,9 @@ Deno.test("readers/codex declares its slash-scoped Swamp behavior type", () => {
 Deno.test("readers/codex extracts error and turn.failed messages from JSONL output", () => {
   const out = [
     JSON.stringify({ type: "thread.started" }),
+    JSON.stringify({ type: "error" }),
     JSON.stringify({ type: "error", message: "Usage limit reached" }),
+    JSON.stringify({ type: "turn.failed", error: {} }),
     JSON.stringify({ type: "turn.failed", error: { message: "quota hit" } }),
     "not json",
   ].join("\n");

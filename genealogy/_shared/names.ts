@@ -15,21 +15,47 @@ export function distance(a: string, b: string): number {
   return row[b.length];
 }
 
-const SHORT: Record<string, string> = Object.fromEntries(
-  `alexr alexander|benj benjamin|chas charles|danl daniel|edwd edward
-eliz elizabeth|geo george|jas james|jno john|jos joseph|margt margaret
-richd richard|robt robert|saml samuel|thos thomas|wm william`
-    .split(/[|\n]/).map((pair) => pair.split(" ")),
-);
-const TITLES = new Set(
-  "mr mrs miss dr rev col capt maj gen lt sgt judge esq jr sr".split(" "),
-);
+const SHORT = new Map<string, string>([
+  ["alexr", "alexander"],
+  ["benj", "benjamin"],
+  ["chas", "charles"],
+  ["danl", "daniel"],
+  ["edwd", "edward"],
+  ["eliz", "elizabeth"],
+  ["geo", "george"],
+  ["jas", "james"],
+  ["jno", "john"],
+  ["jos", "joseph"],
+  ["margt", "margaret"],
+  ["richd", "richard"],
+  ["robt", "robert"],
+  ["saml", "samuel"],
+  ["thos", "thomas"],
+  ["wm", "william"],
+]);
+const TITLES = new Set([
+  "mr",
+  "mrs",
+  "miss",
+  "dr",
+  "rev",
+  "col",
+  "capt",
+  "maj",
+  "gen",
+  "lt",
+  "sgt",
+  "judge",
+  "esq",
+  "jr",
+  "sr",
+]);
 
 /** The words of a name, without titles or a reader's [notes]. */
 export const nameWords = (name: string): string[] =>
   (name.replace(/\[[^\]]*\]/g, " ").toLowerCase().normalize("NFKD")
     .replace(/[\u0300-\u036f'’]/g, "").match(/\p{L}+/gu) ?? [])
-    .filter((w) => !TITLES.has(w)).map((w) => SHORT[w] ?? w);
+    .filter((w) => !TITLES.has(w)).map((w) => SHORT.get(w) ?? w);
 
 function sameWord(a: string, b: string): boolean {
   if (a.length === 1 || b.length === 1) return a[0] === b[0];
@@ -43,13 +69,15 @@ function sameWord(a: string, b: string): boolean {
  * surname first. A lone first name or surname matches nothing.
  */
 export function couldBeSameName(a: string, b: string): boolean {
-  const [few, many] = [nameWords(a), nameWords(b)]
-    .sort((x, y) => x.length - y.length);
-  if (few.length < 2) return false;
-  const left = [...many];
+  const wordsA = nameWords(a);
+  const wordsB = nameWords(b);
+  const fewer = wordsA.length <= wordsB.length ? wordsA : wordsB;
+  const more = wordsA.length <= wordsB.length ? wordsB : wordsA;
+  if (fewer.length < 2) return false;
+  const left = [...more];
   let inFull = 0;
   // Whole words first, so an initial can't use up the word another needs.
-  for (const word of few.sort((x, y) => y.length - x.length)) {
+  for (const word of fewer.toSorted((x, y) => y.length - x.length)) {
     const same = left.indexOf(word);
     const i = same >= 0 ? same : left.findIndex((w) => sameWord(word, w));
     if (i < 0) return false;

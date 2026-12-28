@@ -1,6 +1,8 @@
 import {
+  earliestTimestamp,
   isString,
   type JsonValue,
+  latestTimestamp,
   rawOf,
   type Scan,
 } from "../data/stored.ts";
@@ -88,19 +90,21 @@ function byOwner(rows: Iterable<Row>, key: (row: Row) => string) {
 
 /** As the extension counts it: a dispute or a new page makes old readings void. */
 function stateOf(pages: Row[], marks: Row[]): ReadState {
-  const latest = (rows: Row[]) =>
-    rows.reduce((last, { at }) => at > last ? at : last, "");
-  const since = [
-    latest(marks.filter((m) => m.spec === "dispute")),
+  const since = latestTimestamp([
+    ...marks.filter((m) => m.spec === "dispute").map((m) => m.at),
     ...pages.filter((p) => p.spec === "scanInfo" && p.read !== false)
       .map((p) => text(p.added)),
-  ].sort().at(-1)!;
+  ]);
   const readings = marks.filter((m) => m.spec === "reading" && m.at > since);
   if (readings.length === 0) {
     return pages.some((p) => p.spec === "scanInfo") ? "unread" : "none";
   }
-  const settled = latest(marks.filter((m) => m.spec === "settlement"));
-  return settled >= latest(readings) ? "settled" : "read";
+  const settled = latestTimestamp(
+    marks.filter((m) => m.spec === "settlement").map((m) => m.at),
+  );
+  return settled >= latestTimestamp(readings.map((m) => m.at))
+    ? "settled"
+    : "read";
 }
 
 /** Every record, the newest first. */
@@ -124,8 +128,9 @@ export function buildList(
     const record = c.owner;
     const theirs = pages.get(record) ?? [];
     const originals = theirs.filter((p) => p.spec === "scanInfo");
+    const scanRank = (row: Row) => (row.spec === "scanInfo" ? 0 : 1);
     const scans = [...theirs].sort((a, b) =>
-      Number(a.spec !== "scanInfo") - Number(b.spec !== "scanInfo") ||
+      scanRank(a) - scanRank(b) ||
       text(a.file).localeCompare(text(b.file), undefined, { numeric: true })
     );
     const note = text(c.note);
@@ -136,8 +141,8 @@ export function buildList(
       form: text(c.form),
       date: rawOf(c.date) ?? "",
       // Citing it again makes a new version, and its first scan does not.
-      added: [c.at, ...originals.map((p) => text(p.added))].filter(Boolean)
-        .sort()[0],
+      added: earliestTimestamp([c.at, ...originals.map((p) => text(p.added))]) ??
+        "",
       site: siteOf(text(originals[0]?.addedFrom), text(c.url)),
       url: text(c.url),
       note,
@@ -173,9 +178,18 @@ export const STATUSES: [Status, string][] = [
   ["unread", "Not read yet"],
   ["cited", "Cited"],
 ];
-const passes = (r: FiledRecord, status: Status) =>
-  status === "" ||
-  (status === "unread" ? r.state === "unread" : isCited(r) === (status === "cited"));
+function passes(r: FiledRecord, status: Status): boolean {
+  switch (status) {
+    case "":
+      return true;
+    case "unread":
+      return r.state === "unread";
+    case "cited":
+      return isCited(r);
+    case "on_file":
+      return !isCited(r);
+  }
+}
 
 export type Sought = { text: string; status: Status; site: string };
 

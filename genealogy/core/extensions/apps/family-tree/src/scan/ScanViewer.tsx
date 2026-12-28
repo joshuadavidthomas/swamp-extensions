@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomTransform } from "d3-zoom";
 import {
@@ -29,6 +30,10 @@ export type Showing = { record: string; title: string; scans: Scan[]; at: number
 /** The most the dashboard hands over as a download. */
 const LARGEST_DOWNLOAD = 32 * 1024 * 1024;
 const fileName = (scan: Scan) => scan.data.replace(/^(working-)?scan-/, "");
+const ScanRowSchema = z.object({
+  content: z.string(),
+  contentEncoding: z.literal("base64"),
+});
 
 export function ScanViewer(
   { showing, onClose, onMove }: {
@@ -84,15 +89,16 @@ function Viewer(
       const row = data.projected?.shape === "map"
         ? data.projected.rows[0]
         : undefined;
-      if (typeof row?.content !== "string" || row.contentEncoding !== "base64") {
+      const parsed = ScanRowSchema.safeParse(row);
+      if (!parsed.success) {
         throw new Error("Swamp has no file for this scan.");
       }
-      open = await openScan(row.content);
+      open = await openScan(parsed.data.content);
       if (!current) {
         if (open.kind === "pages") open.close();
         return;
       }
-      setContent(row.content);
+      setContent(parsed.data.content);
       setOpened(open);
     })().catch((reason) => {
       if (current) {

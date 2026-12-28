@@ -5,6 +5,7 @@ import {
 } from "../../../_shared/domain/upgrade.ts";
 import {
   type Context,
+  JsonObject,
   type JsonRecord,
   keepAttributes,
 } from "../../../_shared/runtime.ts";
@@ -26,16 +27,16 @@ const NAMES_PEOPLE = ["may_be_about", "write"];
  * A person's events name records, and stories name both. So records are saved
  * first, then people, then whatever points to people.
  */
-const TURNS: ((s: z.infer<typeof Step>) => boolean)[] = [
-  (s) => s.type !== "person" && !NAMES_PEOPLE.includes(s.method),
-  (s) => s.type === "person",
-  (s) => NAMES_PEOPLE.includes(s.method),
-];
+function phaseOf(step: z.infer<typeof Step>): 0 | 1 | 2 {
+  if (NAMES_PEOPLE.includes(step.method)) return 2;
+  if (step.type === "person") return 1;
+  return 0;
+}
 const Step = z.object({
   type: z.string().describe("person, claim, record, question or chronicle"),
   name: z.string(),
   method: z.string(),
-  arguments: z.record(z.string(), z.unknown()),
+  arguments: JsonObject,
 }).refine((s) => allowedFor(s.type)?.includes(s.method), {
   message: `Only ${
     Object.entries(ALLOWED).map(([type, methods]) =>
@@ -72,7 +73,8 @@ async function runAll(context: Context, turns: Run[][], atOnce: number) {
   for (const turn of turns) {
     const waiting = [...Map.groupBy(turn, key).values()];
     const work = async () => {
-      for (let next = waiting.shift(); next; next = waiting.shift()) {
+      while (waiting.length > 0) {
+        const next = waiting.shift()!;
         for (const run of next) {
           if (failed.has(key(run))) break;
           context.signal.throwIfAborted();
@@ -131,11 +133,9 @@ export const behavior = {
       arguments: Save,
       execute: async (args: z.infer<typeof Save>, context: Context) => {
         const { steps, atOnce } = Save.parse(args);
-        const { saved, failed } = await runAll(
-          context,
-          TURNS.map((theirs) => steps.filter(theirs)),
-          atOnce,
-        );
+        const turns: [Run[], Run[], Run[]] = [[], [], []];
+        for (const step of steps) turns[phaseOf(step)].push(step);
+        const { saved, failed } = await runAll(context, turns, atOnce);
         return {
           dataHandles: [
             await context.writeResource("result", "result", { saved, failed }),
@@ -164,10 +164,11 @@ export const behavior = {
               method: "upgrade",
               arguments: {},
             }));
-        const waiting = [
-          ...await old("person", "profile", upgradeProfile),
-          ...await old("record", "citation", upgradeCitation),
-        ];
+        const [people, records] = await Promise.all([
+          old("person", "profile", upgradeProfile),
+          old("record", "citation", upgradeCitation),
+        ]);
+        const waiting = [...people, ...records];
         const { saved, failed } = await runAll(
           context,
           [waiting.slice(0, most)],

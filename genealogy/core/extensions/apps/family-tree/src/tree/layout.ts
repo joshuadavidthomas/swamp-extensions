@@ -73,7 +73,10 @@ export function layOut(root: Place, isOpen: IsOpen): Layout {
   }
 
   const cards = [...byKey.values()];
-  let [top, bottom, left, right] = [0, 0, 0, 0];
+  let top = 0;
+  let bottom = 0;
+  let left = 0;
+  let right = 0;
   for (const { x, y } of cards) {
     top = Math.min(top, y);
     bottom = Math.max(bottom, y);
@@ -124,7 +127,8 @@ export function connector(from: Placed, to: Placed): string {
   const left = to.x < from.x;
   const x0 = from.x + (left ? 0 : CARD.width);
   const x1 = to.x + (left ? CARD.width : 0);
-  const [y0, y1] = [from.y + CARD.height / 2, to.y + CARD.height / 2];
+  const y0 = from.y + CARD.height / 2;
+  const y1 = to.y + CARD.height / 2;
   const middle = (x0 + x1) / 2;
   const bend = Math.min(10, Math.abs(y1 - y0) / 2);
   if (bend < 1) return `M${x0},${y0}H${x1}`;

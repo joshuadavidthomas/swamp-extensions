@@ -17,11 +17,11 @@ export function worthReading(
     all(data, "scanInfo").some((s) => s.read !== false)
   ).map(([name]) => name);
   const filed = jobs.flatMap(({ fileAs }) =>
-    fileAs && fileAs.read !== false ? fileAs.record : []
+    fileAs && fileAs.read !== false ? [fileAs.record] : []
   );
   const later = jobs.flatMap(({ fileAs }) =>
     fileAs?.read === false && isPrint(records.get(fileAs.record))
-      ? fileAs.record
+      ? [fileAs.record]
       : []
   );
   return [...new Set([...filed, ...cited, ...attached, ...later])]

@@ -29,28 +29,31 @@ export function workLeft(
   data: StoredRecord[],
   at: string,
 ): Work | null {
-  const q = one(data, "question");
-  if (!q) return null;
-  const promise = (l: JsonRecord) =>
-    Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
-  const leads = all(data, "lead").filter((l) => !l.outcome && promise(l) < 2)
-    .sort((a, b) => promise(a) - promise(b));
-  const wanted = all(data, "toGet").filter((t) => !t.outcome);
-  const forOwner = (t: JsonRecord) =>
-    t.access === "order" || t.access === "in_person";
+  const questionRecord = one(data, "question");
+  if (!questionRecord) return null;
+  const promiseOf = (lead: JsonRecord) =>
+    Likely.parse(lead.promise ?? "medium");
+  const promiseRank = (lead: JsonRecord) =>
+    Likely.options.indexOf(promiseOf(lead));
+  const leads = all(data, "lead")
+    .filter((lead) => !lead.outcome && promiseOf(lead) !== "low")
+    .sort((a, b) => promiseRank(a) - promiseRank(b));
+  const wanted = all(data, "toGet").filter((item) => !item.outcome);
+  const forOwner = (item: JsonRecord) =>
+    item.access === "order" || item.access === "in_person";
   const investigation = one(data, "investigation");
   return {
     question,
-    status: String(q.status),
-    note: String(q.note ?? ""),
-    about: (q.about ?? []) as string[],
+    status: String(questionRecord.status),
+    note: String(questionRecord.note ?? ""),
+    about: (questionRecord.about ?? []) as string[],
     investigating: investigation !== null && !investigation.stopped,
-    leads: leads.map((l) => String(l.what)),
-    high: leads.filter((l) => promise(l) === 0).length,
-    online: wanted.filter((t) =>
-      !forOwner(t) && String(t.retryAfter ?? "") <= at
-    ).map((t) => String(t.what)),
-    owner: wanted.filter(forOwner).map((t) => String(t.what)),
+    leads: leads.map((lead) => String(lead.what)),
+    high: leads.filter((lead) => promiseOf(lead) === "high").length,
+    online: wanted.filter((item) =>
+      !forOwner(item) && String(item.retryAfter ?? "") <= at
+    ).map((item) => String(item.what)),
+    owner: wanted.filter(forOwner).map((item) => String(item.what)),
   };
 }
 
@@ -97,23 +100,22 @@ export function rankLeaf(
   },
 ): LeafRank {
   const sum = (of: (w: Work) => number) => work.reduce((n, w) => n + of(w), 0);
-  const [leads, high, online, owner] = [
-    sum((w) => w.leads.length),
-    sum((w) => w.high),
-    sum((w) => w.online.length),
-    sum((w) => w.owner.length),
-  ];
+  const leads = sum((w) => w.leads.length);
+  const high = sum((w) => w.high);
+  const online = sum((w) => w.online.length);
+  const owner = sum((w) => w.owner.length);
   // Ahead of "cold", so that a new lead brings a question back by itself.
   if (leads + online > 0) {
-    const what = [
-      ...leads
-        ? [
-          plural(leads, "open lead", "open leads") +
+    const what: string[] = [];
+    if (leads > 0) {
+      what.push(
+        plural(leads, "open lead", "open leads") +
           (high ? `, ${high} of high promise` : ""),
-        ]
-        : [],
-      ...online ? [plural(online, "record", "records") + " to get online"] : [],
-    ];
+      );
+    }
+    if (online > 0) {
+      what.push(plural(online, "record", "records") + " to get online");
+    }
     return { rank: "hot", why: what.join(", and ") };
   }
   const blocked = work.find((w) => w.status === "blocked");

@@ -1,5 +1,10 @@
 import { z } from "npm:zod@4";
-import { JsonObject, type JsonRecord } from "../runtime.ts";
+import {
+  JsonObject,
+  type JsonRecord,
+  type JsonValue,
+  JsonValueSchema,
+} from "../runtime.ts";
 import { DateInput, GenealogyDate, readDate, sameDate } from "./dates.ts";
 import { Place, PlaceInput, readPlace, samePlace } from "./places.ts";
 import { filled } from "./raw.ts";
@@ -104,32 +109,41 @@ export const Event = z.object({
 export type Event = z.infer<typeof Event>;
 
 const NonEmptyString = z.string().min(1);
-const texts = (value: JsonRecord[string]): string[] =>
+const texts = (value: JsonValue | undefined): string[] =>
   Array.isArray(value)
     ? value.flatMap((v) => {
       const parsed = NonEmptyString.safeParse(v);
       return parsed.success ? [parsed.data] : [];
     })
     : [];
-const text = (value: JsonRecord[string]): string | undefined => {
+const text = (value: JsonValue | undefined): string | undefined => {
   const parsed = NonEmptyString.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 };
 
 /** An event as it was saved, in the old shape or the new. Never fails. */
-export function readEvent(stored: JsonRecord[string]): Event {
+export function readEvent(stored: JsonValue | undefined): Event {
   const parsed = JsonObject.safeParse(stored);
   const e: JsonRecord = parsed.success ? parsed.data : {};
   const words = text(e.type) ?? "event";
+  const singleRecord = text(e.record);
   return filled({
     ...typeOf(words, text(e.label)) ??
       { type: "other" as const, label: text(e.label) ?? words },
     date: readDate(e.date),
     place: readPlace(e.place),
     note: text(e.note),
-    records: [...new Set([...texts(e.records), ...texts([e.record])])],
+    records: [
+      ...new Set([
+        ...texts(e.records),
+        ...(singleRecord ? [singleRecord] : []),
+      ]),
+    ],
     participants: (Array.isArray(e.participants) ? e.participants : [])
-      .flatMap((p) => Participant.safeParse(p).data ?? []),
+      .flatMap((p) => {
+        const parsedParticipant = Participant.safeParse(p);
+        return parsedParticipant.success ? [parsedParticipant.data] : [];
+      }),
   });
 }
 /** Everything that happened to someone, from their saved profile. */
@@ -137,7 +151,7 @@ export const eventsOf = (
   profile: JsonRecord | null | undefined,
 ): Event[] =>
   Array.isArray(profile?.events) ? profile.events.map(readEvent) : [];
-export const StoredEvent = z.unknown().transform(readEvent);
+export const StoredEvent = JsonValueSchema.optional().transform(readEvent);
 
 /** An event as a person or an agent gives it. */
 export const EventInput = z.object({

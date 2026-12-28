@@ -26,6 +26,7 @@ import {
   toast,
 } from "@swamp-club/ui";
 import { type SignOffInputs, useDetails } from "../data/hooks.ts";
+import type { ClaimDetail } from "../data/stored.ts";
 import type { View, ViewRecord, Waiting } from "../data/view.ts";
 import { ClaimBody } from "../record/ClaimBody.tsx";
 import type { Showing } from "../scan/ScanViewer.tsx";
@@ -45,6 +46,12 @@ type Pending = {
 };
 
 type Problem = { claim?: string; says?: string; said: string };
+
+function failureSummary(act: Act, settled: number, total: number): string {
+  if (act === "approve") return "Nothing was approved";
+  if (settled === 0) return "Nothing was sent back";
+  return `${settled} of ${total} were sent back`;
+}
 
 export function ReviewPage(
   { view, family, known, onScan, signOff, onDecided }: {
@@ -179,13 +186,7 @@ export function ReviewPage(
         general.push(...rest);
       }
     }
-    setFailure(
-      act === "approve"
-        ? "Nothing was approved"
-        : settled.length === 0
-        ? "Nothing was sent back"
-        : `${settled.length} of ${names.length} were sent back`,
-    );
+    setFailure(failureSummary(act, settled.length, names.length));
     setBusy(false);
     setPending(null);
     setRefused(failed);
@@ -211,6 +212,25 @@ export function ReviewPage(
       }`,
     );
     await onDecided();
+  };
+
+  const renderClaimDetail = (detail: ClaimDetail | undefined) => {
+    if (detail) {
+      return (
+        <ClaimBody
+          claim={detail}
+          records={details!.records}
+          known={known}
+          onScan={onScan}
+        />
+      );
+    }
+    if (loading) return <Skeleton className="h-28" />;
+    return (
+      <p className="text-sm text-muted-foreground">
+        Nothing is saved for this claim any more.
+      </p>
+    );
   };
 
   const list = (claims: Waiting[]) =>
@@ -291,22 +311,7 @@ export function ReviewPage(
                 <b>Why it came back:</b> {w}
               </p>
             ))}
-            {detail
-              ? (
-                <ClaimBody
-                  claim={detail}
-                  records={details!.records}
-                  known={known}
-                  onScan={onScan}
-                />
-              )
-              : loading
-              ? <Skeleton className="h-28" />
-              : (
-                <p className="text-sm text-muted-foreground">
-                  Nothing is saved for this claim any more.
-                </p>
-              )}
+            {renderClaimDetail(detail)}
           </div>
         </li>
       );

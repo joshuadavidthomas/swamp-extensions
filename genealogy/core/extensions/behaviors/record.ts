@@ -4,6 +4,7 @@ import {
   all,
   type Context,
   type JsonRecord,
+  type JsonValue,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -27,6 +28,8 @@ import {
   readingBasisOf,
   Settlement,
 } from "../../../_shared/record_rules.ts";
+
+const AUTO_SETTLE = "auto-settle";
 
 const Scan = z.object({
   file: z.string(),
@@ -69,7 +72,10 @@ const Attach = z.object({
   read: z.boolean().default(true).describe(
     "Have the readers read it now. Give false for a bulk import: then it is read once a claim cites it",
   ),
-}).refine((a) => !a.path !== !a.download, "Give a path or a download.");
+}).refine(
+  (a) => Boolean(a.path) !== Boolean(a.download),
+  "Give a path or a download.",
+);
 const Read = z.object({
   reader: z.string().describe("Who read it: a person, or a model and run"),
   text: z.string().min(1).describe("Word for word, with doubts in [brackets]"),
@@ -126,13 +132,15 @@ async function load(args: z.infer<typeof Attach>, context: Context) {
   const deskSettings = await readDeskSettings(context);
   const configured = resolveSites(deskSettings?.sites)[site]?.modelType;
   const candidates = [
-    ...new Set([
-      ...(modelType ? [modelType] : []),
-      ...(configured ? [configured] : []),
-      ...(SITE_PRESETS[site] ? [SITE_PRESETS[site].modelType] : []),
-      `@josh/genealogy/archives/${site}`,
-      `@josh/genealogy/${site}`,
-    ]),
+    ...new Set(
+      [
+        modelType,
+        configured,
+        SITE_PRESETS[site]?.modelType,
+        `@josh/genealogy/archives/${site}`,
+        `@josh/genealogy/${site}`,
+      ].filter((candidate): candidate is string => Boolean(candidate)),
+    ),
   ];
   let bytes: Uint8Array<ArrayBuffer> | null = null;
   for (const candidate of candidates) {
@@ -154,7 +162,7 @@ async function load(args: z.infer<typeof Attach>, context: Context) {
 
 function refuseToShareTheLiving(
   context: Context,
-  visibility: JsonRecord[string],
+  visibility: JsonValue | undefined,
   names: JsonRecord[],
 ) {
   if (visibility === "shareable" && names.some((n) => Boolean(n.living))) {
@@ -179,7 +187,7 @@ async function refuseCyclicLinks(
   copyOf?: string,
   partOf?: string,
 ) {
-  const targets = [copyOf, partOf].filter((v): v is string => !!v?.trim());
+  const targets = linkTargets({ copyOf, partOf });
   if (targets.length === 0) return;
   if (targets.includes(self)) {
     throw new Error(`${self} cannot be a copy or part of itself.`);
@@ -434,10 +442,11 @@ export const behavior = {
         const data = await context.readModelData(context.definition.name);
         // Recheck under the record lock. A page, correction or settlement
         // could have arrived since the desk compared the readings.
-        if (args.by === "auto-settle") {
+        let settlement = args;
+        if (args.by === AUTO_SETTLE) {
           const agreed = autoSettlement(data);
           if (!agreed || agreed.text !== args.text) return { dataHandles: [] };
-          args = agreed;
+          settlement = agreed;
         }
         const readings = currentReadings(data);
         if (readings.length < 2) {
@@ -446,7 +455,7 @@ export const behavior = {
         return {
           dataHandles: [
             await context.writeResource("settlement", "settlement", {
-              ...args,
+              ...settlement,
               at: now(),
             }),
           ],

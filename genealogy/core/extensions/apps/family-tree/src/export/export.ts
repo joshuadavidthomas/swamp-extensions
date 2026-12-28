@@ -167,6 +167,36 @@ function buildExportLinks(
   return links;
 }
 
+function buildHappenedEvent(
+  event: NonNullable<Profile["events"]>[number],
+  audience: Audience,
+  shared: Map<string, string>,
+  cited: Set<string>,
+  clean: (text?: string) => string,
+): Happened | null {
+  const records = event.records.filter((r) => shared.has(r));
+  for (const record of records) cited.add(record);
+  const type = clean(event.type);
+  if (!type) return null;
+  const happened: Happened = { type };
+  const label = clean(event.label);
+  if (label) happened.label = label;
+  const date = clean(event.date);
+  if (date) happened.date = date;
+  const place = clean(event.place);
+  if (place) happened.place = place;
+  const note = clean(event.note);
+  if (note) happened.note = note;
+  if (records.length > 0) {
+    happened.records = records.map((r) => shared.get(r)!);
+  }
+  // Nobody asked them whether they may be named.
+  if (audience === "family" && event.participants.length > 0) {
+    happened.participants = event.participants;
+  }
+  return happened;
+}
+
 function buildPersonRow(params: {
   person: string;
   id: string;
@@ -195,22 +225,10 @@ function buildPersonRow(params: {
   const saved = idsOf(family, person).flatMap((pid) => profiles.get(pid) ?? []);
   const profile = profiles.get(person);
   const places = family.whereIs.get(person) ?? [];
-  const events = inOrder(saved.flatMap((p) => p.events ?? [])).map((e) => {
-    const records = e.records.filter((r) => shared.has(r));
-    for (const record of records) cited.add(record);
-    return Object.fromEntries(
-      Object.entries({
-        type: clean(e.type),
-        label: clean(e.label),
-        date: clean(e.date),
-        place: clean(e.place),
-        note: clean(e.note),
-        records: records.map((r) => shared.get(r)!),
-        // Nobody asked them whether they may be named.
-        participants: audience === "family" ? e.participants : [],
-      }).filter(([, value]) => value.length > 0),
-    ) as Happened;
-  }).filter((e) => e.type);
+  const events = inOrder(saved.flatMap((p) => p.events ?? [])).flatMap((e) => {
+    const happened = buildHappenedEvent(e, audience, shared, cited, clean);
+    return happened ? [happened] : [];
+  });
   const deadEnd = family.deadEnds.get(person);
   const row: Row = {
     id,

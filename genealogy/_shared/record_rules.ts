@@ -185,14 +185,18 @@ export type Standing = {
 
 export const UNCOMPARED = "has readings nobody has compared.";
 
+const latestTimestamp = (values: string[]): string =>
+  values.reduce((max, value) => (value > max ? value : max), "");
+
 /**
  * When the record last needed reading afresh: a dispute, or a page added to it.
  * Readings and failures from before then no longer count.
  */
 export function unreadSince(data: StoredRecord[]): string {
   const pages = all(data, "scanInfo").filter((s) => s.read !== false);
-  return [one(data, "dispute"), ...pages].map((d) => String(d?.at ?? ""))
-    .sort().at(-1)!;
+  return latestTimestamp(
+    [one(data, "dispute"), ...pages].map((d) => String(d?.at ?? "")),
+  );
 }
 
 /** Readings of the record as it is now. ISO times compare as text. */
@@ -233,7 +237,7 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
   const dispute = one(data, "dispute");
   const settlement = currentSettlement(data);
   const readings = currentReadings(data);
-  const latest = readings.map((r) => r.at).sort().at(-1) ?? "";
+  const latest = latestTimestamp(readings.map((r) => r.at));
   const left = readingsLeft(data);
   return {
     form: citation.form,
@@ -242,8 +246,11 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
     findable: [citation.repository, citation.locator, citation.url]
       .some((s) => !!s?.trim()),
     problem: problemWith(),
-    changedAt: [latest, String(settlement?.at ?? ""), String(dispute?.at ?? "")]
-      .sort().at(-1)!,
+    changedAt: latestTimestamp([
+      latest,
+      String(settlement?.at ?? ""),
+      String(dispute?.at ?? ""),
+    ]),
   };
 
   function problemWith(): string | null {
@@ -282,7 +289,9 @@ const pageLabel =
 /** Never fold case, accents, word boundaries or numbers in the body. */
 function laidOut(text: string) {
   const lines = text.trim().split(/\r\n?|\n/);
-  let start = 0, end = lines.length, labels = 0;
+  let start = 0;
+  let end = lines.length;
+  let labels = 0;
   const margin = (line: string) => {
     if (!line.trim()) return true;
     if (!pageLabel.test(line.trim())) return false;
@@ -314,7 +323,8 @@ export function autoSettlement(data: StoredRecord[]) {
   const reader = (r: Reading) => nameOf(r.reader.trim()).trim().toLowerCase();
   const company = (r: Reading) =>
     makerOf(modelOf(r.reader.trim()).trim()).toLowerCase();
-  const first = laidOut(a.text), second = laidOut(b.text);
+  const first = laidOut(a.text);
+  const second = laidOut(b.text);
   if (
     !reader(a) || !reader(b) || !company(a) || !company(b) ||
     reader(a) === reader(b) ||

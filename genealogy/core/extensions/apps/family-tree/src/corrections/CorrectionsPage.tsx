@@ -34,6 +34,12 @@ const NEXT: Record<Status, [Status, string][]> = {
   declined: [["open", "Open it again"]],
 };
 
+function headingText(loaded: boolean, openCount: number): string {
+  if (!loaded) return "Corrections";
+  if (openCount === 0) return "Nothing to correct";
+  return `${count(openCount, "correction")} to report`;
+}
+
 /** Mistakes on other people's websites, for the owner to report. */
 export function CorrectionsPage(
   { family, linkTo, mark }: { family: Family; linkTo: LinkTo; mark: Mark },
@@ -54,11 +60,9 @@ export function CorrectionsPage(
   );
   const list = (...statuses: Status[]) =>
     all.filter((c) => statuses.includes(c.status));
-  const [open, reported, closed] = [
-    list("open"),
-    list("reported"),
-    list("fixed", "declined"),
-  ];
+  const open = list("open");
+  const reported = list("reported");
+  const closed = list("fixed", "declined");
   const show = (corrections: SavedCorrection[]) => (
     <ul className="grid gap-3">
       {corrections.map((c) => (
@@ -77,11 +81,7 @@ export function CorrectionsPage(
     <div className="size-full overflow-auto">
       <div className="mx-auto grid max-w-3xl gap-4 p-3 pb-10 sm:p-6">
         <h1 className="text-xl font-bold">
-          {!data
-            ? "Corrections"
-            : open.length === 0
-            ? "Nothing to correct"
-            : `${count(open.length, "correction")} to report`}
+          {headingText(Boolean(data), open.length)}
         </h1>
         {error && (
           <p role="alert" className="text-sm text-destructive">{error}</p>

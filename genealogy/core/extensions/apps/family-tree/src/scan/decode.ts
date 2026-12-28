@@ -33,6 +33,12 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+// Byte offsets from the JPEG 2000 SOC+SIZ marker (FF 4F FF 51) to 32-bit SIZ fields.
+const XSIZ_OFFSET = 8;
+const YSIZ_OFFSET = 12;
+const XOSIZ_OFFSET = 16;
+const YOSIZ_OFFSET = 20;
+
 /** Width and height from a JPEG 2000 file's SIZ marker. */
 export function jp2Size(
   bytes: Uint8Array,
@@ -42,8 +48,8 @@ export function jp2Size(
   const end = Math.min(bytes.length - 24, 100_000);
   for (let i = 0; i < end; i++) {
     if (!starts(bytes.subarray(i, i + 4), 0xff, 0x4f, 0xff, 0x51)) continue;
-    const at = (n: number) => view.getUint32(i + 8 + n * 4);
-    const [width, height] = [at(0) - at(2), at(1) - at(3)];
+    const width = view.getUint32(i + XSIZ_OFFSET) - view.getUint32(i + XOSIZ_OFFSET);
+    const height = view.getUint32(i + YSIZ_OFFSET) - view.getUint32(i + YOSIZ_OFFSET);
     return width > 0 && height > 0 ? { width, height } : null;
   }
   return null;

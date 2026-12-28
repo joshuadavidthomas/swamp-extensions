@@ -84,11 +84,9 @@ export type View = {
 /** Read a person's status from a current or pre-status view snapshot. */
 function normalizePerson(raw: JsonValue): JsonValue {
   if (!isRecord(raw) || raw.status !== undefined) return raw;
-  const status = raw.living === false
-    ? "deceased"
-    : raw.living === true
-    ? "living"
-    : null;
+  let status: PersonStatus | null = null;
+  if (raw.living === false) status = "deceased";
+  else if (raw.living === true) status = "living";
   return { ...raw, status };
 }
 

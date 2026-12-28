@@ -15,6 +15,7 @@ import {
   search,
   searchResources,
   siteMethods,
+  sleep,
 } from "../../../../_shared/site.ts";
 import { distance } from "../../../../_shared/names.ts";
 import { STATES } from "../../../../_shared/states.ts";
@@ -65,8 +66,14 @@ export type CensusPage = z.infer<typeof Answer>["results"][number];
 
 const words = (text: string) => text.toLowerCase().match(/[a-z]+/g) ?? [];
 
+function maxEditDistance(length: number): number {
+  if (length < 4) return 0;
+  if (length < 7) return 1;
+  return 2;
+}
+
 const alike = (a: string, b: string) =>
-  distance(a, b) <= (a.length < 4 ? 0 : a.length < 7 ? 1 : 2);
+  distance(a, b) <= maxEditDistance(a.length);
 
 /**
  * Lines naming the person. The site returns a page when any one word matches
@@ -116,7 +123,7 @@ export const behavior = {
       arguments: Search,
       execute: (args: z.infer<typeof Search>, context: Context) => {
         const { name, state, county, district } = args;
-        const url = (over: Record<string, string>) => {
+        const buildSearchUrl = (over: Record<string, string>) => {
           const url = new URL(`${HOST}/api/search`);
           const query = { state, county, ed: district, name, ...over };
           for (const [key, value] of Object.entries(query)) {
@@ -125,7 +132,7 @@ export const behavior = {
           return url;
         };
         const ask = async (over: Record<string, string>) =>
-          Answer.parse(await getJson(url(over), context.signal));
+          Answer.parse(await getJson(buildSearchUrl(over), context.signal));
         return search(
           context,
           args,
@@ -136,7 +143,7 @@ export const behavior = {
             to: 1950,
             district,
           },
-          url({}),
+          buildSearchUrl({}),
           async () => {
             const pages: CensusPage[] = [];
             let total = 0;
@@ -149,7 +156,7 @@ export const behavior = {
               pages.push(...next.results);
               if (next.results.length === 0 || pages.length >= total) break;
               // Its robots.txt asks for a second between requests.
-              await new Promise((done) => setTimeout(done, 1000));
+              await sleep(1000, context.signal);
             }
             if (total === 0 && county) {
               // A county it doesn't know also gives nothing. Any name will do.

@@ -118,14 +118,18 @@ Deno.test("web_archive: a redirect answers to the host it leads to", async () =>
 
 Deno.test("web_archive: only a real picture or PDF is a scan", async () => {
   await trying(
-    ({ pathname }) =>
-      pathname === "/page.pdf"
-        ? { type: "application/pdf", body: "<html>Not found</html>" }
-        : pathname === "/robot.jpg"
-        ? { body: "<title>Making sure you're not a bot!</title>" }
-        : pathname === "/gone.jpg"
-        ? { status: 404 }
-        : { type: "application/octet-stream", body: JPG },
+    ({ pathname }) => {
+      if (pathname === "/page.pdf") {
+        return { type: "application/pdf", body: "<html>Not found</html>" };
+      }
+      if (pathname === "/robot.jpg") {
+        return { body: "<title>Making sure you're not a bot!</title>" };
+      }
+      if (pathname === "/gone.jpg") {
+        return { status: 404 };
+      }
+      return { type: "application/octet-stream", body: JPG };
+    },
     async ({ context, saved, names, files }) => {
       const save = web.methods.download.execute;
       const at = "https://a.example.org";

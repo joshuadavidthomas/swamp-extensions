@@ -4,7 +4,7 @@ import { choose, count, lines, page, words } from "../../../../_shared/html.ts";
 import { type Ask, session, textOf } from "../../../../_shared/http.ts";
 import {
   type Context,
-  type JsonRecord,
+  type JsonValue,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -32,7 +32,7 @@ const VIEW = "01LVA_INST:01LVA";
 const IMAGES = "https://image.lva.virginia.gov";
 
 /** Chancery causes and land grants are kept on different hosts. */
-export const laneFor = (method: string, id?: JsonRecord[string]) =>
+export const laneFor = (method: string, id?: JsonValue) =>
   method === "search_land" || String(id).startsWith("land/")
     ? "land"
     : "chancery";
@@ -50,9 +50,9 @@ export const SearchChancery = z.object({
   limit: z.number().int().min(1).max(400).default(100).describe(
     "Stop after about this many. Narrow the search rather than raise it",
   ),
-}).refine((s) => s.last || s.county && s.from, {
+}).refine((s) => s.last || (s.county && s.from), {
   message: "Give a surname, or a county and years.",
-}).refine((s) => !s.first || s.side && s.last, {
+}).refine((s) => !s.first || (s.side && s.last), {
   message: "A first name needs a surname and a side.",
 });
 const OpenCase = z.object({
@@ -168,7 +168,7 @@ const caseUrl = (id: string) => `${CHANCERY}/case_detail.asp?CFN=${id}`;
 export const casePictures = (html: string): string[] =>
   [...html.matchAll(/myImages\[(\d+)\]\s*=\s*"([^"]+)"/g)]
     .sort((a, b) => Number(a[1]) - Number(b[1]))
-    .map(([, , path]) => new URL(path, CHANCERY).href);
+    .map((match) => new URL(match[2], CHANCERY).href);
 const picturesOf = async (ask: Ask, id: string) =>
   casePictures(textOf(await ask(`${CHANCERY}/case_images.asp?CFN=${id}`)));
 

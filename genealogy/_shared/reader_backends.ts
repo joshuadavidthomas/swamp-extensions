@@ -78,7 +78,7 @@ export const ReaderSettings = Choice.extend({
   fallbacks: z.array(Choice).default([]).describe(
     "Who reads instead while the first choice is out of usage, best first. One from the same company as the scan's other reading is passed over",
   ),
-  startWith: z.record(z.string(), z.unknown()).default({}).describe(
+  startWith: JsonObject.default({}).describe(
     "For handout: how to start the agent, passed on to whoever does",
   ),
 });

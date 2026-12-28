@@ -88,6 +88,22 @@ const Tree = z.object({
 });
 type Tree = z.infer<typeof Tree>;
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function compareBigInt(a: bigint, b: bigint): -1 | 0 | 1 {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+const latestString = (values: string[]): string | null =>
+  values.length === 0
+    ? null
+    : values.reduce((best, value) => (value > best ? value : best));
+
+const generationOf = (ahnentafel: bigint): number =>
+  ahnentafel.toString(2).length;
+
 type Link = {
   child: string;
   parent: string;
@@ -130,9 +146,14 @@ export function buildTree(
   const signed = links.filter((l) => l.claim.status === "signed_off");
 
   type Place = { n: bigint; person: string; via?: Link; line: string[] };
-  const walk = (use: Link[], start: string): Place[] => {
+  const walk = (
+    use: Link[],
+    start: string,
+    allowCycles: boolean,
+  ): Place[] => {
     const places: Place[] = [{ n: 1n, person: root(start), line: [] }];
-    for (const { n, person, line } of places) {
+    for (let i = 0; i < places.length; i++) {
+      const { n, person, line } = places[i];
       if (line.includes(person)) {
         throw new Error(
           `${nameOf(file, person)} is recorded as their own ancestor: ${
@@ -143,7 +164,7 @@ export function buildTree(
       for (const via of use.filter((l) => l.child === person)) {
         const below = [...line, person];
         // A bad draft shouldn't stop the tree from being built.
-        if (use !== signed && below.includes(via.parent)) continue;
+        if (allowCycles && below.includes(via.parent)) continue;
         places.push({
           n: n * 2n + (via.role === "mother" ? 1n : 0n),
           person: via.parent,
@@ -164,22 +185,22 @@ export function buildTree(
       ? via.claim.decision!.from
       : null,
   });
-  const inTree = walk(signed, proband).map(position);
+  const inTree = walk(signed, proband, false).map(position);
   const key = (p: { number: string; person: string }) =>
     `${p.number} ${p.person}`;
   const official = new Set(inTree.map(key));
 
-  const cutoff = new Date(Date.parse(at) - recheckDays * 86_400_000)
+  const cutoff = new Date(Date.parse(at) - recheckDays * MS_PER_DAY)
     .toISOString();
-  const everyone = walk(links, proband);
+  const everyone = walk(links, proband, true);
   const signedOff = new Set(starts.flatMap((start) => {
-    const places = start === proband ? inTree : walk(signed, start);
+    const places = start === proband ? inTree : walk(signed, start, false);
     return places.map((p) => p.person);
   }));
   /** Everyone's nearest place in each tree they are in, in the order of roots. */
   const nearest = new Map<string, Map<string, bigint>>();
   for (const start of starts) {
-    const places = start === proband ? everyone : walk(links, start);
+    const places = start === proband ? everyone : walk(links, start, true);
     for (const { person, n } of places) {
       const theirs = nearest.get(person) ?? new Map<string, bigint>();
       nearest.set(person, theirs);
@@ -202,8 +223,9 @@ export function buildTree(
       const known = links.filter((l) => l.child === person).map((l) => l.role);
       const missing = Role.options.filter((role) => !known.includes(role));
       if (missing.length === 0) return [];
-      const lastTreeCheck = treeChecks(file, person)
-        .map((c) => String(c.at)).sort().at(-1) ?? null;
+      const lastTreeCheck = latestString(
+        treeChecks(file, person).map((c) => String(c.at)),
+      );
       const treeCheckDue = lastTreeCheck === null || lastTreeCheck < cutoff;
       const theirs = work.filter((w) =>
         w.about.some((p) => root(p) === person)
@@ -211,7 +233,7 @@ export function buildTree(
       const numbers = [...theirPlaces.values()];
       // Someone close to any root is recent, however far off the others are.
       const n = numbers.reduce((a, b) => b < a ? b : a);
-      return [{
+      const leaf = {
         person,
         name: nameOf(file, person),
         roots: [...theirPlaces.keys()],
@@ -220,20 +242,24 @@ export function buildTree(
         missing,
         ...rankLeaf({
           work: theirs,
-          generation: n.toString(2).length,
+          generation: generationOf(n),
           treeCheckDue,
         }),
         questions: theirs.map((w) => w.question),
         investigating: theirs.some((w) => w.investigating),
         lastTreeCheck,
         treeCheckDue,
+      };
+      return [{
+        leaf,
         high: theirs.reduce((sum, w) => sum + w.high, 0),
         n,
       }];
     }).sort((a, b) =>
-      Rank.options.indexOf(a.rank) - Rank.options.indexOf(b.rank) ||
-      b.high - a.high || (a.n < b.n ? -1 : 1)
-    ).map(({ high: _high, n: _n, ...leaf }) => leaf),
+      Rank.options.indexOf(a.leaf.rank) - Rank.options.indexOf(b.leaf.rank) ||
+      b.high - a.high ||
+      compareBigInt(a.n, b.n)
+    ).map(({ leaf }) => leaf),
     at,
   };
 }
@@ -270,15 +296,16 @@ export function personPage(file: File, person: string): string {
     const { subject, object, kind } = claim.statement;
     if (!isThem(subject) && !isThem(object)) continue;
     if ((kind === "father" || kind === "mother") && !isThem(subject)) continue;
+    const confidence = confidenceOf(claim);
+    const statusLabel =
+      claim.status === "signed_off" && claim.decision?.from === "panel"
+        ? "approved by the judges, not yet by the owner"
+        : claim.status.replaceAll("_", " ");
     lines.push(
       "",
       `## ${describe(file, claim.statement)}`,
       "",
-      `**${
-        claim.status === "signed_off" && claim.decision?.from === "panel"
-          ? "approved by the judges, not yet by the owner"
-          : claim.status.replace("_", " ")
-      }${confidenceOf(claim) ? `, ${confidenceOf(claim)}` : ""}.** ${
+      `**${statusLabel}${confidence ? `, ${confidence}` : ""}.** ${
         claim.case?.argument ?? claim.reason
       }`,
       "",
@@ -290,7 +317,7 @@ export function personPage(file: File, person: string): string {
         : citation?.title ?? e.record;
       lines.push(
         `- ${e.effect === "supports" ? "For" : "Against"}: ${title}, ${
-          String(citation?.form ?? "not on file").replace("_", " ")
+          String(citation?.form ?? "not on file").replaceAll("_", " ")
         }. ${e.says}${e.answer ? ` Answer: ${e.answer}` : ""}`,
       );
     }
@@ -367,16 +394,17 @@ export const behavior = {
             'modelType == "@josh/genealogy/question" && dataType == "resource"',
           ),
         ]);
-        const work = [...new Set(asked.map((d) => d.modelName))].flatMap((
-          name,
-        ) =>
-          workLeft(name, asked.filter((d) => d.modelName === name), now()) ?? []
-        );
+        const at = now();
+        const byQuestion = Map.groupBy(asked, (d) => d.modelName);
+        const work = [...byQuestion].flatMap(([name, records]) => {
+          const left = workLeft(name, records, at);
+          return left ? [left] : [];
+        });
         const tree = buildTree(
           file,
           // Swamp doesn't fill in defaults or refuse a missing proband.
           GlobalArgs.parse(context.globalArgs),
-          now(),
+          at,
           work,
         );
         const handles = [

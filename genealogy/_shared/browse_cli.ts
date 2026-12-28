@@ -47,9 +47,13 @@ async function run(args: string[], input: string, signal?: AbortSignal) {
 
 /** Chrome through a `browse` CLI relay (configurable via GENEALOGY_BROWSER_*). */
 export const browseCli: BrowserDriver = {
-  downloadsFolder: () =>
-    Deno.env.get("GENEALOGY_BROWSER_DOWNLOADS") ||
-    (own() ? `${own()}/downloads` : `${Deno.env.get("HOME")}/Downloads`),
+  downloadsFolder: () => {
+    const configured = Deno.env.get("GENEALOGY_BROWSER_DOWNLOADS");
+    if (configured) return configured;
+    const ownDir = own();
+    if (ownDir) return join(ownDir, "downloads");
+    return join(Deno.env.get("HOME") ?? "", "Downloads");
+  },
   isOffline: (error) => /paired browser isn't connected/i.test(error),
   run: async (script, signal, beforeClosing) => {
     // Pages are only drawn in a window's front tab. In a browser of our own
@@ -75,7 +79,14 @@ export const browseCli: BrowserDriver = {
       return JSON.parse(line);
     } finally {
       // No signal, so a cancelled run still closes its tab.
-      await run(["tabs", "close", "--tab", tab], "");
+      try {
+        await run(["tabs", "close", "--tab", tab], "");
+      } catch (closeError) {
+        console.error(
+          `Failed to close browse tab ${tab}:`,
+          closeError instanceof Error ? closeError.message : String(closeError),
+        );
+      }
     }
   },
 };

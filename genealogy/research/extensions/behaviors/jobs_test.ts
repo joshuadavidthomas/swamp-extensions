@@ -41,7 +41,9 @@ Deno.test("a failed job waits longer each time, then gives up", () => {
   for (let i = 0; i < 5; i++) {
     state = settle(job("a"), state, failed, T);
     waits.push(
-      state.notBefore ? (Date.parse(state.notBefore) - +T) / 60_000 : null,
+      state.notBefore
+        ? (Date.parse(state.notBefore) - T.getTime()) / 60_000
+        : null,
     );
   }
   assertEquals(waits, [2, 4, 8, 16, null]);

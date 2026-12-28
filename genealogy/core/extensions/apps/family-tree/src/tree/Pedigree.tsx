@@ -23,7 +23,7 @@ export type PedigreeHandle = {
   show: (key: string, always?: boolean) => void;
 };
 /** Where the person left each tree, by its root, for when they come back to it. */
-const left = new Map<string, ZoomTransform>();
+const savedTransforms = new Map<string, ZoomTransform>();
 
 export function Pedigree(
   {
@@ -55,7 +55,7 @@ export function Pedigree(
   const root = family.root.person;
   const box = useRef<HTMLDivElement>(null);
   const [transform, setTransform] = useState<ZoomTransform>(
-    () => left.get(root) ?? zoomIdentity,
+    () => savedTransforms.get(root) ?? zoomIdentity,
   );
   const behavior = useRef(zoom<HTMLDivElement, unknown>().scaleExtent(RANGE));
   const moving = useRef(0);
@@ -68,11 +68,11 @@ export function Pedigree(
     behavior.current.on("start", (event) => {
       if (event.sourceEvent) cancelAnimationFrame(moving.current);
     }).on("zoom", (event) => {
-      left.set(root, event.transform);
+      savedTransforms.set(root, event.transform);
       setTransform(event.transform);
     });
     node.call(behavior.current).on("dblclick.zoom", null);
-    const from = left.get(root);
+    const from = savedTransforms.get(root);
     if (from) node.call(behavior.current.transform, from);
     return () => {
       cancelAnimationFrame(moving.current);
@@ -92,26 +92,26 @@ export function Pedigree(
       node.call(behavior.current.transform, to);
       return;
     }
-    const from = left.get(root) ?? zoomIdentity;
-    const seen = (t: ZoomTransform): [number, number, number] => [
-      (w / 2 - t.x) / t.k,
-      (h / 2 - t.y) / t.k,
-      w / t.k,
+    const from = savedTransforms.get(root) ?? zoomIdentity;
+    const seen = (view: ZoomTransform): [number, number, number] => [
+      (w / 2 - view.x) / view.k,
+      (h / 2 - view.y) / view.k,
+      w / view.k,
     ];
     const between = interpolateZoom(seen(from), seen(to));
     const length = Math.min(700, Math.max(200, between.duration * 0.6));
     const began = performance.now();
     const step = (now: number) => {
-      const t = Math.min(1, (now - began) / length);
-      const [cx, cy, width] = between(1 - (1 - t) ** 3);
+      const progress = Math.min(1, (now - began) / length);
+      const [cx, cy, width] = between(1 - (1 - progress) ** 3);
       const k = w / width;
       node.call(
         behavior.current.transform,
-        t === 1
+        progress === 1
           ? to
           : zoomIdentity.translate(w / 2 - cx * k, h / 2 - cy * k).scale(k),
       );
-      if (t < 1) moving.current = requestAnimationFrame(step);
+      if (progress < 1) moving.current = requestAnimationFrame(step);
     };
     moving.current = requestAnimationFrame(step);
   }, [root]);
@@ -119,22 +119,26 @@ export function Pedigree(
   const fit = useCallback((smooth = true) => {
     const element = box.current;
     if (!element || element.clientWidth === 0) return;
-    const [w, h] = [element.clientWidth - covered, element.clientHeight];
+    const w = element.clientWidth - covered;
+    const h = element.clientHeight;
     const { x, y, k } = frame(layout, w, h, true);
     behavior.current.scaleExtent([Math.min(RANGE[0], k), RANGE[1]]);
     moveTo(zoomIdentity.translate(x, y).scale(k), smooth);
   }, [covered, layout, moveTo]);
 
   const show = useCallback((key: string, always = false) => {
-    const [element, card] = [box.current, cards.current.get(key)];
+    const element = box.current;
+    const card = cards.current.get(key);
     if (!element || !card) return;
-    const t = left.get(root) ?? zoomIdentity;
-    const [w, h] = [element.clientWidth - covered, element.clientHeight];
-    const [x, y] = [t.applyX(card.x), t.applyY(card.y)];
-    const inside = x >= 0 && y >= 0 && x + CARD.width * t.k <= w &&
-      y + CARD.height * t.k <= h;
-    if (inside && t.k >= 0.45 && !always) return;
-    const k = Math.max(0.8, Math.min(1.1, t.k));
+    const current = savedTransforms.get(root) ?? zoomIdentity;
+    const w = element.clientWidth - covered;
+    const h = element.clientHeight;
+    const x = current.applyX(card.x);
+    const y = current.applyY(card.y);
+    const inside = x >= 0 && y >= 0 && x + CARD.width * current.k <= w &&
+      y + CARD.height * current.k <= h;
+    if (inside && current.k >= 0.45 && !always) return;
+    const k = Math.max(0.8, Math.min(1.1, current.k));
     moveTo(
       zoomIdentity.translate(
         w / 2 - (card.x + CARD.width / 2) * k,
@@ -145,15 +149,13 @@ export function Pedigree(
 
   useImperativeHandle(ref, () => ({
     zoomBy: (factor) => {
-      const t = left.get(root) ?? zoomIdentity;
+      const current = savedTransforms.get(root) ?? zoomIdentity;
       const element = box.current!;
       const [min, max] = behavior.current.scaleExtent();
-      const k = Math.min(max, Math.max(min, t.k * factor));
-      const [x, y] = [
-        (element.clientWidth - covered) / 2,
-        element.clientHeight / 2,
-      ];
-      const [cx, cy] = t.invert([x, y]);
+      const k = Math.min(max, Math.max(min, current.k * factor));
+      const x = (element.clientWidth - covered) / 2;
+      const y = element.clientHeight / 2;
+      const [cx, cy] = current.invert([x, y]);
       moveTo(zoomIdentity.translate(x - cx * k, y - cy * k).scale(k));
     },
     fit: () => fit(),
@@ -161,7 +163,7 @@ export function Pedigree(
   }), [covered, fit, moveTo, root, show]);
 
   // The first look: the start of the tree, large enough to read.
-  const looked = useRef(left.has(root));
+  const looked = useRef(savedTransforms.has(root));
   useLayoutEffect(() => {
     const element = box.current!;
     const first = () => {

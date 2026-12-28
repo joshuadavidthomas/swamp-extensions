@@ -1,3 +1,4 @@
+import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
 import { browseCli } from "./browse_cli.ts";
 import { runCommand } from "./command.ts";
@@ -22,15 +23,26 @@ export type BrowserDriver = {
 
 export type DriverRegistry = Record<string, BrowserDriver>;
 
+function parseJsonCommand(trimmed: string): string[] {
+  let parsed;
+  try {
+    parsed = z.array(z.string().min(1)).min(1).safeParse(JSON.parse(trimmed));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`GENEALOGY_BROWSER_COMMAND is invalid JSON: ${message}`);
+  }
+  if (!parsed.success) {
+    throw new Error(
+      "GENEALOGY_BROWSER_COMMAND JSON array must contain at least one non-empty string.",
+    );
+  }
+  return parsed.data;
+}
+
 /** Parse GENEALOGY_BROWSER_COMMAND as either a JSON string array or whitespace tokens. */
 function parseCommandEnv(raw: string): string[] {
   const trimmed = raw.trim();
-  if (trimmed.startsWith("[")) {
-    const parsed = z.array(z.string().min(1)).min(1).safeParse(
-      JSON.parse(trimmed),
-    );
-    if (parsed.success) return parsed.data;
-  }
+  if (trimmed.startsWith("[")) return parseJsonCommand(trimmed);
   const parts = trimmed.split(/\s+/).filter(Boolean);
   if (parts.length === 0) {
     throw new Error("GENEALOGY_BROWSER_COMMAND must not be empty.");
@@ -46,7 +58,7 @@ function parseCommandEnv(raw: string): string[] {
 export const commandDriver: BrowserDriver = {
   downloadsFolder: () =>
     Deno.env.get("GENEALOGY_BROWSER_DOWNLOADS") ||
-    `${Deno.env.get("HOME")}/Downloads`,
+    join(Deno.env.get("HOME") ?? "", "Downloads"),
   isOffline: (error) => {
     const pattern = Deno.env.get("GENEALOGY_BROWSER_OFFLINE_PATTERN");
     if (pattern && new RegExp(pattern, "i").test(error)) return true;

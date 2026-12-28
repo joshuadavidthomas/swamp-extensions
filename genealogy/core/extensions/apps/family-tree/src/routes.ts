@@ -50,10 +50,11 @@ function decode(id: string): string {
 export function pathOf({ page, person, record, root }: Route): string {
   const from = root ? `/from/${encodeURIComponent(root)}` : "";
   const where = page === "tree" ? "" : `/${page}`;
-  const who = person && (page === "tree" || page === "outline")
-    ? `/people/${encodeURIComponent(person)}`
-    : record && page === "records"
-    ? `/${encodeURIComponent(record)}`
-    : "";
+  let who = "";
+  if (person && (page === "tree" || page === "outline")) {
+    who = `/people/${encodeURIComponent(person)}`;
+  } else if (record && page === "records") {
+    who = `/${encodeURIComponent(record)}`;
+  }
   return `${from}${where}${who}` || "/";
 }

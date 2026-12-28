@@ -1,10 +1,10 @@
 # `@josh/genealogy/readers/claude`
 
-Sealed blind scan reader implementation of the `@josh/genealogy/research`
-reader contract, powered by Claude through `@swamp/agent-runner`.
+Sealed blind scan reader implementation of the `@josh/genealogy/research` reader
+contract, powered by Claude through `@swamp/agent-runner`.
 
-Every tool except `Read` is disabled (`disallowedTools`), session persistence
-is off, and runs are recorded with `sealed: true`.
+Every tool except `Read` is disabled (`disallowedTools`), session persistence is
+off, and runs are recorded with `sealed: true`.
 
 ## Install
 
@@ -28,6 +28,8 @@ extraArgs:
 ## Behavior
 
 - **Type:** `@josh/genealogy/readers/claude`
-- **Global arguments:** optional `defaultAgentVersion`, `auth` (`"cli"` or `"apiKey"`).
-- **Method:** `read({ folder, prompt, schema, model, effort, agentVersion?, minutes })`
+- **Global arguments:** optional `defaultAgentVersion`, `auth` (`"cli"` or
+  `"apiKey"`).
+- **Method:**
+  `read({ folder, prompt, schema, model, effort, agentVersion?, minutes })`
 - **Resource:** `reading` (`{ output, outOfUsage, sealed: true, at }`)

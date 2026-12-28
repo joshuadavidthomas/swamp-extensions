@@ -65,7 +65,19 @@ const deskContext = (
   });
 
 const NOW = new Date();
-const minutes = (n: number) => new Date(+NOW + n * 60_000).toISOString();
+const minutes = (n: number) =>
+  new Date(NOW.getTime() + n * 60_000).toISOString();
+const queryBy = (
+  routes: [string, StoredRecord[] | (() => StoredRecord[])][],
+) =>
+(q: string) => {
+  for (const [needle, value] of routes) {
+    if (q.includes(needle)) {
+      return Promise.resolve(Array.isArray(value) ? value : value());
+    }
+  }
+  return Promise.resolve([]);
+};
 const item = (
   modelName: string,
   specName: string,
@@ -267,19 +279,15 @@ Deno.test("readers find scans attached by hand, but leave a bulk import alone", 
 Deno.test("a queued download can be stored without being read", async () => {
   const asked: JsonRecord[] = [];
   const context = deskContext({
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"job"')
-          ? [item(
-            "queue",
-            "job",
-            job("1", { fileAs: { record: "p", title: "A page", read: false } }),
-            "queue",
-          )]
-          : q.includes('"state"')
-          ? [item("runner-fold3", "state", state("1"), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['"job"', [item(
+        "queue",
+        "job",
+        job("1", { fileAs: { record: "p", title: "A page", read: false } }),
+        "queue",
+      )]],
+      ['"state"', [item("runner-fold3", "state", state("1"), "runner")]],
+    ]),
     runModel: (run) => {
       asked.push(run.arguments);
       return Promise.resolve({ ok: true, resources: [] });
@@ -311,14 +319,10 @@ Deno.test("a filed download says who it may be about, apart from its citation", 
     const fileAs = { record: "p", title: "A page", mayBeAbout: ["ann"] };
     const context = deskContext({
       readModelData: (name) => Promise.resolve(name === "p" ? record : []),
-      queryData: (q) =>
-        Promise.resolve(
-          q.includes('"job"')
-            ? [item("queue", "job", job("1", { fileAs }), "queue")]
-            : q.includes('"state"')
-            ? [item("runner-fold3", "state", state("1"), "runner")]
-            : [],
-        ),
+      queryData: queryBy([
+        ['"job"', [item("queue", "job", job("1", { fileAs }), "queue")]],
+        ['"state"', [item("runner-fold3", "state", state("1"), "runner")]],
+      ]),
       runModel: (run) => {
         ran.push([run.method, run.arguments]);
         return Promise.resolve({ ok: true, resources: [] });
@@ -352,18 +356,17 @@ Deno.test("a download that can't be filed is tried a few times, then left", asyn
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"job"')
-          ? [item("queue", "job", filed("1"), "queue")]
-          : q.includes('"state"')
-          ? [item("runner-fold3", "state", state("1"), "runner")]
-          : q.includes('"filing"')
-          ? Object.values(saved).filter((f) => "job" in f).map((f) =>
+    queryData: queryBy([
+      ['"job"', [item("queue", "job", filed("1"), "queue")]],
+      ['"state"', [item("runner-fold3", "state", state("1"), "runner")]],
+      [
+        '"filing"',
+        () =>
+          Object.values(saved).filter((f) => "job" in f).map((f) =>
             item("desk", "filing", f, "desk")
-          )
-          : [],
-      ),
+          ),
+      ],
+    ]),
     runModel: () => {
       runs++;
       return Promise.resolve({ ok: false, error: { message: "bad file" } });
@@ -463,14 +466,10 @@ function waiting(
           ]
           : [],
       ),
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"job"')
-          ? [item("queue", "job", job("1"), "queue")]
-          : q.includes('"state"')
-          ? [item("runner-fold3", "state", state("1"), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['"job"', [item("queue", "job", job("1"), "queue")]],
+      ['"state"', [item("runner-fold3", "state", state("1"), "runner")]],
+    ]),
     runModel: ({ arguments: a }) => {
       if (dead && a.threadId === "child") {
         return Promise.resolve({ ok: false, error: { message: "no thread" } });
@@ -602,17 +601,13 @@ Deno.test("reprioritize updates urgent only on waiting jobs", async () => {
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"job"')
-          ? [
-            item("queue", "job", waitingJob, "queue"),
-            item("queue", "job", doneJob, "queue"),
-          ]
-          : q.includes('"state"')
-          ? [item("runner-fold3", "state", state("d1"), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['"job"', [
+        item("queue", "job", waitingJob, "queue"),
+        item("queue", "job", doneJob, "queue"),
+      ]],
+      ['"state"', [item("runner-fold3", "state", state("d1"), "runner")]],
+    ]),
   });
   const res = await queue.methods.reprioritize.execute(
     { ids: ["w1", "d1", "missing"], urgent: false },
@@ -710,14 +705,13 @@ Deno.test("desk.run_errands records a filing error instead of crashing when runM
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"job"')
-          ? [item("queue", "job", bad, "queue")]
-          : q.includes('"state"')
-          ? [item("runner-newspapers-com", "state", state("bad-1"), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['"job"', [item("queue", "job", bad, "queue")]],
+      [
+        '"state"',
+        [item("runner-newspapers-com", "state", state("bad-1"), "runner")],
+      ],
+    ]),
     runModel: () =>
       Promise.reject(
         new Error("Definition name must be at most 64 characters."),
@@ -749,33 +743,27 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
   const ran: string[] = [];
   const context = deskContext({
     writeResource: () => Promise.resolve({ name: "settings" }),
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('/record"')
-          ? records
-          : q.includes('/question"')
-          ? [item("who", "investigation", {
-            childThread: "child",
-            mainThread: "main",
-            stopped: null,
-            waitingFor: ["1"],
-            round: 1,
-            at: minutes(-20),
-            lastWake: null,
-          }, "question")]
-          : q.includes('"job"')
-          ? [
-            item(
-              "queue",
-              "job",
-              job("1", { method: "search", site: "newspapers-com" }),
-              "queue",
-            ),
-          ]
-          : q.includes('"state"')
-          ? [item("runner", "state", state("1"), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['/record"', records],
+      ['/question"', [item("who", "investigation", {
+        childThread: "child",
+        mainThread: "main",
+        stopped: null,
+        waitingFor: ["1"],
+        round: 1,
+        at: minutes(-20),
+        lastWake: null,
+      }, "question")]],
+      ['"job"', [
+        item(
+          "queue",
+          "job",
+          job("1", { method: "search", site: "newspapers-com" }),
+          "queue",
+        ),
+      ]],
+      ['"state"', [item("runner", "state", state("1"), "runner")]],
+    ]),
     runModel: ({ name, method, arguments: args }) => {
       ran.push(`${name} ${method} ${args.by ?? ""}`.trim());
       if (name === "throws") throw new Error("busy");
@@ -796,16 +784,16 @@ Deno.test("a bad settlement never holds up another record or a search wake", asy
 });
 
 Deno.test("the desk counts all untouched searches and lists the oldest 25 by saved name", async () => {
+  const statusFor = (n: number) => {
+    if (n === 0) return "blocked";
+    if (n === 1) return "failed";
+    if (n === 4) return "partial";
+    return "complete";
+  };
   const searches = Array.from({ length: 30 }, (_, n) => ({
     ...item("familysearch", "search", {
       at: minutes(n),
-      status: n === 0
-        ? "blocked"
-        : n === 1
-        ? "failed"
-        : n === 4
-        ? "partial"
-        : "complete",
+      status: statusFor(n),
       hits: n === 2 ? [] : [{ id: String(n) }, { id: "shared" }],
       question: "who",
     }, "familysearch"),
@@ -818,30 +806,29 @@ Deno.test("the desk counts all untouched searches and lists the oldest 25 by sav
       saved[name] = data;
       return Promise.resolve({ name });
     },
-    queryData: (q) =>
-      Promise.resolve(
-        q.includes('"search"') ? searches : q.includes('"verdict"')
-          ? [
-            item("familysearch", "verdict", { id: "3" }, "familysearch"),
-            item("fold3", "verdict", { id: "shared" }, "fold3"),
-          ]
-          : q.includes('"job"')
-          ? [
-            item(
-              "queue",
-              "job",
-              job("1", {
-                site: "familysearch",
-                method: "search_records",
-                questions: ["which"],
-              }),
-              "queue",
-            ),
-          ]
-          : q.includes('"state"')
-          ? [item("runner", "state", state("1", { result: "s-4" }), "runner")]
-          : [],
-      ),
+    queryData: queryBy([
+      ['"search"', searches],
+      ['"verdict"', [
+        item("familysearch", "verdict", { id: "3" }, "familysearch"),
+        item("fold3", "verdict", { id: "shared" }, "fold3"),
+      ]],
+      ['"job"', [
+        item(
+          "queue",
+          "job",
+          job("1", {
+            site: "familysearch",
+            method: "search_records",
+            questions: ["which"],
+          }),
+          "queue",
+        ),
+      ]],
+      [
+        '"state"',
+        [item("runner", "state", state("1", { result: "s-4" }), "runner")],
+      ],
+    ]),
   });
   await desk.methods.where_are_we.execute({}, context);
   const summary = desk.resources.summary.schema.parse(saved.summary);
@@ -875,20 +862,26 @@ function searchDesk() {
   const states: State[] = [];
   const searches: StoredRecord[] = [];
   const messages: string[] = [];
-  const queryData = (q: string) =>
-    Promise.resolve(
-      q.includes('/question"')
-        ? [item("who", "investigation", saved.investigation, "question")]
-        : q.includes('"job"')
-        ? jobs.map((j) => item("queue", "job", j, "queue"))
-        : q.includes('"state"')
-        ? states.map((s) => item("runner", "state", s, "runner"))
-        : q.includes('"search"')
-        ? searches
-        : q.includes('"hold"')
-        ? holds.filter((d) => q.includes(d.modelType))
-        : [],
-    );
+  const queryData = (q: string) => {
+    if (q.includes('/question"')) {
+      return Promise.resolve([
+        item("who", "investigation", saved.investigation, "question"),
+      ]);
+    }
+    if (q.includes('"job"')) {
+      return Promise.resolve(jobs.map((j) => item("queue", "job", j, "queue")));
+    }
+    if (q.includes('"state"')) {
+      return Promise.resolve(
+        states.map((s) => item("runner", "state", s, "runner")),
+      );
+    }
+    if (q.includes('"search"')) return Promise.resolve(searches);
+    if (q.includes('"hold"')) {
+      return Promise.resolve(holds.filter((d) => q.includes(d.modelType)));
+    }
+    return Promise.resolve([]);
+  };
   const writeResource = (
     spec: string,
     name: string,
@@ -905,26 +898,27 @@ function searchDesk() {
     writeResource,
     repoDir: "/family",
     readResource: (name) => Promise.resolve(saved[name] ?? null),
-    readModelData: (name) =>
-      Promise.resolve(
-        name === "desk"
-          ? [
-            item("desk", "settings", {
-              notifier: { kind: "t3code" },
-              sites: ["familysearch", "fold3", "newspapers-com", "web-archive"],
-            }),
-          ]
-          : name === "familysearch"
-          ? [{
-            ...item(name, "search", {
-              status: "complete",
-              total: 1,
-              hits: [{}],
-            }, name),
-            name: "search-ann",
-          }]
-          : [],
-      ),
+    readModelData: (name) => {
+      if (name === "desk") {
+        return Promise.resolve([
+          item("desk", "settings", {
+            notifier: { kind: "t3code" },
+            sites: ["familysearch", "fold3", "newspapers-com", "web-archive"],
+          }),
+        ]);
+      }
+      if (name === "familysearch") {
+        return Promise.resolve([{
+          ...item(name, "search", {
+            status: "complete",
+            total: 1,
+            hits: [{}],
+          }, name),
+          name: "search-ann",
+        }]);
+      }
+      return Promise.resolve([]);
+    },
     runModel: ({ method, arguments: a }) => {
       if (method === "send") messages.push(String(a.prompt));
       if (method === "search_records") {

@@ -71,6 +71,12 @@ function FamilyStrip({ family, linkTo }: { family: Family; linkTo: LinkTo }) {
 
 export type Folds = Map<string, boolean>;
 
+function matchButtonLabel(total: number, current: number): string {
+  if (total === 0) return "Nobody";
+  if (current < 0) return `Go to the first of ${total}`;
+  return `${current + 1} of ${total}, next`;
+}
+
 export function TreePage(
   { view, family, outline, person, covered, folds, setFolds, linkTo, onOpen }: {
     view: View;
@@ -79,7 +85,7 @@ export function TreePage(
     person: string | null;
     covered: number;
     folds: Folds;
-    setFolds: React.Dispatch<React.SetStateAction<Folds>>;
+    setFolds: (update: (old: Folds) => Folds) => void;
     linkTo: LinkTo;
     onOpen: (person: string) => void;
   },
@@ -189,7 +195,7 @@ export function TreePage(
         if (place.children.length) next.set(foldKey(place, "children"), true);
       }
     }
-    setFolds(next);
+    setFolds(() => next);
   };
 
   return (
@@ -227,11 +233,7 @@ export function TreePage(
               reveal(matches[next].key, true);
             }}
           >
-            {matches.length === 0
-              ? "Nobody"
-              : match < 0
-              ? `Go to the first of ${matches.length}`
-              : `${match + 1} of ${matches.length}, next`}
+            {matchButtonLabel(matches.length, match)}
           </Button>
         )}
         <div className="ml-auto flex items-center gap-1">

@@ -1,6 +1,11 @@
 import { z } from "npm:zod@4";
 import { runCommand } from "./command.ts";
-import { type Context, JsonObject, type JsonRecord } from "./runtime.ts";
+import {
+  type Context,
+  JsonObject,
+  type JsonRecord,
+  type JsonValue,
+} from "./runtime.ts";
 
 /** How an agent is told its results are in. Set on the desk. */
 export const NotifierConfig = z.discriminatedUnion("kind", [
@@ -47,9 +52,9 @@ export type Notifier = {
 };
 
 function expandValue(
-  value: JsonRecord[string],
+  value: JsonValue | undefined,
   values: Map<string, string>,
-): JsonRecord[string] {
+): JsonValue | undefined {
   const text = z.string().safeParse(value);
   if (text.success) {
     return text.data.replace(

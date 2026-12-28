@@ -61,13 +61,28 @@ export function SearchBox(
             setOpen(true);
           }}
           onKeyDown={(e: React.KeyboardEvent) => {
-            const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-            if (step && found.length > 0) {
-              e.preventDefault();
-              setOpen(true);
-              setAt((at + step + found.length) % found.length);
-            } else if (e.key === "Enter") pick(found[at]?.id);
-            else if (e.key === "Escape") setOpen(false);
+            switch (e.key) {
+              case "ArrowDown":
+                if (found.length > 0) {
+                  e.preventDefault();
+                  setOpen(true);
+                  setAt((at + 1) % found.length);
+                }
+                break;
+              case "ArrowUp":
+                if (found.length > 0) {
+                  e.preventDefault();
+                  setOpen(true);
+                  setAt((at - 1 + found.length) % found.length);
+                }
+                break;
+              case "Enter":
+                pick(found[at]?.id);
+                break;
+              case "Escape":
+                setOpen(false);
+                break;
+            }
           }}
         />
         {text && (

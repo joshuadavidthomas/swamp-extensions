@@ -3,9 +3,11 @@ import { link, person, viewOf } from "../testing.ts";
 import { CARD, connector, frame, initiallyOpen, layOut } from "./layout.ts";
 import { buildFamily } from "./pedigree.ts";
 
+const SEVEN_IDS = ["a", "b", "c", "d", "e", "f", "g"];
+
 const { root } = buildFamily(viewOf(
   "a",
-  "abcdefg".split("").map((id) => person(id)),
+  SEVEN_IDS.map((id) => person(id)),
   [
     link("a", "father", "b"),
     link("a", "mother", "c"),
@@ -42,7 +44,7 @@ test("a folded branch says how many it holds", () => {
 test("without children, the pedigree keeps its original coordinates and bounds", () => {
   const layout = layOut(root, initiallyOpen);
   expect(
-    layout.cards.map(({ place, x, y }) => [place.number, x, +y.toFixed(2)]),
+    layout.cards.map(({ place, x, y }) => [place.number, x, Number(y.toFixed(2))]),
   ).toEqual([
     ["1", 0, 0],
     ["2", 300, -113.95],
@@ -62,7 +64,7 @@ test("without children, the pedigree keeps its original coordinates and bounds",
 
 const hourglass = buildFamily(viewOf(
   "a",
-  "abcdefg".split("").map((id) => person(id)),
+  SEVEN_IDS.map((id) => person(id)),
   [
     link("a", "father", "b"),
     link("a", "mother", "c"),

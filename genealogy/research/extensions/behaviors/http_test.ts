@@ -137,12 +137,18 @@ Deno.test("every redirect is checked before it is followed", async () => {
 
 Deno.test("cookies go back to the site that set them, and a key to nobody else", async () => {
   await answering(
-    ({ url }) =>
-      url.pathname === "/form"
-        ? { headers: { "set-cookie": ["a=1; Path=/", "b=2; HttpOnly"] } }
-        : url.pathname === "/post"
-        ? { status: 302, headers: { location: "https://files.example.net/x" } }
-        : { body: "done" },
+    ({ url }) => {
+      if (url.pathname === "/form") {
+        return { headers: { "set-cookie": ["a=1; Path=/", "b=2; HttpOnly"] } };
+      }
+      if (url.pathname === "/post") {
+        return {
+          status: 302,
+          headers: { location: "https://files.example.net/x" },
+        };
+      }
+      return { body: "done" };
+    },
     async (asked) => {
       const ask = session(signal);
       await ask("https://example.org/form");

@@ -12,14 +12,15 @@ import { survey } from "./domain/upgrade.ts";
 import type { JsonRecord } from "./runtime.ts";
 
 if (import.meta.main) {
-  const [profiles, citations] = Deno.args.map((file) =>
-    (JSON.parse(Deno.readTextFileSync(file)).results as {
-      content: JsonRecord;
-    }[]).map((r) => r.content)
-  );
-  if (!citations) {
+  if (Deno.args.length !== 2) {
     console.error("Give two files: the profiles, then the citations.");
     Deno.exit(1);
   }
+  const readResults = (file: string) =>
+    (JSON.parse(Deno.readTextFileSync(file)).results as {
+      content: JsonRecord;
+    }[]).map((r) => r.content);
+  const profiles = readResults(Deno.args[0]);
+  const citations = readResults(Deno.args[1]);
   console.log(JSON.stringify(survey(profiles, citations), null, 2));
 }

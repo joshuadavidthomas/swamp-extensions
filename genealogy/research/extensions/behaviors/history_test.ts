@@ -95,13 +95,17 @@ Deno.test("an unfinished search never counts as an answer", () => {
 
 Deno.test("only a new picture or PDF counts as a download", async () => {
   const dir = await Deno.makeTempDir();
-  const start = Date.now() - 1000;
-  await Deno.writeTextFile(`${dir}/note.txt`, "x");
-  await Deno.writeTextFile(`${dir}/half.jpg.crdownload`, "x");
-  await Deno.writeTextFile(`${dir}/page.jpg`, "<html>");
-  assertEquals(await arrivals(dir, start, /page/), [`${dir}/page.jpg`]);
-  assertEquals(await arrivals(dir, Date.now() + 60_000, /page/), []);
-  assertEquals(await arrivals(dir, start, /other site/), []);
+  try {
+    const start = Date.now() - 1000;
+    await Deno.writeTextFile(`${dir}/note.txt`, "x");
+    await Deno.writeTextFile(`${dir}/half.jpg.crdownload`, "x");
+    await Deno.writeTextFile(`${dir}/page.jpg`, "<html>");
+    assertEquals(await arrivals(dir, start, /page/), [`${dir}/page.jpg`]);
+    assertEquals(await arrivals(dir, Date.now() + 60_000, /page/), []);
+    assertEquals(await arrivals(dir, start, /other site/), []);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("a file is judged by its contents, not its name", () => {

@@ -37,17 +37,39 @@ const OFF = [
   "hooks",
 ];
 
+const MAX_ERROR_TAIL_CHARS = 500;
+
+const CodexEvent = z.object({
+  type: z.string().optional(),
+  message: z.string().optional(),
+  error: z.object({ message: z.string().optional() }).optional(),
+});
+
+function problemFromLine(line: string): string | null {
+  try {
+    const parsed = CodexEvent.safeParse(JSON.parse(line));
+    if (!parsed.success) return null;
+    const { type, message, error } = parsed.data;
+    if (type === "error") return message ?? null;
+    if (type === "turn.failed") return error?.message ?? null;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** What went wrong, from the JSONL events Codex prints one per line. */
 export function problemsIn(events: string): string {
-  return events.split("\n").flatMap((line) => {
-    try {
-      const { type, message, error } = JSON.parse(line);
-      if (type === "error") return [String(message)];
-      return type === "turn.failed" ? [String(error?.message)] : [];
-    } catch {
-      return [];
-    }
-  }).join("\n");
+  return events.split("\n").map(problemFromLine).filter(Boolean).join("\n");
+}
+
+async function readIfPresent(path: string): Promise<string> {
+  try {
+    return await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return "";
+    throw error;
+  }
 }
 
 /**
@@ -80,8 +102,8 @@ export async function askCodex({
     AbortSignal.timeout(minutes * 60_000),
   ]);
   try {
-    const [schemaFile, answerFile] = ["schema.json", "answer.json"]
-      .map((name) => join(scratch, name));
+    const schemaFile = join(scratch, "schema.json");
+    const answerFile = join(scratch, "answer.json");
     await Deno.writeTextFile(schemaFile, JSON.stringify(schema));
     // swamp-quality-ignore deno-command
     const { success, stdout, stderr } = await new Deno.Command(cmd, {
@@ -113,10 +135,10 @@ export async function askCodex({
       stdin: "null",
       signal: timeoutSignal,
     }).output();
-    const output = await Deno.readTextFile(answerFile).catch(() => "");
+    const output = await readIfPresent(answerFile);
     if (success && output) return { output, outOfUsage: false };
     const said = problemsIn(new TextDecoder().decode(stdout)) ||
-      new TextDecoder().decode(stderr).trim().slice(-500);
+      new TextDecoder().decode(stderr).trim().slice(-MAX_ERROR_TAIL_CHARS);
     return { output: said, outOfUsage: OUT_OF_USAGE.test(said) };
   } finally {
     await Deno.remove(scratch, { recursive: true });

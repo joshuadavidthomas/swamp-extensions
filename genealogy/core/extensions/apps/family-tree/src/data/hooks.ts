@@ -119,7 +119,17 @@ export function useDetails(
   extraRecords: readonly string[] = [],
 ): LoadedDetails {
   const { client, connected } = useSwamp();
-  const key = JSON.stringify([[...claims].sort(), [...extraRecords].sort()]);
+  const claimsKey = [...claims].sort().join("\0");
+  const extraKey = [...extraRecords].sort().join("\0");
+  const key = `${claimsKey}\x01${extraKey}`;
+  const names = useMemo(
+    () => (claimsKey ? claimsKey.split("\0") : []),
+    [claimsKey],
+  );
+  const extra = useMemo(
+    () => (extraKey ? extraKey.split("\0") : []),
+    [extraKey],
+  );
   const [state, setState] = useState<
     { key: string; details: Details | null; error: string | null }
   >({ key: "", details: null, error: null });
@@ -129,7 +139,6 @@ export function useDetails(
 
   useEffect(() => {
     if (!connected) return;
-    const [names, extra] = JSON.parse(key) as [string[], string[]];
     let current = true;
     const load = async (type: "claim" | "record", all: string[]) => {
       const found: Stored[] = [];
@@ -180,7 +189,7 @@ export function useDetails(
     return () => {
       current = false;
     };
-  }, [client, connected, key, again]);
+  }, [client, connected, key, names, extra, again]);
 
   const { changes } = useDataChanges({ types: [TYPE.claim, TYPE.record] });
   const { details } = state;

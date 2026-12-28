@@ -109,14 +109,20 @@ const pages = ${
 const read = () => page.evaluate(() => {
   const text = document.body.innerText;
   const m = /Showing [\\d,]+ - [\\d,]+ of ([\\d.,]+)(K|M)?/.exec(text);
+  let total = null;
+  if (m) {
+    total = Number(m[1].replaceAll(",", "")) * ({ K: 1e3, M: 1e6 }[m[2]] ?? 1);
+  } else if (/No more results found/.test(text)) {
+    total = 0;
+  }
   return {
-    total: m
-      ? Number(m[1].replaceAll(",", "")) * ({ K: 1e3, M: 1e6 }[m[2]] ?? 1)
-      : /No more results found/.test(text) ? 0 : null,
+    total,
     hits: [...document.querySelectorAll("[data-cy^=search-result-item-]")].flatMap((card) => {
       const link = [...card.querySelectorAll("a[href]")].find((a) => /\\/\\d+\\//.test(a.pathname + "/"));
-      const [, kind, number] = /^\\/([a-z-]+)\\/(\\d+)/.exec(link?.pathname ?? "") ?? [];
-      if (!number) return [];
+      const match = /^\\/([a-z-]+)\\/(\\d+)/.exec(link?.pathname ?? "");
+      if (!match) return [];
+      const kind = match[1];
+      const number = match[2];
       const lines = card.innerText.split("\\n").map((l) => l.trim()).filter(Boolean);
       const secret = lines.findIndex((l) => /Social Security Number/i.test(l));
       if (secret >= 0) lines.splice(secret, 2);
@@ -151,7 +157,9 @@ return result;`;
 
 /** A long file lists more of its images as the strip of them is scrolled. */
 export const fileScript = (id: string) => `
-await page.goto("https://www.fold3.com/file/${id}", { waitUntil: "domcontentloaded" });
+await page.goto(${
+  JSON.stringify(`https://www.fold3.com/file/${id}`)
+}, { waitUntil: "domcontentloaded" });
 await until(() => /Total Images\\s+\\d/.test(document.body.innerText) && document.querySelector("img[src*='/reference/IMAGE/']"));
 const seen = new Set();
 const read = () => page.evaluate(() => {
@@ -162,11 +170,12 @@ const read = () => page.evaluate(() => {
 const text = await page.evaluate(() => document.body.innerText);
 const said = /Total Images\\s+([\\d,]+)/.exec(text);
 const total = said ? Number(said[1].replaceAll(",", "")) : null;
-for (let i = 0, still = 0; i < 60 && still < 4; i++) {
+let unchangedPolls = 0;
+for (let i = 0; i < 60 && unchangedPolls < 4; i++) {
   const before = seen.size;
   for (const image of await read()) seen.add(image);
   if (total !== null && seen.size >= total) break;
-  still = seen.size === before ? still + 1 : 0;
+  unchangedPolls = seen.size === before ? unchangedPolls + 1 : 0;
   await page.screenshot();
   await page.waitForTimeout(400);
 }

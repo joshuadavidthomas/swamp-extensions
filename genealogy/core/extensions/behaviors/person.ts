@@ -72,8 +72,8 @@ export function addTo(
 const namedIn = (events: Profile["events"]) => {
   const others = events.flatMap((e) => e.participants);
   return {
-    people: others.flatMap((p) => p.person ?? []),
-    nameRefs: others.flatMap((p) => p.nameRef ?? []),
+    people: others.flatMap((p) => p.person ? [p.person] : []),
+    nameRefs: others.flatMap((p) => p.nameRef ? [p.nameRef] : []),
     records: events.flatMap((e) => e.records),
   };
 };

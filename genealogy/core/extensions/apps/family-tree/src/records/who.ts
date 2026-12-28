@@ -60,27 +60,31 @@ export function noteReader(
 
   return (note) => {
     const found = new Set<string>();
-    const add = (who: string | null | undefined) => who && found.add(who);
+    const add = (who: string | null | undefined) => {
+      if (who) found.add(who);
+    };
     let text = tidy(note.replace(ADDRESS, " "));
     text = text.replace(FILED, (_, name: string) => {
       add(names.get(name.trim()));
       return ";";
     });
-    for (const { 0: id, index } of text.matchAll(ID)) {
+    for (const match of text.matchAll(ID)) {
+      const id = match[0];
+      const index = match.index;
       // An ID of one plain word could be any word, unless it is called an ID.
       if (/[-_\d]/.test(id) || /\bperson: ?$/i.test(text.slice(0, index))) {
         add(ids.get(id));
       }
     }
     let end = 0;
-    for (const { 0: word, index } of text.matchAll(/[^\s(";]+/g)) {
+    for (const match of text.matchAll(/[^\s(";]+/g)) {
+      const word = match[0];
+      const index = match.index;
       if (index < end) continue;
       const name = byFirstWord.get(word)?.find((n) => text.startsWith(n, index));
       if (!name) continue;
-      const [before, after] = [
-        text.slice(0, index),
-        text.slice(index + name.length),
-      ];
+      const before = text.slice(0, index);
+      const after = text.slice(index + name.length);
       if (!standsAlone(before, after)) continue;
       add(names.get(name));
       end = index + name.length;

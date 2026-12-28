@@ -133,15 +133,12 @@ Deno.test("National Archives: a key goes in a header, to the official address", 
 Deno.test("National Archives: a database is asked again until it stops saying wait", async () => {
   let pages = 0;
   await trying(
-    ({ pathname }) => ({
-      body: sample(
-        pathname.includes("fielded")
-          ? "aad-form"
-          : pages++ % 2 === 0
-          ? "aad-wait"
-          : "aad-results",
-      ),
-    }),
+    ({ pathname }) => {
+      let fixture = "aad-results";
+      if (pathname.includes("fielded")) fixture = "aad-form";
+      else if (pages++ % 2 === 0) fixture = "aad-wait";
+      return { body: sample(fixture) };
+    },
     async ({ context, saved, asked, names }) => {
       const { search_numident } = national.methods;
       await search_numident.execute(
