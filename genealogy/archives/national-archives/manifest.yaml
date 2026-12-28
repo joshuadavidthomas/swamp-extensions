@@ -1,0 +1,24 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives/national-archives"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Search the U.S. National Archives Catalog and Access to Archival Databases (AAD / Social Security Numident), open records/people, and download scans (`search`, `open_record`, `search_people`, `search_numident`, `open_person`, `download`).
+
+  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  rests, search history deduplication, hit verdicts, and queued downloads).
+behaviors:
+  - extensions/behaviors/national_archives.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
+  - us-federal
+  - nara

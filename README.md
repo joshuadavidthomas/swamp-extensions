@@ -6,6 +6,12 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
+| [`@josh/genealogy/core`](genealogy/core/) | Evidence-based genealogy data model, Genealogical Proof Standard engine, multi-judge panels, sign-off, and the Family Tree app. |
+| [`@josh/genealogy/research`](genealogy/research/) | Vendor- and archive-agnostic research automation rig: desk, questions, queues, runners, blind scan reader contract, search history, `web-archive`, starter workflows, and skill. |
+| [`@josh/genealogy/readers/claude`](genealogy/readers/claude/) | Sealed blind scan reader implementation powered by Claude via `@swamp/agent-runner`. |
+| [`@josh/genealogy/readers/codex`](genealogy/readers/codex/) | Sealed blind scan reader implementation powered by OpenAI Codex CLI. |
+| [`@josh/genealogy/readers/antigravity`](genealogy/readers/antigravity/) | Guarded blind scan reader implementation powered by Google Antigravity CLI (`agy`). |
+| [`@josh/genealogy/archives/*`](genealogy/archives/) | Per-site archive adapters (`archive-org`, `blm-land`, `census-1950`, `familysearch`, `findagrave`, `fold3`, `library-of-virginia`, `loc-newspapers`, `missouri-heritage`, `national-archives`, `newspapers-com`). |
 | [`@josh/sprites`](sprites/) | Fly.io Sprites: command execution, files, services, checkpoints, task holds, and network access. |
 | [`@josh/t3code`](t3code/) | T3 Code: agent runs and reviews, threads, workflow runs, schedules, projects, pull requests, server operations, event webhooks, and run summaries. |
 

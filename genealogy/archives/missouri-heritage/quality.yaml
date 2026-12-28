@@ -1,0 +1,4 @@
+version: 1
+accept:
+  - rule: behavior-spelling
+    reason: This package needs Swamp 20261227.115938.0 or newer, which loads behaviors; minSwampVersion declares this requirement.

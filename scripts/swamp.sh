@@ -47,6 +47,141 @@ extract_version() {
   sed -nE 's/^version:[[:space:]]*["'\'']?([^"'\''[:space:]#]+)["'\'']?.*/\1/p' | head -n 1
 }
 
+extract_dependencies() {
+  python3 - "$1" <<'PY'
+import sys
+
+
+def strip_comment(raw: str) -> str:
+    quote = ""
+    for i, ch in enumerate(raw):
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i]
+    return raw
+
+
+def parse_scalar(raw: str) -> str:
+    s = strip_comment(raw).strip()
+    if not s:
+        return ""
+    if s[0] in ("'", '"'):
+        quote = s[0]
+        end = s.find(quote, 1)
+        return s[1:end] if end != -1 else s[1:]
+    return s
+
+
+def parse_flow_items(buf: str) -> list[str]:
+    items: list[str] = []
+    cur: list[str] = []
+    quote = ""
+    for ch in buf:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            cur.append(ch)
+        elif ch == ",":
+            val = parse_scalar("".join(cur))
+            if val:
+                items.append(val)
+            cur = []
+        else:
+            cur.append(ch)
+    val = parse_scalar("".join(cur))
+    if val:
+        items.append(val)
+    return items
+
+
+in_deps = False
+in_flow = False
+flow_buf: list[str] = []
+with open(sys.argv[1], encoding="utf-8") as fh:
+    for raw_line in fh:
+        line = raw_line.rstrip("\r\n")
+        if in_flow:
+            cleaned = strip_comment(line)
+            if "]" in cleaned:
+                before, _ = cleaned.split("]", 1)
+                flow_buf.append(before)
+                for val in parse_flow_items("\n".join(flow_buf)):
+                    print(val)
+                flow_buf = []
+                in_flow = False
+            else:
+                flow_buf.append(cleaned)
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line[0].isspace():
+            if in_deps and line.startswith("-"):
+                val = parse_scalar(line[1:])
+                if val:
+                    print(val)
+                continue
+            in_deps = False
+            if line.startswith("dependencies:"):
+                rest = strip_comment(line[len("dependencies:"):]).strip()
+                if rest.startswith("["):
+                    after = rest[1:]
+                    if "]" in after:
+                        inner, _ = after.split("]", 1)
+                        for val in parse_flow_items(inner):
+                            print(val)
+                    else:
+                        in_flow = True
+                        flow_buf = [after]
+                elif not rest:
+                    in_deps = True
+            continue
+        if in_deps and stripped.startswith("-"):
+            val = parse_scalar(stripped[1:])
+            if val:
+                print(val)
+
+if in_flow:
+    print(f"Unclosed flow sequence in {sys.argv[1]}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+verify_dependencies() {
+  local manifest=$1
+  local ext_name=$2
+  local deps dep dep_name dep_json
+
+  if ! deps=$(extract_dependencies "$manifest"); then
+    echo "::error::Failed to parse dependencies from $manifest; cannot verify prerequisites for $ext_name."
+    exit 1
+  fi
+
+  while IFS= read -r dep; do
+    [[ -n "$dep" ]] || continue
+    if [[ "$dep" == @* ]]; then
+      dep_name="${dep#@}"
+      dep_name="@${dep_name%%@*}"
+    else
+      dep_name="${dep%%@*}"
+    fi
+    if ! dep_json=$(swamp extension version "$dep_name" --json) || \
+      ! jq -e '(.currentPublished // "") != ""' <<< "$dep_json" >/dev/null 2>&1; then
+      echo "::error::Prerequisite dependency $dep is not published in the Swamp registry yet; cannot publish $ext_name."
+      exit 1
+    fi
+  done <<< "$deps"
+}
+
 case "$cmd" in
   check-auth)
     [[ $# -ge 1 ]] || usage
@@ -236,6 +371,7 @@ EOF
         ' "$out"
       } | append_summary
     else
+      verify_dependencies "$manifest" "$ext_name"
       swamp extension push "$manifest" --yes --json | tee "$out"
       {
         echo ""

@@ -341,7 +341,7 @@ export const behavior = {
       arguments: z.object({
         name: RunName,
         ...launchFields,
-        outputSchema: z.record(z.string(), z.unknown()).optional().describe(
+        outputSchema: z.record(z.string(), z.json()).optional().describe(
           "Replaces the default review schema.",
         ),
         failOnReject: z.boolean().default(false).describe(

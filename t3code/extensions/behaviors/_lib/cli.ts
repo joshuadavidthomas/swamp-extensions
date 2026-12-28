@@ -78,7 +78,16 @@ async function writeInput(
   text = "",
 ): Promise<void> {
   // A command that fails early closes its input; its exit code says why.
-  await new Response(text).body!.pipeTo(child.stdin).catch(() => undefined);
+  try {
+    await new Response(text).body!.pipeTo(child.stdin);
+  } catch (error) {
+    if (
+      !(error instanceof Deno.errors.BrokenPipe) &&
+      !(error instanceof Deno.errors.BadResource)
+    ) {
+      throw error;
+    }
+  }
 }
 
 /** Stop a process, forcing it if it ignores the request. */

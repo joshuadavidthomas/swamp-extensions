@@ -395,7 +395,7 @@ Deno.test("runProxy delivers close-delimited responses before bounded cleanup", 
           ).finally(() => {
             proxySettled = true;
           });
-          void proxy.catch(() => {});
+          void Promise.allSettled([proxy]);
           const client = await connectTcp(localPort);
           client.pause();
           const received: Buffer[] = [];
@@ -431,7 +431,7 @@ Deno.test("runProxy delivers close-delimited responses before bounded cleanup", 
         ).finally(() => {
           pendingProxySettled = true;
         });
-        void pendingProxy.catch(() => {});
+        void Promise.allSettled([pendingProxy]);
         const client = await connectTcp(localPort);
         for (
           let attempt = 0;

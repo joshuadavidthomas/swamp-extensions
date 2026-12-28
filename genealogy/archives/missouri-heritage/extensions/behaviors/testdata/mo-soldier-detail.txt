@@ -1,0 +1,73 @@
+<main><table class="detail-table" id="detailsGrid">
+                <caption class="visually-hidden">Record details</caption>
+                <tbody>
+                        <tr>
+<th scope="row" class="gridAlignRight">Name</th>
+                            <td>Person, Example J.</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Rank</th>
+                            <td>Captain</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Conflict</th>
+                            <td>Civil War</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Side</th>
+                            <td>Confederate</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Type of Unit</th>
+                            <td>Infantry</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Organization</th>
+                            <td>Missouri State Guard</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Name of Unit</th>
+                            <td><a href="Search?unit=6th Missouri Infantry Volunteers&conflict=Civil War">6th Missouri Infantry Volunteers</a></td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Alternate Unit Name</th>
+                            <td></td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Company</th>
+                            <td>G</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Period of Service</th>
+                            <td></td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Commander</th>
+                            <td></td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Note</th>
+                            <td></td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Record Group</th>
+                            <td>Office of Adjuntant General</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Series Title</th>
+                            <td>Index of service records, Confederate, 1861-1865</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Box</th>
+                            <td>112</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Reel</th>
+                            <td>s00738</td>
+                        </tr>
+                        <tr>
+<th scope="row" class="gridAlignRight">Image</th>
+                            <td><a href="https://www.sos.mo.gov/Images/Archives/Military/s00738/s00738_2115.pdf" class="btn">View Record</a></td>
+                        </tr>
+                </tbody>
+            </table></main>

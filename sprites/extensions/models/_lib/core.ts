@@ -31,9 +31,8 @@ export const Input = z.discriminatedUnion("kind", [
 export function inputBytes(
   input: z.output<typeof Input> | undefined,
 ): Uint8Array<ArrayBuffer> {
-  return !input
-    ? new Uint8Array()
-    : input.kind === "text"
+  if (!input) return new Uint8Array();
+  return input.kind === "text"
     ? new TextEncoder().encode(input.text)
     : Uint8Array.fromBase64(input.base64);
 }
@@ -158,7 +157,11 @@ export async function request(
     );
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Best-effort body cancel before throwing the HTTP status error.
+    }
     throw new ApiError(
       response.status,
       method,
@@ -195,7 +198,11 @@ export async function responseBytes(
       chunks.push(next.value);
     }
   } finally {
-    await reader.cancel().catch(() => {});
+    try {
+      await reader.cancel();
+    } catch {
+      // Best-effort stream cancel before releasing the reader lock.
+    }
     reader.releaseLock();
   }
   return concatenate(chunks);
@@ -236,17 +243,12 @@ export async function jsonRequest<S extends z.ZodType>(
       );
       return `${field || "response"}: ${issue.code}`;
     }).join("; ");
-    const rootType = decoded === null
-      ? "null"
-      : Array.isArray(decoded)
-      ? "array"
-      : z.string().safeParse(decoded).success
-      ? "string"
-      : z.number().safeParse(decoded).success
-      ? "number"
-      : z.boolean().safeParse(decoded).success
-      ? "boolean"
-      : "object";
+    let rootType = "object";
+    if (decoded === null) rootType = "null";
+    else if (Array.isArray(decoded)) rootType = "array";
+    else if (z.string().safeParse(decoded).success) rootType = "string";
+    else if (z.number().safeParse(decoded).success) rootType = "number";
+    else if (z.boolean().safeParse(decoded).success) rootType = "boolean";
     throw new InvalidResponseError(
       `Sprites ${method} ${path} returned an invalid JSON response for its schema (root ${rootType}; ${issues}).`,
     );

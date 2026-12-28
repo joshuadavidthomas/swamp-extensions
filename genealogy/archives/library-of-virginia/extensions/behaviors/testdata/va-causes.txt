@@ -1,0 +1,24 @@
+<body><p>Searching the following localities: ALBEMARLE CO</p>Your search returned 2 record(s). You are now viewing records 1 through 20.<br /><br /><table summary="Search Results Information" class="critable" cellpadding="2" cellspacing="2" width="100%">
+<tr><td colspan="2" bgcolor="#dfdfdf" align="right"><span style="float:left;"><strong>Index Number:</strong> 1780-009</span><a href="case_detail.asp?CFN=003-1780-009" target="caseDetail">view details &#187;</a>&nbsp;</td></tr>
+<tr><td><strong>Locality:</strong> ALBEMARLE CO</td></tr>
+<tr><td><strong>Plaintiff(s)</strong></td><td><strong>Defendant(s)</strong></td></tr>
+<tr>
+<td valign="top">
+Example Person<br />
+</td>
+<td valign="top">
+Other Neighbor<br />
+</td>
+</tr>
+<tr><td colspan="2">&nbsp;</td></tr><tr><td colspan="2" bgcolor="#dfdfdf" align="right"><span style="float:left;"><strong>Index Number:</strong> 1794-004</span><a href="case_detail.asp?CFN=003-1794-004" target="caseDetail">view details &#187;</a>&nbsp;</td></tr>
+<tr><td><strong>Locality:</strong> ALBEMARLE CO</td></tr>
+<tr><td><strong>Plaintiff(s)</strong></td><td><strong>Defendant(s)</strong></td></tr>
+<tr>
+<td valign="top">
+Third Person<br />
+</td>
+<td valign="top">
+Fourth Person ETC<br />
+</td>
+</tr>
+<tr><td colspan="2">&nbsp;</td></tr></table></body>

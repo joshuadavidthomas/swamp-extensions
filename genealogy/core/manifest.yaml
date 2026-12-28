@@ -1,0 +1,40 @@
+manifestVersion: 1
+name: "@josh/genealogy/core"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Evidence-based genealogy data model, proof engine, and Family Tree web app.
+
+  Draft people, historical records, transcriptions, and genealogical claims.
+  Claims join the official tree only when cited evidence passes Genealogical
+  Proof Standard checks and either independent judges agree it is proven or
+  the family signs it off. One repository holds the whole family, and the
+  Family Tree app renders the tree, scans, citations, and sign-off queue.
+
+  Works standalone with zero external CLI, browser, or AI agent dependencies.
+  Pair with @josh/genealogy/research, @josh/genealogy/readers/*, and
+  @josh/genealogy/archives/* for automated background research.
+behaviors:
+  - extensions/behaviors/person.ts
+  - extensions/behaviors/record.ts
+  - extensions/behaviors/claim.ts
+  - extensions/behaviors/sign_off.ts
+  - extensions/behaviors/tree.ts
+  - extensions/behaviors/chronicle.ts
+  - extensions/behaviors/index.ts
+  - extensions/behaviors/bulk.ts
+apps:
+  - extensions/apps/family-tree
+skills:
+  - genealogy-core
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - family-tree

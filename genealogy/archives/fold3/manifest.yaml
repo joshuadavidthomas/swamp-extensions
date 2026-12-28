@@ -1,0 +1,24 @@
+manifestVersion: 1
+name: "@josh/genealogy/archives/fold3"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Search Fold3 military service and pension files, list multi-page file images, and download scans (`search`, `open_file`, `download`).
+
+  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  rests, search history deduplication, hit verdicts, and queued downloads).
+behaviors:
+  - extensions/behaviors/fold3.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - archives
+  - fold3
+  - military

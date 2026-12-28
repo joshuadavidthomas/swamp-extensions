@@ -33,6 +33,7 @@ jobs:
     outputs:
       extensions: ${{ steps.find.outputs.extensions }}
       deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+      app_extensions: ${{ steps.find.outputs.app_extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,12 +61,16 @@ jobs:
   test:
     name: Test
     needs: detect
-    if: ${{ needs.detect.outputs.deno_extensions != '[]' }}
+    if: ${{ needs.detect.outputs.deno_extensions != '[]' || needs.detect.outputs.app_extensions != '[]' }}
     permissions:
       contents: read
     uses: $/.github/workflows/test.yml
+    secrets:
+      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
     with:
       extensions: ${{ needs.detect.outputs.deno_extensions }}
+      apps: ${{ needs.detect.outputs.app_extensions }}
       no_cache: true
 
   publish:
@@ -93,8 +98,6 @@ jobs:
     env:
       EXTENSION: ${{ matrix.extension }}
       DRY_RUN: ${{ inputs.dry_run || false }}
-      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
       SWAMP_NO_INBOX_NOTICE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +105,9 @@ jobs:
           persist-credentials: false
 
       - name: Verify Swamp credentials
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh check-auth required "$EXTENSION"
 
       - name: Install Swamp CLI
@@ -109,6 +115,9 @@ jobs:
 
       - name: Check registry version
         id: version
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh check-version "$EXTENSION"
 
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
@@ -117,16 +126,46 @@ jobs:
           deno-version: v2.x
           cache: false
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.version.outputs.should_publish == 'true'
+        with:
+          bun-version: "1.4.3"
+
+      - name: Install bundled app dependencies
+        if: steps.version.outputs.should_publish == 'true'
+        run: |
+          for app_dir in "$EXTENSION"/extensions/apps/*/; do
+            [ -f "$app_dir/app.yaml" ] || continue
+            (cd "$app_dir" && bun install --frozen-lockfile)
+          done
+
+      - name: Build bundled Swamp apps
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        run: |
+          for app_dir in "$EXTENSION"/extensions/apps/*/; do
+            [ -f "$app_dir/app.yaml" ] || continue
+            (cd "$app_dir" && swamp app build)
+          done
+
       - name: Prepare source for publishing
         if: steps.version.outputs.should_publish == 'true'
         run: ./scripts/swamp.sh prepare "$EXTENSION"
 
       - name: Check extension formatting and lint
         if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh fmt "$EXTENSION"
 
       - name: Run extension quality checks
         if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh quality "$EXTENSION"
 
       - name: Publish extension
@@ -134,4 +173,6 @@ jobs:
         env:
           EXT_NAME: ${{ steps.version.outputs.name }}
           LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh publish "$EXTENSION"

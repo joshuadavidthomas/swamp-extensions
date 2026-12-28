@@ -1,0 +1,33 @@
+<main><table id="tbl1" class="birthDeathDetail">
+        <thead>
+            <tr>
+                    <th scope="col">County</th>
+                    <th scope="col">Roll Number</th>
+                    <th scope="col">Page</th>
+                    <th scope="col">Number</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                    <td data-label="County">St. Louis</td>
+                    <td data-label="Roll Number">C 10376</td>
+                    <td data-label="Page">242</td>
+                    <td data-label="Number">2</td>
+            </tr>
+        </tbody>
+    </table><table id="tbl2" class="birthDeathDetail">
+        <thead>
+            <tr>
+                    <th scope="col">Date of Return<br/>(Month/Day/Year)</th>
+                    <th scope="col"><ol><li>Name</li><li>Sex</li><li>Color</li></ol></th>
+                    <th scope="col"><ol><li>Age (Year/Month/Day)</li><li>Occupation</li></ol></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                    <td data-label="Date of Return (Month/Day/Year)">01/05/1893</td>
+                    <td data-label="Name  Sex  Color"><ol><li>Example Person</li><li>Female</li><li>White</li></ol></td>
+                    <td data-label="Age (Year/Month/Day)  Occupation"><ol><li>61y</li><li>Cook</li></ol></td>
+            </tr>
+        </tbody>
+    </table></main>

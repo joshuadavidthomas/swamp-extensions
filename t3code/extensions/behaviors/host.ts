@@ -321,7 +321,7 @@ export const behavior = {
       schema: z.object({
         hostId: z.string(),
         deviceId: z.string(),
-        settings: z.record(z.string(), z.unknown()),
+        settings: z.record(z.string(), z.json()),
         foregroundApp: z.object({
           id: z.string(),
           name: z.string().optional(),
@@ -354,7 +354,7 @@ export const behavior = {
       description: "A request that T3 Code accepted without returning data",
       schema: z.object({
         action: z.string(),
-        target: z.record(z.string(), z.unknown()),
+        target: z.record(z.string(), z.json()),
         updatedAt: z.iso.datetime(),
       }),
       lifetime: "7d",
@@ -626,7 +626,7 @@ export const behavior = {
             appId: z.string().trim().min(1),
             payload: z.union([
               z.string(),
-              z.record(z.string(), z.unknown()),
+              z.record(z.string(), z.json()),
             ]),
           }),
         ]).describe(

@@ -1,0 +1,15 @@
+name: "@josh/family-tree"
+title: "Family Tree"
+entry: dist/index.html
+bridge: 1
+platform: "1.15"
+capabilities: [data:read, downloads:write]
+run: []
+methods:
+  # Any behavior of the type, since each family names its own.
+  - type: "@josh/genealogy/sign-off"
+    methods: [approve, send_back]
+  - type: "@josh/genealogy/tree"
+    methods: [refresh]
+  - type: "@josh/genealogy/person"
+    methods: [mark_correction]

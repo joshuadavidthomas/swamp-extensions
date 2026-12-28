@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "@swamp-club/app-sdk/theme.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* native scrollbars and form controls follow the theme */
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+html,
+body,
+#root {
+  height: 100%;
+}

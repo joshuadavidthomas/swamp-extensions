@@ -255,12 +255,13 @@ Deno.test("handoff moves only the thread that owns the token", async () => {
 Deno.test("answerPending reads the only question, or answers it", async () => {
   const replies = {
     t3_pending_request: [
-      ({ action }: ToolCall["args"]) =>
-        action === "list"
-          ? { requestIds: ["q-1"] }
-          : action === "read"
-          ? { requestId: "q-1", questions: [{ id: "color" }] }
-          : { sequence: 1 },
+      ({ action }: ToolCall["args"]) => {
+        if (action === "list") return { requestIds: ["q-1"] };
+        if (action === "read") {
+          return { requestId: "q-1", questions: [{ id: "color" }] };
+        }
+        return { sequence: 1 };
+      },
     ],
   };
   const { ctx, backend, written } = setup(replies, bound);

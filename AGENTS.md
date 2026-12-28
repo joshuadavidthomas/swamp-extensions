@@ -50,3 +50,7 @@ Behaviors (formerly models) are managed with `swamp behavior` — e.g.
 `swamp behavior run @<type> <method> <name>` to run against a type
 directly). Every `swamp model …` spelling remains supported.
 <!-- END swamp managed section -->
+
+## Complexity Checks
+
+Run `bp diff` after editing code. When a function's complexity jumps, simplify it or tell me why the increase is worth it. `bp --help` explains the metrics.

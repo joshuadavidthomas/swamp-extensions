@@ -1,0 +1,31 @@
+<table summary="Search Results Information" cellpadding="2" cellspacing="2" width="99%" align="center">
+<tr><td bgcolor="#dfdfdf"><strong>Locality</strong></td><td bgcolor="#dfdfdf"><strong>Index Number</strong></td><td bgcolor="#dfdfdf"><strong>Original Case Number</strong></td></tr>
+<tr>
+<td valign="top">ALBEMARLE CO</td>
+<td valign="top">1817-002 (original: 1817-001 Csc)</td>
+<td>&nbsp;</td>
+</tr>
+<tr><td bgcolor="#dfdfdf"><strong>Plaintiff(s)</strong></td><td bgcolor="#dfdfdf"><strong>Defendant(s)</strong></td></tr>
+<tr>
+<td valign="top">
+Example H Person<br />
+</td>
+<td valign="top">
+Other Neighbor ETC<br />
+</td>
+</tr>
+<tr><td colspan="3" bgcolor="#dfdfdf"><strong>Surname(s)</strong></td></tr>
+<tr><td colspan="3">
+Person<br />
+Third<br />
+Neighbor<br />
+</td>
+</tr>
+<tr><td colspan="2" bgcolor="#dfdfdf"><strong>Wills</strong></td><td bgcolor="#dfdfdf"><a name="plat"></a><strong>Plat?</strong></td></tr>
+<tr><td colspan="2">
+&nbsp;</td>
+<td valign="top">NO</td>
+</tr>
+<tr><td colspan="3" bgcolor="#dfdfdf"><strong>Format</strong></td></tr><tr>
+<td colspan="3">Scanned</td>
+</tr><tr><td colspan="3">&nbsp;</td></tr></table>

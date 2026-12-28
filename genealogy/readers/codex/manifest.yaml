@@ -1,0 +1,26 @@
+manifestVersion: 1
+name: "@josh/genealogy/readers/codex"
+version: "2026.12.27.1"
+license: MIT
+minSwampVersion: "20261227.115938.0"
+repository: https://github.com/joshuadavidthomas/swamp-extensions
+paths:
+  base: manifest
+description: |
+  Sealed blind scan reader for @josh/genealogy/research powered by OpenAI's
+  Codex CLI.
+
+  Implements the genealogy reader contract (`read` method writing a `reading`
+  resource) with `--sandbox read-only`, web search disabled, and all external
+  agent/shell/browser tools switched off.
+behaviors:
+  - extensions/behaviors/codex.ts
+additionalFiles:
+  - LICENSE.md
+  - README.md
+platforms: []
+labels:
+  - genealogy
+  - ai
+  - codex
+  - ocr

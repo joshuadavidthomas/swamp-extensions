@@ -1,0 +1,8 @@
+<title>NARA - AAD - Display Partial Records - Death Files, 1936 - 2007</title>
+<div id="criteria">
+               You searched for: <b>
+				</b>
+					<span class="criteria-field">LAST NAME</span> <span class="criteria-op">contains all values</span> <span class="criteria-value">ZZYZXQV</span>
+               <p>You found <b>0
+               partial records</b>
+               out of 6,151,144 total records in this file.</p></div>

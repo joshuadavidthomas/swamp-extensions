@@ -268,17 +268,21 @@ export class McpClient {
   /** End the session. Failures are ignored because the work is already done. */
   async close(): Promise<void> {
     if (!this.#session) return;
-    await withDeadline(
-      { label: "Closing the session", timeoutMs: 5_000 },
-      async (signal) => {
-        const response = await fetchResponse(this.options, {
-          method: "DELETE",
-          headers: this.#headers(),
-          signal,
-        });
-        await response.body?.cancel();
-      },
-    ).catch(() => undefined);
+    try {
+      await withDeadline(
+        { label: "Closing the session", timeoutMs: 5_000 },
+        async (signal) => {
+          const response = await fetchResponse(this.options, {
+            method: "DELETE",
+            headers: this.#headers(),
+            signal,
+          });
+          await response.body?.cancel();
+        },
+      );
+    } catch {
+      // Best-effort session close; failures are ignored because the work is already done.
+    }
     this.#reset();
   }
 

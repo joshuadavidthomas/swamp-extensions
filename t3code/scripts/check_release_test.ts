@@ -276,7 +276,8 @@ Deno.test("only a stable release is checked", async () => {
 
 Deno.test("a tag resolves to the commit it marks", () => {
   const tag = "refs/tags/v1.0.0";
-  const [object, commit] = ["a".repeat(40), "b".repeat(40)];
+  const object = "a".repeat(40);
+  const commit = "b".repeat(40);
   assertEquals(taggedCommit(`${commit}\t${tag}\n`, tag), commit);
   assertEquals(
     taggedCommit(`${object}\t${tag}\n${commit}\t${tag}^{}\n`, tag),

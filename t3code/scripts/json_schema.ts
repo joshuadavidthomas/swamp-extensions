@@ -9,6 +9,7 @@ import {
   child,
   isObject,
   type Json,
+  jsonEqual,
   type JsonObject,
 } from "../../scripts/spec_report.ts";
 
@@ -335,8 +336,7 @@ function typeMatches(type: Json, value: Json): boolean {
   }
   return SCALARS.get(type)?.safeParse(value).success ?? false;
 }
-const same = (a: Json, b: Json): boolean =>
-  JSON.stringify(a) === JSON.stringify(b);
+const same = jsonEqual;
 
 /** How a value breaks the limits a schema sets on its size. */
 function limitProblems(node: JsonObject, value: Json): string[] {

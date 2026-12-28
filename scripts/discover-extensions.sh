@@ -32,6 +32,179 @@ find_all_manifests() {
     | LC_ALL=C sort
 }
 
+# Topologically sort extension directories using manifest.yaml `name:` and
+# `dependencies:` so prerequisites always precede dependents, breaking ties
+# alphabetically (ASCII/C order).
+sort_extensions() {
+  python3 - "$@" <<'PY'
+import heapq
+import os
+import sys
+
+
+def strip_comment(raw: str) -> str:
+    quote = ""
+    for i, ch in enumerate(raw):
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1].isspace()):
+            return raw[:i]
+    return raw
+
+
+def parse_scalar(raw: str) -> str:
+    s = strip_comment(raw).strip()
+    if not s:
+        return ""
+    if s[0] in ("'", '"'):
+        quote = s[0]
+        end = s.find(quote, 1)
+        return s[1:end] if end != -1 else s[1:]
+    return s
+
+
+def parse_flow_items(buf: str) -> list[str]:
+    items: list[str] = []
+    cur: list[str] = []
+    quote = ""
+    for ch in buf:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            cur.append(ch)
+        elif ch == ",":
+            val = parse_scalar("".join(cur))
+            if val:
+                items.append(val)
+            cur = []
+        else:
+            cur.append(ch)
+    val = parse_scalar("".join(cur))
+    if val:
+        items.append(val)
+    return items
+
+
+def normalize_dep_name(dep: str) -> str:
+    if dep.startswith("@"):
+        return "@" + dep[1:].split("@", 1)[0]
+    return dep.split("@", 1)[0]
+
+
+def parse_manifest(path: str) -> tuple[str, list[str]]:
+    name = ""
+    deps: list[str] = []
+    in_deps = False
+    in_flow = False
+    flow_buf: list[str] = []
+    with open(path, encoding="utf-8") as fh:
+        for raw_line in fh:
+            line = raw_line.rstrip("\r\n")
+            if in_flow:
+                cleaned = strip_comment(line)
+                if "]" in cleaned:
+                    before, _ = cleaned.split("]", 1)
+                    flow_buf.append(before)
+                    deps.extend(parse_flow_items("\n".join(flow_buf)))
+                    flow_buf = []
+                    in_flow = False
+                else:
+                    flow_buf.append(cleaned)
+                continue
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not line[0].isspace():
+                if in_deps and line.startswith("-"):
+                    val = parse_scalar(line[1:])
+                    if val:
+                        deps.append(val)
+                    continue
+                in_deps = False
+                if line.startswith("name:"):
+                    name = parse_scalar(line[len("name:"):])
+                elif line.startswith("dependencies:"):
+                    rest = strip_comment(line[len("dependencies:"):]).strip()
+                    if rest.startswith("["):
+                        after = rest[1:]
+                        if "]" in after:
+                            inner, _ = after.split("]", 1)
+                            deps.extend(parse_flow_items(inner))
+                        else:
+                            in_flow = True
+                            flow_buf = [after]
+                    elif not rest:
+                        in_deps = True
+                continue
+            if in_deps and stripped.startswith("-"):
+                val = parse_scalar(stripped[1:])
+                if val:
+                    deps.append(val)
+    if in_flow:
+        print(f"Unclosed flow sequence in {path}", file=sys.stderr)
+        sys.exit(1)
+    return name, deps
+
+
+dirs = sorted(set(d for d in sys.argv[1:] if d))
+name_to_dir: dict[str, str] = {}
+raw_deps: dict[str, list[str]] = {}
+
+for d in dirs:
+    manifest = os.path.join(d, "manifest.yaml")
+    if not os.path.isfile(manifest):
+        raw_deps[d] = []
+        continue
+    name, deps = parse_manifest(manifest)
+    if name:
+        name_to_dir[name] = d
+    raw_deps[d] = deps
+
+adj: dict[str, set[str]] = {d: set() for d in dirs}
+in_degree: dict[str, int] = {d: 0 for d in dirs}
+
+for d in dirs:
+    seen_prereqs: set[str] = set()
+    for dep in raw_deps[d]:
+        prereq = name_to_dir.get(normalize_dep_name(dep))
+        if prereq and prereq != d and prereq not in seen_prereqs:
+            seen_prereqs.add(prereq)
+            adj[prereq].add(d)
+            in_degree[d] += 1
+
+heap = [d for d in dirs if in_degree[d] == 0]
+heapq.heapify(heap)
+ordered: list[str] = []
+
+while heap:
+    u = heapq.heappop(heap)
+    ordered.append(u)
+    for v in sorted(adj[u]):
+        in_degree[v] -= 1
+        if in_degree[v] == 0:
+            heapq.heappush(heap, v)
+
+if len(ordered) < len(dirs):
+    remaining = sorted(set(dirs) - set(ordered))
+    print(
+        f"::warning::Dependency cycle detected among extensions: {', '.join(remaining)}",
+        file=sys.stderr,
+    )
+    ordered.extend(remaining)
+
+for d in ordered:
+    print(d)
+PY
+}
+
 candidates=()
 
 case "$mode" in
@@ -119,8 +292,13 @@ esac
 
 extensions_json="[]"
 deno_extensions_json="[]"
+app_extensions_json="[]"
 
 if [ "${#candidates[@]}" -gt 0 ]; then
+  if ! sorted_exts=$(sort_extensions "${candidates[@]}"); then
+    echo "::error::Failed to topologically sort extension manifests."
+    exit 1
+  fi
   while IFS= read -r ext; do
     [[ -n "$ext" ]] || continue
     extensions_json=$(jq -c --arg ext "$ext" '. + [$ext]' <<< "$extensions_json")
@@ -137,13 +315,24 @@ if [ "${#candidates[@]}" -gt 0 ]; then
       ' "$ext/deno.json")
       deno_extensions_json=$(jq -c --argjson entry "$entry" '. + [$entry]' <<< "$deno_extensions_json")
     fi
-  done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -u)
+    if [ -d "$ext/extensions/apps" ]; then
+      while IFS= read -r app_yaml; do
+        [[ -n "$app_yaml" ]] || continue
+        app_dir=$(dirname "$app_yaml")
+        if [ -f "$app_dir/package.json" ]; then
+          app_extensions_json=$(jq -c --arg app "$app_dir" '. + [$app]' <<< "$app_extensions_json")
+        fi
+      done < <(find "$ext/extensions/apps" -mindepth 2 -maxdepth 2 -name app.yaml | LC_ALL=C sort)
+    fi
+  done <<< "$sorted_exts"
 fi
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "extensions=$extensions_json" >> "$GITHUB_OUTPUT"
   echo "deno_extensions=$deno_extensions_json" >> "$GITHUB_OUTPUT"
+  echo "app_extensions=$app_extensions_json" >> "$GITHUB_OUTPUT"
 fi
 
 echo "extensions=$extensions_json"
 echo "deno_extensions=$deno_extensions_json"
+echo "app_extensions=$app_extensions_json"

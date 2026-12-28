@@ -28,7 +28,22 @@ export function child(value: Json | undefined, key: string): JsonObject {
   return isObject(found) ? found : {};
 }
 export function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+export function jsonEqual(a: Json, b: Json): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length &&
+      a.every((item, index) => jsonEqual(item, b[index]));
+  }
+  if (isObject(a) && isObject(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]));
+  }
+  return false;
 }
 function sortedEntries(value: JsonObject): [string, Json][] {
   return Object.entries(value).sort(([a], [b]) => compare(a, b));
@@ -224,7 +239,7 @@ export function compareItems(
     const was = old.get(label);
     const now = current.get(label);
     if (was && now) {
-      if (JSON.stringify(was.value) === JSON.stringify(now.value)) continue;
+      if (jsonEqual(was.value, now.value)) continue;
       const wasLines = new Set(flatten(was.value));
       const nowLines = new Set(flatten(now.value));
       const lines = [
@@ -308,9 +323,11 @@ function renderChange({ kind, label, lines }: Change): string {
 
 /** Show what changed line by line, skipping each change that `room` is too small for. */
 function renderDetails(found: Change[], room: number): string {
+  const detailRank = (change: Change): number =>
+    change.kind === "Added" ? 1 : 0;
   const details = found
     .filter(({ lines, kind }) => lines.length || kind === "Changed")
-    .sort((a, b) => Number(a.kind === "Added") - Number(b.kind === "Added"));
+    .sort((a, b) => detailRank(a) - detailRank(b));
   if (!details.length) return "";
   const blocks = details.map(renderChange).filter((block) => {
     const size = bytes(block);

@@ -232,7 +232,11 @@ class WireReader {
     throw new Error("HTTP exec header exceeds 16 KiB.");
   }
   async close(): Promise<void> {
-    await this.reader.cancel().catch(() => {});
+    try {
+      await this.reader.cancel();
+    } catch {
+      // Best-effort stream cancel before releasing the reader lock.
+    }
     this.reader.releaseLock();
   }
 }
@@ -541,7 +545,8 @@ export async function executeSocket(
   const attaching = expectedSessionId !== null;
   const { path, query } = buildSocketRequest(ctx.globalArgs.name, args);
   const channel = await connect(ctx, path, query);
-  const stdout: Uint8Array[] = [], stderr: Uint8Array[] = [];
+  const stdout: Uint8Array[] = [];
+  const stderr: Uint8Array[] = [];
   const controls: z.output<typeof ExecControl>[] = [];
   let totalBytes = 0;
   let tty = args.tty;

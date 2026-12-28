@@ -1,0 +1,54 @@
+id: 5e4c5a71-4dc9-4b0d-9ffc-3472743441d2
+name: "@josh/genealogy/work-queue"
+description: Run queued searches and downloads for each configured archive site runner.
+tags:
+  domain: genealogy
+inputs:
+  properties:
+    sites:
+      type: array
+      items:
+        type: string
+      minItems: 1
+      default:
+        - web-archive
+    minutes:
+      type: number
+      default: 4
+jobs:
+  - name: queue
+    description: Run each site runner in parallel
+    steps:
+      - name: runner-${{ self.site }}
+        description: Work queued jobs for this site
+        forEach:
+          item: site
+          in: ${{ inputs.sites }}
+        task:
+          type: model_method
+          modelIdOrName: runner-${{ self.site }}
+          methodName: work
+          inputs:
+            minutes: ${{ inputs.minutes }}
+        dependsOn: []
+        weight: 0
+        allowFailure: false
+      - name: verify-runner-${{ self.site }}
+        description: Fail if every attempted job in this batch failed
+        forEach:
+          item: site
+          in: ${{ inputs.sites }}
+        task:
+          type: assert
+          expr: >-
+            data.latest("runner-" + self.site, "run-last").attributes.status != "failed"
+          message: "All attempted jobs failed for runner-${{ self.site }}"
+        dependsOn:
+          - step: runner-${{ self.site }}
+            condition:
+              type: succeeded
+        weight: 0
+        allowFailure: false
+    dependsOn: []
+    weight: 0
+version: 1

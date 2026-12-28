@@ -12,11 +12,21 @@ on:
         type: string
         required: false
         default: ""
+      apps:
+        description: "JSON array of Swamp app directories (defaults to discovering all)"
+        type: string
+        required: false
+        default: ""
       no_cache:
         description: "Disable Deno dependency caching"
         type: boolean
         required: false
         default: false
+    secrets:
+      SWAMP_API_KEY:
+        required: false
+      SWAMP_SIGNIN_TOKEN:
+        required: false
 
 concurrency:
   group: test-${{ github.head_ref || github.ref }}
@@ -27,13 +37,14 @@ permissions: {}
 jobs:
   discover:
     name: Discover extensions
-    if: ${{ inputs.extensions == '' }}
+    if: ${{ inputs.extensions == '' && inputs.apps == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       deno_extensions: ${{ steps.find.outputs.deno_extensions }}
+      app_extensions: ${{ steps.find.outputs.app_extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,3 +103,65 @@ jobs:
       - name: Transport tests
         if: ${{ matrix.extension.has_test_transport }}
         run: deno task test:transport
+
+  test-app:
+    name: Test app (${{ matrix.app }})
+    needs: discover
+    if: >-
+      always()
+      && (
+        (inputs.apps != '' && inputs.apps != '[]')
+        || (needs.discover.result == 'success' && needs.discover.outputs.app_extensions != '[]')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson((inputs.apps != '' && inputs.apps) || needs.discover.outputs.app_extensions) }}
+    env:
+      APP: ${{ matrix.app }}
+      SWAMP_NO_INBOX_NOTICE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.3"
+
+      - name: Install app dependencies
+        working-directory: ${{ matrix.app }}
+        run: bun install --frozen-lockfile
+
+      - name: Check Swamp credentials
+        id: auth
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        run: ./scripts/swamp.sh check-auth optional "$APP"
+
+      - name: Install Swamp CLI
+        if: steps.auth.outputs.available == 'true'
+        run: ./scripts/swamp.sh install
+
+      - name: Build app
+        if: steps.auth.outputs.available == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        working-directory: ${{ matrix.app }}
+        run: swamp app build
+
+      - name: Type check app
+        if: steps.auth.outputs.available == 'true'
+        working-directory: ${{ matrix.app }}
+        run: bunx tsc --noEmit
+
+      - name: Test app
+        if: steps.auth.outputs.available == 'true'
+        working-directory: ${{ matrix.app }}
+        run: bun test

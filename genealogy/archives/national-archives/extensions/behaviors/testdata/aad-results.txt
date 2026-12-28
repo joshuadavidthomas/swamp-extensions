@@ -1,0 +1,85 @@
+<title>NARA - AAD - Display Partial Records - Death Files, 1936 - 2007</title>
+<div id="criteria">
+               You searched for: <b>
+				</b>
+					<span class="criteria-field">FIRST NAME</span> <span class="criteria-op">contains all values</span> <span class="criteria-value">EXAMPLE</span>; <span class="criteria-field">LAST NAME</span> <span class="criteria-op">contains all values</span> <span class="criteria-value">PERSON</span>
+               <p>You found <b>2
+               partial records</b>
+               out of 6,151,144 total records in this file.</p></div><table><thead>
+                <tr>
+                  <th width="45">View Record</th>
+                     <th >SOCIAL SECURITY NUMBER</th>
+                     <th >FIRST NAME</th>
+                     <th >LAST NAME</th>
+                     <th >DATE OF BIRTH (MONTH)</th>
+                     <th >DATE OF BIRTH (DAY)</th>
+                     <th >DATE OF BIRTH (YEAR)</th>
+                     <th >RESIDENCE ZIP CODE</th>
+                     <th >DATE OF DEATH (MONTH)</th>
+                     <th >DATE OF DEATH (DAY)</th>
+                     <th >DATE OF DEATH (YEAR)</th>
+               </tr>
+	               <!-- sorting columns -->
+	               <tr>
+	                  <td class="sort_column">&nbsp;</td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31405 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31421 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31423 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31392 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31393 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31394 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31395 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31412 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31413 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	                     <td nowrap="nowrap" class="sort_column">
+	                     <a href="display-partial-records.jsp?dt=3400&mtch=33&q=&cat=all&tf=F&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&rpp=10&sort=31414 desc"><img src="images/sort_offDn.gif" alt="sort low to high"&pg=1 width="14" height="14" border="0"></a>
+	                     </td>
+	               </tr>
+                </thead><tbody><tr>
+                        <td style="text-align: center;"><a href="record-detail.jsp?dt=3400&mtch=33&cat=all&tf=F&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&rpp=10&pg=1&rid=1&rlst=1,2">
+	                        <img style="padding: 5px;" src="images/document.gif" border="0" alt="View" />
+						</a></td>
+                           <td>000000000</td>
+                           <td>EXAMPLE</td>
+                           <td>PERSON</td>
+                           <td>January</td>
+                           <td>1</td>
+                           <td>1900</td>
+                           <td>000000000</td>
+                           <td>January</td>
+                           <td>1</td>
+                           <td>1900</td>
+                     </tr>
+<tr bgcolor="#F5F5F5">
+                        <td style="text-align: center;"><a href="record-detail.jsp?dt=3400&mtch=33&cat=all&tf=F&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414&bc=sl,fd&txt_31421=EXAMPLE&op_31421=0&nfo_31421=V,16,1900&txt_31423=PERSON&op_31423=0&nfo_31423=V,21,1900&rpp=10&pg=1&rid=2&rlst=1,2">
+	                        <img style="padding: 5px;" src="images/document.gif" border="0" alt="View" />
+						</a></td>
+                           <td>000000000</td>
+                           <td>EXAMPLE</td>
+                           <td>PERSON</td>
+                           <td>January</td>
+                           <td>1</td>
+                           <td>1900</td>
+                           <td>000000000</td>
+                           <td>January</td>
+                           <td>1</td>
+                           <td>1900</td>
+                     </tr></tbody></table>

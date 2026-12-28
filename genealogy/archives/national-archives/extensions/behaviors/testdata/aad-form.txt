@@ -1,0 +1,58 @@
+<title>NARA - AAD - Fielded Search - Death Files</title>
+<input type="hidden" name="sc" value="31405,31421,31423,31392,31393,31394,31395,31412,31413,31414" />
+<div class="fielded-search"><table><tr>
+		                     <td><a href="javascript:popup('popup-column-detail.jsp?c_id=31421&dt=3400','column_detail','400','400')">FIRST NAME</a></td>
+		                     <td nowrap="nowrap">
+		                     <input type="hidden" name="nfo_31421" value="V,16,1900" />
+	                           <select name="op_31421">
+                              	<option value="0" >with all of the values</option>
+                                 <option value="1" >with any of the values</option>
+                                 <option value="2" >with the exact phrase</option>
+                              </select>&nbsp;
+                              <input type="text" name="txt_31421" value="" size="21" maxlength="150"/>
+                                 <a href="javascript:popup('popup-column-detail.jsp?c_id=31421&dt=3400#sample','column_detail','400','400')">Sample Values</a>
+		                     </td>
+		                  </tr>
+<tr>
+		                     <td><a href="javascript:popup('popup-column-detail.jsp?c_id=31423&dt=3400','column_detail','400','400')">LAST NAME</a></td>
+		                     <td nowrap="nowrap">
+		                     <input type="hidden" name="nfo_31423" value="V,21,1900" />
+	                           <select name="op_31423">
+                              	<option value="0" >with all of the values</option>
+                                 <option value="1" >with any of the values</option>
+                                 <option value="2" >with the exact phrase</option>
+                              </select>&nbsp;
+                              <input type="text" name="txt_31423" value="" size="21" maxlength="150"/>
+                                 <a href="javascript:popup('popup-column-detail.jsp?c_id=31423&dt=3400#sample','column_detail','400','400')">Sample Values</a>
+		                     </td>
+		                  </tr>
+<tr>
+		                     <td><a href="javascript:popup('popup-column-detail.jsp?c_id=31392&dt=3400&cl_id=6339','column_detail','400','400')">DATE OF BIRTH (MONTH)</a></td>
+		                     <td nowrap="nowrap">
+		                     <input type="hidden" name="nfo_31392" value="V,2,1900" />
+                                 <a href="javascript:popup('popup-select-coded-value.jsp?cl=6339&c_id=31392&dt=3400&sc=31405,31421,31423,31392,31393,31394,31395,31412,31413,31414','column_detail','400','400')" >Select from Code List</a>&nbsp;
+		                        <span id="31392">
+                                </span>
+                              <input type="hidden" name="cl_31392" value="" />
+		                     </td>
+		                  </tr>
+<tr>
+		                     <td><a href="javascript:popup('popup-column-detail.jsp?c_id=31394&dt=3400','column_detail','400','400')">DATE OF BIRTH (YEAR)</a></td>
+		                     <td nowrap="nowrap">
+		                     <input type="hidden" name="nfo_31394" value="N,4,1900" />
+	                           <select id="op_31394" name="op_31394" onChange="javascript:set2TextBoxes('31394');">
+                                 <option value="3" >equals</option>
+                                 <option value="4" >less than</option>
+                                 <option value="5" >less than or equal</option>
+                                 <option value="6" >greater than</option>
+                                 <option value="7" >greater than or equal</option>
+                                 <option value="8" >between</option>
+                              </select>&nbsp;
+                                 <input type="text" name="txt_31394" value="" size="10" maxlength="50" />
+                              	<span id="31394"
+								style="display:none;">
+                                 <input type="text" name="txt_31394" value="" size="10" maxlength="50" />
+                              </span>
+                                 <a href="javascript:popup('popup-column-detail.jsp?c_id=31394&dt=3400#sample','column_detail','400','400')">Sample Values</a>
+		                     </td>
+		                  </tr></table></div>

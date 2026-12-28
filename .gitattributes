@@ -1,2 +1,4 @@
 # Recorded by `deno task spec:update`, so GitHub folds it in diffs.
 t3code/spec/** linguist-generated
+# Built by `swamp app build`, so GitHub folds it in diffs.
+genealogy/extensions/apps/family-tree/dist/** linguist-generated
