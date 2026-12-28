@@ -137,10 +137,6 @@ jobs:
         working-directory: ${{ matrix.app }}
         run: bun install --frozen-lockfile
 
-      - name: Test app
-        working-directory: ${{ matrix.app }}
-        run: bun test
-
       - name: Check Swamp credentials
         id: auth
         env:
@@ -164,3 +160,8 @@ jobs:
         if: steps.auth.outputs.available == 'true'
         working-directory: ${{ matrix.app }}
         run: bunx tsc --noEmit
+
+      - name: Test app
+        if: steps.auth.outputs.available == 'true'
+        working-directory: ${{ matrix.app }}
+        run: bun test
