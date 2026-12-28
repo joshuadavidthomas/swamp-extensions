@@ -1,6 +1,6 @@
 import { z } from "npm:zod@4";
 import { all, type JsonValue, one } from "./runtime.ts";
-import { Confidence, confidenceOf, Kind } from "./claim_rules.ts";
+import { Confidence, confidenceOf, Kind, peopleIn } from "./claim_rules.ts";
 import {
   canKnowFirsthand,
   describe,
@@ -9,9 +9,7 @@ import {
   nameOf,
   Review,
 } from "./file.ts";
-import { eventsOf } from "./domain/events.ts";
-import { PersonStatus, personStatus } from "./domain/person_status.ts";
-import { rawOf } from "./domain/raw.ts";
+import { PersonStatus } from "./domain/person_status.ts";
 import { Rank } from "./leads.ts";
 
 /**
@@ -124,13 +122,11 @@ export function buildView(
     & { deadEnds: View["deadEnds"] },
 ): View {
   const root = identities(file.claims);
-  const mentioned = file.claims.flatMap(({ statement: { subject, object } }) =>
-    [subject, object].filter((id): id is string => !!id && !id.includes("#"))
-  );
+  const mentioned = file.claims.flatMap((c) => peopleIn(c.statement));
   const people = [...new Set([...file.people.keys(), ...mentioned])].map(
     (id): View["people"][number] => {
-      const profile = one(file.people.get(id), "profile");
-      const events = eventsOf(profile);
+      const profile = file.people.get(id)?.profile ?? null;
+      const events = profile?.events ?? [];
       const first = (...types: string[]) => {
         const found = types.map((t) =>
           events.find((e) => e.type === t && (e.date || e.place))
@@ -144,9 +140,9 @@ export function buildView(
       const person: View["people"][number] = {
         id,
         name: nameOf(file, id),
-        variants: (profile?.variants ?? []) as string[],
-        sex: String(profile?.sex ?? "unknown"),
-        status: personStatus(profile),
+        variants: profile?.variants ?? [],
+        sex: profile?.sex ?? "unknown",
+        status: profile?.status ?? null,
         born: first("birth", "baptism"),
         died: first("death", "burial"),
         places: [
@@ -154,7 +150,7 @@ export function buildView(
             events.flatMap((e) => (e.place?.raw ? [e.place.raw] : [])),
           ),
         ],
-        story: shorten(String(profile?.story ?? "")),
+        story: shorten(profile?.story ?? ""),
         records: [...new Set(events.flatMap((e) => e.records))],
       };
       const canonical = root(id);
@@ -170,7 +166,7 @@ export function buildView(
       says: describe(file, c.statement),
       kind: c.statement.kind,
       subject: c.statement.subject,
-      object: c.statement.object,
+      object: c.statement.kind === "fact" ? undefined : c.statement.object,
       status: c.status,
       approvedBy: c.status === "signed_off" ? c.decision?.from : undefined,
       confidence: confidenceOf(c),
@@ -189,9 +185,11 @@ export function buildView(
     ...people.flatMap((p) => p.records),
   ]);
   const records = [...linked].flatMap((record): View["records"] => {
+    const rec = file.recordFiles.get(record);
     const data = file.recordData.get(record);
-    if (!data) return [];
-    const citation = one(data, "citation");
+    if (!rec || !data) return [];
+    const citation = rec.citation;
+    const rawVisibility = one(data, "citation")?.visibility;
     const scans = (spec: string, prefix: string, copy: boolean) =>
       all(data, spec).map((s) => ({
         data: `${prefix}-${s.file}`,
@@ -200,11 +198,11 @@ export function buildView(
       }));
     return [{
       record,
-      title: String(citation?.title ?? record),
-      form: String(citation?.form ?? "unknown"),
-      date: rawOf(citation?.date) || undefined,
-      shareable: shareable(citation?.visibility),
-      problem: file.records.get(record)?.problem ?? null,
+      title: citation?.title ?? record,
+      form: citation?.form ?? "unknown",
+      date: citation?.date?.raw,
+      shareable: shareable(rawVisibility),
+      problem: rec.standing?.problem ?? null,
       scans: [
         ...scans("scanInfo", "scan", false),
         ...scans("workingCopy", "working-scan", true),

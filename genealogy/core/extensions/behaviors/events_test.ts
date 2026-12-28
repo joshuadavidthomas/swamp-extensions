@@ -5,9 +5,9 @@ import {
   EventInput,
   EventType,
   inOrder,
-  readEvent,
   titleOf,
 } from "../../../_shared/domain/events.ts";
+import { decodeStoredEvent } from "../../../_shared/storage.ts";
 
 const given = (e: JsonRecord) => EventInput.parse(e);
 const problem = (e: JsonRecord) =>
@@ -15,7 +15,7 @@ const problem = (e: JsonRecord) =>
 
 Deno.test("an old event type becomes one on the list, and its words stay", () => {
   const typed = (type: string) => {
-    const e = readEvent({ type });
+    const e = decodeStoredEvent({ type });
     return [e.type, e.label];
   };
   for (const type of EventType.options) {
@@ -44,10 +44,10 @@ Deno.test("an old event reads the same as a new one, however broken it is", () =
     place: "Ohio",
     record: "bible",
   };
-  const read = readEvent(old);
+  const read = decodeStoredEvent(old);
   assertEquals([read.records, read.participants], [["bible"], []]);
   assertEquals("record" in read, false);
-  assertEquals(readEvent(JSON.parse(JSON.stringify(read))), read);
+  assertEquals(decodeStoredEvent(JSON.parse(JSON.stringify(read))), read);
   assertEquals(given(old), read);
   for (
     const odd of [
@@ -57,7 +57,7 @@ Deno.test("an old event reads the same as a new one, however broken it is", () =
       { type: 3, date: {}, place: [], records: "x", participants: [{}, 3] },
     ]
   ) {
-    const { type, label, records, participants } = readEvent(odd);
+    const { type, label, records, participants } = decodeStoredEvent(odd);
     assertEquals([type, label, records, participants], [
       "other",
       "event",
@@ -86,14 +86,14 @@ Deno.test("participants need a role and somebody, and a birth lasts no years", (
   assertEquals(problem({ type: "residence", date: "1840 to 1845" }), "");
   // One already saved is read all the same.
   assertEquals(
-    readEvent({ type: "birth", date: "1840 to 1845" }).date?.kind,
+    decodeStoredEvent({ type: "birth", date: "1840 to 1845" }).date?.kind,
     "from_to",
   );
 });
 
 Deno.test("the same event given twice is one, with all its records", () => {
   const add = (...events: JsonRecord[]) =>
-    events.map(readEvent).reduce(addEvent, []);
+    events.map(decodeStoredEvent).reduce(addEvent, []);
   const birth = { type: "birth", date: "27 April 1912", place: "Ohio" };
   // In the old shape and the new, and with the date written another way.
   const [only, ...rest] = add(
@@ -124,13 +124,13 @@ Deno.test("the same event given twice is one, with all its records", () => {
 Deno.test("a timeline goes by date, and what has none comes last", () => {
   const dates = ["1900", undefined, "May 1880", "by 1870", "1913 or 1915"];
   assertEquals(
-    inOrder(dates.map((date) => readEvent({ type: "census", date })))
+    inOrder(dates.map((date) => decodeStoredEvent({ type: "census", date })))
       .map((e) => e.date?.raw),
     ["by 1870", "May 1880", "1900", "1913 or 1915", undefined],
   );
   assertEquals(
-    titleOf(readEvent({ type: "draft registration" })),
+    titleOf(decodeStoredEvent({ type: "draft registration" })),
     "draft registration",
   );
-  assertEquals(titleOf(readEvent({ type: "birth" })), "birth");
+  assertEquals(titleOf(decodeStoredEvent({ type: "birth" })), "birth");
 });

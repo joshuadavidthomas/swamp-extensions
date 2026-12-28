@@ -1,7 +1,8 @@
 import { z } from "npm:zod@4";
-import { DateInput, StoredDate } from "../../../_shared/domain/dates.ts";
+import { DateInput } from "../../../_shared/domain/dates.ts";
 import { PersonId } from "../../../_shared/domain/events.ts";
-import { PlaceInput, StoredPlace } from "../../../_shared/domain/places.ts";
+import { PlaceInput } from "../../../_shared/domain/places.ts";
+import { StoredDate, StoredPlace } from "../../../_shared/storage.ts";
 import { filled } from "../../../_shared/domain/raw.ts";
 import { isDeceased } from "../../../_shared/domain/person_status.ts";
 import { checkNamed } from "../../../_shared/on_file.ts";

@@ -60,7 +60,10 @@ const file = buildFile(
       }],
     ]),
     record("deed", "Deed book B", [["settlement", {
+      by: "owner",
+      differences: "none",
       text: "witness Anne Lowe and Ruth Carter her mother",
+      at,
     }]]),
     record("stone", "Ruth Carter's gravestone"),
     record("tax", "Tax list of John Low"),

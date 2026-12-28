@@ -1,9 +1,15 @@
 import { z } from "npm:zod@4";
-import { DateInput, StoredDate } from "./domain/dates.ts";
+import { DateInput } from "./domain/dates.ts";
 import { PersonId } from "./domain/events.ts";
-import { PlaceInput, StoredPlace } from "./domain/places.ts";
+import { PlaceInput } from "./domain/places.ts";
 import { makerOf, modelOf, nameOf } from "./reader_backends.ts";
-import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
+import { all, one, type StoredRecord } from "./runtime.ts";
+import {
+  decodeStoredNames,
+  type NameMention,
+  StoredDate,
+  StoredPlace,
+} from "./storage.ts";
 
 export const Form = z.enum([
   "original", // the document itself, in hand
@@ -69,6 +75,7 @@ export const Citation = z.object({
   ),
   note: z.string().optional(),
 });
+export type Citation = z.infer<typeof Citation>;
 /** A citation as a person or an agent gives it. Unclear dates are refused. */
 export const Cite = Citation.extend({
   date: DateInput.optional().describe("As the record has it: by 2 May 1952"),
@@ -89,6 +96,7 @@ export const MayBeAbout = z.object({
   by: z.string().describe("Who thinks so"),
   at: z.string(),
 });
+export type MayBeAbout = z.infer<typeof MayBeAbout>;
 
 export const ReadingBasis = z.object({
   scans: z.array(z.string()).describe(
@@ -208,17 +216,48 @@ export function currentReadings(data: StoredRecord[]): Reading[] {
 }
 
 /** The current settlement, if it post-dates the latest page/dispute and readings remain current. */
-export function currentSettlement(data: StoredRecord[]): JsonRecord | null {
+export function currentSettlement(data: StoredRecord[]): Settlement | null {
   const stored = one(data, "settlement");
   if (!stored) return null;
+  const parsed = Settlement.safeParse(stored);
+  if (!parsed.success) return null;
   const since = unreadSince(data);
-  const parsedAt = z.string().safeParse(stored.at);
-  const at = parsedAt.success ? parsedAt.data : "";
-  if (since && at <= since) return null;
+  if (since && parsed.data.at <= since) return null;
   if (all(data, "reading").length > 0 && currentReadings(data).length === 0) {
     return null;
   }
-  return stored;
+  return parsed.data;
+}
+
+/** Everything stored on a `@josh/genealogy/record` behavior, decoded once at the read boundary. */
+export type DecodedRecord = {
+  citation: Citation | null;
+  names: NameMention[];
+  mayBeAbout: MayBeAbout | null;
+  standing: Standing | null;
+  readings: Reading[];
+  settlement: Settlement | null;
+  unreadSince: string;
+  readingsLeft: number;
+};
+
+/** Decodes all resources of a `@josh/genealogy/record` behavior into typed domain data. */
+export function decodeRecord(data: StoredRecord[]): DecodedRecord {
+  const storedCitation = one(data, "citation");
+  const citation = storedCitation ? Citation.parse(storedCitation) : null;
+  const storedAbout = one(data, "mayBeAbout");
+  const parsedAbout = storedAbout ? MayBeAbout.safeParse(storedAbout) : null;
+  const mayBeAbout = parsedAbout?.success ? parsedAbout.data : null;
+  return {
+    citation,
+    names: decodeStoredNames(data),
+    mayBeAbout,
+    standing: standingOf(data),
+    readings: currentReadings(data),
+    settlement: currentSettlement(data),
+    unreadSince: unreadSince(data),
+    readingsLeft: citation ? readingsLeft(data) : 0,
+  };
 }
 
 /** How many people must read this separately before it can be used. */

@@ -193,7 +193,7 @@ Deno.test("a citation keeps its words, and says what the document is", async () 
   }).parse(stored.get("citation"));
   assertEquals([date.raw, date.kind, date.sort], [
     "by 2 October 1952",
-    "before",
+    "by",
     "1952-10-02",
   ]);
   assertEquals([place.county, place.state], ["Example County", "Ohio"]);
@@ -286,7 +286,12 @@ Deno.test("auto-settle compares only independent, current readings and preserves
       row("reading", { ...a, reader: "third" }),
       row("dispute", { at: "2" }),
       row("scanInfo", { at: "4" }),
-      row("settlement", { at: "4" }),
+      row("settlement", {
+        by: "owner",
+        differences: "none",
+        text: "x",
+        at: "4",
+      }),
     ]
   ) assertEquals(autoSettlement([...pair(), extra]), null);
 

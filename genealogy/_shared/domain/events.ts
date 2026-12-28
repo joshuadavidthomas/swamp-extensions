@@ -1,12 +1,6 @@
 import { z } from "npm:zod@4";
-import {
-  JsonObject,
-  type JsonRecord,
-  type JsonValue,
-  JsonValueSchema,
-} from "../runtime.ts";
-import { DateInput, GenealogyDate, readDate, sameDate } from "./dates.ts";
-import { Place, PlaceInput, readPlace, samePlace } from "./places.ts";
+import { DateInput, GenealogyDate, sameDate } from "./dates.ts";
+import { Place, PlaceInput, samePlace } from "./places.ts";
 import { filled } from "./raw.ts";
 
 export const EventType = z.enum([
@@ -29,10 +23,8 @@ export const EventType = z.enum([
 ]);
 export type EventType = z.infer<typeof EventType>;
 
-type EventAliases = Record<string, EventType>;
-
-/** What these were called before there was a list. The words stay, as a label. */
-const ALSO: EventAliases = {
+/** Legacy event labels mapped onto canonical `EventType`s; the original words stay as `label`. */
+export const EVENT_TYPE_ALIASES: Readonly<Record<string, EventType>> = {
   christening: "baptism",
   wedding: "marriage",
   work: "occupation",
@@ -65,16 +57,25 @@ const ALSO: EventAliases = {
   speech: "other",
 };
 
-const ONCE: EventType[] = ["birth", "baptism", "death", "burial"];
+export const SINGLE_OCCURRENCE_EVENTS: readonly EventType[] = [
+  "birth",
+  "baptism",
+  "death",
+  "burial",
+];
 
-type Typed = { type: EventType; label?: string };
-/** Null when it is on neither list. */
-function typeOf(words: string, label?: string): Typed | null {
+export type ParsedEventType = { type: EventType; label?: string };
+
+/** Parses an event type string or known alias. Null when it matches neither. */
+export function parseEventType(
+  words: string,
+  label?: string,
+): ParsedEventType | null {
   const plain = words.trim().toLowerCase();
   const exact = EventType.safeParse(plain);
   if (exact.success) return { type: exact.data, label };
-  if (!Object.hasOwn(ALSO, plain)) return null;
-  return { type: ALSO[plain], label: label ?? words.trim() };
+  if (!Object.hasOwn(EVENT_TYPE_ALIASES, plain)) return null;
+  return { type: EVENT_TYPE_ALIASES[plain], label: label ?? words.trim() };
 }
 
 /** A name in a record: will-1820#m1. */
@@ -87,15 +88,39 @@ export const PersonId = z.string().regex(
   "Give person IDs, not names.",
 );
 
-/** GEDCOM's ASSO: somebody else who was there. It proves no relationship. */
-const Participant = z.object({
+const Role = z.string().min(1).describe(
+  "witness, informant, bride, visitor, ...",
+);
+
+const PersonParticipant = z.strictObject({
+  person: PersonId.describe("Their ID, once they are on file"),
+  role: Role,
+});
+
+const NameRefParticipant = z.strictObject({
+  nameRef: NameRef.describe(
+    "Or a name in a record, when nobody has said who it is",
+  ),
+  role: Role,
+});
+
+/** GEDCOM's ASSO: somebody else who was there. Either a filed person or a record nameRef. */
+export const Participant = z.union([PersonParticipant, NameRefParticipant]);
+export type Participant = z.infer<typeof Participant>;
+
+/** Input parser for participants that preserves specific field error messages. */
+export const ParticipantInput = z.object({
   person: PersonId.optional().describe("Their ID, once they are on file"),
   nameRef: NameRef.optional().describe(
     "Or a name in a record, when nobody has said who it is",
   ),
-  role: z.string().min(1).describe("witness, informant, bride, visitor, ..."),
-}).refine((p) => p.person || p.nameRef, "Give a person or a nameRef.");
-export type Participant = z.infer<typeof Participant>;
+  role: Role,
+}).transform((p, ctx): Participant => {
+  if (p.person) return { person: p.person, role: p.role };
+  if (p.nameRef) return { nameRef: p.nameRef, role: p.role };
+  ctx.addIssue({ code: "custom", message: "Give a person or a nameRef." });
+  return z.NEVER;
+});
 
 export const Event = z.object({
   type: EventType,
@@ -108,52 +133,7 @@ export const Event = z.object({
 });
 export type Event = z.infer<typeof Event>;
 
-const NonEmptyString = z.string().min(1);
-const texts = (value: JsonValue | undefined): string[] =>
-  Array.isArray(value)
-    ? value.flatMap((v) => {
-      const parsed = NonEmptyString.safeParse(v);
-      return parsed.success ? [parsed.data] : [];
-    })
-    : [];
-const text = (value: JsonValue | undefined): string | undefined => {
-  const parsed = NonEmptyString.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
-};
-
-/** An event as it was saved, in the old shape or the new. Never fails. */
-export function readEvent(stored: JsonValue | undefined): Event {
-  const parsed = JsonObject.safeParse(stored);
-  const e: JsonRecord = parsed.success ? parsed.data : {};
-  const words = text(e.type) ?? "event";
-  const singleRecord = text(e.record);
-  return filled({
-    ...typeOf(words, text(e.label)) ??
-      { type: "other" as const, label: text(e.label) ?? words },
-    date: readDate(e.date),
-    place: readPlace(e.place),
-    note: text(e.note),
-    records: [
-      ...new Set([
-        ...texts(e.records),
-        ...(singleRecord ? [singleRecord] : []),
-      ]),
-    ],
-    participants: (Array.isArray(e.participants) ? e.participants : [])
-      .flatMap((p) => {
-        const parsedParticipant = Participant.safeParse(p);
-        return parsedParticipant.success ? [parsedParticipant.data] : [];
-      }),
-  });
-}
-/** Everything that happened to someone, from their saved profile. */
-export const eventsOf = (
-  profile: JsonRecord | null | undefined,
-): Event[] =>
-  Array.isArray(profile?.events) ? profile.events.map(readEvent) : [];
-export const StoredEvent = JsonValueSchema.optional().transform(readEvent);
-
-/** An event as a person or an agent gives it. */
+/** An event as a person or an agent gives it. Parsed directly into `Event`. */
 export const EventInput = z.object({
   type: z.string().describe(EventType.options.join(", ")),
   label: z.string().min(1).max(60).optional().describe(
@@ -164,12 +144,25 @@ export const EventInput = z.object({
   note: z.string().optional(),
   record: z.string().optional().describe("Name of the record it rests on"),
   records: z.array(z.string()).optional().describe("Or several of them"),
-  participants: z.array(Participant).default([]).describe(
+  participants: z.array(ParticipantInput).default([]).describe(
     "Who else was there. Never proof of how they are related",
   ),
-}).transform(({ type, ...given }, ctx): Event => {
-  const typed = typeOf(type, given.label);
-  if (typed && ONCE.includes(typed.type) && given.date?.kind === "from_to") {
+}).transform(({ type, record, records, ...given }, ctx): Event => {
+  const typed = parseEventType(type, given.label);
+  if (!typed) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["type"],
+      message: `There is no event type "${type}". Use one of ${
+        EventType.options.join(", ")
+      }. For anything else give "type":"other" and a short "label".`,
+    });
+    return z.NEVER;
+  }
+  if (
+    SINGLE_OCCURRENCE_EVENTS.includes(typed.type) &&
+    given.date?.kind === "from_to"
+  ) {
     ctx.addIssue({
       code: "custom",
       path: ["date"],
@@ -178,38 +171,69 @@ export const EventInput = z.object({
     });
     return z.NEVER;
   }
-  if (typed) return readEvent({ ...given, ...typed });
-  ctx.addIssue({
-    code: "custom",
-    path: ["type"],
-    message: `There is no event type "${type}". Use one of ${
-      EventType.options.join(", ")
-    }. For anything else give "type":"other" and a short "label".`,
+  const mergedRecords = [
+    ...new Set([
+      ...(records ?? []).filter((r) => r.length > 0),
+      ...(record ? [record] : []),
+    ]),
+  ];
+  return filled({
+    type: typed.type,
+    label: typed.label,
+    date: given.date,
+    place: given.place,
+    note: given.note || undefined,
+    records: mergedRecords,
+    participants: given.participants,
   });
-  return z.NEVER;
 });
 
-const has = <T>(more: T[], less: T[]) => {
-  const known = new Set(more.map((v) => JSON.stringify(v)));
-  return less.every((v) => known.has(JSON.stringify(v)));
-};
+export function sameParticipant(a: Participant, b: Participant): boolean {
+  if (a.role !== b.role) return false;
+  if ("person" in a && "person" in b) return a.person === b.person;
+  if ("nameRef" in a && "nameRef" in b) return a.nameRef === b.nameRef;
+  return false;
+}
+
+function participantKey(p: Participant): string {
+  return "person" in p ? `p:${p.person}:${p.role}` : `n:${p.nameRef}:${p.role}`;
+}
+
+function hasAllStrings(more: string[], less: string[]): boolean {
+  const known = new Set(more);
+  return less.every((v) => known.has(v));
+}
+
+function hasAllParticipants(more: Participant[], less: Participant[]): boolean {
+  const known = new Set(more.map(participantKey));
+  return less.every((p) => known.has(participantKey(p)));
+}
+
+function unionParticipants(a: Participant[], b: Participant[]): Participant[] {
+  const seen = new Map<string, Participant>();
+  for (const p of [...a, ...b]) {
+    const key = participantKey(p);
+    if (!seen.has(key)) seen.set(key, p);
+  }
+  return [...seen.values()];
+}
+
 const agrees = (more: Event, less: Event) =>
   more.type === less.type &&
   (!less.label || more.label?.toLowerCase() === less.label.toLowerCase()) &&
   (!less.date || sameDate(more.date, less.date)) &&
   (!less.place || samePlace(more.place, less.place)) &&
   (!less.note || more.note === less.note);
+
 /** Whether `more` says everything `less` does. */
 const covers = (more: Event, less: Event) =>
-  agrees(more, less) && has(more.records, less.records) &&
-  has(more.participants, less.participants);
+  agrees(more, less) &&
+  hasAllStrings(more.records, less.records) &&
+  hasAllParticipants(more.participants, less.participants);
+
 /** The same fact from another record. A bare type could be any other day. */
 const sameFact = (a: Event, b: Event) =>
-  agrees(a, b) && agrees(b, a) && !!(a.date || a.place || a.note);
-
-const union = <T>(a: T[], b: T[]) => [
-  ...new Map([...a, ...b].map((v) => [JSON.stringify(v), v])).values(),
-];
+  agrees(a, b) && agrees(b, a) && Boolean(a.date || a.place || a.note);
 
 /** Adds one to a list, unless it is there already, perhaps with more to it. */
 export function addEvent(events: Event[], event: Event): Event[] {
@@ -220,16 +244,25 @@ export function addEvent(events: Event[], event: Event): Event[] {
   if (same < 0) return [...events, event];
   return events.with(same, {
     ...events[same],
-    records: union(events[same].records, event.records),
-    participants: union(events[same].participants, event.participants),
+    records: [...new Set([...events[same].records, ...event.records])],
+    participants: unionParticipants(
+      events[same].participants,
+      event.participants,
+    ),
   });
 }
 
 /** Earliest first. What has no date goes last, in the order it was saved. */
-export const inOrder = (events: Event[]): Event[] =>
-  events.toSorted((a, b) =>
-    (a.date?.sort ?? "9999").localeCompare(b.date?.sort ?? "9999")
-  );
+export function inOrder(events: Event[]): Event[] {
+  return events.toSorted((a, b) => {
+    const aSort = a.date?.sort;
+    const bSort = b.date?.sort;
+    if (!aSort && !bSort) return 0;
+    if (!aSort) return 1;
+    if (!bSort) return -1;
+    return aSort.localeCompare(bSort);
+  });
+}
 
 /** "Draft registration" rather than "military", when somebody said which. */
 export const titleOf = ({ type, label }: Pick<Event, "type" | "label">) =>

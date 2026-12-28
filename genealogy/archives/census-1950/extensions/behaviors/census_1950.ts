@@ -1,6 +1,8 @@
 import { z } from "npm:zod@4";
-import { readDate } from "../../../../_shared/domain/dates.ts";
-import { readPlace } from "../../../../_shared/domain/places.ts";
+import {
+  decodeStoredDate,
+  decodeStoredPlace,
+} from "../../../../_shared/storage.ts";
 import {
   type Context,
   getJson,
@@ -174,8 +176,10 @@ export const behavior = {
                 id,
                 title: `${lines[0]}: ${p.county}, ${p.state}`,
                 url: imageUrl(id),
-                date: readDate("1950"),
-                place: readPlace(`${p.county}, ${STATES[state] ?? p.state}`),
+                date: decodeStoredDate("1950"),
+                place: decodeStoredPlace(
+                  `${p.county}, ${STATES[state] ?? p.state}`,
+                ),
                 preview: [`District ${p.ed}`, ...lines].join(" | "),
               }];
             });

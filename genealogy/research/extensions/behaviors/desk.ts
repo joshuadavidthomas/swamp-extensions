@@ -37,12 +37,7 @@ import {
   loadJobs,
   loadStates,
 } from "../../../_shared/queue_data.ts";
-import {
-  autoSettlement,
-  readingsLeft,
-  UNCOMPARED,
-  unreadSince,
-} from "../../../_shared/record_rules.ts";
+import { autoSettlement, UNCOMPARED } from "../../../_shared/record_rules.ts";
 import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
 
 const Desk = z.object({
@@ -457,10 +452,10 @@ export const behavior = {
         });
         // Old failures stop mattering once the record is read, disputed or added to.
         const unread = all(attempts, "attempt").filter((a) => {
-          const data = tree.recordData.get(String(a.record));
-          const since = data ? unreadSince(data) : "";
+          const rec = tree.recordFiles.get(String(a.record));
+          const since = rec?.unreadSince ?? "";
           return a.gaveUp && String(a.at) > since &&
-            !(data && one(data, "citation") && readingsLeft(data) === 0);
+            !(rec?.citation && rec.readingsLeft === 0);
         }).map((a) => `${a.record} couldn't be read: ${a.error}`);
         const toRead = stillToRead(
           jobs,

@@ -2,9 +2,9 @@ import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
 import {
   parsePlace,
   PlaceInput,
-  readPlace,
   samePlace,
 } from "../../../_shared/domain/places.ts";
+import { decodeStoredPlace } from "../../../_shared/storage.ts";
 
 const known = (raw: string) => {
   const { county, state, country } = parsePlace(raw)!;
@@ -41,7 +41,7 @@ Deno.test("a place is split, and named only as far as its words say", () => {
 
 Deno.test("two places in one stay words, and an agent is told so", () => {
   const raw = "Sampleton, Ohio; Exampleville, Iowa";
-  assertEquals(readPlace(raw), { raw, parts: [] });
+  assertEquals(decodeStoredPlace(raw), { raw, parts: [] });
   const { error } = PlaceInput.safeParse(raw);
   assertStringIncludes(error!.issues[0].message, "isn't one place");
   assertEquals(PlaceInput.parse({ raw, parts: [] }), { raw, parts: [] });
@@ -49,18 +49,19 @@ Deno.test("two places in one stay words, and an agent is told so", () => {
 
 Deno.test("reading a saved place never fails, and reading it again changes nothing", () => {
   for (const odd of [null, undefined, "", " ", 3, [], {}, { raw: "" }]) {
-    assertEquals(readPlace(odd), undefined, JSON.stringify(odd));
+    assertEquals(decodeStoredPlace(odd), undefined, JSON.stringify(odd));
   }
   for (const raw of [",", "?", "1880", "Ohio; Iowa", "Ohio", "A, B, C"]) {
-    const place = readPlace(raw)!;
+    const place = decodeStoredPlace(raw)!;
     assertEquals(place.raw, raw);
-    assertEquals(readPlace(JSON.parse(JSON.stringify(place))), place);
+    assertEquals(decodeStoredPlace(JSON.parse(JSON.stringify(place))), place);
     assertEquals(PlaceInput.parse(place), place);
   }
 });
 
 Deno.test("only capitals and spaces don't matter between two places", () => {
-  const same = (a: string, b: string) => samePlace(readPlace(a), readPlace(b));
+  const same = (a: string, b: string) =>
+    samePlace(decodeStoredPlace(a), decodeStoredPlace(b));
   assertEquals(same("Exampleville,  Ohio", "exampleville, ohio"), true);
   assertEquals(
     same("Exampleville, Ohio", "Exampleville (now gone), Ohio"),

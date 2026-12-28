@@ -1,9 +1,6 @@
 import { z } from "npm:zod@4";
-import {
-  addEvent,
-  EventInput,
-  StoredEvent,
-} from "../../../_shared/domain/events.ts";
+import { addEvent, EventInput } from "../../../_shared/domain/events.ts";
+import { StoredEvent } from "../../../_shared/storage.ts";
 import { PersonStatus } from "../../../_shared/domain/person_status.ts";
 import { upgradeProfile } from "../../../_shared/domain/upgrade.ts";
 import { checkNamed } from "../../../_shared/on_file.ts";
@@ -72,8 +69,8 @@ export function addTo(
 const namedIn = (events: Profile["events"]) => {
   const others = events.flatMap((e) => e.participants);
   return {
-    people: others.flatMap((p) => p.person ? [p.person] : []),
-    nameRefs: others.flatMap((p) => p.nameRef ? [p.nameRef] : []),
+    people: others.flatMap((p) => "person" in p ? [p.person] : []),
+    nameRefs: others.flatMap((p) => "nameRef" in p ? [p.nameRef] : []),
     records: events.flatMap((e) => e.records),
   };
 };

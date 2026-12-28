@@ -1,9 +1,13 @@
 import { JsonObject, type JsonRecord, type JsonValue } from "../runtime.ts";
-import { type GenealogyDate, readDate } from "./dates.ts";
-import { eventsOf } from "./events.ts";
+import type { GenealogyDate } from "./dates.ts";
 import { personStatus } from "./person_status.ts";
-import { type Place, readPlace } from "./places.ts";
+import type { Place } from "./places.ts";
 import { filled } from "./raw.ts";
+import {
+  decodeStoredDate,
+  decodeStoredEvents,
+  decodeStoredPlace,
+} from "../storage.ts";
 
 type Stored = JsonRecord;
 
@@ -40,8 +44,8 @@ const changed = (stored: Stored, better: Stored) =>
 export const upgradeCitation = (stored: Stored): Stored | null => {
   // Written over in place, so that the keys keep their order.
   const next = { ...stored };
-  if ("date" in stored) next.date = readDate(stored.date);
-  if ("place" in stored) next.place = readPlace(stored.place);
+  if ("date" in stored) next.date = decodeStoredDate(stored.date);
+  if ("place" in stored) next.place = decodeStoredPlace(stored.place);
   return changed(stored, filled(next));
 };
 export const upgradeProfile = (stored: Stored): Stored | null => {
@@ -50,7 +54,7 @@ export const upgradeProfile = (stored: Stored): Stored | null => {
     ...rest,
     status: personStatus(stored) ?? "living",
   };
-  if (Array.isArray(stored.events)) next.events = eventsOf(stored);
+  if (Array.isArray(stored.events)) next.events = decodeStoredEvents(stored);
   return changed(stored, next);
 };
 
@@ -112,7 +116,7 @@ export function survey(profiles: Stored[], citations: Stored[]) {
   };
   for (const profile of profiles) {
     const rawEvents = Array.isArray(profile.events) ? profile.events : [];
-    for (const [i, e] of eventsOf(profile).entries()) {
+    for (const [i, e] of decodeStoredEvents(profile).entries()) {
       const rawEvent = rawEventAt(rawEvents, i);
       look(found.profiles, rawEvent, e.date, e.place);
       add(
@@ -122,7 +126,12 @@ export function survey(profiles: Stored[], citations: Stored[]) {
     }
   }
   for (const c of citations) {
-    look(found.citations, c, readDate(c.date), readPlace(c.place));
+    look(
+      found.citations,
+      c,
+      decodeStoredDate(c.date),
+      decodeStoredPlace(c.place),
+    );
   }
   return found;
 }

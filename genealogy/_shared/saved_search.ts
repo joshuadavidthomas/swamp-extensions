@@ -1,6 +1,5 @@
 import { z } from "npm:zod@4";
-import { StoredDate } from "./domain/dates.ts";
-import { StoredPlace } from "./domain/places.ts";
+import { StoredDate, StoredPlace } from "./storage.ts";
 
 export const Hit = z.object({
   id: z.string().describe("The site's permanent ID for the page or record"),

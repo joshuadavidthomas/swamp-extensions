@@ -13,11 +13,15 @@ import {
   type Status,
   statusOf,
 } from "./claim_rules.ts";
-import { eventsOf } from "./domain/events.ts";
-import { isLiving } from "./domain/person_status.ts";
+import { latestYearOf } from "./domain/dates.ts";
+import {
+  type DecodedRecord,
+  decodeRecord,
+  type Standing,
+} from "./record_rules.ts";
+import { type DecodedPerson, decodeStoredPerson } from "./storage.ts";
 import { tally, votesOn } from "./trial.ts";
 import { makerOf } from "./reader_backends.ts";
-import { type Standing, standingOf } from "./record_rules.ts";
 
 export type ByOwner = Map<string, StoredRecord[]>;
 export type JudgedClaim = Claim & {
@@ -25,9 +29,11 @@ export type JudgedClaim = Claim & {
   why: string[];
   decision: Decision | null;
 };
-/** Everything on file, with every claim's status worked out. */
+
+/** Everything on file, decoded at the Swamp boundary with every claim judged. */
 export type File = {
-  people: ByOwner;
+  people: Map<string, DecodedPerson>;
+  recordFiles: Map<string, DecodedRecord>;
   recordData: ByOwner;
   records: Map<string, Standing | null>;
   claims: JudgedClaim[];
@@ -35,13 +41,19 @@ export type File = {
 };
 
 export function buildFile(
-  people: ByOwner,
+  rawPeople: ByOwner,
   recordData: ByOwner,
   claimData: ByOwner,
   decisions: Decision[],
 ): File {
+  const people = new Map(
+    [...rawPeople].map(([name, data]) => [name, decodeStoredPerson(data)]),
+  );
+  const recordFiles = new Map(
+    [...recordData].map(([name, data]) => [name, decodeRecord(data)]),
+  );
   const records = new Map(
-    [...recordData].map(([name, data]) => [name, standingOf(data)]),
+    [...recordFiles].map(([name, rec]) => [name, rec.standing]),
   );
   const byOwner = new Map(decisions.map((d) => [d.claim, d]));
   const claims = [...claimData].flatMap(([name, data]) => {
@@ -50,7 +62,13 @@ export function buildFile(
       ? [{ ...claim, decision: latest(byOwner.get(name), data) }]
       : [];
   });
-  return { people, recordData, records, ...judgeAll(claims, records) };
+  return {
+    people,
+    recordFiles,
+    recordData,
+    records,
+    ...judgeAll(claims, records),
+  };
 }
 
 /** The owner's word stands over the panel's, unless it was given earlier. */
@@ -75,17 +93,17 @@ function judgeAll(claims: Decided[], records: File["records"]) {
     claims.filter((c) => c.statement.kind === kind)
       .map((c) => judge(c, ruledOut)).filter((c) => c.status === "signed_off");
   // Rulings first: they decide whether other claims may lean on a name.
-  const rulings = signed("is_not").map((c) => c.statement);
+  const rulings = signed("is_not").flatMap((c) =>
+    c.statement.kind === "is_not" ? [c.statement] : []
+  );
   const pair = (name: string, person: string) => `${name}|${person}`;
-  const asWritten = new Set(rulings.map((s) => pair(s.subject, s.object!)));
+  const asWritten = new Set(rulings.map((s) => pair(s.subject, s.object)));
   // A ruling about someone covers every ID they are known by.
   const root = identities(signed("same_person", asWritten));
-  const ids = new Set(
-    claims.flatMap(({ statement: s }) => [s.subject, s.object ?? s.subject]),
-  );
+  const ids = new Set(claims.flatMap((c) => peopleIn(c.statement)));
   const ruledOut: RuledOut = new Set(
     rulings.flatMap((s) =>
-      [...ids].filter((id) => root(id) === root(s.object!))
+      [...ids].filter((id) => root(id) === root(s.object))
         .map((id) => pair(s.subject, id))
     ),
   );
@@ -134,31 +152,29 @@ export async function loadFile<G>(context: Context<G>): Promise<File> {
 }
 
 export const nameOf = ({ people }: File, person: string) =>
-  String(one(people.get(person), "profile")?.name ?? person);
+  people.get(person)?.profile?.name || person;
 
 export function describe(file: File, s: Statement): string {
   const formatId = (id: string) => {
     const [record, mention] = id.split("#");
     if (!mention) return nameOf(file, id);
-    const name = file.recordData.get(record)?.find((d) =>
-      d.specName === "name" && d.attributes.id === id
-    )?.attributes.name;
-    return `${name ?? id} (${id})`;
+    const name = file.recordFiles.get(record)?.names.find((n) => n.id === id)
+      ?.name;
+    return `${name || id} (${id})`;
   };
   const subject = formatId(s.subject);
-  const object = formatId(s.object ?? "");
   switch (s.kind) {
     case "father":
     case "mother":
-      return `${object} is the ${s.kind} of ${subject}`;
+      return `${formatId(s.object)} is the ${s.kind} of ${subject}`;
     case "spouse":
-      return `${object} married ${subject}`;
+      return `${formatId(s.object)} married ${subject}`;
     case "is":
-      return `${subject} is ${object}`;
+      return `${subject} is ${formatId(s.object)}`;
     case "is_not":
-      return `${subject} is not ${object}`;
+      return `${subject} is not ${formatId(s.object)}`;
     case "same_person":
-      return `${subject} and ${object} are the same person`;
+      return `${subject} and ${formatId(s.object)} are the same person`;
     case "fact":
       return `${subject}: ${s.fact}`;
   }
@@ -179,13 +195,12 @@ export function canKnowFirsthand(
   );
   const oldest = Number(at.slice(0, 4)) - LIVING_MEMORY;
   return stated || peopleIn(claim.statement).every((person) => {
-    const profile = one(file.people.get(person), "profile");
-    if (isLiving(profile)) return true;
-    return eventsOf(profile).some((e) => {
+    const profile = file.people.get(person)?.profile;
+    if (profile?.status === "living") return true;
+    return (profile?.events ?? []).some((e) => {
       if (e.type !== "death" && e.type !== "burial") return false;
-      const year = e.date?.end?.year ?? e.date?.start?.year ??
-        Number(e.date?.sort?.slice(0, 4) ?? 0);
-      return year >= oldest;
+      const year = e.date ? latestYearOf(e.date) : undefined;
+      return year !== undefined && year >= oldest;
     });
   });
 }
@@ -200,7 +215,7 @@ export function identities(claims: JudgedClaim[]): (id: string) => string {
   for (const { statement: s, status } of claims) {
     if (s.kind !== "same_person" || status !== "signed_off") continue;
     const from = root(s.subject);
-    const to = root(s.object!);
+    const to = root(s.object);
     if (from !== to) next.set(from, to);
   }
   return root;
@@ -257,8 +272,8 @@ export function reviewLists(file: File): z.infer<typeof Review> {
       continue;
     }
     const waiting = status === "ready" ||
-      status === "changed" &&
-        problemsWith(claim, file.records, file.ruledOut).length === 0;
+      (status === "changed" &&
+        problemsWith(claim, file.records, file.ruledOut).length === 0);
     if (waiting) {
       const confidence = claim.case?.confidence ?? "probable";
       const ruling = claim.case && claim.ruling?.at === claim.case.at
@@ -280,14 +295,17 @@ export function reviewLists(file: File): z.infer<typeof Review> {
 /** Signed claims that can't all be true. */
 export function contradictions(file: File): string[] {
   const root = identities(file.claims);
-  const signed = file.claims.filter((c) => c.status === "signed_off").map((
-    claim,
-  ) => ({
-    claim,
-    kind: claim.statement.kind,
-    subject: root(claim.statement.subject),
-    object: root(claim.statement.object ?? ""),
-  }));
+  const signed = file.claims
+    .filter((c) => c.status === "signed_off")
+    .flatMap((claim) => {
+      if (claim.statement.kind === "fact") return [];
+      return [{
+        claim,
+        kind: claim.statement.kind,
+        subject: root(claim.statement.subject),
+        object: root(claim.statement.object),
+      }];
+    });
   type Signed = typeof signed[number];
   const found: string[] = [];
   const bySubject = new Map<string, Signed[]>();
@@ -295,7 +313,8 @@ export function contradictions(file: File): string[] {
     const others = bySubject.get(b.subject) ?? [];
     for (const a of others) {
       const same = a.object === b.object;
-      const oneOnly = ["father", "mother", "is"].includes(a.kind);
+      const oneOnly = a.kind === "father" || a.kind === "mother" ||
+        a.kind === "is";
       const isVsIsNot = (a.kind === "is" && b.kind === "is_not") ||
         (a.kind === "is_not" && b.kind === "is");
       if ((oneOnly && a.kind === b.kind && !same) || (isVsIsNot && same)) {

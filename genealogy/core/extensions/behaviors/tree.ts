@@ -1,15 +1,16 @@
 // swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
 import {
-  all,
   type Context,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
-  one,
 } from "../../../_shared/runtime.ts";
-import { isLiving } from "../../../_shared/domain/person_status.ts";
-import { Confidence, confidenceOf } from "../../../_shared/claim_rules.ts";
+import {
+  Confidence,
+  confidenceOf,
+  peopleIn,
+} from "../../../_shared/claim_rules.ts";
 import {
   Rank,
   rankLeaf,
@@ -27,7 +28,7 @@ import {
   Review,
   reviewLists,
 } from "../../../_shared/file.ts";
-import { eventsOf, inOrder, titleOf } from "../../../_shared/domain/events.ts";
+import { inOrder, titleOf } from "../../../_shared/domain/events.ts";
 import { buildView, View } from "../../../_shared/view.ts";
 
 const GlobalArgs = z.object({
@@ -133,13 +134,13 @@ export function buildTree(
     ids.findIndex((other) => root(other) === root(id)) === i
   );
   const links = file.claims.flatMap((claim): Link[] => {
-    const { kind, subject, object } = claim.statement;
-    const role = Role.safeParse(kind);
-    if (!role.success || claim.status === "set_aside") return [];
+    if (claim.status === "set_aside") return [];
+    const s = claim.statement;
+    if (s.kind !== "father" && s.kind !== "mother") return [];
     return [{
-      child: root(subject),
-      parent: root(object!),
-      role: role.data,
+      child: root(s.subject),
+      parent: root(s.object),
+      role: s.kind,
       claim,
     }];
   });
@@ -219,12 +220,12 @@ export function buildTree(
     ...reviewLists(file),
     deadEnds: [...nearest].flatMap(([person, theirPlaces]) => {
       // Nobody looks into the living.
-      if (isLiving(one(file.people.get(person), "profile"))) return [];
+      if (file.people.get(person)?.profile?.status === "living") return [];
       const known = links.filter((l) => l.child === person).map((l) => l.role);
       const missing = Role.options.filter((role) => !known.includes(role));
       if (missing.length === 0) return [];
       const lastTreeCheck = latestString(
-        treeChecks(file, person).map((c) => String(c.at)),
+        treeChecks(file, person).map((c) => c.at),
       );
       const treeCheckDue = lastTreeCheck === null || lastTreeCheck < cutoff;
       const theirs = work.filter((w) =>
@@ -268,20 +269,19 @@ export function buildTree(
 function treeChecks(file: File, person: string) {
   const root = identities(file.claims);
   return [...file.people].filter(([id]) => root(id) === root(person))
-    .flatMap(([, data]) => all(data, "treeCheck"));
+    .flatMap(([, decoded]) => decoded.treeChecks);
 }
 
 /** Render a Markdown summary page for one person from the loaded family file. */
 export function personPage(file: File, person: string): string {
   const root = identities(file.claims);
   const isThem = (id = "") => root(id) === root(person);
-  const data = file.people.get(person);
-  const profile = one(data, "profile") ?? { name: person };
-  const lines = [`# ${profile.name}`, ""];
-  if (profile.story) lines.push(String(profile.story), "");
-  for (const e of inOrder(eventsOf(profile))) {
+  const profile = file.people.get(person)?.profile;
+  const lines = [`# ${profile?.name || person}`, ""];
+  if (profile?.story) lines.push(profile.story, "");
+  for (const e of inOrder(profile?.events ?? [])) {
     const others = e.participants.map((p) =>
-      `${p.person ? nameOf(file, p.person) : p.nameRef}, ${p.role}`
+      `${"person" in p ? nameOf(file, p.person) : p.nameRef}, ${p.role}`
     );
     const detail = [
       e.date?.raw,
@@ -293,9 +293,11 @@ export function personPage(file: File, person: string): string {
     lines.push(`- **${titleOf(e)}:** ${detail}${from}`);
   }
   for (const claim of file.claims) {
-    const { subject, object, kind } = claim.statement;
-    if (!isThem(subject) && !isThem(object)) continue;
-    if ((kind === "father" || kind === "mother") && !isThem(subject)) continue;
+    const s = claim.statement;
+    if (!peopleIn(s).some((id) => isThem(id))) continue;
+    if ((s.kind === "father" || s.kind === "mother") && !isThem(s.subject)) {
+      continue;
+    }
     const confidence = confidenceOf(claim);
     const statusLabel =
       claim.status === "signed_off" && claim.decision?.from === "panel"
@@ -311,13 +313,13 @@ export function personPage(file: File, person: string): string {
       "",
     );
     for (const e of claim.evidence) {
-      const citation = one(file.recordData.get(e.record), "citation");
+      const citation = file.recordFiles.get(e.record)?.citation;
       const title = citation?.url
         ? `[${citation.title}](${citation.url})`
         : citation?.title ?? e.record;
       lines.push(
         `- ${e.effect === "supports" ? "For" : "Against"}: ${title}, ${
-          String(citation?.form ?? "not on file").replaceAll("_", " ")
+          (citation?.form ?? "not on file").replaceAll("_", " ")
         }. ${e.says}${e.answer ? ` Answer: ${e.answer}` : ""}`,
       );
     }
@@ -338,7 +340,7 @@ export function personPage(file: File, person: string): string {
   if (checks.length > 0) lines.push("", "## Public trees (clues only)", "");
   for (const c of checks) {
     lines.push(
-      `- ${String(c.at).slice(0, 10)}, ${c.site}, ${c.looked}: ${c.result}`,
+      `- ${c.at.slice(0, 10)}, ${c.site}, ${c.looked}: ${c.result}`,
     );
   }
   return lines.join("\n") + "\n";

@@ -1,7 +1,6 @@
 import { z } from "npm:zod@4";
-import { type JsonValue, JsonValueSchema } from "../runtime.ts";
 import { STATES } from "../states.ts";
-import { filled, rawOf } from "./raw.ts";
+import { filled } from "./raw.ts";
 
 /**
  * A place as GEDCOM's PLAC has it: its parts from the smallest to the largest.
@@ -18,43 +17,60 @@ export const Place = z.object({
 });
 export type Place = z.infer<typeof Place>;
 
-const STATE_NAMES = new Map(
+export const US_COUNTRY = "United States";
+
+/** On its own, each of these is as likely to be somewhere else. */
+const AMBIGUOUS_SINGLE_PART_STATES: readonly string[] = [
+  "Georgia",
+  "New York",
+  "Washington",
+];
+
+const RECOGNIZED_COUNTRIES: readonly string[] = [
+  US_COUNTRY,
+  "Austria",
+  "Bavaria",
+  "Belgium",
+  "Canada",
+  "Denmark",
+  "England",
+  "France",
+  "Germany",
+  "Ireland",
+  "Italy",
+  "Mexico",
+  "Netherlands",
+  "Norway",
+  "Poland",
+  "Prussia",
+  "Russia",
+  "Scotland",
+  "Spain",
+  "Sweden",
+  "Switzerland",
+  "Wales",
+];
+
+const US_COUNTRY_ALIASES: readonly string[] = [
+  "usa",
+  "u.s.a.",
+  "united states of america",
+];
+
+const STATE_NAME_LOOKUP: ReadonlyMap<string, string> = new Map(
   Object.values(STATES).map((name) => [name.toLowerCase(), name]),
 );
-/** On its own, each of these is as likely to be somewhere else. */
-const UNSURE_ALONE = ["Georgia", "New York", "Washington"];
-const US = "United States";
-const COUNTRIES = new Map(
-  [
-    US,
-    "Austria",
-    "Bavaria",
-    "Belgium",
-    "Canada",
-    "Denmark",
-    "England",
-    "France",
-    "Germany",
-    "Ireland",
-    "Italy",
-    "Mexico",
-    "Netherlands",
-    "Norway",
-    "Poland",
-    "Prussia",
-    "Russia",
-    "Scotland",
-    "Spain",
-    "Sweden",
-    "Switzerland",
-    "Wales",
-  ].map((name) => [name.toLowerCase(), name]),
-);
-for (const other of ["usa", "u.s.a.", "united states of america"]) {
-  COUNTRIES.set(other, US);
-}
+
+const COUNTRY_LOOKUP: ReadonlyMap<string, string> = new Map([
+  ...RECOGNIZED_COUNTRIES.map((name): [string, string] => [
+    name.toLowerCase(),
+    name,
+  ]),
+  ...US_COUNTRY_ALIASES.map((alias): [string, string] => [alias, US_COUNTRY]),
+]);
+
 /** One county, and no "Sample or Example County" or "near Example County". */
-const COUNTY =
+const COUNTY_SUFFIX_PATTERN =
   /^(?!.*\b(?:or|and|near|probably|possibly|perhaps)\b)([\p{L}.' -]+) (County|Co\.|Parish)$/iu;
 
 /** Null when the words are not one place, such as two with a semicolon between. */
@@ -63,36 +79,26 @@ export function parsePlace(raw: string): Place | null {
   const text = raw.replace(/\s*\([^()]*\)/g, "").replace(/\s+/g, " ").trim();
   if (text.includes(";") || !/\p{L}/u.test(text)) return null;
   const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
-  const country = COUNTRIES.get(parts.at(-1)!.toLowerCase());
+  const country = COUNTRY_LOOKUP.get(parts.at(-1)!.toLowerCase());
   const last = country ? parts.at(-2) : parts.at(-1);
-  const state = !country || country === US
-    ? STATE_NAMES.get(last?.toLowerCase() ?? "")
+  const state = !country || country === US_COUNTRY
+    ? STATE_NAME_LOOKUP.get(last?.toLowerCase() ?? "")
     : undefined;
   const counties = parts.flatMap((p) => {
-    const m = COUNTY.exec(p);
+    const m = COUNTY_SUFFIX_PATTERN.exec(p);
     return m ? [m[2].toLowerCase() === "co." ? `${m[1]} County` : p] : [];
   });
   return filled({
     raw,
     parts,
     county: counties.length === 1 ? counties[0] : undefined,
-    state: parts.length === 1 && UNSURE_ALONE.includes(state ?? "")
+    state: parts.length === 1 &&
+        AMBIGUOUS_SINGLE_PART_STATES.includes(state ?? "")
       ? undefined
       : state,
     country,
   });
 }
-
-/** Whatever is saved, or whatever a site said. Never fails. */
-export function readPlace(stored: JsonValue | undefined): Place | undefined {
-  const given = Place.safeParse(stored);
-  if (given.success) return filled(given.data);
-  const raw = rawOf(stored);
-  return raw.trim() ? parsePlace(raw) ?? { raw, parts: [] } : undefined;
-}
-
-/** For reading what is saved, and for what our sites bring in. */
-export const StoredPlace = JsonValueSchema.optional().transform(readPlace);
 
 /** For what a person or an agent writes. */
 export const PlaceInput = z.union([z.string(), Place]).transform(

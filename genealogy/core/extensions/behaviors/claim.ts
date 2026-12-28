@@ -7,7 +7,6 @@ import {
   KEEP_EVERYTHING,
   keepAttributes,
   now,
-  one,
   slug,
 } from "../../../_shared/runtime.ts";
 import {
@@ -29,6 +28,7 @@ import {
 } from "../../../_shared/packet.ts";
 import { cannotVote, hear } from "../../../_shared/panel.ts";
 import { makerOf } from "../../../_shared/reader_backends.ts";
+import { decodeRecord } from "../../../_shared/record_rules.ts";
 import {
   resolveSites,
   searchableSites,
@@ -132,10 +132,10 @@ const SetAsideArgs = z.object({
 });
 
 function sameStatement(a: Statement, b: Statement): boolean {
-  return a.kind === b.kind &&
-    a.subject === b.subject &&
-    a.object === b.object &&
-    a.fact === b.fact;
+  if (a.kind !== b.kind || a.subject !== b.subject) return false;
+  if (a.kind === "fact" && b.kind === "fact") return a.fact === b.fact;
+  if (a.kind !== "fact" && b.kind !== "fact") return a.object === b.object;
+  return false;
 }
 
 /** Behavior definition for a genealogical claim, its evidence, trial, and review packet. */
@@ -287,15 +287,15 @@ export const behavior = {
             `${context.definition.name} already says something else. Start a new claim.`,
           );
         }
-        const { kind, subject, object } = args.statement;
-        if (kind === "is") {
+        if (args.statement.kind === "is") {
+          const { subject, object } = args.statement;
           const file = await loadFile(context);
           if (file.ruledOut.has(`${subject}|${object}`)) {
             const root = identities(file.claims);
             const ruling = file.claims.find((c) =>
               c.status === "signed_off" && c.statement.kind === "is_not" &&
               c.statement.subject === subject &&
-              root(c.statement.object!) === root(object!)
+              root(c.statement.object) === root(object)
             );
             const detail = ruling?.case?.argument ?? ruling?.reason;
             throw new Error(
@@ -324,16 +324,17 @@ export const behavior = {
           );
         }
         const data = await context.readModelData(args.record);
+        const record = decodeRecord(data);
         if (
           args.knewThem &&
-          (one(data, "citation")?.form !== "family_testimony" ||
+          (record.citation?.form !== "family_testimony" ||
             !args.informant?.trim())
         ) {
           throw new Error(
             "knewThem is for family testimony. Say in informant who it was, and how they knew these people.",
           );
         }
-        const names = all(data, "name").map((n) => n.id);
+        const names = record.names.map((n) => n.id);
         const missing = args.names.filter((n) => !names.includes(n));
         if (missing.length > 0) {
           throw new Error(`${args.record} has no name ${missing.join(", ")}.`);

@@ -14,6 +14,7 @@ import {
 } from "../../../_shared/file.ts";
 import type { Work } from "../../../_shared/leads.ts";
 import { decide } from "../../../_shared/decide.ts";
+import { decodeStoredPerson } from "../../../_shared/storage.ts";
 import { buildTree, personPage } from "./tree.ts";
 import { holder } from "../../../research/extensions/behaviors/question.ts";
 import { addTo } from "./person.ts";
@@ -42,7 +43,12 @@ const read = (reader: string, at = 1, blind = true): Spec => ["reading", {
   blind,
   at: day(at),
 }];
-const settle = (at = 3): Spec => ["settlement", { at: day(at) }];
+const settle = (at = 3): Spec => ["settlement", {
+  by: "owner",
+  differences: "none",
+  text: "x",
+  at: day(at),
+}];
 const good: Spec[] = [cite(), scan, read("a"), read("b", 2), settle()];
 const problem = (...specs: Spec[]) => standingOf(items("r", specs))?.problem;
 
@@ -412,7 +418,10 @@ Deno.test("someone close to any root counts as recent", () => {
     claim("father", "aged-aunt", "p7"),
   ];
   const f = { ...file({ claims }) };
-  f.people = new Map([["me", []], ["aged-aunt", []]]);
+  f.people = new Map([
+    ["me", decodeStoredPerson([])],
+    ["aged-aunt", decodeStoredPerson([])],
+  ]);
   const last = (probands: string[]) => {
     const end = buildTree(
       f,

@@ -1,7 +1,7 @@
 import { z } from "npm:zod@4";
 import { browse } from "../../../../_shared/browse.ts";
 import { siteDate } from "../../../../_shared/domain/dates.ts";
-import { readPlace } from "../../../../_shared/domain/places.ts";
+import { decodeStoredPlace } from "../../../../_shared/storage.ts";
 import { type Context, keepAttributes } from "../../../../_shared/runtime.ts";
 import {
   asking,
@@ -195,7 +195,7 @@ export function hitsOn({ body, ids }: { body: string; ids: string[] }) {
         : names,
       url: `${HOST}#/searchresults?documentid=${ids[i]}`,
       date: dateOn(card.Date ?? card["Approved/Accepted Date"]),
-      place: readPlace(place),
+      place: decodeStoredPlace(place),
       preview: [
         card.Date ?? card["Approved/Accepted Date"],
         place,

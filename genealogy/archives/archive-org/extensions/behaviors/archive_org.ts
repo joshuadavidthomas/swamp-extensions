@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { readDate } from "../../../../_shared/domain/dates.ts";
+import { decodeStoredDate } from "../../../../_shared/storage.ts";
 import {
   type Context,
   getJson,
@@ -94,7 +94,7 @@ export const behavior = {
                 : (d.title ?? d.identifier),
               url: `https://archive.org/details/${d.identifier}`,
               preview: String(d.year ?? ""),
-              date: readDate(String(d.year ?? "")),
+              date: decodeStoredDate(String(d.year ?? "")),
             })),
           };
         }, API);

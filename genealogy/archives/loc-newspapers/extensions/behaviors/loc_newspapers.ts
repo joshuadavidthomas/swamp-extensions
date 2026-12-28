@@ -1,5 +1,5 @@
 import { z } from "npm:zod@4";
-import { readDate } from "../../../../_shared/domain/dates.ts";
+import { decodeStoredDate } from "../../../../_shared/storage.ts";
 import {
   type Context,
   getJson,
@@ -85,7 +85,7 @@ export const behavior = {
                 id: r.id,
                 title: r.title,
                 url: r.id.replace(/^http:/, "https:"),
-                date: readDate(r.date),
+                date: decodeStoredDate(r.date),
                 preview: `${r.date}. ${
                   (r.description?.[0] ?? "").slice(0, 400)
                 }`,

@@ -1,14 +1,8 @@
-import { type Claim } from "./claim_rules.ts";
+import { type Claim, peopleIn } from "./claim_rules.ts";
 import { describe, type File, nameOf } from "./file.ts";
 import { isCompletedSearchStatus, pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
-import { isLiving } from "./domain/person_status.ts";
-import { rawOf } from "./domain/raw.ts";
-import {
-  Citation,
-  currentReadings,
-  currentSettlement,
-} from "./record_rules.ts";
+import type { Citation } from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
 import {
   all,
@@ -58,29 +52,28 @@ export function mention(text: string, names: string[]): string | null {
 }
 
 export function peopleOf(claim: Claim): string[] {
-  const { subject, object } = claim.statement;
-  return [subject, object].filter((p): p is string => !!p && !p.includes("#"));
+  return peopleIn(claim.statement);
 }
 const namesOf = (file: File, person: string) => [
   nameOf(file, person),
-  ...((one(file.people.get(person), "profile")?.variants ?? []) as string[]),
+  ...(file.people.get(person)?.profile?.variants ?? []),
 ];
 
 /** Records nobody cited that seem to name either person, likeliest first. */
 export function uncited(file: File, claim: Claim) {
   const cited = new Set(claim.evidence.map((e) => e.record));
   const people = peopleOf(claim).map((p) => namesOf(file, p));
-  return [...file.recordData].flatMap(([record, data]) => {
-    if (cited.has(record) || !one(data, "citation")) return [];
-    const { title, note = "", form } = Citation.parse(one(data, "citation"));
-    const listed = all(data, "name").map((n) => `${n.name} (${n.role})`);
-    const read = currentSettlement(data)?.text ??
-      currentReadings(data).map((r) => r.text).join("\n");
+  return [...file.recordFiles].flatMap(([record, rec]) => {
+    if (cited.has(record) || !rec.citation) return [];
+    const { title, note = "", form } = rec.citation;
+    const listed = rec.names.map((n) => `${n.name} (${n.role})`);
+    const read = rec.settlement?.text ??
+      rec.readings.map((r) => r.text).join("\n");
     const fields = [
       { field: "names", rank: 0, text: listed.join("; ") },
       { field: "title", rank: 1, text: title },
       { field: "note", rank: 2, text: note },
-      { field: "reading", rank: 3, text: String(read) },
+      { field: "reading", rank: 3, text: read },
     ] as const;
     const found = people.map((names) =>
       fields.flatMap(({ field, rank, text }) => {
@@ -151,7 +144,9 @@ export const neverSearched = (
   claim: Claim,
   around: Pick<Around, "searches" | "verdicts">,
 ): boolean =>
-  !peopleOf(claim).some((p) => isLiving(one(file.people.get(p), "profile"))) &&
+  !peopleOf(claim).some((p) =>
+    file.people.get(p)?.profile?.status === "living"
+  ) &&
   !searchesFor(file, claim, around).some((s) =>
     s.spelling === "same" && isCompletedSearchStatus(s.status)
   );
@@ -215,8 +210,8 @@ function renderPeopleSection(file: File, people: string[]): string[] {
   return [
     "## The people",
     ...people.map((p) => {
-      const profile = one(file.people.get(p), "profile");
-      return isLiving(profile)
+      const profile = file.people.get(p)?.profile;
+      return profile?.status === "living"
         ? `**${nameOf(file, p)}** (\`${p}\`) is living.`
         : `**${nameOf(file, p)}** (\`${p}\`). ${
           line(profile?.story) || "Nothing written."
@@ -225,14 +220,12 @@ function renderPeopleSection(file: File, people: string[]): string[] {
   ];
 }
 
-function formatCitationLine(
-  c: ReturnType<typeof Citation.parse> | null,
-): string {
+function formatCitationLine(c: Citation | null): string {
   if (!c) return "This record is not on file.";
   const parts = [
     c.form,
-    rawOf(c.date),
-    rawOf(c.place),
+    c.date?.raw,
+    c.place?.raw,
     c.repository,
     c.locator,
     c.url,
@@ -251,11 +244,11 @@ function renderEvidenceItem(
   e: Claim["evidence"][number],
   scans: Map<string, string[]>,
 ): string {
-  const data = file.recordData.get(e.record) ?? [];
-  const stored = one(data, "citation");
-  const c = stored ? Citation.parse(stored) : null;
-  const dispute = one(data, "dispute");
-  const settled = currentSettlement(data);
+  const rec = file.recordFiles.get(e.record);
+  const c = rec?.citation ?? null;
+  const dispute = one(file.recordData.get(e.record), "dispute");
+  const settled = rec?.settlement ?? null;
+  const readings = rec?.readings ?? [];
   const weightLine = [
     `Marked ${e.direct ? "direct" : "indirect"}, from someone ${
       e.informed ? "" : "not known to be "
@@ -274,10 +267,10 @@ function renderEvidenceItem(
     dispute ? `**Disputed** by ${dispute.by}: ${dispute.reason}` : "",
     settled
       ? `**Settled reading**, by ${settled.by}. How they differed: ${settled.differences}\n\n${
-        quote(String(settled.text))
+        quote(settled.text)
       }`
       : "",
-    ...currentReadings(data).map((r) =>
+    ...readings.map((r) =>
       `**${r.reader}** (${r.blind ? "blind" : "not blind"}${
         r.sealed === false ? ", told not to look elsewhere but able to" : ""
       }${r.hard ? ", found it hard" : ""})\n\n${quote(r.text)}\n\nUnclear: ${
@@ -312,10 +305,10 @@ function renderSearchSection(
     }${gapNote}`;
   });
   const treeChecks = people.flatMap((p) =>
-    all(file.people.get(p), "treeCheck").map((t) =>
-      `${nameOf(file, p)}, ${t.site}, ${
-        String(t.at).slice(0, 10)
-      }: ${t.looked}. ${line(t.result)}`
+    (file.people.get(p)?.treeChecks ?? []).map((t) =>
+      `${nameOf(file, p)}, ${t.site}, ${t.at.slice(0, 10)}: ${t.looked}. ${
+        line(t.result)
+      }`
     )
   );
   return [
@@ -378,10 +371,9 @@ export function packet(
   const claim = file.claims.find((c) => c.name === name);
   if (!claim) throw new Error(`There is no claim called ${name}.`);
   const people = peopleOf(claim);
-  const about = (id?: string) => !!id && people.includes(id);
   const others = file.claims.filter((c) =>
     c.name !== name &&
-    (about(c.statement.subject) || about(c.statement.object))
+    peopleIn(c.statement).some((id) => people.includes(id))
   );
   const rival = (c: Claim) =>
     c.statement.kind === claim.statement.kind &&

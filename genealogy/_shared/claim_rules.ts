@@ -1,4 +1,5 @@
 import { z } from "npm:zod@4";
+import { NameRef, PersonId } from "./domain/events.ts";
 import { all, one, type StoredRecord } from "./runtime.ts";
 import type { Standing } from "./record_rules.ts";
 
@@ -12,24 +13,38 @@ export const Kind = z.enum([
   "fact", // something about subject that records disagree on
 ]);
 
-export const Statement = z.object({
-  kind: Kind,
-  subject: z.string().describe(
-    'A person, such as "ann-example". For is and is_not, a name in a record, such as "will-1820#m1"',
-  ),
-  object: z.string().optional().describe("The other person"),
-  fact: z.string().optional().describe('e.g. "died November 1849"'),
-}).superRefine((s, ctx) => {
-  const need = (ok: boolean, message: string) => {
-    if (!ok) ctx.addIssue({ code: "custom", message });
-  };
-  if (s.kind === "fact") need(!!s.fact, "A fact claim needs the fact.");
-  else need(!!s.object, "This claim needs the other person.");
-  need(
-    /#m\d+$/.test(s.subject) === (s.kind === "is" || s.kind === "is_not"),
-    "Only is and is_not start from a name in a record, like will-1820#m1.",
-  );
+const RelationStatement = (
+  kind: "father" | "mother" | "spouse" | "same_person",
+) =>
+  z.object({
+    kind: z.literal(kind),
+    subject: PersonId.describe('A person, such as "ann-example"'),
+    object: PersonId.describe("The other person"),
+  });
+
+const IdentityStatement = (kind: "is" | "is_not") =>
+  z.object({
+    kind: z.literal(kind),
+    subject: NameRef.describe('A name in a record, such as "will-1820#m1"'),
+    object: PersonId.describe("The person on file"),
+  });
+
+const FactStatement = z.object({
+  kind: z.literal("fact"),
+  subject: PersonId.describe('A person, such as "ann-example"'),
+  fact: z.string().min(1).describe('e.g. "died November 1849"'),
 });
+
+/** Discriminated union of genealogical claim statements; illegal combinations are unrepresentable. */
+export const Statement = z.discriminatedUnion("kind", [
+  RelationStatement("father"),
+  RelationStatement("mother"),
+  RelationStatement("spouse"),
+  RelationStatement("same_person"),
+  IdentityStatement("is"),
+  IdentityStatement("is_not"),
+  FactStatement,
+]);
 export type Statement = z.infer<typeof Statement>;
 
 export const Evidence = z.object({
@@ -156,9 +171,20 @@ export type Records = { get(name: string): Standing | null | undefined };
 /** "name|person" pairs a signed is_not claim has ruled out. */
 export type RuledOut = Set<string>;
 
-export const peopleIn = ({ kind, subject, object }: Statement) =>
-  [kind === "is" || kind === "is_not" ? null : subject, object]
-    .filter((p): p is string => !!p);
+export function peopleIn(statement: Statement): string[] {
+  switch (statement.kind) {
+    case "fact":
+      return [statement.subject];
+    case "is":
+    case "is_not":
+      return [statement.object];
+    case "father":
+    case "mother":
+    case "spouse":
+    case "same_person":
+      return [statement.subject, statement.object];
+  }
+}
 
 /** Everything between this claim and being ready. Empty means ready. */
 export function problemsWith(

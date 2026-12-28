@@ -8,6 +8,7 @@ import {
   byOwner,
   type Event,
   inOrder,
+  type Participant,
   readProfile,
   readStories,
   readTreeChecks,
@@ -45,6 +46,11 @@ type Props = Deciding & {
   onScan: (showing: Showing) => void;
   onClose: () => void;
 };
+
+const participantRecord = (p: Participant): string[] =>
+  "nameRef" in p ? [p.nameRef.split("#")[0]] : [];
+const participantId = (p: Participant): string =>
+  "person" in p ? p.person : p.nameRef;
 
 function keyEvents(events: Event[]): { key: string; event: Event }[] {
   const seen = new Map<string, number>();
@@ -125,7 +131,7 @@ export function PersonPanel(
         ...events.flatMap((e) => [
           ...e.records,
           // A name in a record is looked up there.
-          ...e.participants.flatMap((p) => p.nameRef?.split("#")[0] ?? []),
+          ...e.participants.flatMap(participantRecord),
         ]),
         ...stories.flatMap((s) => s.records),
       ]),
@@ -513,11 +519,11 @@ function EventView({ event, ...shared }: Shared & { event: Event }) {
       {event.participants.length > 0 && (
         <span className="block text-muted-foreground">
           With {event.participants.map((p, i) => (
-            <span key={`${p.person ?? p.nameRef ?? ""}-${p.role}-${i}`}>
+            <span key={`${participantId(p)}-${p.role}-${i}`}>
               {i > 0 && "; "}
-              {p.person
+              {"person" in p
                 ? <Name family={family} linkTo={linkTo} person={p.person} />
-                : nameIn(p.nameRef ?? "")}
+                : nameIn(p.nameRef)}
               , {p.role}
             </span>
           ))}

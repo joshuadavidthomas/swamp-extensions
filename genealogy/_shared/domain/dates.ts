@@ -1,130 +1,185 @@
 import { z } from "npm:zod@4";
-import { type JsonValue, JsonValueSchema } from "../runtime.ts";
-import { filled, rawOf } from "./raw.ts";
+import { filled } from "./raw.ts";
 
-/** As much of a date as is known: a year, a month in it, or a day. */
-const Part = z.object({
-  year: z.number().int().min(1000).max(9999),
-  month: z.number().int().min(1).max(12).optional(),
-  day: z.number().int().min(1).max(31).optional(),
-});
-type Part = z.infer<typeof Part>;
+export type MonthEntry = {
+  readonly number: number;
+  readonly name: string;
+  readonly gedcom: string;
+};
 
-/** The kinds are GEDCOM 7's: ABT, BEF, AFT, BET … AND, FROM … TO. */
-const Kind = z.enum([
-  "exact",
-  "about",
-  "before", // no later than this, as BEF means. "By" is one too
-  "after", // no earlier than this, as AFT means
-  "between", // one unknown moment between the two
-  "from_to", // it lasted from one to the other, or from the one on
-  "phrase", // only words: GEDCOM's empty DATE with a PHRASE
-]);
+export const MONTHS: readonly MonthEntry[] = [
+  { number: 1, name: "january", gedcom: "JAN" },
+  { number: 2, name: "february", gedcom: "FEB" },
+  { number: 3, name: "march", gedcom: "MAR" },
+  { number: 4, name: "april", gedcom: "APR" },
+  { number: 5, name: "may", gedcom: "MAY" },
+  { number: 6, name: "june", gedcom: "JUN" },
+  { number: 7, name: "july", gedcom: "JUL" },
+  { number: 8, name: "august", gedcom: "AUG" },
+  { number: 9, name: "september", gedcom: "SEP" },
+  { number: 10, name: "october", gedcom: "OCT" },
+  { number: 11, name: "november", gedcom: "NOV" },
+  { number: 12, name: "december", gedcom: "DEC" },
+];
 
-export const GenealogyDate = z.object({
-  raw: z.string().min(1).describe("The words exactly as they were given"),
-  kind: Kind,
-  start: Part.optional().describe("The date itself, or the first of two"),
-  end: Part.optional(),
-  sort: z.string().regex(/^\d{4}(-\d\d){0,2}$/).optional().describe(
-    "Where it goes on a timeline: YYYY, YYYY-MM or YYYY-MM-DD. For a phrase it is only a hint, like GEDCOM's SDATE",
-  ),
-});
-export type GenealogyDate = z.infer<typeof GenealogyDate>;
+export const GEDCOM_MONTHS: readonly string[] = MONTHS.map((m) => m.gedcom);
 
-const MONTHS = [
-  "january",
-  "february",
-  "march",
-  "april",
-  "may",
-  "june",
-  "july",
-  "august",
-  "september",
-  "october",
-  "november",
-  "december",
-] as const;
+const MIN_MONTH_PREFIX_LENGTH = 3;
+const YEAR_HINT_PATTERN = /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/;
 
-function monthOf(word: string): number | undefined {
-  if (word.length < 3) return undefined;
-  const index = MONTHS.findIndex((m) => m.startsWith(word));
-  return index >= 0 ? index + 1 : undefined;
+function lookupMonth(word: string): number | undefined {
+  if (word.length < MIN_MONTH_PREFIX_LENGTH) return undefined;
+  return MONTHS.find((m) => m.name.startsWith(word))?.number;
 }
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+const Year = z.number().int().min(1000).max(9999);
+const Month = z.number().int().min(1).max(12);
+const Day = z.number().int().min(1).max(31);
+
+/** As much of a date as is known: year, year-month, or real calendar day. */
+const YearPoint = z.strictObject({ year: Year });
+const YearMonthPoint = z.strictObject({ year: Year, month: Month });
+const YearMonthDayPoint = z.strictObject({
+  year: Year,
+  month: Month,
+  day: Day,
+}).refine(
+  ({ year, month, day }) => day <= daysInMonth(year, month),
+  "Not a real calendar day.",
+);
+
+export const CalendarPoint = z.union([
+  YearMonthDayPoint,
+  YearMonthPoint,
+  YearPoint,
+]);
+export type CalendarPoint = z.infer<typeof CalendarPoint>;
+
+const RawText = z.string().min(1).describe(
+  "The words exactly as they were given",
+);
+export const SortKey = z.string().regex(/^\d{4}(-\d\d){0,2}$/).describe(
+  "Where it goes on a timeline: YYYY, YYYY-MM or YYYY-MM-DD. For a phrase it is only a hint, like GEDCOM's SDATE",
+);
 
 const pad = (n: number, to = 2) => String(n).padStart(to, "0");
 
-function sortOf({ year, month, day }: Part): string {
-  const parts = [pad(year, 4)];
-  if (month) parts.push(pad(month));
-  if (day) parts.push(pad(day));
+export function sortKeyOf(point: CalendarPoint): string {
+  const parts = [pad(point.year, 4)];
+  if ("month" in point) parts.push(pad(point.month));
+  if ("day" in point) parts.push(pad(point.day));
   return parts.join("-");
 }
 
-/** Whether the calendar has it. No 31 June, and no day without its month. */
-function isReal({ year, month, day }: Part): boolean {
-  if (!day) return true;
-  if (!month) return false;
-  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-const part = (year: string, month?: number, day?: string): Part | null => {
-  const read = Part.safeParse(
-    filled({ year: Number(year), month, day: day ? Number(day) : undefined }),
-  );
-  return read.success && isReal(read.data) ? read.data : null;
-};
-
-/** One date with nothing before or after it, in lower case. */
-function readPart(text: string): Part | null {
-  let m = /^(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$/.exec(text);
-  if (m) {
-    const [, year, month, day] = m;
-    // 1901-02 is February 1901 to a computer, and two years to a clerk.
-    if (month && !day && Number(month) === Number(year.slice(2)) + 1) {
-      return null;
-    }
-    return part(year, month ? Number(month) : undefined, day);
-  }
-  m = /^(?:(\d{1,2})(?:st|nd|rd|th)? )?([a-z]+)\.?,? (\d{4})$/.exec(text);
-  if (m) {
-    const month = monthOf(m[2]);
-    return month ? part(m[3], month, m[1]) : null;
-  }
-  m = /^([a-z]+)\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})$/.exec(text);
-  const month = m && monthOf(m[1]);
-  return month ? part(m![3], month, m![2]) : null;
-}
-
-/** Two dates, where the first may leave out what both share: "3-4 June 1880". */
-function readPair(first: string, last: string): [Part, Part] | null {
-  const end = readPart(last);
-  if (!end) return null;
-  const direct = readPart(first);
-  if (direct) return [direct, end];
-  const words = last.split(" ");
-  for (let i = 1; i < words.length; i++) {
-    const start = readPart(`${first} ${words.slice(i).join(" ")}`);
-    if (start) return [start, end];
-  }
-  return null;
-}
-
-/** Backwards only if it is so as far as both of them say. */
-function inOrder(start: Part, end: Part): boolean {
-  const a = sortOf(start);
-  const b = sortOf(end);
+/** Backwards only if it is so as far as both points specify. */
+export function pointsInOrder(
+  start: CalendarPoint,
+  end: CalendarPoint,
+): boolean {
+  const a = sortKeyOf(start);
+  const b = sortKeyOf(end);
   const known = Math.min(a.length, b.length);
   return a.slice(0, known) <= b.slice(0, known);
 }
 
-const ONE: [RegExp, GenealogyDate["kind"]][] = [
+const ExactDate = z.strictObject({
+  kind: z.literal("exact"),
+  raw: RawText,
+  start: CalendarPoint,
+  sort: SortKey,
+  inferred: z.literal(true).optional().describe(
+    "True when raw used a site-specific format rather than a self-evident exact date",
+  ),
+});
+
+const AboutDate = z.strictObject({
+  kind: z.literal("about"),
+  raw: RawText,
+  start: CalendarPoint,
+  sort: SortKey,
+});
+
+const BeforeDate = z.strictObject({
+  kind: z.literal("before"),
+  raw: RawText,
+  start: CalendarPoint,
+  sort: SortKey,
+});
+
+const ByDate = z.strictObject({
+  kind: z.literal("by"),
+  raw: RawText,
+  start: CalendarPoint,
+  sort: SortKey,
+});
+
+const AfterDate = z.strictObject({
+  kind: z.literal("after"),
+  raw: RawText,
+  start: CalendarPoint,
+  sort: SortKey,
+});
+
+const BetweenDate = z.strictObject({
+  kind: z.literal("between"),
+  raw: RawText,
+  start: CalendarPoint,
+  end: CalendarPoint,
+  sort: SortKey,
+}).refine(
+  (d) => pointsInOrder(d.start, d.end),
+  "End date must not precede start date.",
+);
+
+const FromToDate = z.strictObject({
+  kind: z.literal("from_to"),
+  raw: RawText,
+  start: CalendarPoint,
+  end: CalendarPoint.optional(),
+  sort: SortKey,
+}).refine(
+  (d) => !d.end || pointsInOrder(d.start, d.end),
+  "End date must not precede start date.",
+);
+
+const PhraseDate = z.strictObject({
+  kind: z.literal("phrase"),
+  raw: RawText,
+  sort: SortKey.optional(),
+});
+
+/**
+ * Discriminated union of genealogical dates. Each variant holds only the
+ * calendar points valid for its kind, so illegal date shapes are unrepresentable.
+ */
+export const GenealogyDate = z.discriminatedUnion("kind", [
+  ExactDate,
+  AboutDate,
+  BeforeDate,
+  ByDate,
+  AfterDate,
+  BetweenDate,
+  FromToDate,
+  PhraseDate,
+]);
+export type GenealogyDate = z.infer<typeof GenealogyDate>;
+
+type SingleKind = "about" | "before" | "by" | "after" | "from_to";
+type RangeKind = "between" | "from_to";
+
+const SINGLE_DATE_PATTERNS: readonly (readonly [RegExp, SingleKind])[] = [
   [/^(?:about|abt|circa|ca|c)\.? ?(.+)$/, "about"],
-  [/^(?:before|bef|by)\.? (.+)$/, "before"],
+  [/^(?:before|bef)\.? (.+)$/, "before"],
+  [/^by\.? (.+)$/, "by"],
   [/^(?:after|aft)\.? (.+)$/, "after"],
   [/^from (.+)$/, "from_to"],
 ];
-const TWO: [RegExp, GenealogyDate["kind"]][] = [
+
+const RANGE_DATE_PATTERNS: readonly (readonly [RegExp, RangeKind])[] = [
   [/^(?:between|bet)\.? (.+) (?:and|&) (.+)$/, "between"],
   [/^(?:from )?(.+) to (.+)$/, "from_to"],
   [/^(.+) - (.+)$/, "from_to"],
@@ -132,144 +187,274 @@ const TWO: [RegExp, GenealogyDate["kind"]][] = [
   [/^(\d{1,2})-(\d{1,2} [a-z]+\.? \d{4})$/, "from_to"],
 ];
 
-/**
- * Reads what people write: "by 2 October 1952", "abt. 1845", "Nov 1863 to Jun
- * 1865". Null when the words say less, or something else, than a date can hold,
- * such as "1913 or 1915". Making those exact would be a guess.
- */
-export function parseDate(raw: string): GenealogyDate | null {
-  const text = raw.trim().replace(/\s+/g, " ").replace(/[–—]/g, "-")
-    .toLowerCase();
-  const made = (
-    kind: GenealogyDate["kind"],
-    start: Part,
-    end?: Part,
-  ): GenealogyDate => filled({ raw, kind, start, end, sort: sortOf(start) });
-  const exact = readPart(text);
-  if (exact) return made("exact", exact);
-  for (const [pattern, kind] of TWO) {
-    const m = pattern.exec(text);
-    const pair = m && readPair(m[1], m[2]);
-    if (pair) return inOrder(...pair) ? made(kind, ...pair) : null;
+function makePoint(
+  year: string,
+  month?: number,
+  day?: string,
+): CalendarPoint | null {
+  const yearNum = Number(year);
+  let candidate: { year: number; month?: number; day?: number };
+  if (month !== undefined && day !== undefined) {
+    candidate = { year: yearNum, month, day: Number(day) };
+  } else if (month !== undefined) {
+    candidate = { year: yearNum, month };
+  } else {
+    candidate = { year: yearNum };
   }
-  for (const [pattern, kind] of ONE) {
-    const m = pattern.exec(text);
-    const start = m && readPart(m[1]);
-    if (start) return made(kind, start);
+  const parsed = CalendarPoint.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+/** One date with nothing before or after it, in lower case. */
+function parsePoint(text: string): CalendarPoint | null {
+  let m = /^(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$/.exec(text);
+  if (m) {
+    const [, year, month, day] = m;
+    // 1901-02 is February 1901 to a computer, and two years to a clerk.
+    if (month && !day && Number(month) === Number(year.slice(2)) + 1) {
+      return null;
+    }
+    return makePoint(year, month ? Number(month) : undefined, day);
+  }
+  m = /^(?:(\d{1,2})(?:st|nd|rd|th)? )?([a-z]+)\.?,? (\d{4})$/.exec(text);
+  if (m) {
+    const month = lookupMonth(m[2]);
+    return month ? makePoint(m[3], month, m[1]) : null;
+  }
+  m = /^([a-z]+)\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})$/.exec(text);
+  const month = m ? lookupMonth(m[1]) : undefined;
+  return m && month ? makePoint(m[3], month, m[2]) : null;
+}
+
+/** Two dates, where the first may leave out what both share: "3-4 June 1880". */
+function parsePointPair(
+  first: string,
+  last: string,
+): [CalendarPoint, CalendarPoint] | null {
+  const end = parsePoint(last);
+  if (!end) return null;
+  const direct = parsePoint(first);
+  if (direct) return [direct, end];
+  const words = last.split(" ");
+  for (let i = 1; i < words.length; i++) {
+    const start = parsePoint(`${first} ${words.slice(i).join(" ")}`);
+    if (start) return [start, end];
   }
   return null;
 }
 
-/** Keeps the words of what can't be read, and a year to sort by if one is there. */
-const phrase = (raw: string, sort?: string): GenealogyDate =>
-  filled({
+/** Keeps the words of what can't be parsed, and a year hint to sort by if one is there. */
+export function phraseDate(raw: string, sort?: string): GenealogyDate {
+  return filled({
+    kind: "phrase" as const,
     raw,
-    kind: "phrase",
-    sort: sort ??
-      /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/.exec(raw)?.[0],
+    sort: sort ?? YEAR_HINT_PATTERN.exec(raw)?.[0],
   });
+}
 
-/** An object somebody filled in, with its sort worked out. Null if it can't be. */
-function check(given: GenealogyDate): GenealogyDate | null {
-  const { raw, kind, start, end, sort } = given;
-  if (kind === "phrase") return start || end ? null : phrase(raw, sort);
-  const two = kind === "between" || kind === "from_to";
-  if (!start || !isReal(start) || (end && !isReal(end))) return null;
-  if (end && (!two || !inOrder(start, end))) return null;
-  if (!end && kind === "between") return null;
-  return filled({ raw, kind, start, end, sort: sortOf(start) });
+function buildRangeDate(
+  kind: RangeKind,
+  raw: string,
+  start: CalendarPoint,
+  end: CalendarPoint,
+): GenealogyDate {
+  const sort = sortKeyOf(start);
+  return kind === "between"
+    ? { kind: "between", raw, start, end, sort }
+    : { kind: "from_to", raw, start, end, sort };
+}
+
+function buildSingleDate(
+  kind: SingleKind,
+  raw: string,
+  start: CalendarPoint,
+): GenealogyDate {
+  return { kind, raw, start, sort: sortKeyOf(start) };
 }
 
 /**
- * Whatever is saved, or whatever a site said. Never fails: words it can't read
- * come back as a phrase. Undefined when there is nothing.
+ * Parses what people write: "by 2 October 1952", "abt. 1845", "Nov 1863 to Jun
+ * 1865". Returns null when the words cannot be parsed into a structured date
+ * (such as "1913 or 1915").
  */
-export function readDate(
-  stored: JsonValue | undefined,
-): GenealogyDate | undefined {
-  const given = GenealogyDate.safeParse(stored);
-  if (given.success) return check(given.data) ?? phrase(given.data.raw);
-  const raw = rawOf(stored);
-  return raw.trim() ? parseDate(raw) ?? phrase(raw) : undefined;
+export function parseDate(raw: string): GenealogyDate | null {
+  const text = raw.trim().replace(/\s+/g, " ").replace(/[–—]/g, "-")
+    .toLowerCase();
+  if (!text) return null;
+  const exact = parsePoint(text);
+  if (exact) {
+    return { kind: "exact", raw, start: exact, sort: sortKeyOf(exact) };
+  }
+  for (const [pattern, kind] of RANGE_DATE_PATTERNS) {
+    const m = pattern.exec(text);
+    const pair = m && parsePointPair(m[1], m[2]);
+    if (pair) {
+      return pointsInOrder(pair[0], pair[1])
+        ? buildRangeDate(kind, raw, pair[0], pair[1])
+        : null;
+    }
+  }
+  for (const [pattern, kind] of SINGLE_DATE_PATTERNS) {
+    const m = pattern.exec(text);
+    const start = m && parsePoint(m[1]);
+    if (start) return buildSingleDate(kind, raw, start);
+  }
+  return null;
 }
 
-/** For a site with a way of its own to write dates: what it wrote, and what that means. */
-export const siteDate = (
+/**
+ * For a site with its own date notation: what it wrote (`raw`), and the
+ * normalized meaning (`means`). Marks `inferred: true` when an exact date
+ * came from a site-specific format so GEDCOM output preserves `raw` as PHRASE.
+ */
+export function siteDate(
   raw: string,
   means: string,
-): GenealogyDate | undefined => {
-  const date = parseDate(means);
-  return date && raw.trim() ? { ...date, raw } : readDate(raw);
-};
+): GenealogyDate | undefined {
+  if (!raw.trim()) return undefined;
+  const parsed = parseDate(means);
+  if (!parsed) return parseDate(raw) ?? phraseDate(raw);
+  if (parsed.kind === "exact" && parseDate(raw)?.kind !== "exact") {
+    return { ...parsed, raw, inferred: true };
+  }
+  return { ...parsed, raw };
+}
 
-/** For reading what is saved, and for what our sites bring in. */
-export const StoredDate = JsonValueSchema.optional().transform(readDate);
+/**
+ * Manual structured input accepted by `DateInput`: either a full `GenealogyDate`,
+ * or a `phrase` object whose sort hint will be derived automatically.
+ */
+const ManualPhraseInput = z.strictObject({
+  kind: z.literal("phrase"),
+  raw: RawText,
+  sort: SortKey.optional(),
+});
 
 /** For what a person or an agent writes. Words that aren't a date are refused. */
-export const DateInput = z.union([z.string(), GenealogyDate]).transform(
-  (given, ctx): GenealogyDate | undefined => {
-    const asDate = GenealogyDate.safeParse(given);
-    if (asDate.success) {
-      const date = check(asDate.data);
-      if (date) return date;
-      ctx.addIssue({
-        code: "custom",
-        message:
-          `The date given for "${asDate.data.raw}" isn't a real one. Give the words alone, or "kind":"phrase" to keep them as they are.`,
-      });
-      return z.NEVER;
-    }
-    const raw = z.string().parse(given);
-    if (!raw.trim()) return undefined;
-    const date = parseDate(raw);
-    if (date) return date;
+export const DateInput = z.union([
+  z.string(),
+  GenealogyDate,
+  ManualPhraseInput,
+]).transform((given, ctx): GenealogyDate | undefined => {
+  const asPhrase = ManualPhraseInput.safeParse(given);
+  if (asPhrase.success) {
+    return phraseDate(asPhrase.data.raw, asPhrase.data.sort);
+  }
+  const asDate = GenealogyDate.safeParse(given);
+  if (asDate.success) return asDate.data;
+  const raw = z.string().safeParse(given);
+  if (!raw.success) {
     ctx.addIssue({
       code: "custom",
       message:
-        `"${raw}" can't be read as a date. Write it like 1892, December 1958, 27 April 1912, 1912-04-27, about 1820, by 2 October 1952, after 1910, between 1840 and 1845, or Nov 1863 to Jun 1865. If the record is less certain than that, keep its words: {"raw":${
-          JSON.stringify(raw)
-        },"kind":"phrase"}.`,
+        'That date object isn\'t valid. Give the words alone, or {"raw":"...","kind":"phrase"} to keep them as they are.',
     });
     return z.NEVER;
-  },
-);
+  }
+  if (!raw.data.trim()) return undefined;
+  const parsed = parseDate(raw.data);
+  if (parsed) return parsed;
+  ctx.addIssue({
+    code: "custom",
+    message:
+      `"${raw.data}" can't be read as a date. Write it like 1892, December 1958, 27 April 1912, 1912-04-27, about 1820, by 2 October 1952, after 1910, between 1840 and 1845, or Nov 1863 to Jun 1865. If the record is less certain than that, keep its words: {"raw":${
+        JSON.stringify(raw.data)
+      },"kind":"phrase"}.`,
+  });
+  return z.NEVER;
+});
 
-/** "By" that day may be the day itself, which "before" doesn't say. */
-const by = ({ raw }: GenealogyDate) => /^\s*by\b/i.test(raw);
-/** Whether two say the same, however they are written. */
+function samePoint(a: CalendarPoint, b: CalendarPoint): boolean {
+  return sortKeyOf(a) === sortKeyOf(b);
+}
+
+/** Whether two parsed dates mean the same thing, however they were written. */
 export function sameDate(a?: GenealogyDate, b?: GenealogyDate): boolean {
   if (!a || !b) return a === b;
   if (a.raw === b.raw) return true;
-  const said = ({ kind, start, end }: GenealogyDate) =>
-    [kind, start ? sortOf(start) : "", end ? sortOf(end) : ""].join("|");
-  return a.kind !== "phrase" && said(a) === said(b) && by(a) === by(b);
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case "phrase":
+      return false;
+    case "exact":
+    case "about":
+    case "before":
+    case "by":
+    case "after":
+      return b.kind === a.kind && samePoint(a.start, b.start);
+    case "between":
+      return b.kind === "between" && samePoint(a.start, b.start) &&
+        samePoint(a.end, b.end);
+    case "from_to":
+      return b.kind === "from_to" && samePoint(a.start, b.start) &&
+        (a.end && b.end ? samePoint(a.end, b.end) : a.end === b.end);
+  }
+}
+
+/** Latest year referenced by a parsed date (end year for ranges, start year otherwise). */
+export function latestYearOf(date: GenealogyDate): number | undefined {
+  switch (date.kind) {
+    case "between":
+      return date.end.year;
+    case "from_to":
+      return (date.end ?? date.start).year;
+    case "exact":
+    case "about":
+    case "before":
+    case "by":
+    case "after":
+      return date.start.year;
+    case "phrase":
+      return date.sort ? Number(date.sort.slice(0, 4)) : undefined;
+  }
 }
 
 export type GedcomDate = { date: string; phrase?: string };
 
+function formatGedcomPoint(point: CalendarPoint): string {
+  const parts: string[] = [];
+  if ("day" in point) parts.push(String(point.day));
+  if ("month" in point) parts.push(GEDCOM_MONTHS[point.month - 1]);
+  parts.push(String(point.year));
+  return parts.join(" ");
+}
+
 /**
- * A DATE payload for GEDCOM 7, and the PHRASE to put under it. The words go
- * along with everything but a plain date, so "by" is never lost to BEF.
+ * Formats a parsed `GenealogyDate` into a GEDCOM 7 DATE payload + optional PHRASE.
+ * Never re-parses `raw`; relies purely on the parsed discriminated union.
  */
-export function toGedcomDate(
-  date: GenealogyDate,
-): GedcomDate {
-  const say = ({ year, month, day }: Part) =>
-    [day, month && MONTHS[month - 1].slice(0, 3).toUpperCase(), year]
-      .filter(Boolean).join(" ");
-  const { raw, kind } = date;
-  const start = date.start ? say(date.start) : "";
-  const end = date.end ? say(date.end) : "";
-  const words = {
-    exact: start,
-    about: `ABT ${start}`,
-    before: `BEF ${start}`,
-    after: `AFT ${start}`,
-    between: `BET ${start} AND ${end}`,
-    from_to: end ? `FROM ${start} TO ${end}` : `FROM ${start}`,
-    phrase: "",
-  } satisfies Record<GenealogyDate["kind"], string>;
-  return kind === "exact" && parseDate(raw)?.kind === "exact"
-    ? { date: words.exact }
-    : { date: words[kind], phrase: raw };
+export function toGedcomDate(date: GenealogyDate): GedcomDate {
+  switch (date.kind) {
+    case "exact": {
+      const formatted = formatGedcomPoint(date.start);
+      return date.inferred
+        ? { date: formatted, phrase: date.raw }
+        : { date: formatted };
+    }
+    case "about":
+      return { date: `ABT ${formatGedcomPoint(date.start)}`, phrase: date.raw };
+    case "before":
+    case "by":
+      return { date: `BEF ${formatGedcomPoint(date.start)}`, phrase: date.raw };
+    case "after":
+      return { date: `AFT ${formatGedcomPoint(date.start)}`, phrase: date.raw };
+    case "between":
+      return {
+        date: `BET ${formatGedcomPoint(date.start)} AND ${
+          formatGedcomPoint(date.end)
+        }`,
+        phrase: date.raw,
+      };
+    case "from_to":
+      return {
+        date: date.end
+          ? `FROM ${formatGedcomPoint(date.start)} TO ${
+            formatGedcomPoint(date.end)
+          }`
+          : `FROM ${formatGedcomPoint(date.start)}`,
+        phrase: date.raw,
+      };
+    case "phrase":
+      return { date: "", phrase: date.raw };
+  }
 }

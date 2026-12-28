@@ -1,7 +1,7 @@
 import { z } from "npm:zod@4";
 import { browse } from "../../../../_shared/browse.ts";
-import { readDate, siteDate } from "../../../../_shared/domain/dates.ts";
-import { StoredPlace } from "../../../../_shared/domain/places.ts";
+import { siteDate } from "../../../../_shared/domain/dates.ts";
+import { decodeStoredDate, StoredPlace } from "../../../../_shared/storage.ts";
 import {
   type Context,
   JsonValueSchema,
@@ -71,7 +71,7 @@ const DateOn = JsonValueSchema.optional().transform((said) => {
   const parsed = z.string().safeParse(said);
   return parsed.success
     ? siteDate(parsed.data, parsed.data.replace(/ \(aged .*\)$/, ""))
-    : readDate(said);
+    : decodeStoredDate(said);
 });
 const Memorial = z.object({
   id: z.string(),

@@ -1,6 +1,9 @@
 import { z } from "npm:zod@4";
-import { readDate, siteDate } from "../../../../_shared/domain/dates.ts";
-import { readPlace } from "../../../../_shared/domain/places.ts";
+import { siteDate } from "../../../../_shared/domain/dates.ts";
+import {
+  decodeStoredDate,
+  decodeStoredPlace,
+} from "../../../../_shared/storage.ts";
 import {
   choose,
   count,
@@ -143,7 +146,7 @@ const dateOn = (said = "") => siteDate(said, said.replace(/ _+,/, ""));
 const placeOn = (county = "") =>
   !county || /^(none given|unknown)\b/i.test(county)
     ? undefined
-    : readPlace(`${county}, Missouri`);
+    : decodeStoredPlace(`${county}, Missouri`);
 
 /** The register of a birth or death before the state kept certificates. */
 const early = (what: "Birth" | "Death"): Collection => ({
@@ -250,7 +253,7 @@ const COLLECTIONS: CollectionMap = {
         people.length > 3 ? ` and ${people.length - 3} more` : ""
       }`,
       url: link?.href ?? HOST,
-      date: readDate(row.Year),
+      date: decodeStoredDate(row.Year),
       place: placeOn(row.County),
       preview: plain([
         row.County,
