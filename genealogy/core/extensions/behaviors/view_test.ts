@@ -72,7 +72,7 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
         events: [
           { type: "birth", note: "undated" },
           { type: "baptism", date: "1801", place: "Barren County" },
-          { type: "death", date: "1870", record: "stone" },
+          { type: "death", date: "1870", records: ["stone"] },
         ],
       }]),
       items("old", ["profile", { name: "Old Import" }]),
@@ -114,7 +114,7 @@ Deno.test("the app's view says what is known, and points to the rest", () => {
 
   const [ann, old, , missing] = view.people;
   assertEquals(ann.status, "deceased");
-  // Neither an unmarked legacy profile nor a missing one is marked deceased.
+  // Neither an unmarked profile nor a missing one is marked deceased.
   assertEquals([old.status, missing.status], [null, null]);
   assertEquals(old.sameAs, "ann");
   assertEquals(missing.id, "not-on-file");

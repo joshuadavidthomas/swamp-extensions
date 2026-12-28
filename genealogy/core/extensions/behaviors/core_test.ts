@@ -458,7 +458,7 @@ Deno.test("what can be known firsthand depends on dates and testimony, not on th
     return canKnowFirsthand(f, f.claims[0], day(9));
   };
   const died = (date: string) => ({ events: [{ type: "death", date }] });
-  assertEquals(knows({ living: true }), true);
+  assertEquals(knows({ status: "living" }), true);
   assertEquals(knows(died("1990")), true);
   assertEquals(knows(died("1890")), false);
   assertEquals(knows({}), false);

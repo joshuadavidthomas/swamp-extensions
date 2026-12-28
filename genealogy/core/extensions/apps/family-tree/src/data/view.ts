@@ -13,49 +13,22 @@ export type Moment = z.infer<typeof MomentSchema>;
 const PersonStatusSchema = z.enum(["living", "deceased"]);
 export type PersonStatus = z.infer<typeof PersonStatusSchema>;
 
-export type ViewPerson = {
-  id: string;
-  name: string;
-  /** The ID they go by in the tree, when signed claims say two are one. */
-  sameAs?: string;
-  variants: string[];
-  sex: string;
-  /** Null: no profile on file yet. */
-  status: PersonStatus | null;
-  born?: Moment;
-  died?: Moment;
-  places: string[];
-  story: string;
-  records: string[];
-};
-
-function resolvePersonStatus(
-  status: PersonStatus | null | undefined,
-  living: boolean | null | undefined,
-): PersonStatus | null {
-  if (status !== undefined) return status;
-  if (living === false) return "deceased";
-  if (living === true) return "living";
-  return null;
-}
-
 const ViewPersonSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** The ID they go by in the tree, when signed claims say two are one. */
   sameAs: z.string().optional(),
   variants: z.array(z.string()),
   sex: z.string(),
-  status: PersonStatusSchema.nullable().optional(),
-  living: z.boolean().nullable().optional(),
+  /** Null: no profile on file yet. */
+  status: PersonStatusSchema.nullable(),
   born: MomentSchema.optional(),
   died: MomentSchema.optional(),
   places: z.array(z.string()),
   story: z.string(),
   records: z.array(z.string()),
-}).transform(({ living, status, ...rest }): ViewPerson => ({
-  ...rest,
-  status: resolvePersonStatus(status, living),
-}));
+});
+export type ViewPerson = z.infer<typeof ViewPersonSchema>;
 
 const ConfidenceSchema = z.enum(["proven", "probable"]);
 

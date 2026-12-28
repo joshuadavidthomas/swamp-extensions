@@ -12,7 +12,6 @@ import {
   slug,
 } from "../../../_shared/runtime.ts";
 import { readDeskSettings } from "../../../_shared/desk_settings.ts";
-import { upgradeCitation } from "../../../_shared/domain/upgrade.ts";
 import { checkNamed } from "../../../_shared/on_file.ts";
 import { isRecording, scanType } from "../../../_shared/scan.ts";
 import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
@@ -306,21 +305,6 @@ export const behavior = {
           dataHandles: [
             await context.writeResource("citation", "citation", args),
           ],
-        };
-      },
-    },
-    upgrade: {
-      kind: "update",
-      description:
-        "Save an old date and place in today's shape. Changes nothing else, and does nothing the second time",
-      arguments: z.object({}),
-      execute: async (_args: Record<string, never>, context: Context) => {
-        const stored = await context.readResource("citation");
-        const better = stored && upgradeCitation(stored);
-        return {
-          dataHandles: better
-            ? [await context.writeResource("citation", "citation", better)]
-            : [],
         };
       },
     },

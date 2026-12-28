@@ -184,11 +184,11 @@ Deno.test("what the owner knows firsthand settles even a draft, until something 
     ...FILE,
     ...draft.filter((d) => d.specName !== "case"),
     known("abel", died("about 2001")),
-    known("child-of-one", { living: true }),
+    known("child-of-one", { status: "living" }),
     known("cole", died("3 May 1969")),
     known("child-of-three", died("2010")),
     known("bram", died("1849")),
-    known("child-of-two", { living: true }),
+    known("child-of-two", { status: "living" }),
   ];
   await assertRejects(() => run(file).approve({ claims: ["three"] }));
 

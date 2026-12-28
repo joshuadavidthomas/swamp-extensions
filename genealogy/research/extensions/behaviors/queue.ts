@@ -2,6 +2,7 @@
 import { z } from "npm:zod@4";
 import {
   type Context,
+  jsonEqual,
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
@@ -9,7 +10,6 @@ import {
   now,
   sha256,
 } from "../../../_shared/runtime.ts";
-import { jsonEqual } from "../../../_shared/domain/upgrade.ts";
 import {
   combine,
   current,

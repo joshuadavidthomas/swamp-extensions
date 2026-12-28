@@ -11,11 +11,11 @@ function family() {
   const swamp = inMemory([bulk, chronicle, person, record] as Runs[]);
   const { of, run, queries } = swamp;
   for (
-    const [id, name, living] of [
-      ["ann", "Ann Example", false],
-      ["bob", "Bob Example", true],
+    const [id, name, status] of [
+      ["ann", "Ann Example", "deceased"],
+      ["bob", "Bob Example", "living"],
     ] as const
-  ) of("person", id).put("profile", "profile", { name, living });
+  ) of("person", id).put("profile", "profile", { name, status });
   of("record", "tape").put("citation", "citation", {
     title: "A tape",
     form: "original",

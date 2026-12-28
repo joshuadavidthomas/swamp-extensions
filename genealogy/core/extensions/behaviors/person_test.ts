@@ -162,17 +162,33 @@ Deno.test("status defaults safely to living and switches cleanly to deceased", a
   assertEquals([saved()!.status, saved()!.sex], ["deceased", "female"]);
 });
 
-Deno.test("an old profile takes a new draft, migrates status, and loses nothing", async () => {
+Deno.test("drafting onto an existing profile merges events and tolerates an old missing record link", async () => {
   const { of, draft, saved } = family();
   of("person", "ann").put("profile", "profile", {
     name: "Ann Example",
     variants: ["Anna"],
     sex: "female",
-    living: false,
-    visibility: "private",
+    status: "deceased",
     events: [
-      { type: "birth", date: "by 1880", record: "gone" },
-      { type: "church", date: "1913 or 1915", place: "", note: "Joined" },
+      {
+        type: "birth",
+        date: {
+          raw: "by 1880",
+          kind: "by",
+          start: { year: 1880 },
+          sort: "1880",
+        },
+        records: ["gone"],
+        participants: [],
+      },
+      {
+        type: "other",
+        label: "church",
+        date: { raw: "1913 or 1915", kind: "phrase", sort: "1913" },
+        note: "Joined",
+        records: [],
+        participants: [],
+      },
     ],
     story: "Kept",
   });

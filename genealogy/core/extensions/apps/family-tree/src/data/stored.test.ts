@@ -21,40 +21,78 @@ const item = (specName: string, content: JsonValue, name = specName) => ({
   content,
 });
 const events = (...saved: JsonValue[]) =>
-  readProfile([item("profile", { name: "Ann Example", events: saved })])!
-    .events!;
-const typed = (raw: string, sort: string) => ({ raw, kind: "exact", sort });
+  readProfile([
+    item("profile", {
+      name: "Ann Example",
+      status: "deceased",
+      events: saved,
+    }),
+  ])!.events!;
+const typed = (raw: string, sort: string, year: number) => ({
+  raw,
+  kind: "exact",
+  sort,
+  start: { year },
+});
 
-test("events look the same in the shape they had and the one they have", () => {
-  const [was, is] = events(
-    { type: "birth", date: "1912-04-27", place: "Ohio", record: "bible" },
-    {
-      type: "birth",
-      date: { ...typed("1912-04-27", "1912-04-27"), start: { year: 1912 } },
-      place: { raw: "Ohio", parts: ["Ohio"], state: "Ohio" },
-      records: ["bible"],
-      participants: [],
-    },
-  );
-  expect(is).toEqual(was);
-  expect(was).toMatchObject({
+test("events decode canonical structured dates, places, and record lists", () => {
+  const [birth] = events({
+    type: "birth",
+    date: typed("1912-04-27", "1912-04-27", 1912),
+    place: { raw: "Ohio", parts: ["Ohio"], state: "Ohio" },
+    records: ["bible", "bible"],
+    participants: [],
+  });
+  expect(birth).toEqual({
+    type: "birth",
+    label: undefined,
     date: "1912-04-27",
     sort: "1912-04-27",
+    years: [1912],
     place: "Ohio",
+    note: undefined,
     records: ["bible"],
+    participants: [],
+  });
+  // Plain-string dates/places and single `record` fields are not decoded.
+  const [legacy] = events({
+    type: "birth",
+    date: "1912-04-27",
+    place: "Ohio",
+    record: "bible",
+  });
+  expect(legacy).toMatchObject({
+    type: "birth",
+    date: undefined,
+    place: undefined,
+    records: [],
   });
   for (const odd of [null, 3, {}, { date: 3, place: [], records: "x" }]) {
     expect(events(odd)[0]).toMatchObject({ type: "event", records: [] });
   }
-  expect(readProfile([item("profile", { name: "Ann" })])!.events).toEqual([]);
+  expect(
+    readProfile([item("profile", { name: "Ann", status: "deceased" })])!.events,
+  ).toEqual([]);
 });
 
-test("a timeline goes by date in either shape, and what has none comes last", () => {
+test("readProfile reads canonical status directly and fails safe to living", () => {
+  expect(
+    readProfile([item("profile", { name: "Ann", status: "deceased" })])!.status,
+  ).toBe("deceased");
+  expect(
+    readProfile([item("profile", { name: "Ann", status: "living" })])!.status,
+  ).toBe("living");
+  expect(
+    readProfile([item("profile", { name: "Ann", living: false })])!.status,
+  ).toBe("living");
+});
+
+test("a timeline goes by date, and what has none comes last", () => {
   const dates = [
-    "about 1900",
+    { raw: "about 1900", kind: "about", sort: "1900", start: { year: 1900 } },
     undefined,
-    typed("May 1880", "1880-05"),
-    "1880-02-01",
+    typed("May 1880", "1880-05", 1880),
+    typed("1880-02-01", "1880-02-01", 1880),
     { raw: "undated stone", kind: "phrase" },
   ];
   expect(
@@ -63,21 +101,36 @@ test("a timeline goes by date in either shape, and what has none comes last", ()
   ).toEqual(["1880-02-01", "May 1880", "about 1900", undefined, "undated stone"]);
 });
 
-test("a citation shows its own words in either shape", () => {
+test("a citation reads structured date and place objects in their own words", () => {
   const read = (date: JsonValue, place: JsonValue) =>
     readRecord("will", [
       item("citation", { title: "A will", form: "image", date, place }),
     ]).citation!;
-  expect(read(typed("May 1880", "1880-05"), { raw: "Ohio", parts: ["Ohio"] }))
-    .toEqual(read("May 1880", "Ohio"));
-  expect([read("", "").date, read(undefined, null).place])
-    .toEqual([undefined, undefined]);
+  const structured = read(
+    typed("May 1880", "1880-05", 1880),
+    { raw: "Ohio", parts: ["Ohio"] },
+  );
+  expect([structured.date, structured.place]).toEqual(["May 1880", "Ohio"]);
+  expect([
+    read({ raw: "" }, { raw: "" }).date,
+    read("May 1880", "Ohio").date,
+    read("May 1880", "Ohio").place,
+    read(undefined, null).place,
+  ]).toEqual([undefined, undefined, undefined, undefined]);
 });
 
 test("stories are read in order, whatever is missing", () => {
   const stories = readStories([
-    item("story", { title: "Later", body: "b", date: "1920" }, "story-later"),
-    item("story", { title: "Flood", date: typed("1903", "1903") }, "story-flood"),
+    item(
+      "story",
+      { title: "Later", body: "b", date: typed("1920", "1920", 1920) },
+      "story-later",
+    ),
+    item(
+      "story",
+      { title: "Flood", date: typed("1903", "1903", 1903) },
+      "story-flood",
+    ),
     item("story", null),
   ]);
   expect(stories.map((s) => [s.title, s.date, s.visibility])).toEqual([
@@ -216,7 +269,7 @@ test("boundary decoders drop malformed records while preserving valid ones", () 
   expect(claim.verdicts.map((v) => v.model)).toEqual(["m1"]);
 });
 
-test("readView validates views and normalizes legacy living flags", () => {
+test("readView validates views and requires canonical person status", () => {
   const basePerson = {
     id: "ann",
     name: "Ann Example",
@@ -230,10 +283,9 @@ test("readView validates views and normalizes legacy living flags", () => {
     proband: "ann",
     at: "2026-01-01T00:00:00Z",
     people: [
-      { ...basePerson, id: "deceased-legacy", living: false },
-      { ...basePerson, id: "living-legacy", living: true },
-      { ...basePerson, id: "unknown-legacy" },
-      { ...basePerson, id: "explicit-status", status: "deceased", living: true },
+      { ...basePerson, id: "deceased-person", status: "deceased" },
+      { ...basePerson, id: "living-person", status: "living" },
+      { ...basePerson, id: "unprofiled-person", status: null },
     ],
     claims: [],
     toReview: [],
@@ -243,12 +295,21 @@ test("readView validates views and normalizes legacy living flags", () => {
   });
   expect(view).not.toBeNull();
   expect(view!.people.map((p) => [p.id, p.status])).toEqual([
-    ["deceased-legacy", "deceased"],
-    ["living-legacy", "living"],
-    ["unknown-legacy", null],
-    ["explicit-status", "deceased"],
+    ["deceased-person", "deceased"],
+    ["living-person", "living"],
+    ["unprofiled-person", null],
   ]);
-  expect("living" in view!.people[0]).toBe(false);
+
+  expect(readView({
+    proband: "ann",
+    at: "2026-01-01T00:00:00Z",
+    people: [{ ...basePerson, id: "legacy-only", living: false }],
+    claims: [],
+    toReview: [],
+    onTrial: [],
+    deadEnds: [],
+    records: [],
+  })).toBeNull();
 
   expect(readView(null)).toBeNull();
   expect(readView({ proband: "ann" })).toBeNull();

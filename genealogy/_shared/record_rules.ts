@@ -42,7 +42,7 @@ export const Category = z.enum([
   "other",
 ]);
 
-/** A citation as it is saved, in the old shape or the new. */
+/** A citation as it is saved. */
 export const Citation = z.object({
   title: z.string(),
   form: Form.describe("What we hold or can reach, not what we wish we had"),

@@ -66,8 +66,7 @@ const PARTS = {
     where: specs(TYPE.person, "profile"),
     select: {
       records:
-        // One name in the old shape, and a list in the new.
-        "has(attributes.events) ? attributes.events.map(e, has(e.records) ? e.records : has(e.record) ? [e.record] : []) : []",
+        "has(attributes.events) ? attributes.events.map(e, has(e.records) ? e.records : []) : []",
     },
   },
 } satisfies Record<Part, PartSpec>;

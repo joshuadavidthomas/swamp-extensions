@@ -123,55 +123,6 @@ const MAKERS = [
 export const makerOf = (model: string): string =>
   MAKERS.find(([, names]) => names.test(model))?.[0] ?? model;
 
-const LEGACY_PROVIDERS = new Map<
-  string,
-  { modelType: string; sealed: boolean }
->([
-  ["claude", { modelType: "@josh/genealogy/readers/claude", sealed: true }],
-  ["codex", { modelType: "@josh/genealogy/readers/codex", sealed: true }],
-  [
-    "antigravity",
-    { modelType: "@josh/genealogy/readers/antigravity", sealed: false },
-  ],
-]);
-
-function migrateChoice(raw: JsonRecord): JsonRecord {
-  const provider = z.string().safeParse(raw.provider);
-  const legacy = provider.success ? LEGACY_PROVIDERS.get(provider.data) : null;
-  if (!legacy) return raw;
-  const { agentVersion, ...rest } = raw;
-  const existingExtra = JsonObject.safeParse(rest.extraArgs);
-  const extraArgs: JsonRecord = existingExtra.success
-    ? { ...existingExtra.data }
-    : {};
-  const parsedVersion = z.string().min(1).safeParse(agentVersion);
-  if (parsedVersion.success && extraArgs.agentVersion === undefined) {
-    extraArgs.agentVersion = parsedVersion.data;
-  }
-  const migrated: JsonRecord = {
-    ...rest,
-    provider: "behavior",
-    modelType: legacy.modelType,
-    sealed: legacy.sealed,
-  };
-  if (Object.keys(extraArgs).length > 0) migrated.extraArgs = extraArgs;
-  return migrated;
-}
-
-/** Migrate legacy claude/codex/antigravity reader definitions to provider: "behavior". */
-export function upgradeReaderAttributes(attrs: JsonRecord): JsonRecord {
-  const parsed = JsonObject.safeParse(attrs);
-  if (!parsed.success) return { ...attrs };
-  const top = migrateChoice(parsed.data);
-  if (Array.isArray(top.fallbacks)) {
-    top.fallbacks = top.fallbacks.map((fb) => {
-      const entry = JsonObject.safeParse(fb);
-      return entry.success ? migrateChoice(entry.data) : fb;
-    });
-  }
-  return top;
-}
-
 /** Stable key for one configured choice, even if two choices share a model name. */
 export function choiceKey(choice: Choice, index: number): string {
   return `${index}:${choice.provider}:${choice.modelType ?? ""}:${

@@ -1,20 +1,13 @@
 /**
- * Anti-Corruption Layer (ACL) for Swamp stored records.
+ * Swamp Storage Boundary Decoders.
  *
- * All legacy wire-format compatibility (plain-string dates/places, `{ kind: "before", raw: "by ..." }`,
- * `{ living: boolean }` profiles, single `record` on events, unvalidated arrays/fields) is isolated
- * here at the storage read boundary so the domain model and behaviors operate strictly on parsed types.
+ * Parses stored Swamp resources (`profile`, `treeCheck`, `name`, `date`, `place`,
+ * `event`) once at the read boundary into strict domain types so behaviors and
+ * domain rules never poke raw `JsonRecord` attributes.
  */
 import { z } from "npm:zod@4";
-import {
-  CalendarPoint,
-  GenealogyDate,
-  parseDate,
-  phraseDate,
-  SortKey,
-  sortKeyOf,
-} from "./domain/dates.ts";
-import { type Event, parseEventType, Participant } from "./domain/events.ts";
+import { GenealogyDate, parseDate, phraseDate } from "./domain/dates.ts";
+import { Event, parseEventType, Participant } from "./domain/events.ts";
 import { type PersonStatus, personStatus } from "./domain/person_status.ts";
 import { parsePlace, Place } from "./domain/places.ts";
 import { filled } from "./domain/raw.ts";
@@ -28,18 +21,7 @@ import {
   type StoredRecord,
 } from "./runtime.ts";
 
-const RawText = z.union([
-  z.string(),
-  z.object({ raw: z.string() }).transform((v) => v.raw),
-]);
-
 const NonEmptyString = z.string().min(1);
-const BY_PREFIX = /^\s*by\b/i;
-
-function extractRawText(stored: JsonValue | undefined): string {
-  const parsed = RawText.safeParse(stored);
-  return parsed.success ? parsed.data : "";
-}
 
 function nonEmptyString(value: JsonValue | undefined): string | undefined {
   const parsed = NonEmptyString.safeParse(value);
@@ -57,64 +39,17 @@ function nonEmptyStrings(value: JsonValue | undefined): string[] {
 }
 
 /**
- * Legacy structured date object that may omit `sort` or store `"by ..."` under
- * `kind: "before"`. Normalized once at the storage boundary into canonical `GenealogyDate`.
- */
-const LegacyDateObject = z.object({
-  raw: NonEmptyString,
-  kind: z.enum([
-    "exact",
-    "about",
-    "before",
-    "by",
-    "after",
-    "between",
-    "from_to",
-    "phrase",
-  ]),
-  start: CalendarPoint.optional(),
-  end: CalendarPoint.optional(),
-  sort: SortKey.optional(),
-  inferred: z.literal(true).optional(),
-});
-
-function upgradeLegacyDate(
-  given: z.infer<typeof LegacyDateObject>,
-): GenealogyDate | null {
-  if (given.kind === "phrase") {
-    return given.start || given.end ? null : phraseDate(given.raw, given.sort);
-  }
-  if (!given.start) return null;
-  const kind = given.kind === "before" && BY_PREFIX.test(given.raw)
-    ? "by"
-    : given.kind;
-  const candidate = filled({ ...given, kind, sort: sortKeyOf(given.start) });
-  const parsed = GenealogyDate.safeParse(candidate);
-  return parsed.success ? parsed.data : null;
-}
-
-/**
- * Decodes any stored Swamp date (canonical `GenealogyDate`, legacy object, or
- * plain string). Never fails: unparseable words become a `phrase` date.
+ * Decodes a date from a stored Swamp resource or external archive scrape.
+ * Accepts canonical `GenealogyDate` or a free-text string (falling back to a
+ * `phrase` date when unparseable). Returns `undefined` when blank/absent.
  */
 export function decodeStoredDate(
   stored: JsonValue | undefined,
 ): GenealogyDate | undefined {
   const canonical = GenealogyDate.safeParse(stored);
-  if (canonical.success) {
-    if (
-      canonical.data.kind === "before" && BY_PREFIX.test(canonical.data.raw)
-    ) {
-      return { ...canonical.data, kind: "by" };
-    }
-    return canonical.data;
-  }
-  const legacy = LegacyDateObject.safeParse(stored);
-  if (legacy.success) {
-    return upgradeLegacyDate(legacy.data) ?? phraseDate(legacy.data.raw);
-  }
-  const raw = extractRawText(stored);
-  return raw.trim() ? parseDate(raw) ?? phraseDate(raw) : undefined;
+  if (canonical.success) return canonical.data;
+  const text = nonEmptyString(stored)?.trim();
+  return text ? parseDate(text) ?? phraseDate(text) : undefined;
 }
 
 /** Zod schema for Swamp resources and external site payloads holding dates. */
@@ -123,16 +58,17 @@ export const StoredDate = JsonValueSchema.optional().transform(
 );
 
 /**
- * Decodes any stored Swamp place (canonical `Place` or legacy plain string).
- * Never fails: unparseable text becomes `{ raw, parts: [] }`.
+ * Decodes a place from a stored Swamp resource or external archive scrape.
+ * Accepts canonical `Place` or a free-text string (falling back to
+ * `{ raw, parts: [] }` when unparseable). Returns `undefined` when blank/absent.
  */
 export function decodeStoredPlace(
   stored: JsonValue | undefined,
 ): Place | undefined {
   const canonical = Place.safeParse(stored);
   if (canonical.success) return filled(canonical.data);
-  const raw = extractRawText(stored);
-  return raw.trim() ? parsePlace(raw) ?? { raw, parts: [] } : undefined;
+  const text = nonEmptyString(stored)?.trim();
+  return text ? parsePlace(text) ?? { raw: text, parts: [] } : undefined;
 }
 
 /** Zod schema for Swamp resources and external site payloads holding places. */
@@ -140,15 +76,16 @@ export const StoredPlace = JsonValueSchema.optional().transform(
   decodeStoredPlace,
 );
 
-/** Decodes a stored Swamp event (old or new shape) into a canonical `Event`. */
+/** Decodes a stored Swamp event into a canonical `Event`. */
 export function decodeStoredEvent(stored: JsonValue | undefined): Event {
+  const canonical = Event.safeParse(stored);
+  if (canonical.success) return filled(canonical.data);
   const parsed = JsonObject.safeParse(stored);
   const raw: JsonRecord = parsed.success ? parsed.data : {};
   const words = nonEmptyString(raw.type) ?? "event";
   const label = nonEmptyString(raw.label);
   const typed = parseEventType(words, label) ??
     { type: "other" as const, label: label ?? words };
-  const singleRecord = nonEmptyString(raw.record);
   const participants: z.infer<typeof Participant>[] = [];
   if (Array.isArray(raw.participants)) {
     for (const item of raw.participants) {
@@ -162,12 +99,7 @@ export function decodeStoredEvent(stored: JsonValue | undefined): Event {
     date: decodeStoredDate(raw.date),
     place: decodeStoredPlace(raw.place),
     note: nonEmptyString(raw.note),
-    records: [
-      ...new Set([
-        ...nonEmptyStrings(raw.records),
-        ...(singleRecord ? [singleRecord] : []),
-      ]),
-    ],
+    records: [...new Set(nonEmptyStrings(raw.records))],
     participants,
   });
 }

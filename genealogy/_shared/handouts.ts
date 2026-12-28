@@ -17,7 +17,7 @@ export const Handout = z.object({
   folder: z.string(),
   tasks: z.array(z.string()).describe("Task files. Each needs its own agent"),
   model: z.string(),
-  basis: ReadingBasis.optional().describe(
+  basis: ReadingBasis.describe(
     "Scan checksums, scope, and dispute revision captured when the handout was prepared",
   ),
   startWith: JsonObject.describe(

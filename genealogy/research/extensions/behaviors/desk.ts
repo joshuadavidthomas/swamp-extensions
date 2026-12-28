@@ -4,6 +4,7 @@ import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  jsonEqual,
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
@@ -12,7 +13,6 @@ import {
   one,
   type StoredRecord,
 } from "../../../_shared/runtime.ts";
-import { jsonEqual } from "../../../_shared/domain/upgrade.ts";
 import { loadFile, Review, reviewLists } from "../../../_shared/file.ts";
 import { DeskSettings } from "../../../_shared/desk_settings.ts";
 import { openHandouts } from "../../../_shared/handouts.ts";

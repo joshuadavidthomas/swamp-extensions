@@ -29,23 +29,15 @@ const resilientArray = <T>(item: z.ZodType<T>) =>
 
 const NonEmptyStringList = resilientArray(NonEmptyString);
 
-/** A date or place in its own words: either a legacy string or `{ raw }`. */
-const StoredRawField = z.union([
-  NonEmptyString,
-  z.object({ raw: NonEmptyString }).transform((value) => value.raw),
-]);
+/** A stored date or place object, read as its original words. */
+const StoredRawField = z.object({ raw: NonEmptyString }).transform((value) =>
+  value.raw
+);
 const OptionalRawField = StoredRawField.optional().catch(undefined);
 
 const YEAR = /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/g;
-const ISO_DATE = /^\d{4}(-\d\d){0,2}$/;
 
 const StoredDatePoint = z.object({ year: z.number() });
-const StoredDateObject = z.object({
-  raw: OptionalNonEmptyString,
-  sort: OptionalNonEmptyString,
-  start: StoredDatePoint.optional().catch(undefined),
-  end: StoredDatePoint.optional().catch(undefined),
-});
 
 type ParsedDate = {
   /** In the words it was given in. */
@@ -56,36 +48,28 @@ type ParsedDate = {
   years: number[];
 };
 
-function normalizeDate(
-  date: string | undefined,
-  explicitSort?: string,
-  startYear?: number,
-  endYear?: number,
-): ParsedDate {
-  const said = (date?.match(YEAR) ?? []).map(Number);
-  const meant = [startYear, endYear].flatMap((year) =>
-    year === undefined ? [] : [year]
-  );
-  const inferredSort = date && ISO_DATE.test(date) ? date : said[0]?.toString();
-  return {
-    date,
-    sort: explicitSort ?? inferredSort,
-    years: [...new Set([...said, ...meant])],
-  };
-}
-
 const emptyDate = (): ParsedDate => ({
   date: undefined,
   sort: undefined,
   years: [],
 });
 
-const StoredDateSchema = z.union([
-  NonEmptyString.transform((raw): ParsedDate => normalizeDate(raw)),
-  StoredDateObject.transform((obj): ParsedDate =>
-    normalizeDate(obj.raw, obj.sort, obj.start?.year, obj.end?.year)
-  ),
-]).optional().catch(undefined);
+const StoredDateSchema = z.object({
+  raw: NonEmptyString,
+  sort: OptionalNonEmptyString,
+  start: StoredDatePoint.optional().catch(undefined),
+  end: StoredDatePoint.optional().catch(undefined),
+}).transform((obj): ParsedDate => {
+  const said = (obj.raw.match(YEAR) ?? []).map(Number);
+  const meant = [obj.start?.year, obj.end?.year].flatMap((year) =>
+    year === undefined ? [] : [year]
+  );
+  return {
+    date: obj.raw,
+    sort: obj.sort ?? said[0]?.toString(),
+    years: [...new Set([...said, ...meant])],
+  };
+}).optional().catch(undefined);
 
 const StoredParticipantSchema = z.union([
   z.strictObject({ person: NonEmptyString, role: z.string() }),
@@ -95,7 +79,7 @@ export type Participant = z.infer<typeof StoredParticipantSchema>;
 
 const ParticipantList = resilientArray(StoredParticipantSchema);
 
-/** As the app shows it, whether it was saved in the old shape or the new. */
+/** An event as the app displays it. */
 export type Event = {
   type: string;
   /** What sort: a draft card, say. */
@@ -130,23 +114,17 @@ const StoredEventSchema = z.object({
   date: StoredDateSchema,
   place: OptionalRawField,
   note: OptionalNonEmptyString,
-  record: OptionalNonEmptyString,
   records: NonEmptyStringList,
   participants: ParticipantList,
-}).transform((e): Event => {
-  const records = e.record
-    ? [...new Set([...e.records, e.record])]
-    : [...new Set(e.records)];
-  return {
-    type: e.type ?? "event",
-    label: e.label,
-    ...(e.date ?? emptyDate()),
-    place: e.place,
-    note: e.note,
-    records,
-    participants: e.participants,
-  };
-});
+}).transform((e): Event => ({
+  type: e.type ?? "event",
+  label: e.label,
+  ...(e.date ?? emptyDate()),
+  place: e.place,
+  note: e.note,
+  records: [...new Set(e.records)],
+  participants: e.participants,
+}));
 
 const PersonStatusSchema = z.enum(["living", "deceased"]);
 
@@ -163,15 +141,14 @@ const StoredProfileSchema = z.object({
   name: NonEmptyString.catch(""),
   variants: NonEmptyStringList,
   sex: OptionalNonEmptyString,
-  status: PersonStatusSchema.optional().catch(undefined),
-  living: z.boolean().optional().catch(undefined),
+  status: PersonStatusSchema.catch("living"),
   events: z.array(StoredEventSchema.optional().catch(undefined)).catch([]),
   story: OptionalNonEmptyString,
 }).transform((p): Profile => ({
   name: p.name,
   variants: p.variants,
   sex: p.sex,
-  status: p.status ?? (p.living === false ? "deceased" : "living"),
+  status: p.status,
   events: p.events.map((event) => event ?? emptyEvent()),
   story: p.story,
 }));
@@ -432,7 +409,7 @@ export function byOwner(data: Stored[]): Map<string, Stored[]> {
   return owners;
 }
 
-/** A date or place in its own words. It used to be only the words. */
+/** A stored date or place in its own words. */
 export const rawOf = (stored: JsonValue): string | undefined => {
   const parsed = StoredRawField.safeParse(stored);
   return parsed.success ? parsed.data : undefined;

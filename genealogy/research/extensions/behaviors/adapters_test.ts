@@ -19,7 +19,6 @@ import {
   backendFor,
   defaultBackendName,
   ReaderSettings,
-  upgradeReaderAttributes,
 } from "../../../_shared/reader_backends.ts";
 import { loadSearches, pastSearches } from "../../../_shared/history.ts";
 import { loadHolds } from "../../../_shared/queue_data.ts";
@@ -428,33 +427,6 @@ Deno.test("a fallback never repeats the company behind the other reading", () =>
   );
 });
 
-Deno.test("upgradeReaderAttributes migrates legacy claude/codex/antigravity definitions cleanly", () => {
-  const migrated = upgradeReaderAttributes({
-    pass: 1,
-    provider: "claude",
-    model: "claude-sonnet-4",
-    agentVersion: "2.1.0",
-    fallbacks: [
-      { provider: "codex", model: "gpt-5.4" },
-      { provider: "antigravity", model: "gemini-2.5-pro" },
-    ],
-  });
-  const parsed = ReaderSettings.parse(migrated);
-  assertEquals(parsed.provider, "behavior");
-  assertEquals(parsed.modelType, "@josh/genealogy/readers/claude");
-  assertEquals(parsed.sealed, true);
-  assertEquals(parsed.extraArgs, { agentVersion: "2.1.0" });
-  assertEquals(parsed.fallbacks[0].provider, "behavior");
-  assertEquals(parsed.fallbacks[0].modelType, "@josh/genealogy/readers/codex");
-  assertEquals(parsed.fallbacks[0].sealed, true);
-  assertEquals(parsed.fallbacks[1].provider, "behavior");
-  assertEquals(
-    parsed.fallbacks[1].modelType,
-    "@josh/genealogy/readers/antigravity",
-  );
-  assertEquals(parsed.fallbacks[1].sealed, false);
-});
-
 Deno.test("generic behavior readers implement the read trait contract", async () => {
   const customCalls: Call[] = [];
   const custom = reading(
@@ -586,6 +558,7 @@ async function handedOut(
     folder,
     tasks: [task],
     model: "m-1",
+    basis: { scans: ["scan-1"], part: null, disputeAt: null },
     startWith: { providerInstanceId: "antigravity" },
     // No toldTo, like one saved before that was kept.
     told: null,

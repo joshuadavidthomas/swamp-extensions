@@ -122,36 +122,6 @@ Deno.test("reading what is saved never fails, whatever it is", () => {
       { kind: "exact" },
     ]
   ) assertEquals(decodeStoredDate(odd), undefined, JSON.stringify(odd));
-  // A shape nobody writes still keeps its words.
-  for (
-    const broken of [
-      {
-        raw: "31 June 1901",
-        kind: "exact",
-        start: { year: 1901, month: 6, day: 31 },
-      },
-      { raw: "x", kind: "someday" },
-      { raw: "x", kind: "between", start: { year: 1900 } },
-    ]
-  ) {
-    assertEquals(
-      decodeStoredDate(broken)?.kind,
-      "phrase",
-      JSON.stringify(broken),
-    );
-  }
-  // Legacy stored "by ..." under kind "before" upgrades transparently to "by".
-  const legacyBy = decodeStoredDate({
-    kind: "before",
-    raw: "by 2 October 1952",
-    start: { year: 1952, month: 10, day: 2 },
-    sort: "1952-10-02",
-  })!;
-  assertEquals(legacyBy.kind, "by");
-  assertEquals(toGedcomDate(legacyBy), {
-    date: "BEF 2 OCT 1952",
-    phrase: "by 2 October 1952",
-  });
   // Day without month is rejected by the canonical schema.
   assertEquals(
     GenealogyDate.safeParse({

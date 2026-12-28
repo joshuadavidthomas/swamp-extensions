@@ -1,9 +1,5 @@
 import { z } from "npm:zod@4";
 import {
-  upgradeCitation,
-  upgradeProfile,
-} from "../../../_shared/domain/upgrade.ts";
-import {
   type Context,
   JsonObject,
   type JsonRecord,
@@ -44,19 +40,12 @@ const Step = z.object({
     ).join(", ")
   } can be saved in bulk.`,
 });
-const AtOnce = z.number().int().min(1).max(8).default(4);
 const Save = z.object({
   // Swamp allows 100 nested runs.
   steps: z.array(Step).min(1).max(90),
-  atOnce: AtOnce.describe(
+  atOnce: z.number().int().min(1).max(8).default(4).describe(
     "How many to save side by side. Steps for one name keep their order, but records go before people, and people before what names them",
   ),
-});
-const Upgrade = z.object({
-  most: z.number().int().min(1).max(90).default(90).describe(
-    "How many to do in this run",
-  ),
-  atOnce: AtOnce,
 });
 
 type Run = {
@@ -99,7 +88,7 @@ async function runAll(context: Context, turns: Run[][], atOnce: number) {
   return { saved, failed: [...failed.values()] };
 }
 
-/** Behavior definition for saving or upgrading many genealogy drafts in one run. */
+/** Behavior definition for saving many genealogy drafts in one run. */
 export const behavior = {
   type: "@josh/genealogy/bulk",
   version: "2026.12.24.4",
@@ -119,7 +108,6 @@ export const behavior = {
       schema: z.object({
         saved: z.number(),
         failed: z.array(z.object({ name: z.string(), error: z.string() })),
-        left: z.number().optional().describe("Still to upgrade"),
       }),
       lifetime: "infinite" as const,
       garbageCollection: 20,
@@ -139,49 +127,6 @@ export const behavior = {
         return {
           dataHandles: [
             await context.writeResource("result", "result", { saved, failed }),
-          ],
-        };
-      },
-    },
-    upgrade: {
-      kind: "update",
-      description:
-        "Save old dates, places and event types in today's shape, some at a time. Run it again until none are left. No claim, reading or sign-off changes",
-      arguments: Upgrade,
-      execute: async (args: z.infer<typeof Upgrade>, context: Context) => {
-        const { most, atOnce } = Upgrade.parse(args);
-        const old = async (
-          type: string,
-          spec: string,
-          better: (stored: JsonRecord) => JsonRecord | null,
-        ) =>
-          (await context.queryData(
-            `modelType == "@josh/genealogy/${type}" && specName == "${spec}" && dataType == "resource"`,
-          )).filter((d) => better(d.attributes) !== null)
-            .map((d): Run => ({
-              type,
-              name: d.modelName,
-              method: "upgrade",
-              arguments: {},
-            }));
-        const [people, records] = await Promise.all([
-          old("person", "profile", upgradeProfile),
-          old("record", "citation", upgradeCitation),
-        ]);
-        const waiting = [...people, ...records];
-        const { saved, failed } = await runAll(
-          context,
-          [waiting.slice(0, most)],
-          atOnce,
-        );
-        const left = waiting.length - saved;
-        return {
-          dataHandles: [
-            await context.writeResource("result", "result", {
-              saved,
-              failed,
-              left,
-            }),
           ],
         };
       },

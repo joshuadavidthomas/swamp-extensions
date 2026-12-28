@@ -8,6 +8,7 @@ import {
   JsonObject,
   type JsonRecord,
   KEEP_EVERYTHING,
+  keepAttributes,
   now,
   one,
   type StoredRecord,
@@ -51,7 +52,6 @@ import {
   modelOf,
   nameOf,
   ReaderSettings,
-  upgradeReaderAttributes,
 } from "../../../_shared/reader_backends.ts";
 import { worthReading } from "../../../_shared/to_read.ts";
 
@@ -396,9 +396,8 @@ export const behavior = {
   upgrades: [
     {
       toVersion: "2026.12.27.3",
-      description:
-        "Migrate legacy claude/codex/antigravity provider configs to provider: behavior targeting @josh/genealogy/readers/*",
-      upgradeAttributes: upgradeReaderAttributes,
+      description: "Version bump, no globalArguments schema changes",
+      upgradeAttributes: keepAttributes,
     },
   ],
   resources: {
@@ -484,8 +483,8 @@ export const behavior = {
           record: string,
           seen: z.infer<typeof Seen>[],
           sealed: boolean,
-          model = settings.model,
-          basis?: ReadingBasis,
+          model: string,
+          basis: ReadingBasis,
         ) => {
           const readArgs: JsonRecord = {
             reader: signature(reader, model),
@@ -498,8 +497,8 @@ export const behavior = {
                 u.other_possibilities.join("; ") || "not known"
               }`
             ),
+            basis,
           };
-          if (basis) readArgs.basis = basis;
           const saved = await context.runModel({
             modelType: "@josh/genealogy/record",
             name: record,
@@ -585,19 +584,6 @@ export const behavior = {
           } catch (error) {
             await saveFailure(handout.record, error);
             return;
-          }
-          // Reject legacy basis-less handouts if a new page or dispute arrived
-          // after the handout was prepared.
-          if (!handout.basis) {
-            const latest = await context.readModelData(handout.record);
-            const recordData = latest.length > 0
-              ? latest
-              : records.get(handout.record) ?? [];
-            const since = unreadSince(recordData);
-            if (since && handout.at <= since) {
-              counts.deferred++;
-              return;
-            }
           }
           try {
             nestedCalls += 1;

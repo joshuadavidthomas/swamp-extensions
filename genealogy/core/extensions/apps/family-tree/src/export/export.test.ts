@@ -6,9 +6,15 @@ import { buildExport } from "./export.ts";
 import { revealer, whyHidden } from "./privacy.ts";
 
 const NOW = new Date("2026-06-01T00:00:00Z");
-/** Read as the app does, supporting both new `status` and legacy `living`. */
+const year = (n: number) => ({
+  raw: String(n),
+  kind: "exact",
+  sort: String(n),
+  start: { year: n },
+});
+const place = (raw: string) => ({ raw, parts: [raw] });
+/** Read as the app does from canonical stored profile data. */
 type Saved = Omit<Partial<Profile>, "events"> & {
-  living?: unknown;
   visibility?: unknown;
   events?: unknown;
 };
@@ -22,7 +28,7 @@ const profile = (name: string, over: Saved = {}): Profile =>
       variants: [],
       sex: "unknown",
       status: "deceased",
-      events: [{ type: "death", date: "1880" }],
+      events: [{ type: "death", date: year(1880), records: [], participants: [] }],
       story: "",
       ...over,
     },
@@ -44,12 +50,13 @@ test("living people stay out of public exports, and deceased people are trusted"
   // Deceased is trusted even without dates or recent birth years.
   expect(why({ status: "deceased", events: [] })).toBe(null);
   expect(
-    why({ status: "deceased", events: [{ type: "birth", date: "1950" }] }),
+    why({
+      status: "deceased",
+      events: [{ type: "birth", date: year(1950), records: [], participants: [] }],
+    }),
   ).toBe(null);
-  // Legacy stored profiles map cleanly: living: false -> deceased, anything else -> living.
-  expect(why({ status: undefined, living: false })).toBe(null);
-  expect(why({ status: undefined, living: true })).toBe("living");
-  expect(why({ status: undefined, living: undefined })).toBe("living");
+  // Missing status fails safe to living.
+  expect(why({ status: undefined })).toBe("living");
   expect(whyHidden([])).toBe("living");
   expect(whyHidden([profile("A B"), undefined])).toBe("living");
   // On file twice: living wins.
@@ -98,20 +105,34 @@ function family(): FamilyFixture {
       variants: ["Abe Marlow", "Grandpa of Robin Secretto"],
       story: "Remembered by his grandson Robin.",
       events: [
-        { type: "birth", date: "1801", place: "Elder County", record: "bible" },
+        {
+          type: "birth",
+          date: year(1801),
+          place: place("Elder County"),
+          records: ["bible"],
+          participants: [],
+        },
         {
           type: "residence",
-          date: "1850",
-          place: "with Pat Hushwell",
+          date: year(1850),
+          place: place("with Pat Hushwell"),
           note: "Lee showed us the house",
-          record: "secret",
+          records: ["secret"],
+          participants: [],
         },
-        { type: "death", date: "1880", record: "obituary-robin-secretto" },
+        {
+          type: "death",
+          date: year(1880),
+          records: ["obituary-robin-secretto"],
+          participants: [],
+        },
       ],
     })],
     ["ruth-marlowe", profile("Ruth Marlowe", {
       story: "She kept bees.",
-      events: [{ type: "death", date: "1890", record: "flagless" }],
+      events: [
+        { type: "death", date: year(1890), records: ["flagless"], participants: [] },
+      ],
     })],
     ["mother-of-pat", profile("Mother of Pat Hushwell")],
     ["ruth-again", profile("Ruth Tarrant", { status: "living" })],
@@ -273,14 +294,39 @@ function couple(): FamilyFixture {
     ["hugh", "Hugh Quillfeather", {
       story: "His daughter Una kept the mill books.",
       events: [
-        { type: "birth", date: "1840", place: "Tarn", record: "tarn-book" },
-        { type: "census", date: "1850", record: "una-quillfeather-letters" },
-        { type: "gift", date: "1860", note: "From Zed Late" },
-        { type: "death", date: "1890", note: "Ben was told by Ada" },
+        {
+          type: "birth",
+          date: year(1840),
+          place: place("Tarn"),
+          records: ["tarn-book"],
+          participants: [],
+        },
+        {
+          type: "census",
+          date: year(1850),
+          records: ["una-quillfeather-letters"],
+          participants: [],
+        },
+        {
+          type: "gift",
+          date: year(1860),
+          note: "From Zed Late",
+          records: [],
+          participants: [],
+        },
+        {
+          type: "death",
+          date: year(1890),
+          note: "Ben was told by Ada",
+          records: [],
+          participants: [],
+        },
       ],
     }],
     ["olive", "Olive Osgood", {
-      events: [{ type: "death", date: "1880", record: "olive-stone" }],
+      events: [
+        { type: "death", date: year(1880), records: ["olive-stone"], participants: [] },
+      ],
     }],
   ];
   const view = viewOf(
@@ -408,7 +454,7 @@ test("who else was at an event is only in the family's copy", () => {
       {
         type: "marriage",
         label: "Robin's wedding",
-        date: "1830",
+        date: year(1830),
         records: ["bible", "secret"],
         participants: [
           { person: "robin-secretto", role: "witness" },

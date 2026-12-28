@@ -2,7 +2,6 @@ import { z } from "npm:zod@4";
 import { addEvent, EventInput } from "../../../_shared/domain/events.ts";
 import { StoredEvent } from "../../../_shared/storage.ts";
 import { PersonStatus } from "../../../_shared/domain/person_status.ts";
-import { upgradeProfile } from "../../../_shared/domain/upgrade.ts";
 import { checkNamed } from "../../../_shared/on_file.ts";
 import {
   type Context,
@@ -158,8 +157,7 @@ export const behavior = {
       arguments: Draft,
       execute: async (args: z.infer<typeof Draft>, context: Context) => {
         const stored = await context.readResource("profile");
-        const current = stored ? (upgradeProfile(stored) ?? stored) : null;
-        const profile = addTo(current ? Profile.parse(current) : null, args);
+        const profile = addTo(stored ? Profile.parse(stored) : null, args);
         const own = context.definition.name;
         // Only what is new. An old link that went wrong shouldn't stop work.
         await checkNamed(context, namedIn(args.events ?? []), own);
@@ -167,21 +165,6 @@ export const behavior = {
           dataHandles: [
             await context.writeResource("profile", "profile", profile),
           ],
-        };
-      },
-    },
-    upgrade: {
-      kind: "update",
-      description:
-        "Save old dates, places and event types in today's shape. Changes nothing else, and does nothing the second time",
-      arguments: z.object({}),
-      execute: async (_args: Record<string, never>, context: Context) => {
-        const stored = await context.readResource("profile");
-        const better = stored && upgradeProfile(stored);
-        return {
-          dataHandles: better
-            ? [await context.writeResource("profile", "profile", better)]
-            : [],
         };
       },
     },

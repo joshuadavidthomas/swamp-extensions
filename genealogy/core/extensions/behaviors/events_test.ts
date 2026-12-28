@@ -37,18 +37,26 @@ Deno.test("an old event type becomes one on the list, and its words stay", () =>
   assertEquals(typed("constructor"), ["other", "constructor"]);
 });
 
-Deno.test("an old event reads the same as a new one, however broken it is", () => {
-  const old = {
+Deno.test("a stored event decodes cleanly, and EventInput normalizes singular record", () => {
+  const stored = {
     type: "birth",
     date: "about 1820",
     place: "Ohio",
-    record: "bible",
+    records: ["bible"],
   };
-  const read = decodeStoredEvent(old);
+  const read = decodeStoredEvent(stored);
   assertEquals([read.records, read.participants], [["bible"], []]);
   assertEquals("record" in read, false);
   assertEquals(decodeStoredEvent(JSON.parse(JSON.stringify(read))), read);
-  assertEquals(given(old), read);
+  assertEquals(
+    given({
+      type: "birth",
+      date: "about 1820",
+      place: "Ohio",
+      record: "bible",
+    }),
+    read,
+  );
   for (
     const odd of [
       null,
@@ -95,9 +103,9 @@ Deno.test("the same event given twice is one, with all its records", () => {
   const add = (...events: JsonRecord[]) =>
     events.map(decodeStoredEvent).reduce(addEvent, []);
   const birth = { type: "birth", date: "27 April 1912", place: "Ohio" };
-  // In the old shape and the new, and with the date written another way.
+  // With the date written another way, records still combine onto one event.
   const [only, ...rest] = add(
-    { ...birth, record: "bible" },
+    { ...birth, records: ["bible"] },
     { ...birth, date: "1912-04-27", records: ["stone"] },
     { ...birth, records: ["bible", "stone"] },
     { type: "birth" },
@@ -108,15 +116,17 @@ Deno.test("the same event given twice is one, with all its records", () => {
   // More about the same event takes its place. Something else stands beside it.
   const [fuller, other] = add(
     { type: "birth", date: "1912" },
-    { type: "birth", date: "1912", place: "Ohio", record: "bible" },
-    { type: "birth", date: "1913", record: "stone" },
+    { type: "birth", date: "1912", place: "Ohio", records: ["bible"] },
+    { type: "birth", date: "1913", records: ["stone"] },
   );
   assertEquals([fuller.place?.raw, fuller.records], ["Ohio", ["bible"]]);
   assertEquals(other.date?.raw, "1913");
   // Two undated events could be any two days.
   assertEquals(
-    add({ type: "residence", record: "a" }, { type: "residence", record: "b" })
-      .length,
+    add(
+      { type: "residence", records: ["a"] },
+      { type: "residence", records: ["b"] },
+    ).length,
     2,
   );
 });
