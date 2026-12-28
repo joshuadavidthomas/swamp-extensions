@@ -367,12 +367,10 @@ export const behavior = {
           );
         }
         const reservationId = crypto.randomUUID();
-        handles.push(
-          await context.writeResource(
-            "reservation",
-            "reservation-active",
-            { ...args, reservationId, status: "open", at: now() },
-          ),
+        await context.writeResource(
+          "reservation",
+          "reservation-active",
+          { ...args, reservationId, status: "open", at: now() },
         );
         try {
           const assigned = await context.runModel({

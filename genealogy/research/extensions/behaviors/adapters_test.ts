@@ -1720,7 +1720,7 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
       return Promise.resolve({ name });
     },
   };
-  await desk.methods.assign_investigation.execute(
+  const assignedResult = await desk.methods.assign_investigation.execute(
     {
       question: "q-new",
       mainThread: "m",
@@ -1733,6 +1733,12 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
     { name: "reservation-active", status: "open" },
     { name: "reservation-active", status: "closed" },
   ]);
+  const handleNames = assignedResult.dataHandles.map((h) => h.name);
+  assertEquals(
+    handleNames.filter((n) => n === "reservation-active"),
+    ["reservation-active"],
+  );
+  assertEquals(new Set(handleNames).size, handleNames.length);
   assertEquals(assignedCalls, [{
     modelType: "@josh/genealogy/question",
     name: "q-new",
