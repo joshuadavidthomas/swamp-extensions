@@ -27,6 +27,7 @@ const Find = z.object({
 });
 const Tried = z.object({
   site: z.string(),
+  status: SavedSearch.shape.status,
   fields: SavedSearch.shape.fields,
   at: z.string(),
   by: z.string(),

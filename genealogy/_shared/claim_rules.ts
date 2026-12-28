@@ -201,26 +201,54 @@ export function problemsWith(
   return problems;
 }
 
+function parentLinks(standing: Standing | null | undefined): string[] {
+  const out: string[] = [];
+  if (standing?.copyOf) out.push(standing.copyOf);
+  if (standing?.partOf && !out.includes(standing.partOf)) {
+    out.push(standing.partOf);
+  }
+  return out;
+}
+
 /**
  * The document a record belongs to. Copies and further pages aren't new ones.
- * If legacy data contains a copyOf/partOf cycle, every node in the cycle maps
- * to the same canonical ID so cyclic copies can never count as two originals.
+ * Follows both `copyOf` and `partOf` links; if legacy data contains a cycle
+ * or dual-linked graph, every node in that subgraph maps to the same canonical
+ * ID so cyclic copies can never count as two independent originals.
  */
 export function wholeOf(record: string, records: Records): string {
-  const indexOf = new Map<string, number>();
+  const roots = new Set<string>();
+  const cycleMembers = new Set<string>();
+  const pathIndex = new Map<string, number>();
   const path: string[] = [];
-  for (let at = record;;) {
-    const cycleStart = indexOf.get(at);
-    if (cycleStart !== undefined) {
-      return [...path.slice(cycleStart)].sort()[0]!;
+  const visited = new Set<string>();
+
+  const walk = (node: string) => {
+    const cycleAt = pathIndex.get(node);
+    if (cycleAt !== undefined) {
+      for (const member of path.slice(cycleAt)) cycleMembers.add(member);
+      return;
     }
-    indexOf.set(at, path.length);
-    path.push(at);
-    const standing = records.get(at);
-    const next = standing?.copyOf ?? standing?.partOf;
-    if (!next) return at;
-    at = next;
+    if (visited.has(node)) return;
+    visited.add(node);
+    const nexts = parentLinks(records.get(node));
+    if (nexts.length === 0) {
+      roots.add(node);
+      return;
+    }
+    pathIndex.set(node, path.length);
+    path.push(node);
+    for (const next of nexts) walk(next);
+    path.pop();
+    pathIndex.delete(node);
+  };
+
+  walk(record);
+  if (cycleMembers.size === 0 && roots.size === 1) {
+    return [...roots][0]!;
   }
+  const canonical = [...roots, ...cycleMembers];
+  return (canonical.length > 0 ? canonical : [record]).sort()[0]!;
 }
 
 function provenProblems(

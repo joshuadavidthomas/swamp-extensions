@@ -160,7 +160,6 @@ function asking(others: number, settings: Data) {
     stopped: null,
     at: "",
   };
-  let settingsSaved = 0;
   // Only the parts these methods use.
   const context = mockContext({
     definition: { name: "who" },
@@ -172,9 +171,7 @@ function asking(others: number, settings: Data) {
     },
     readModelData: (name) =>
       Promise.resolve(
-        name === "desk" && settingsSaved > 0
-          ? [item("desk", "settings", settings)]
-          : [],
+        name === "desk" ? [item("desk", "settings", settings)] : [],
       ),
     queryData: (q) => {
       if (q.includes('"investigation"')) {
@@ -211,10 +208,8 @@ function asking(others: number, settings: Data) {
           : [],
       );
     },
-    runModel: ({ method }) => {
-      assertEquals(method, "save_settings");
-      settingsSaved++;
-      return Promise.resolve({ ok: true, resources: [] });
+    runModel: () => {
+      throw new Error("question must not call back into desk");
     },
   });
   return { context, saved, investigation };
@@ -577,7 +572,7 @@ async function handedOut(
         ),
       writeResource: (spec, name, data) => {
         if (spec === "handout") handout = data;
-        saved.push({ spec, ...data });
+        if (spec !== "run") saved.push({ spec, ...data });
         return Promise.resolve({ name });
       },
       runModel: (call) => {
@@ -1104,18 +1099,24 @@ Deno.test("a reader reads several scans side by side, each once, and no more tha
           return null;
         },
       },
-      writeResource: (_, name) => {
-        failed.push(name);
+      writeResource: (spec, name, data) => {
+        if (spec === "run") runs.push(data);
+        else failed.push(name);
         return Promise.resolve({ name });
       },
     },
   );
+  const runs: Data[] = [];
   await reader.methods.work.execute({ most: 4, atOnce: 3 }, context);
   assertEquals(most, 3);
   assertEquals(
     failed.sort(),
     ["attempt-a", "attempt-b", "attempt-c", "attempt-d"],
   );
+  assertEquals(runs.at(-1)?.status, "failed");
+  assertEquals(runs.at(-1)?.attempted, 4);
+  assertEquals(runs.at(-1)?.failed, 4);
+  assertEquals(runs.at(-1)?.succeeded, 0);
 });
 
 Deno.test("FamilySearch searches indexed records and keeps names, events and relatives", async () => {
@@ -1327,10 +1328,60 @@ Deno.test("reader backend names are distinct across providers and parallel slots
     "@josh/genealogy/readers/codex",
     1,
   );
+  const dashReader = defaultBackendName(
+    "reader-a",
+    "@josh/genealogy/readers/claude",
+    0,
+  );
+  const underscoreReader = defaultBackendName(
+    "reader_a",
+    "@josh/genealogy/readers/claude",
+    0,
+  );
+  const maxLenReader = defaultBackendName(
+    "r".repeat(64),
+    "@josh/genealogy/readers/claude",
+    1,
+  );
   assertEquals(codexName !== claudeName, true);
   assertEquals(codexName !== codexSlot2, true);
-  assertEquals(codexName.length <= 64, true);
-  assertEquals(codexSlot2.length <= 64, true);
+  assertEquals(dashReader !== underscoreReader, true);
+  assertEquals(codexName.length <= 58, true);
+  assertEquals(codexSlot2.length <= 58, true);
+  assertEquals(maxLenReader.length <= 58, true);
+  assertEquals(`${maxLenReader}-agent`.length <= 64, true);
+
+  // Explicit behaviorName is preserved across parallel slots (never synthesizes -s2).
+  const explicitCalls: string[] = [];
+  const explicitBackend = backendFor(
+    ReaderSettings.parse({
+      model: "m-1",
+      provider: "behavior",
+      modelType: "@example/my-reader",
+      behaviorName: "configured-ocr",
+    }),
+    {
+      definition: { name: "reader-1" },
+      signal,
+      runModel: (call) => {
+        explicitCalls.push(call.name);
+        return Promise.resolve({ ok: true, resources: [{ name: "reading" }] });
+      },
+      readModelData: () =>
+        Promise.resolve([{
+          ...item("configured-ocr", "reading", {
+            output: '{"transcription":"ok"}',
+            outOfUsage: false,
+            sealed: true,
+            at: "2026-01-01T00:00:00Z",
+          }),
+          name: "reading",
+        }]),
+    },
+    1,
+  );
+  await explicitBackend.ask(task);
+  assertEquals(explicitCalls, ["configured-ocr"]);
 
   // Non-reading resources or malformed payloads are rejected cleanly.
   const badSpec = reading(
@@ -1525,4 +1576,235 @@ Deno.test("third-party Site Contract works across loadSearches, pastSearches, lo
     context,
   );
   assertEquals(saved.get("question")?.status, "cold");
+});
+
+Deno.test("settle treats blocked search without hold as retryable, and desk.assign_investigation serializes admission", async () => {
+  const blockedJob = Job.parse({
+    id: "j-1",
+    site: "custom",
+    method: "lookup",
+    arguments: { text: "Smith", by: "a" },
+    questions: ["q1"],
+    urgent: false,
+    by: "a",
+    at: "2026-01-01T00:00:00Z",
+  });
+  const settled = settle(
+    blockedJob,
+    null,
+    {
+      ok: true,
+      saved: [{
+        ...item("custom", "search", {
+          status: "blocked",
+          reason: "captcha",
+        }),
+        name: "search-1",
+      }],
+    },
+    new Date("2026-01-01T00:01:00Z"),
+  );
+  assertEquals(settled.status, "waiting");
+  assertEquals(settled.tries, 1);
+
+  // desk.assign_investigation enforces maxInvestigations and delegates desk -> question.
+  const assignedCalls: Call[] = [];
+  const dCtx = mockContextWith(
+    DeskSettings.parse({ maxInvestigations: 1 }),
+    {
+      definition: { name: "desk" },
+      readModelData: (owner) =>
+        Promise.resolve(
+          owner === "q-new"
+            ? [item("q-new", "question", {
+              asks: "Who?",
+              about: ["ann-example"],
+              status: "open",
+            })]
+            : [],
+        ),
+      queryData: () =>
+        Promise.resolve([
+          item("q-old", "investigation", {
+            mainThread: "m",
+            childThread: "c",
+            round: 1,
+            maxRounds: 6,
+            waitingFor: [],
+            lastWake: null,
+            stopped: null,
+            at: "2026-01-01T00:00:00Z",
+          }),
+          item("q-old", "question", {
+            asks: "Other",
+            about: ["bob-example"],
+            status: "in_progress",
+          }),
+        ]),
+      runModel: (call) => {
+        assignedCalls.push(call);
+        return Promise.resolve({ ok: true, resources: [] });
+      },
+    },
+  );
+  await assertRejects(
+    () =>
+      desk.methods.assign_investigation.execute(
+        {
+          question: "q-new",
+          mainThread: "m",
+          childThread: "c2",
+          maxRounds: 6,
+        },
+        dCtx,
+      ),
+    Error,
+    "Already investigating q-old",
+  );
+  assertEquals(assignedCalls.length, 0);
+
+  // With capacity available, desk delegates unidirectionally with admittedByDesk: true.
+  const okCtx = {
+    ...dCtx,
+    globalArgs: DeskSettings.parse({ maxInvestigations: 2 }),
+  };
+  await desk.methods.assign_investigation.execute(
+    {
+      question: "q-new",
+      mainThread: "m",
+      childThread: "c2",
+      maxRounds: 6,
+    },
+    okCtx,
+  );
+  assertEquals(assignedCalls, [{
+    modelType: "@josh/genealogy/question",
+    name: "q-new",
+    method: "assign",
+    arguments: {
+      mainThread: "m",
+      childThread: "c2",
+      maxRounds: 6,
+      admittedByDesk: true,
+    },
+  }]);
+});
+
+Deno.test("go_cold rejects zero-resource jobs without a saved search and accepts custom search methods", async () => {
+  const customSite = {
+    name: "custom-arch",
+    modelType: "@example/custom/records",
+    methods: ["lookup", "download"],
+    searchable: true,
+    laneBy: "none" as const,
+    methodLanes: {},
+    idPrefixLanes: {},
+  };
+  const at = "2026-12-01T00:00:00Z";
+  const qState: Data = {
+    asks: "Who?",
+    about: [],
+    status: "in_progress",
+    note: "",
+    claims: [],
+    takenBy: "agent",
+    takenUntil: "2099-01-01T00:00:00Z",
+    at,
+  };
+  const jobRec: StoredRecord = {
+    modelType: "@josh/genealogy/queue",
+    modelName: "queue",
+    specName: "job",
+    name: "job-lookup",
+    attributes: {
+      id: "lookup-1",
+      site: "custom-arch",
+      method: "lookup",
+      arguments: { text: "Smith", by: "agent" },
+      questions: ["q-custom"],
+      urgent: false,
+      by: "agent",
+      at,
+    },
+  };
+  const emptyStateRec: StoredRecord = {
+    modelType: "@josh/genealogy/runner",
+    modelName: "runner-custom-arch",
+    specName: "state",
+    name: "state-lookup-1",
+    attributes: {
+      job: "lookup-1",
+      status: "done",
+      tries: 1,
+      notBefore: null,
+      note: "already saved",
+      result: null,
+      at,
+    },
+  };
+  let savedSearchesList: StoredRecord[] = [];
+  const ctx = mockContext({
+    definition: { name: "q-custom" },
+    readResource: (name) =>
+      Promise.resolve(name === "question" ? qState : null),
+    readModelData: (owner) => {
+      if (owner === "desk") {
+        return Promise.resolve([
+          item("desk", "settings", { sites: [customSite] }),
+        ]);
+      }
+      if (owner === "q-custom") {
+        return Promise.resolve([item("q-custom", "question", qState)]);
+      }
+      return Promise.resolve([]);
+    },
+    queryData: (predicate) => {
+      if (predicate.includes('"search"')) {
+        return Promise.resolve(savedSearchesList);
+      }
+      if (predicate.includes('"job"')) return Promise.resolve([jobRec]);
+      if (predicate.includes('"state"')) {
+        return Promise.resolve([emptyStateRec]);
+      }
+      return Promise.resolve([]);
+    },
+  });
+  // Without a real completed search resource on custom-arch, go_cold refuses.
+  await assertRejects(
+    () =>
+      question.methods.go_cold.execute(
+        question.methods.go_cold.arguments.parse({
+          by: "agent",
+          why: "Exhausted",
+          warmedBy: "New indexes",
+        }),
+        ctx,
+      ),
+    Error,
+    "custom-arch",
+  );
+  // Once a real completed search exists on custom-arch, the custom lookup job qualifies.
+  savedSearchesList = [{
+    modelType: customSite.modelType,
+    modelName: "custom-arch",
+    specName: "search",
+    name: "search-smith",
+    attributes: {
+      fields: { text: "Smith" },
+      url: "https://example.org",
+      by: "agent",
+      at,
+      status: "complete",
+      total: 0,
+      hits: [],
+    },
+  }];
+  await question.methods.go_cold.execute(
+    question.methods.go_cold.arguments.parse({
+      by: "agent",
+      why: "Exhausted",
+      warmedBy: "New indexes",
+    }),
+    ctx,
+  );
 });

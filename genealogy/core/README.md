@@ -46,9 +46,9 @@ swamp behavior run tree refresh --json
   swamp app approve @josh/family-tree
   ```
 
-  Grants follow the repository's `serve.yaml` rules: owners can run sign-off,
-  tree refresh, and profile status updates; read-only viewers can browse and
-  export within their granted scope.
+  Grants follow the repository's `serve.yaml` rules: owners can run sign-off
+  (`approve`, `send_back`), tree `refresh`, and person `mark_correction`;
+  read-only viewers can browse and export within their granted scope.
 - **`genealogy-core` skill**: GPS proof rules (`references/standards.md`) and
   behavior workflows.
 

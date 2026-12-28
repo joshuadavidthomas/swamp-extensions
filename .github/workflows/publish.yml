@@ -98,8 +98,6 @@ jobs:
     env:
       EXTENSION: ${{ matrix.extension }}
       DRY_RUN: ${{ inputs.dry_run || false }}
-      SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
-      SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
       SWAMP_NO_INBOX_NOTICE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +105,9 @@ jobs:
           persist-credentials: false
 
       - name: Verify Swamp credentials
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh check-auth required "$EXTENSION"
 
       - name: Install Swamp CLI
@@ -114,6 +115,9 @@ jobs:
 
       - name: Check registry version
         id: version
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh check-version "$EXTENSION"
 
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
@@ -152,4 +156,6 @@ jobs:
         env:
           EXT_NAME: ${{ steps.version.outputs.name }}
           LOCAL_VERSION: ${{ steps.version.outputs.local_version }}
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh publish "$EXTENSION"

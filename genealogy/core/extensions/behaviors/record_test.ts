@@ -407,4 +407,59 @@ Deno.test("cyclic copyOf/partOf links are rejected on cite and collapse to one o
     ]).size,
     1,
   );
+
+  // Setting both copyOf and partOf on one citation is refused.
+  assertEquals(
+    behavior.methods.cite.arguments.safeParse({
+      title: "Will",
+      form: "image",
+      copyOf: "rec-x",
+      partOf: "rec-b",
+    }).success,
+    false,
+  );
+  // Dual-link cyclic legacy data (A {copyOf: X, partOf: B}, B {copyOf: Y, partOf: A})
+  // also collapses to one canonical original ID.
+  const dualCyclic = new Map([
+    ["rec-a", {
+      form: "image" as const,
+      copyOf: "rec-x",
+      partOf: "rec-b",
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-b", {
+      form: "image" as const,
+      copyOf: "rec-y",
+      partOf: "rec-a",
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-x", {
+      form: "image" as const,
+      copyOf: null,
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-y", {
+      form: "image" as const,
+      copyOf: null,
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+  ]);
+  assertEquals(
+    wholeOf("rec-a", dualCyclic),
+    wholeOf("rec-b", dualCyclic),
+  );
+  assertEquals(
+    new Set([wholeOf("rec-a", dualCyclic), wholeOf("rec-b", dualCyclic)]).size,
+    1,
+  );
 });

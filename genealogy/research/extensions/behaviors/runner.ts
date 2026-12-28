@@ -4,14 +4,17 @@ import {
   type Context,
   KEEP_EVERYTHING,
   keepAttributes,
+  now,
 } from "../../../_shared/runtime.ts";
 import { readDeskSettings } from "../../../_shared/desk_settings.ts";
 import {
   current,
   nextUp,
   type Ran,
+  RunSummary,
   settle,
   State,
+  summarizeBatch,
 } from "../../../_shared/jobs.ts";
 import {
   loadHolds,
@@ -59,6 +62,12 @@ export const behavior = {
       schema: State,
       ...KEEP_EVERYTHING,
     },
+    run: {
+      description: "Summary of the most recent runner batch",
+      schema: RunSummary,
+      lifetime: "infinite" as const,
+      garbageCollection: 5,
+    },
   },
   methods: {
     work: {
@@ -89,6 +98,10 @@ export const behavior = {
         const handles = [];
         // Swamp saves each state once per run, so a retry waits for the next.
         const ranNow = new Set<string>();
+        let succeeded = 0;
+        let deferred = 0;
+        let failed = 0;
+        const errors: string[] = [];
         while (ranNow.size < MOST_JOBS) {
           // Read again each time, so jobs added meanwhile are picked up.
           const jobs = (await loadJobs(context)).filter((j) =>
@@ -115,19 +128,37 @@ export const behavior = {
             const data = await context.readModelData(name);
             ran = { ok: true, saved: data.filter((d) => saved.has(d.name)) };
           } else ran = { ok: false, error: result.error.message };
-          const state = settle(
-            job,
-            current(job, states.get(job.id)),
-            ran,
-            new Date(),
-          );
+          const prior = current(job, states.get(job.id));
+          const state = settle(job, prior, ran, new Date());
           // A repeat of a finished job saves nothing new. Point to the old result.
           state.result ??= states.get(job.id)?.result ?? null;
           states.set(job.id, state);
+          if (state.status === "done") {
+            succeeded++;
+          } else if (state.tries === (prior?.tries ?? 0)) {
+            deferred++;
+          } else {
+            failed++;
+            if (state.note) errors.push(`${job.id}: ${state.note}`);
+          }
           handles.push(
             await context.writeResource("state", `state-${job.id}`, state),
           );
         }
+        handles.push(
+          await context.writeResource(
+            "run",
+            "run-last",
+            summarizeBatch({
+              attempted: ranNow.size,
+              succeeded,
+              deferred,
+              failed,
+              errors,
+              at: now(),
+            }),
+          ),
+        );
         return { dataHandles: handles };
       },
     },

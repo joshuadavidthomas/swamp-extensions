@@ -31,25 +31,12 @@ export async function readDeskSettings<G>(
   return settings ? DeskSettings.parse(settings) : null;
 }
 
-/** A behavior can't see another's settings, so the desk saves them as data. */
-export async function askDesk<G>(context: Context<G>): Promise<DeskSettings> {
-  const result = await context.runModel({
-    modelType: "@josh/genealogy/desk",
-    name: "desk",
-    method: "save_settings",
-    arguments: {},
-  });
-  if (!result.ok) throw new Error(result.error.message);
-  return DeskSettings.parse(await saved(context));
-}
-
 /**
- * As the desk last saved them. It does so just before it wakes anyone, and it
- * can't be asked while it is waiting for us.
+ * Read the desk's last saved settings without calling back into `desk`
+ * (avoiding opposing lock acquisition when `desk` invokes `question`).
  */
 export async function savedSettings<G>(
   context: Context<G>,
 ): Promise<DeskSettings> {
-  const settings = await saved(context);
-  return settings ? DeskSettings.parse(settings) : await askDesk(context);
+  return (await readDeskSettings(context)) ?? DeskSettings.parse({});
 }

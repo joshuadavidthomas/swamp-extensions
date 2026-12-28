@@ -104,6 +104,11 @@ export type Ruling = {
   note: string;
   at: string;
 };
+export type ReadingBasis = {
+  scans: string[];
+  part?: string | null;
+  disputeAt?: string | null;
+};
 export type Reading = {
   reader: string;
   text: string;
@@ -111,6 +116,7 @@ export type Reading = {
   sealed?: boolean;
   unclear?: string[];
   hard?: boolean;
+  basis?: ReadingBasis;
   at: string;
 };
 export type Settlement = {
@@ -328,11 +334,35 @@ export function readClaim(name: string, data: Stored[]): ClaimDetail {
   };
 }
 
+function currentBasisOf(
+  pages: JsonRecord[],
+  citation: Citation | null,
+  dispute: RecordDetail["dispute"],
+): ReadingBasis {
+  const wanted = pages.filter((p) => p.read !== false);
+  const chosen = wanted.length > 0 ? wanted : pages;
+  const scans = chosen.map((s) => String(s.sha256 ?? s.file)).sort();
+  return {
+    scans,
+    part: citation?.part?.trim() || null,
+    disputeAt: dispute?.at ?? null,
+  };
+}
+
+function basisMatches(a: ReadingBasis, b: ReadingBasis): boolean {
+  return (a.part ?? null) === (b.part ?? null) &&
+    (a.disputeAt ?? null) === (b.disputeAt ?? null) &&
+    a.scans.length === b.scans.length &&
+    a.scans.every((s, i) => s === b.scans[i]);
+}
+
 export function readRecord(name: string, data: Stored[]): RecordDetail {
+  const citation = readCitation(data);
   const dispute = one<RecordDetail["dispute"] & object>(data, "dispute");
   const pages = all<JsonRecord>(data, "scanInfo");
   const since = [dispute?.at, ...pages.filter((p) => p.read !== false)
     .map((p) => p.at)].map((at) => String(at ?? "")).sort().at(-1)!;
+  const basis = currentBasisOf(pages, citation, dispute);
   const scans = (spec: string, prefix: string, copy: boolean) =>
     all<JsonRecord>(data, spec).map((s): Scan => ({
       data: `${prefix}-${s.file}`,
@@ -340,15 +370,21 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
       copy,
       made: s.made as string | undefined,
     }));
+  const rawSettlement = one<Settlement>(data, "settlement");
+  const settlement = rawSettlement && (!since || rawSettlement.at > since)
+    ? rawSettlement
+    : null;
   return {
     name,
-    citation: readCitation(data),
+    citation,
     scans: [
       ...scans("scanInfo", "scan", false),
       ...scans("workingCopy", "working-scan", true),
     ],
-    readings: all<Reading>(data, "reading").filter((r) => r.at > since),
-    settlement: one<Settlement>(data, "settlement"),
+    readings: all<Reading>(data, "reading").filter((r) =>
+      r.at > since && (!r.basis || basisMatches(r.basis, basis))
+    ),
+    settlement,
     dispute,
     people: all(data, "name"),
   };

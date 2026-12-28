@@ -188,30 +188,31 @@ function shortHash(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
 }
 
+/** Reserve 6 chars for downstream suffixes such as claude's `-agent` (64-char Swamp limit). */
+const MAX_BACKEND_NAME = 58;
+
 /**
  * Deterministic Swamp definition name for a behavior-backed reader choice.
- * Includes a hash of `modelType` so primary and fallback providers never
- * collide on the same definition name, and a slot suffix when `atOnce > 1`
- * so parallel reads do not contend on one instance lock.
+ * Hashes both raw `readerName` and `modelType` so distinct readers (e.g.
+ * `reader-a` vs `reader_a`) and primary/fallback providers never collide,
+ * stays <= 58 chars so downstream `-agent` names fit within Swamp's 64-char
+ * limit, and adds a slot suffix when `atOnce > 1` so parallel reads do not
+ * contend on one instance lock.
  */
 export function defaultBackendName(
   readerName: string,
   modelType: string,
   slot = 0,
 ): string {
-  const tail = slug(modelType.split("/").at(-1) || "backend").slice(0, 16) ||
+  const tail = slug(modelType.split("/").at(-1) || "backend").slice(0, 14) ||
     "backend";
-  const suffix = `-${tail}-${shortHash(modelType)}${
-    slot > 0 ? `-s${slot + 1}` : ""
-  }`;
-  const prefix = slug(readerName).slice(0, Math.max(1, 64 - suffix.length));
+  const hash = shortHash(`${readerName}\0${modelType}`);
+  const suffix = `-${tail}-${hash}${slot > 0 ? `-s${slot + 1}` : ""}`;
+  const prefix = slug(readerName).slice(
+    0,
+    Math.max(1, MAX_BACKEND_NAME - suffix.length),
+  );
   return `${prefix}${suffix}`;
-}
-
-function slotBehaviorName(explicit: string, slot: number): string {
-  if (slot <= 0) return explicit;
-  const suffix = `-s${slot + 1}`;
-  return `${explicit.slice(0, Math.max(1, 64 - suffix.length))}${suffix}`;
 }
 
 /** Resolve a reader choice into an executable backend. */
@@ -229,9 +230,10 @@ export function backendFor(
       }
       return behaviorBackend({
         modelType: settings.modelType,
-        behaviorName: settings.behaviorName
-          ? slotBehaviorName(settings.behaviorName, slot)
-          : defaultBackendName(
+        // Keep an explicit behaviorName verbatim so pre-configured globalArguments
+        // are never bypassed by a synthesized slot definition.
+        behaviorName: settings.behaviorName ??
+          defaultBackendName(
             context.definition.name,
             settings.modelType,
             slot,

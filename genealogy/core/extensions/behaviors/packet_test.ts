@@ -174,3 +174,40 @@ Deno.test("failed and blocked searches never satisfy neverSearched()", () => {
     );
   }
 });
+
+Deno.test("packet suppresses stale settlements after a newer page or dispute arrives", () => {
+  const staleFile = buildFile(
+    group(
+      items("ann-low", [["profile", { name: "Ann Low" }]]),
+      items("ruth-carter", [["profile", { name: "Ruth Carter" }]]),
+    ),
+    group(
+      record("will", "Will of Abel Carter", [
+        ["scanInfo", { file: "p1.jpg", at: "2026-01-01T00:00:00Z" }],
+        ["settlement", {
+          by: "owner",
+          differences: "none",
+          text: "OBSOLETE SETTLED TEXT",
+          at: "2026-01-02T00:00:00Z",
+        }],
+        ["scanInfo", { file: "p2.jpg", at: "2026-01-03T00:00:00Z" }],
+      ]),
+    ),
+    group(
+      claim("ruth", "ruth-carter", [["evidence", {
+        record: "will",
+        effect: "supports",
+        direct: false,
+        says: "names a wife",
+        at,
+      }]]),
+    ),
+    [],
+  );
+  const page = packet(staleFile, "ruth", {
+    questions: [],
+    searches: [],
+    verdicts: [],
+  });
+  assertEquals(page.includes("OBSOLETE SETTLED TEXT"), false);
+});

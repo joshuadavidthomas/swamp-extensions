@@ -21,7 +21,11 @@ import {
   openHandouts,
   writeTask,
 } from "../../../_shared/handouts.ts";
-import { backoffMinutes } from "../../../_shared/jobs.ts";
+import {
+  backoffMinutes,
+  RunSummary,
+  summarizeBatch,
+} from "../../../_shared/jobs.ts";
 import { notifierFor } from "../../../_shared/notifier.ts";
 import {
   allPagesIn,
@@ -345,6 +349,37 @@ function strict({ $schema: _, ...schema }: JsonRecord) {
   return schema;
 }
 
+function buildSlotBackends(
+  allChoices: Choice[],
+  slots: number,
+  handsOut: boolean,
+  context: Context<GlobalArgs>,
+): Map<string, Backend> {
+  const backends = new Map<string, Backend>();
+  if (handsOut) return backends;
+  for (let slot = 0; slot < slots; slot++) {
+    for (const [i, choice] of allChoices.entries()) {
+      backends.set(
+        `${slot}:${choiceKey(choice, i)}`,
+        backendFor(choice, context, slot),
+      );
+    }
+  }
+  return backends;
+}
+
+type BatchCounters = {
+  attempted: number;
+  succeeded: number;
+  deferred: number;
+  failed: number;
+  errors: string[];
+};
+
+const isStaleBasisError = (cause: unknown) =>
+  cause instanceof Error &&
+  cause.message.includes("changed while it was being read");
+
 /** Behavior definition for a blind scan reader with fallback providers and handout collection. */
 export const behavior = {
   type: "@josh/genealogy/reader",
@@ -371,6 +406,12 @@ export const behavior = {
       schema: Handout,
       ...KEEP_EVERYTHING,
     },
+    run: {
+      description: "Summary of the most recent reader batch",
+      schema: RunSummary,
+      lifetime: "infinite" as const,
+      garbageCollection: 5,
+    },
   },
   methods: {
     work: {
@@ -387,22 +428,21 @@ export const behavior = {
         const allChoices = [settings, ...settings.fallbacks];
         const indexOfChoice = new Map(allChoices.map((c, i) => [c, i]));
         const slots = handsOut ? 1 : args.atOnce;
-        // Validate every configured choice up front, and partition backend
-        // definitions per choice and per parallel slot so neither fallbacks
-        // nor concurrent workers collide on one Swamp instance lock.
-        const backends = new Map<string, Backend>();
-        if (!handsOut) {
-          for (let slot = 0; slot < slots; slot++) {
-            for (const [i, choice] of allChoices.entries()) {
-              backends.set(
-                `${slot}:${choiceKey(choice, i)}`,
-                backendFor(choice, context, slot),
-              );
-            }
-          }
-        }
+        const backends = buildSlotBackends(
+          allChoices,
+          slots,
+          handsOut,
+          context,
+        );
         const reader = context.definition.name;
         const spent = new Set<string>();
+        const counts: BatchCounters = {
+          attempted: 0,
+          succeeded: 0,
+          deferred: 0,
+          failed: 0,
+          errors: [],
+        };
         let nestedCalls = 0;
         const reserveCalls = (needed: number) => {
           if (needed > MAX_NESTED_CALLS) {
@@ -471,13 +511,22 @@ export const behavior = {
           const full = cause instanceof OutOfUsage;
           const tries = ((await lastTry(record))?.tries ?? 0) + (full ? 0 : 1);
           const wait = full ? 30 : backoffMinutes(tries);
+          const message = cause instanceof Error
+            ? cause.message
+            : String(cause);
+          if (full) {
+            counts.deferred++;
+          } else {
+            counts.failed++;
+            counts.errors.push(`${record}: ${message}`);
+          }
           handles.push(
             await context.writeResource("attempt", `attempt-${record}`, {
               record,
               tries,
               notBefore: new Date(Date.now() + wait * 60_000).toISOString(),
               gaveUp: tries >= MAX_TRIES,
-              error: cause instanceof Error ? cause.message : String(cause),
+              error: message,
               at: now(),
             }),
           );
@@ -494,57 +543,74 @@ export const behavior = {
         };
         const out: Handout[] = [];
         const justDone = new Set<string>();
-        for (
-          const handout of openHandouts(
-            await context.readModelData(context.definition.name),
-          )
-        ) {
+        const collectHandout = async (handout: Handout) => {
           const answers = await answersTo(handout);
           const stale = answers === null && isStale(handout, new Date());
           if (answers === null && !stale) {
             out.push(handout);
-            continue;
+            return;
           }
           justDone.add(handout.record);
           if (stale) {
-            // Free the place, or one dead agent would hold up every scan.
+            counts.attempted++;
             await saveFailure(
               handout.record,
               `No answer ${ANSWER_HOURS} hours after the main thread was told`,
             );
           } else if (Array.isArray(answers)) {
-            let seen = null;
-            try {
-              seen = answers.map(understand);
-            } catch (error) {
-              await saveFailure(handout.record, error);
-            }
-            // If this fails the answer stays put, and the next run tries again.
-            if (seen) {
-              try {
-                nestedCalls += 1;
-                await save(
-                  handout.record,
-                  seen,
-                  false,
-                  handout.model,
-                  handout.basis,
-                );
-              } catch (error) {
-                // If a new page or dispute arrived while the handout was out,
-                // drop the stale handout without recording a failure so the
-                // next run prepares fresh tasks against the current evidence.
-                if (
-                  !(error instanceof Error &&
-                    error.message.includes("changed while it was being read"))
-                ) throw error;
-              }
-            }
+            counts.attempted++;
+            await saveHandoutAnswers(handout, answers);
           }
           await saveHandout({ ...handout, closed: now() });
           if (answers !== "gone") {
             await Deno.remove(handout.folder, { recursive: true });
           }
+        };
+        const saveHandoutAnswers = async (
+          handout: Handout,
+          answers: string[],
+        ) => {
+          let seen = null;
+          try {
+            seen = answers.map(understand);
+          } catch (error) {
+            await saveFailure(handout.record, error);
+            return;
+          }
+          // Reject legacy basis-less handouts if a new page or dispute arrived
+          // after the handout was prepared.
+          if (!handout.basis) {
+            const latest = await context.readModelData(handout.record);
+            const recordData = latest.length > 0
+              ? latest
+              : records.get(handout.record) ?? [];
+            const since = unreadSince(recordData);
+            if (since && handout.at <= since) {
+              counts.deferred++;
+              return;
+            }
+          }
+          try {
+            nestedCalls += 1;
+            await save(
+              handout.record,
+              seen,
+              false,
+              handout.model,
+              handout.basis,
+            );
+            counts.succeeded++;
+          } catch (error) {
+            if (!isStaleBasisError(error)) throw error;
+            counts.deferred++;
+          }
+        };
+        for (
+          const handout of openHandouts(
+            await context.readModelData(context.definition.name),
+          )
+        ) {
+          await collectHandout(handout);
         }
         const mainThread = z.string().nullable().parse(
           one(await context.readModelData("desk"), "desk")?.mainThread ?? null,
@@ -555,33 +621,50 @@ export const behavior = {
           args.records ?? worthReading(jobs, cited, records),
         ).values();
         let stopped = false;
+        const canStartRecord = async (
+          record: string,
+          data: StoredRecord[],
+        ): Promise<boolean> => {
+          if (!allPagesIn(record, jobs, states, filings, data)) return false;
+          if (justDone.has(record) || out.some((h) => h.record === record)) {
+            return false;
+          }
+          const last = await lastTry(record);
+          return shouldRead(data, reader, settings.pass, last, now());
+        };
+        const processRecord = async (
+          record: string,
+          data: StoredRecord[],
+          slot: number,
+        ) => {
+          counts.attempted++;
+          try {
+            if (handsOut) {
+              const handout = await handOut(context, settings, record, data);
+              fresh.add(handout);
+              out.push(handout);
+              counts.succeeded++;
+            } else {
+              await readNow(record, data, slot);
+              counts.succeeded++;
+            }
+          } catch (error) {
+            if (error instanceof BudgetReached) {
+              counts.deferred++;
+              stopped = true;
+              return;
+            }
+            if (await saveFailure(record, error)) stopped = true;
+          }
+        };
         const readOn = async (slot: number) => {
           for (const record of queue) {
             if (stopped || read >= args.most) return;
             const data = records.get(record) ?? [];
-            if (!allPagesIn(record, jobs, states, filings, data)) continue;
-            // What we loaded doesn't show what was saved a moment ago.
-            if (justDone.has(record) || out.some((h) => h.record === record)) {
-              continue;
-            }
-            const last = await lastTry(record);
-            if (!shouldRead(data, reader, settings.pass, last, now())) continue;
-            // Someone beside us may have taken the last place meanwhile.
+            if (!await canStartRecord(record, data)) continue;
             if (stopped || read >= args.most) return;
             read++;
-            try {
-              if (handsOut) {
-                const handout = await handOut(context, settings, record, data);
-                fresh.add(handout);
-                out.push(handout);
-              } else await readNow(record, data, slot);
-            } catch (error) {
-              if (error instanceof BudgetReached) {
-                stopped = true;
-                return;
-              }
-              if (await saveFailure(record, error)) stopped = true;
-            }
+            await processRecord(record, data, slot);
           }
         };
         const readNow = async (
@@ -591,7 +674,6 @@ export const behavior = {
         ) => {
           let said = "Everyone who may read this is out of usage";
           while (true) {
-            // Read again, as the other reader or a new page may have arrived.
             const latest = await context.readModelData(record);
             const currentData = latest.length > 0 ? latest : data;
             const [choice] = choicesFor(settings, currentData, reader, spent);
@@ -612,10 +694,8 @@ export const behavior = {
                 settings,
                 await context.readModelData(record),
                 reader,
-                // Usage that ran out beside us doesn't spoil what we have.
                 new Set(),
               );
-              // The other reader fell back to the same company first.
               if (!makers.includes(choice)) continue;
               return await save(record, seen, sealed, choice.model, basis);
             } catch (error) {
@@ -645,6 +725,13 @@ export const behavior = {
             } else if (fresh.has(handout)) await saveHandout(handout);
           }
         }
+        handles.push(
+          await context.writeResource(
+            "run",
+            "run-last",
+            summarizeBatch({ ...counts, at: now() }),
+          ),
+        );
         return { dataHandles: handles };
       },
     },

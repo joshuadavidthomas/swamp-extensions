@@ -155,6 +155,15 @@ const Look = z.object({
   ),
 });
 
+const AssignInvestigation = z.object({
+  question: z.string().min(1).describe("Question behavior name to assign"),
+  mainThread: z.string().describe("Where to reach the owner's thread"),
+  childThread: z.string().describe("Where to reach the investigator"),
+  maxRounds: z.number().int().min(1).max(20).default(6).describe(
+    "Wakes before stopping and reporting back",
+  ),
+});
+
 const query = <G>(context: Context<G>, type: string) =>
   context.queryData(
     `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
@@ -290,6 +299,68 @@ export const behavior = {
         _args: Record<string, never>,
         context: Context<DeskSettings>,
       ) => ({ dataHandles: await saveSettings(context) }),
+    },
+    assign_investigation: {
+      kind: "update",
+      description:
+        "Serialize investigator admission under the desk lock, enforcing maxInvestigations and non-overlapping people before assigning the question",
+      arguments: AssignInvestigation,
+      execute: async (
+        args: z.infer<typeof AssignInvestigation>,
+        context: Context<DeskSettings>,
+      ) => {
+        const settings = DeskSettings.parse(context.globalArgs);
+        const handles = await saveSettings(context);
+        const targetData = await context.readModelData(args.question);
+        const target = one(targetData, "question");
+        if (!target) throw new Error(`Open ${args.question} first.`);
+        const about = z.array(z.string()).default([]).parse(target.about);
+        const allQuestionData = await query(context, "question");
+        const activeOthers = allQuestionData
+          .filter((d) =>
+            d.specName === "investigation" &&
+            d.modelName !== args.question &&
+            !Investigation.parse(d.attributes).stopped
+          )
+          .map((d) => d.modelName);
+        for (const item of allQuestionData) {
+          if (
+            item.specName !== "question" ||
+            !activeOthers.includes(item.modelName)
+          ) continue;
+          const otherAbout = z.array(z.string()).default([]).parse(
+            item.attributes.about,
+          );
+          const shared = otherAbout.filter((person) => about.includes(person));
+          if (shared.length > 0) {
+            throw new Error(
+              `${item.modelName} is already being investigated and is also about ${
+                shared.join(" and ")
+              }. Wait for it, or add this to it as a lead.`,
+            );
+          }
+        }
+        if (activeOthers.length >= settings.maxInvestigations) {
+          throw new Error(
+            `Already investigating ${
+              activeOthers.join(" and ")
+            }. Release one before starting another, or raise the desk's maxInvestigations.`,
+          );
+        }
+        const assigned = await context.runModel({
+          modelType: "@josh/genealogy/question",
+          name: args.question,
+          method: "assign",
+          arguments: {
+            mainThread: args.mainThread,
+            childThread: args.childThread,
+            maxRounds: args.maxRounds,
+            admittedByDesk: true,
+          },
+        });
+        if (!assigned.ok) throw new Error(assigned.error.message);
+        return { dataHandles: handles };
+      },
     },
     where_are_we: {
       kind: "update",

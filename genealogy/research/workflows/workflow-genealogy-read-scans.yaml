@@ -38,6 +38,22 @@ jobs:
         dependsOn: []
         weight: 0
         allowFailure: false
+      - name: verify-read-${{ self.reader }}
+        description: Fail if every attempted scan in this batch failed
+        forEach:
+          item: reader
+          in: ${{ inputs.readers }}
+        task:
+          type: assert
+          expr: >-
+            data.latest(self.reader, "run-last").attributes.status != "failed"
+          message: "All attempted scans failed for ${{ self.reader }}"
+        dependsOn:
+          - step: read-${{ self.reader }}
+            condition:
+              type: succeeded
+        weight: 0
+        allowFailure: false
     dependsOn: []
     weight: 0
 version: 1

@@ -1,4 +1,4 @@
-exclude: ^[^/]+/extensions/apps/[^/]+/dist/
+exclude: (?:^|/)extensions/apps/[^/]+/dist/
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks

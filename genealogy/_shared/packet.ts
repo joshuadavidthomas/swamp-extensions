@@ -4,7 +4,11 @@ import { isCompletedSearchStatus, pastSearches, soundex } from "./history.ts";
 import { Likely } from "./leads.ts";
 import { isLiving } from "./domain/person_status.ts";
 import { rawOf } from "./domain/raw.ts";
-import { Citation, currentReadings } from "./record_rules.ts";
+import {
+  Citation,
+  currentReadings,
+  currentSettlement,
+} from "./record_rules.ts";
 import { beforeProven } from "./panel.ts";
 import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
 import { BUILTIN_PLACES } from "./site_registry.ts";
@@ -64,7 +68,7 @@ export function uncited(file: File, claim: Claim) {
     if (cited.has(record) || !one(data, "citation")) return [];
     const { title, note = "", form } = Citation.parse(one(data, "citation"));
     const listed = all(data, "name").map((n) => `${n.name} (${n.role})`);
-    const read = one(data, "settlement")?.text ??
+    const read = currentSettlement(data)?.text ??
       currentReadings(data).map((r) => r.text).join("\n");
     const places = [listed.join("; "), title, note, String(read)];
     const found = people.map((names) =>
@@ -138,6 +142,216 @@ export const neverSearched = (
     s.spelling === "same" && isCompletedSearchStatus(s.status)
   );
 
+function renderHeaderAndCase(
+  file: File,
+  claim: File["claims"][number],
+  name: string,
+  gaps: string[],
+  forJudge: boolean,
+): string[] {
+  const out: string[] = [
+    `# ${describe(file, claim.statement)}`,
+    forJudge
+      ? `Claim \`${name}\`. Other judges' views are left out, so that yours is your own.`
+      : `Claim \`${name}\`. Status: **${claim.status}**.`,
+  ];
+  if (claim.why.length > 0 && !forJudge) {
+    out.push(`What stands in the way:\n${some(claim.why)}`);
+  }
+  if (gaps.length > 0) {
+    out.push(`**This can't be called proven yet.**\n${some(gaps)}`);
+  }
+  out.push(`Why it was suggested: ${claim.reason}`);
+  if (claim.ruling && !forJudge) {
+    out.push(
+      [
+        `**The judges** (${
+          claim.ruling.judges.join(", ")
+        }): ${claim.ruling.outcome}, ${claim.ruling.votes}. ${claim.ruling.note}`,
+        ...claim.ruling.dissent.map((d) => `**Disagreed:** ${d}`),
+      ].join("\n\n"),
+    );
+  }
+  if (claim.case && !forJudge) {
+    const rivals = claim.case.rivals.map((r) =>
+      `${r.who}: ${
+        r.ruledOutBy ? `ruled out by ${r.ruledOutBy}` : "still possible"
+      }`
+    );
+    out.push(
+      [
+        `**The case**, by ${claim.case.by}: ${claim.case.confidence}. ${claim.case.argument}`,
+        `Searched: ${claim.case.searched || "not said"}`,
+        `Rivals:\n${some(rivals)}`,
+        `Not read: ${claim.case.unread.join("; ") || "nothing listed"}`,
+      ].join("\n\n"),
+    );
+  }
+  if (claim.decision && (!forJudge || claim.decision.from === "owner")) {
+    out.push(
+      `**Last decision**, by the ${claim.decision.from}: ${
+        claim.decision.decision.replace("_", " ")
+      } on ${claim.decision.at}. ${claim.decision.reason}`.trim(),
+    );
+  }
+  return out;
+}
+
+function renderPeopleSection(file: File, people: string[]): string[] {
+  return [
+    "## The people",
+    ...people.map((p) => {
+      const profile = one(file.people.get(p), "profile");
+      return isLiving(profile)
+        ? `**${nameOf(file, p)}** (\`${p}\`) is living.`
+        : `**${nameOf(file, p)}** (\`${p}\`). ${
+          line(profile?.story) || "Nothing written."
+        }`;
+    }),
+  ];
+}
+
+function formatCitationLine(
+  c: ReturnType<typeof Citation.parse> | null,
+): string {
+  if (!c) return "This record is not on file.";
+  const parts = [
+    c.form,
+    rawOf(c.date),
+    rawOf(c.place),
+    c.repository,
+    c.locator,
+    c.url,
+    c.note,
+  ].filter(Boolean).join(". ");
+  const extras = [
+    c.copyOf ? ` A copy of \`${c.copyOf}\`.` : "",
+    c.partOf ? ` Another page of \`${c.partOf}\`.` : "",
+    c.part ? ` The readers were asked for: ${c.part}.` : "",
+  ].join("");
+  return `**${c.title}.** ${parts}${extras}`;
+}
+
+function renderEvidenceItem(
+  file: File,
+  e: Claim["evidence"][number],
+  scans: Map<string, string[]>,
+): string {
+  const data = file.recordData.get(e.record) ?? [];
+  const stored = one(data, "citation");
+  const c = stored ? Citation.parse(stored) : null;
+  const dispute = one(data, "dispute");
+  const settled = currentSettlement(data);
+  const weightLine = [
+    `Marked ${e.direct ? "direct" : "indirect"}, from someone ${
+      e.informed ? "" : "not known to be "
+    }likely to know.`,
+    e.informant ? ` Who that was: ${e.informant}` : "",
+    e.knewThem ? " Marked as having known these people personally." : "",
+    e.answer ? ` Answer to it: ${e.answer}` : "",
+  ].join("");
+  return [
+    `### ${e.record}: ${e.effect}`,
+    `What the claim says it says: ${e.says}`,
+    weightLine,
+    formatCitationLine(c),
+    `State: ${file.records.get(e.record)?.problem ?? "read and compared"}`,
+    `Scans to open: ${scans.get(e.record)?.join(", ") || "none"}`,
+    dispute ? `**Disputed** by ${dispute.by}: ${dispute.reason}` : "",
+    settled
+      ? `**Settled reading**, by ${settled.by}. How they differed: ${settled.differences}\n\n${
+        quote(String(settled.text))
+      }`
+      : "",
+    ...currentReadings(data).map((r) =>
+      `**${r.reader}** (${r.blind ? "blind" : "not blind"}${
+        r.sealed === false ? ", told not to look elsewhere but able to" : ""
+      }${r.hard ? ", found it hard" : ""})\n\n${quote(r.text)}\n\nUnclear: ${
+        r.unclear.join("; ") || "nothing"
+      }`
+    ),
+  ].filter(Boolean).join("\n\n");
+}
+
+function renderSearchSection(
+  file: File,
+  people: string[],
+  searched: ReturnType<typeof searchesFor>,
+  places: string[],
+): string[] {
+  const sites = new Set(searched.map((s) => s.site));
+  const heading = places.length > 0
+    ? `Searches for these names, newest first. ${
+      places.filter((s) => !sites.has(s)).join(", ") || "No site"
+    } not searched for them.`
+    : "Searches for these names, newest first.";
+  const formattedSearches = searched.map((s) => {
+    const filterList = Object.entries(s.fields)
+      .map(([k, v]) => `${k} ${v}`).join(", ");
+    const gapNote = s.gaps.length > 0
+      ? ` Left out: ${s.gaps.map((g) => line(g).slice(0, 90)).join("; ")}.`
+      : "";
+    return `${s.at.slice(0, 10)} ${s.site}: ${filterList}. ${
+      s.results ?? "?"
+    } results, ${s.ours} marked ours, ${s.notOurs} not ours.${
+      s.spelling === "similar" ? " Only a similar name." : ""
+    }${gapNote}`;
+  });
+  const treeChecks = people.flatMap((p) =>
+    all(file.people.get(p), "treeCheck").map((t) =>
+      `${nameOf(file, p)}, ${t.site}, ${
+        String(t.at).slice(0, 10)
+      }: ${t.looked}. ${line(t.result)}`
+    )
+  );
+  return [
+    "## What has been tried",
+    heading,
+    some(formattedSearches, "None saved.", "Ask `search-history find`."),
+    "Public trees looked at (clues only):",
+    some(treeChecks, "None saved."),
+  ];
+}
+
+function renderQuestionSection(
+  question: string,
+  data: StoredRecord[],
+): string[] {
+  const q = one(data, "question");
+  const promise = (l: JsonRecord) =>
+    Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
+  const leads = all(data, "lead").sort((a, b) =>
+    Number(!!a.outcome) - Number(!!b.outcome) || promise(a) - promise(b)
+  );
+  const toGet = all(data, "toGet").sort((a, b) =>
+    Number(!!a.outcome) - Number(!!b.outcome)
+  );
+  return [
+    `### Question \`${question}\`: ${q?.asks} (${q?.status})`,
+    q?.note ? line(q.note) : "",
+    "Leads:",
+    some(
+      leads.map((l) =>
+        `${l.outcome ? "Closed" : `**Open, ${l.promise ?? "medium"}**`}: ${
+          line(l.what)
+        }${l.outcome ? ` → ${line(l.outcome)}` : ""}`
+      ),
+    ),
+    "Records wanted:",
+    some(
+      toGet.map((t) =>
+        `${t.outcome ? "Closed" : `**Open, ${t.access}**`}: ${line(t.what)} (${
+          line(t.where)
+        })${t.outcome ? ` → ${line(t.outcome)}` : ""}`
+      ),
+    ),
+    "Candidates:",
+    some(
+      all(data, "candidate").map((c) => `${line(c.who)}: ${line(c.note)}`),
+    ),
+  ];
+}
+
 /** Everything needed to judge a claim, as one page to read. */
 export function packet(
   file: File,
@@ -160,111 +374,17 @@ export function packet(
     c.statement.subject === claim.statement.subject;
   const asked = questionsAbout(claim, questions);
   const searched = searchesFor(file, claim, { searches, verdicts });
-  const sites = new Set(searched.map((s) => s.site));
   const mentions = uncited(file, claim);
   const gaps = claim.status === "signed_off"
     ? []
     : beforeProven(claim, neverSearched(file, claim, { searches, verdicts }));
 
   return [
-    `# ${describe(file, claim.statement)}`,
-    forJudge
-      ? `Claim \`${name}\`. Other judges' views are left out, so that yours is your own.`
-      : `Claim \`${name}\`. Status: **${claim.status}**.`,
-    claim.why.length > 0 && !forJudge
-      ? `What stands in the way:\n${some(claim.why)}`
-      : "",
-    gaps.length > 0
-      ? `**This can't be called proven yet.**\n${some(gaps)}`
-      : "",
-    `Why it was suggested: ${claim.reason}`,
-    claim.ruling && !forJudge
-      ? [
-        `**The judges** (${
-          claim.ruling.judges.join(", ")
-        }): ${claim.ruling.outcome}, ${claim.ruling.votes}. ${claim.ruling.note}`,
-        ...claim.ruling.dissent.map((d) => `**Disagreed:** ${d}`),
-      ].join("\n\n")
-      : "",
-    claim.case && !forJudge
-      ? [
-        `**The case**, by ${claim.case.by}: ${claim.case.confidence}. ${claim.case.argument}`,
-        `Searched: ${claim.case.searched || "not said"}`,
-        `Rivals:\n${
-          some(
-            claim.case.rivals.map((r) =>
-              `${r.who}: ${
-                r.ruledOutBy ? `ruled out by ${r.ruledOutBy}` : "still possible"
-              }`
-            ),
-          )
-        }`,
-        `Not read: ${claim.case.unread.join("; ") || "nothing listed"}`,
-      ].join("\n\n")
-      : "",
-    claim.decision && (!forJudge || claim.decision.from === "owner")
-      ? `**Last decision**, by the ${claim.decision.from}: ${
-        claim.decision.decision.replace("_", " ")
-      } on ${claim.decision.at}. ${claim.decision.reason}`.trim()
-      : "",
-    "## The people",
-    ...people.map((p) => {
-      const profile = one(file.people.get(p), "profile");
-      return isLiving(profile)
-        ? `**${nameOf(file, p)}** (\`${p}\`) is living.`
-        : `**${nameOf(file, p)}** (\`${p}\`). ${
-          line(profile?.story) || "Nothing written."
-        }`;
-    }),
+    ...renderHeaderAndCase(file, claim, name, gaps, forJudge),
+    ...renderPeopleSection(file, people),
     "## Evidence cited",
     claim.evidence.length === 0 ? "None." : "",
-    ...claim.evidence.map((e) => {
-      const data = file.recordData.get(e.record) ?? [];
-      const stored = one(data, "citation");
-      const c = stored ? Citation.parse(stored) : null;
-      const dispute = one(data, "dispute");
-      const settled = one(data, "settlement");
-      return [
-        `### ${e.record}: ${e.effect}`,
-        `What the claim says it says: ${e.says}`,
-        `Marked ${e.direct ? "direct" : "indirect"}, from someone ${
-          e.informed ? "" : "not known to be "
-        }likely to know.${e.informant ? ` Who that was: ${e.informant}` : ""}${
-          e.knewThem ? " Marked as having known these people personally." : ""
-        }${e.answer ? ` Answer to it: ${e.answer}` : ""}`,
-        c
-          ? `**${c.title}.** ${
-            [
-              c.form,
-              rawOf(c.date),
-              rawOf(c.place),
-              c.repository,
-              c.locator,
-              c.url,
-              c.note,
-            ]
-              .filter(Boolean).join(". ")
-          }${c.copyOf ? ` A copy of \`${c.copyOf}\`.` : ""}${
-            c.partOf ? ` Another page of \`${c.partOf}\`.` : ""
-          }${c.part ? ` The readers were asked for: ${c.part}.` : ""}`
-          : "This record is not on file.",
-        `State: ${file.records.get(e.record)?.problem ?? "read and compared"}`,
-        `Scans to open: ${scans.get(e.record)?.join(", ") || "none"}`,
-        dispute ? `**Disputed** by ${dispute.by}: ${dispute.reason}` : "",
-        settled
-          ? `**Settled reading**, by ${settled.by}. How they differed: ${settled.differences}\n\n${
-            quote(String(settled.text))
-          }`
-          : "",
-        ...currentReadings(data).map((r) =>
-          `**${r.reader}** (${r.blind ? "blind" : "not blind"}${
-            r.sealed === false ? ", told not to look elsewhere but able to" : ""
-          }${r.hard ? ", found it hard" : ""})\n\n${
-            quote(r.text)
-          }\n\nUnclear: ${r.unclear.join("; ") || "nothing"}`
-        ),
-      ].filter(Boolean).join("\n\n");
-    }),
+    ...claim.evidence.map((e) => renderEvidenceItem(file, e, scans)),
     "## On file but not cited",
     "Records that seem to name either person. The name may belong to somebody else.",
     some(
@@ -284,76 +404,10 @@ export function packet(
         }`
       ),
     ),
-    "## What has been tried",
-    places.length > 0
-      ? `Searches for these names, newest first. ${
-        places.filter((s) => !sites.has(s)).join(", ") || "No site"
-      } not searched for them.`
-      : "Searches for these names, newest first.",
-    some(
-      searched.map((s) =>
-        `${s.at.slice(0, 10)} ${s.site}: ${
-          Object.entries(s.fields).map(([k, v]) => `${k} ${v}`).join(", ")
-        }. ${
-          s.results ?? "?"
-        } results, ${s.ours} marked ours, ${s.notOurs} not ours.${
-          s.spelling === "similar" ? " Only a similar name." : ""
-        }${
-          s.gaps.length > 0
-            ? ` Left out: ${
-              s.gaps.map((g) => line(g).slice(0, 90)).join("; ")
-            }.`
-            : ""
-        }`
-      ),
-      "None saved.",
-      "Ask `search-history find`.",
+    ...renderSearchSection(file, people, searched, places),
+    ...asked.flatMap(({ question, data }) =>
+      renderQuestionSection(question, data)
     ),
-    "Public trees looked at (clues only):",
-    some(
-      people.flatMap((p) =>
-        all(file.people.get(p), "treeCheck").map((t) =>
-          `${nameOf(file, p)}, ${t.site}, ${
-            String(t.at).slice(0, 10)
-          }: ${t.looked}. ${line(t.result)}`
-        )
-      ),
-      "None saved.",
-    ),
-    ...asked.flatMap(({ question, data }) => {
-      const q = one(data, "question");
-      const promise = (l: JsonRecord) =>
-        Likely.options.indexOf(Likely.parse(l.promise ?? "medium"));
-      const leads = all(data, "lead").sort((a, b) =>
-        Number(!!a.outcome) - Number(!!b.outcome) || promise(a) - promise(b)
-      );
-      return [
-        `### Question \`${question}\`: ${q?.asks} (${q?.status})`,
-        q?.note ? line(q.note) : "",
-        "Leads:",
-        some(
-          leads.map((l) =>
-            `${l.outcome ? "Closed" : `**Open, ${l.promise ?? "medium"}**`}: ${
-              line(l.what)
-            }${l.outcome ? ` → ${line(l.outcome)}` : ""}`
-          ),
-        ),
-        "Records wanted:",
-        some(
-          all(data, "toGet").sort((a, b) =>
-            Number(!!a.outcome) - Number(!!b.outcome)
-          ).map((t) =>
-            `${t.outcome ? "Closed" : `**Open, ${t.access}**`}: ${
-              line(t.what)
-            } (${line(t.where)})${t.outcome ? ` → ${line(t.outcome)}` : ""}`
-          ),
-        ),
-        "Candidates:",
-        some(
-          all(data, "candidate").map((c) => `${line(c.who)}: ${line(c.note)}`),
-        ),
-      ];
-    }),
   ].filter(Boolean).join("\n\n") + "\n";
 }
 

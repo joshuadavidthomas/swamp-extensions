@@ -78,3 +78,33 @@ test("stories are read in order, whatever is missing", () => {
     ["Later", "1920", "private"],
   ]);
 });
+
+test("readRecord suppresses stale settlements and readings with an outdated basis", () => {
+  const detail = readRecord("will", [
+    item("citation", { title: "Will", form: "image" }),
+    item("scanInfo", { file: "p1.jpg", sha256: "aaa", read: true, at: "2026-01-01T00:00:00Z" }, "info-p1"),
+    item("scanInfo", { file: "p2.jpg", sha256: "bbb", read: true, at: "2026-01-03T00:00:00Z" }, "info-p2"),
+    item("reading", {
+      reader: "reader-1 (m)",
+      text: "Old reading stamped late",
+      at: "2026-01-04T00:00:00Z",
+      basis: { scans: ["aaa"], part: null, disputeAt: null },
+    }, "reading-old"),
+    item("reading", {
+      reader: "reader-2 (m)",
+      text: "Fresh reading of both pages",
+      at: "2026-01-04T00:00:00Z",
+      basis: { scans: ["aaa", "bbb"], part: null, disputeAt: null },
+    }, "reading-fresh"),
+    item("settlement", {
+      by: "owner",
+      differences: "none",
+      text: "Old settlement before p2 arrived",
+      at: "2026-01-02T00:00:00Z",
+    }),
+  ]);
+  expect(detail.settlement).toBeNull();
+  expect(detail.readings.map((r) => r.text)).toEqual([
+    "Fresh reading of both pages",
+  ]);
+});

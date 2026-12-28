@@ -33,14 +33,22 @@ swamp extension pull @josh/genealogy/archives/national-archives
 
 ## Fresh-Install Setup
 
-1. Create the shared behaviors (`desk`, `queue`, and one `runner-<site>` per
-   configured site, plus optional `reader-1` / `reader-2` passes):
+1. Create the shared behaviors (`desk`, `queue`, one `runner-<site>` per
+   configured site, and the `reader-1` / `reader-2` passes used by
+   `@josh/genealogy/read-scans`):
 
    ```bash
    swamp behavior create @josh/genealogy/desk desk --json
    swamp behavior create @josh/genealogy/queue queue --json
    swamp behavior create @josh/genealogy/runner runner-web-archive --json
+   swamp behavior create @josh/genealogy/reader reader-1 --json
+   swamp behavior create @josh/genealogy/reader reader-2 --json
    ```
+
+   Configure `reader-1` (`pass: 1`) and `reader-2` (`pass: 2`) with two
+   different models/providers (e.g. `provider: "behavior"` targeting
+   `@josh/genealogy/readers/codex` and `@josh/genealogy/readers/claude`, or
+   `provider: "handout"`).
 
 2. Configure `desk`'s `globalArguments` (`sites`, `notifier`,
    `maxInvestigations`, `repository`) and publish them once so `queue`,
@@ -49,6 +57,11 @@ swamp extension pull @josh/genealogy/archives/national-archives
    ```bash
    swamp behavior run desk save_settings --json
    ```
+
+   When assigning investigators concurrently, prefer
+   `swamp behavior run desk assign_investigation --input ...` so admission
+   checks (`maxInvestigations` and non-overlapping `about` people) serialize
+   under `desk`'s lock.
 
 3. Run or schedule the bundled starter workflows (no schedules are created
    automatically on pull):
@@ -180,7 +193,10 @@ model: my-vision-model
   `GENEALOGY_BROWSER_DOWNLOADS`.
 - Generic `command` driver: set `GENEALOGY_BROWSER_DRIVER=command` and
   `GENEALOGY_BROWSER_COMMAND` to any script accepting a Playwright page script
-  on stdin and printing JSON on stdout.
+  on stdin and printing JSON on stdout. *(Note: the command driver runs any
+  post-script download check after the subprocess exits, so archive downloads
+  that require waiting while the browser tab stays open should use the built-in
+  browser driver.)*
 
 ## Requirements
 

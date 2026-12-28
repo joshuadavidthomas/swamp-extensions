@@ -3,7 +3,7 @@ import { DateInput, StoredDate } from "./domain/dates.ts";
 import { PersonId } from "./domain/events.ts";
 import { PlaceInput, StoredPlace } from "./domain/places.ts";
 import { makerOf, modelOf, nameOf } from "./reader_backends.ts";
-import { all, one, type StoredRecord } from "./runtime.ts";
+import { all, type JsonRecord, one, type StoredRecord } from "./runtime.ts";
 
 export const Form = z.enum([
   "original", // the document itself, in hand
@@ -73,7 +73,10 @@ export const Citation = z.object({
 export const Cite = Citation.extend({
   date: DateInput.optional().describe("As the record has it: by 2 May 1952"),
   place: PlaceInput.optional().describe("Smallest part first"),
-});
+}).refine(
+  (c) => !(c.copyOf && c.partOf),
+  "A record can be copyOf or partOf another record, not both.",
+);
 
 /**
  * Who a record may be about, so that it can be found again. It is never
@@ -153,6 +156,7 @@ export const Settlement = z.object({
   text: z.string().min(1).describe("The reading to use"),
   at: z.string(),
 });
+export type Settlement = z.infer<typeof Settlement>;
 
 /**
  * How many more separate readings a record needs. When it needs two, only
@@ -199,6 +203,17 @@ export function currentReadings(data: StoredRecord[]): Reading[] {
     .filter((r) => r.at > since && (!r.basis || basisMatches(r.basis, basis)));
 }
 
+/** The current settlement, if it post-dates the latest page or dispute. */
+export function currentSettlement(data: StoredRecord[]): JsonRecord | null {
+  const stored = one(data, "settlement");
+  if (!stored) return null;
+  const since = unreadSince(data);
+  const parsedAt = z.string().safeParse(stored.at);
+  const at = parsedAt.success ? parsedAt.data : "";
+  if (since && at <= since) return null;
+  return stored;
+}
+
 /** How many people must read this separately before it can be used. */
 export function readersNeeded(data: StoredRecord[]): 1 | 2 {
   const { form, legibility } = Citation.parse(one(data, "citation"));
@@ -213,7 +228,7 @@ export function standingOf(data: StoredRecord[] | undefined): Standing | null {
   if (!data || !stored) return null;
   const citation = Citation.parse(stored);
   const dispute = one(data, "dispute");
-  const settlement = one(data, "settlement");
+  const settlement = currentSettlement(data);
   const readings = currentReadings(data);
   const latest = readings.map((r) => r.at).sort().at(-1) ?? "";
   const left = readingsLeft(data);

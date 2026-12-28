@@ -89,8 +89,7 @@ export async function wakeCandidate<G>(
   for (const job of jobs) {
     if (
       !job.questions.includes(name) ||
-      !(job.method.startsWith("search") ||
-        job.site === "web-archive" && job.method === "open_page")
+      job.method === "download" || Boolean(job.fileAs)
     ) continue;
     const state = current(job, states.get(job.id));
     if (!finished(state)) pending.push(job);

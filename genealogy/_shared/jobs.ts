@@ -48,6 +48,48 @@ export const State = z.object({
 });
 export type State = z.infer<typeof State>;
 
+/** Summary of one runner or reader batch, distinguishing idle, deferred, partial, and total failure. */
+export const RunSummary = z.object({
+  status: z.enum(["idle", "ok", "deferred", "partial", "failed"]),
+  attempted: z.number().int().min(0),
+  succeeded: z.number().int().min(0),
+  deferred: z.number().int().min(0),
+  failed: z.number().int().min(0),
+  errors: z.array(z.string()),
+  at: z.string(),
+});
+export type RunSummary = z.infer<typeof RunSummary>;
+
+/** Classify one runner or reader batch into an observable summary. */
+export function summarizeBatch(counts: {
+  attempted: number;
+  succeeded: number;
+  deferred: number;
+  failed: number;
+  errors: string[];
+  at: string;
+}): RunSummary {
+  const { attempted, succeeded, deferred, failed } = counts;
+  const status: RunSummary["status"] = attempted === 0
+    ? "idle"
+    : failed === 0 && deferred > 0 && succeeded === 0
+    ? "deferred"
+    : failed === 0
+    ? "ok"
+    : succeeded > 0
+    ? "partial"
+    : "failed";
+  return {
+    status,
+    attempted,
+    succeeded,
+    deferred,
+    failed,
+    errors: [...new Set(counts.errors)].slice(0, 10),
+    at: counts.at,
+  };
+}
+
 export const MAX_TRIES = 5;
 const isOffline = (error: string) => error.includes(OFFLINE);
 const OFFLINE_MINUTES = 10;
@@ -159,9 +201,10 @@ export function settle(
       result: main?.name ?? null,
     });
   }
-  if (status === "failed" || status === "refused") {
-    if (isOffline(String(reason))) return offline(main!.name);
-    return again(String(reason), main!.name);
+  if (status === "failed" || status === "refused" || status === "blocked") {
+    const why = String(reason ?? status);
+    if (isOffline(why)) return offline(main!.name);
+    return again(why, main!.name);
   }
   return state({
     status: "done",

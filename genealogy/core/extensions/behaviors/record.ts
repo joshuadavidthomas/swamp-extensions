@@ -164,41 +164,51 @@ function refuseToShareTheLiving(
   }
 }
 
+function linkTargets(attrs: JsonRecord): string[] {
+  const out: string[] = [];
+  for (const field of [attrs.copyOf, attrs.partOf]) {
+    const parsed = z.string().trim().min(1).safeParse(field);
+    if (parsed.success && !out.includes(parsed.data)) out.push(parsed.data);
+  }
+  return out;
+}
+
 async function refuseCyclicLinks(
   context: Context,
   self: string,
   copyOf?: string,
   partOf?: string,
 ) {
-  const first = copyOf ?? partOf;
-  if (!first) return;
-  if (copyOf === self || partOf === self) {
+  const targets = [copyOf, partOf].filter((v): v is string => !!v?.trim());
+  if (targets.length === 0) return;
+  if (targets.includes(self)) {
     throw new Error(`${self} cannot be a copy or part of itself.`);
   }
   const citations = await context.queryData(
     'modelType == "@josh/genealogy/record" && specName == "citation" && dataType == "resource"',
   );
-  const parentOf = new Map<string, string>();
+  const edges = new Map<string, string[]>();
   for (const item of citations) {
-    const parsed = z.string().trim().min(1).safeParse(
-      item.attributes.copyOf ?? item.attributes.partOf,
-    );
-    if (parsed.success) {
-      parentOf.set(item.modelName, parsed.data);
-    }
+    const next = linkTargets(item.attributes);
+    if (next.length > 0) edges.set(item.modelName, next);
   }
-  parentOf.set(self, first);
-  const trail = [self];
-  const visited = new Set<string>([self]);
-  for (let at: string | undefined = first; at; at = parentOf.get(at)) {
-    trail.push(at);
-    if (visited.has(at)) {
-      throw new Error(
-        `Cyclic copyOf/partOf link: ${trail.join(" -> ")}.`,
-      );
+  edges.set(self, targets);
+  const active = new Set<string>();
+  const done = new Set<string>();
+  const walk = (node: string, trail: string[]) => {
+    active.add(node);
+    for (const next of edges.get(node) ?? []) {
+      if (active.has(next)) {
+        throw new Error(
+          `Cyclic copyOf/partOf link: ${[...trail, next].join(" -> ")}.`,
+        );
+      }
+      if (!done.has(next)) walk(next, [...trail, next]);
     }
-    visited.add(at);
-  }
+    active.delete(node);
+    done.add(node);
+  };
+  walk(self, [self]);
 }
 
 /** Behavior definition for a historical record, its scans, readings, and named people. */

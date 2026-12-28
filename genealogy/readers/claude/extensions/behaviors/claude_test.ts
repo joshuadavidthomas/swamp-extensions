@@ -77,6 +77,56 @@ Deno.test("readers/claude delegates a sealed Read-only run to @swamp/agent-runne
   );
 });
 
+Deno.test("readers/claude passes timeLimitMinutes and falls back when older agent-runner rejects it", async () => {
+  const seenTimeLimits: Array<number | undefined> = [];
+  const legacyRunner = {
+    type: "@swamp/agent-runner",
+    methods: {
+      run: {
+        arguments: z.looseObject({
+          model: z.string(),
+          timeLimitMinutes: z.number().optional(),
+        }),
+        execute: async (
+          args: { timeLimitMinutes?: number },
+          ctx: {
+            writeResource: (
+              spec: string,
+              name: string,
+              data: Record<string, string | boolean>,
+            ) => Promise<unknown>;
+          },
+        ) => {
+          seenTimeLimits.push(args.timeLimitMinutes);
+          if (args.timeLimitMinutes !== undefined) {
+            throw new Error(
+              "Unknown argument(s): timeLimitMinutes. Valid arguments are: prompt, model",
+            );
+          }
+          await ctx.writeResource("runResult", "run-1", {
+            output: '{"transcription":"Fallback ok"}',
+            capacityStop: false,
+          });
+        },
+      },
+    },
+  };
+  const swamp = inMemory([claude, legacyRunner]);
+  await swamp.run("@josh/genealogy/readers/claude", "r1", "read", {
+    folder: "/tmp/scan-1",
+    prompt: "Read this",
+    schema: { type: "object" },
+    model: "claude-sonnet-4",
+    agentVersion: "2.1.0",
+    minutes: 15,
+  });
+  assertEquals(seenTimeLimits, [15, undefined]);
+  assertEquals(
+    swamp.of("@josh/genealogy/readers/claude", "r1").get("reading")?.output,
+    '{"transcription":"Fallback ok"}',
+  );
+});
+
 Deno.test("readers/claude requires agentVersion when no defaultAgentVersion is configured", async () => {
   const swamp = inMemory([claude]);
   await assertRejects(

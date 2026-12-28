@@ -107,29 +107,43 @@ export const behavior = {
             "Set agentVersion on the reader or defaultAgentVersion on reader-claude.",
           );
         }
-        const agent = `${context.definition.name}-agent`;
-        const result = await context.runModel({
+        const agent = `${context.definition.name.slice(0, 58)}-agent`;
+        const baseArgs = {
+          version,
+          auth: settings.auth,
+          provider: "claude",
+          model: args.model,
+          effort: args.effort,
+          workingDir: args.folder,
+          persistSession: false,
+          outputSchema: args.schema,
+          prompt: args.prompt,
+          providerConfig: {
+            claude: {
+              allowedTools: ["Read"],
+              disallowedTools: NOT_FOR_READERS,
+            },
+          },
+        };
+        let result = await context.runModel({
           modelType: "@swamp/agent-runner",
           name: agent,
           method: "run",
-          arguments: {
-            version,
-            auth: settings.auth,
-            provider: "claude",
-            model: args.model,
-            effort: args.effort,
-            workingDir: args.folder,
-            persistSession: false,
-            outputSchema: args.schema,
-            prompt: args.prompt,
-            providerConfig: {
-              claude: {
-                allowedTools: ["Read"],
-                disallowedTools: NOT_FOR_READERS,
-              },
-            },
-          },
+          arguments: { ...baseArgs, timeLimitMinutes: args.minutes },
         });
+        // Older @swamp/agent-runner releases (< 2026.12.27.1) did not declare
+        // timeLimitMinutes on run; fall back cleanly when rejected as unknown.
+        if (
+          !result.ok &&
+          /unknown argument.*timeLimitMinutes/i.test(result.error.message)
+        ) {
+          result = await context.runModel({
+            modelType: "@swamp/agent-runner",
+            name: agent,
+            method: "run",
+            arguments: baseArgs,
+          });
+        }
         if (!result.ok) throw new Error(result.error.message);
         const names = new Set(result.resources.map((r) => r.name));
         const saved = (await context.readModelData(agent))
