@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/blm-land`
 
-BLM General Land Office archive adapter for `@josh/genealogy/research`.
+BLM General Land Office archive adapter for `@josh/genealogy`.
 
 Search and download U.S. Bureau of Land Management General Land Office land patents (`search`, `download`) through the pluggable browser driver.
 

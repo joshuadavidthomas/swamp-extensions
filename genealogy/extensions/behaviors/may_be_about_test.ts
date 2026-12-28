@@ -8,7 +8,7 @@ import type { JsonRecord, StoredRecord } from "../../_shared/runtime.ts";
 import { evidenceNow, votesOn } from "../../_shared/trial.ts";
 import { buildView } from "../../_shared/view.ts";
 import { worthReading } from "../../_shared/to_read.ts";
-import { shouldRead } from "../../research/extensions/behaviors/reader.ts";
+import { shouldRead } from "./reader.ts";
 import { buildTree } from "./tree.ts";
 
 const day = (n: number) => `2026-01-0${n}T00:00:00Z`;

@@ -4,22 +4,13 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "jsr:@std/assert@1.0.15";
-import { DRIVERS } from "../../../_shared/browse.ts";
-import { pastSearches } from "../../../_shared/history.ts";
-import {
-  dueAt,
-  heldBy,
-  type Job,
-  nextUp,
-  settle,
-} from "../../../_shared/jobs.ts";
-import type { JsonRecord } from "../../../_shared/runtime.ts";
-import { ManualSavedSearch } from "../../../_shared/saved_search.ts";
-import {
-  BUILTIN_PLACES,
-  BUILTIN_SITES,
-} from "../../../_shared/site_registry.ts";
-import { bytes, JPG, PDF, trying } from "../../../_shared/test_http.ts";
+import { DRIVERS } from "../../_shared/browse.ts";
+import { pastSearches } from "../../_shared/history.ts";
+import { dueAt, heldBy, type Job, nextUp, settle } from "../../_shared/jobs.ts";
+import type { JsonRecord } from "../../_shared/runtime.ts";
+import { ManualSavedSearch } from "../../_shared/saved_search.ts";
+import { BUILTIN_PLACES, BUILTIN_SITES } from "../../_shared/site_registry.ts";
+import { bytes, JPG, PDF, trying } from "../../_shared/test_http.ts";
 import { behavior as web } from "./web_archive.ts";
 
 type Data = JsonRecord;

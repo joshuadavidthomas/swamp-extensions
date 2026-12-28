@@ -25,7 +25,7 @@ import { decide } from "../../_shared/decide.ts";
 import { decodeStoredPerson } from "../../_shared/storage.ts";
 import { behavior as claimBehavior } from "./claim.ts";
 import { buildTree, personPage } from "./tree.ts";
-import { holder } from "../../research/extensions/behaviors/question.ts";
+import { holder } from "./question.ts";
 import { addTo } from "./person.ts";
 
 type Spec = [string, JsonRecord];

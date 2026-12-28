@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import { notColdYet, rankLeaf, workLeft } from "../../../_shared/leads.ts";
-import type { JsonRecord, StoredRecord } from "../../../_shared/runtime.ts";
+import { notColdYet, rankLeaf, workLeft } from "../../_shared/leads.ts";
+import type { JsonRecord, StoredRecord } from "../../_shared/runtime.ts";
 
 const AT = "2026-06-01T00:00:00Z";
 type Spec = [string, JsonRecord];

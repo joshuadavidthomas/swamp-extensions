@@ -7,7 +7,7 @@ repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
 description: |
-  Guarded blind scan reader for @josh/genealogy/research powered by Google's
+  Guarded blind scan reader for @josh/genealogy powered by Google's
   Antigravity CLI (`agy`).
 
   Implements the genealogy reader contract (`read` method writing a `reading`

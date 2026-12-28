@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import type { JsonRecord } from "../../../_shared/runtime.ts";
+import type { JsonRecord } from "../../_shared/runtime.ts";
 import {
   combine,
   Job,
@@ -10,7 +10,7 @@ import {
   settle,
   type State,
   summarizeBatch,
-} from "../../../_shared/jobs.ts";
+} from "../../_shared/jobs.ts";
 
 const T = new Date("2020-01-01T12:00:00Z");
 const job = (id: string, over: Partial<Job> = {}): Job =>

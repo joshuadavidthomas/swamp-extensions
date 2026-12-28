@@ -6,29 +6,29 @@ import {
 } from "jsr:@std/assert@1.0.15";
 import { join } from "jsr:@std/path@1.1.2";
 import { z } from "npm:zod@4";
-import { browse, downloadsFolder, DRIVERS } from "../../../_shared/browse.ts";
-import { askAntigravity } from "../../../readers/antigravity/extensions/behaviors/antigravity.ts";
-import { writeTask } from "../../../_shared/handouts.ts";
-import { DeskSettings } from "../../../_shared/desk_settings.ts";
-import { isUncollected } from "../../../_shared/investigation.ts";
-import { Job, settle } from "../../../_shared/jobs.ts";
-import { notifierFor } from "../../../_shared/notifier.ts";
-import { visit } from "../../../_shared/site.ts";
+import { browse, downloadsFolder, DRIVERS } from "../../_shared/browse.ts";
+import { askAntigravity } from "../../readers/antigravity/extensions/behaviors/antigravity.ts";
+import { writeTask } from "../../_shared/handouts.ts";
+import { DeskSettings } from "../../_shared/desk_settings.ts";
+import { isUncollected } from "../../_shared/investigation.ts";
+import { Job, settle } from "../../_shared/jobs.ts";
+import { notifierFor } from "../../_shared/notifier.ts";
+import { visit } from "../../_shared/site.ts";
 import {
   type BackendContext,
   backendFor,
   defaultBackendName,
   ReaderSettings,
-} from "../../../_shared/reader_backends.ts";
-import { loadSearches, pastSearches } from "../../../_shared/history.ts";
-import { loadHolds } from "../../../_shared/queue_data.ts";
-import type { Context, StoredRecord } from "../../../_shared/runtime.ts";
+} from "../../_shared/reader_backends.ts";
+import { loadSearches, pastSearches } from "../../_shared/history.ts";
+import { loadHolds } from "../../_shared/queue_data.ts";
+import type { Context, StoredRecord } from "../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
+import { behavior as familysearch } from "../../archives/familysearch/extensions/behaviors/familysearch.ts";
 import {
   address as fold3Address,
   behavior as fold3,
-} from "../../../archives/fold3/extensions/behaviors/fold3.ts";
+} from "../../archives/fold3/extensions/behaviors/fold3.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader, choicesFor } from "./reader.ts";
 

@@ -1,6 +1,6 @@
 ---
 name: genealogy
-description: Run automated family history research in a Swamp repository with @josh/genealogy and @josh/genealogy/research. Use when the owner says "let's continue where we left off", asks where the research stands, wants a question investigated, or wants to review and sign off claims. Only for a Swamp repository that has a genealogy "desk".
+description: Run evidence-based family history research in a Swamp repository with @josh/genealogy. Use when the owner says "let's continue where we left off", asks where the research stands, wants a question investigated, or wants to review and sign off claims. Only for a Swamp repository that has a genealogy "desk".
 ---
 
 # Genealogy

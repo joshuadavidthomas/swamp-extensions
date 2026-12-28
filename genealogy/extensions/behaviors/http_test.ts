@@ -11,8 +11,8 @@ import {
   session,
   textOf,
   wire,
-} from "../../../_shared/http.ts";
-import { choose, guardOn, page } from "../../../_shared/html.ts";
+} from "../../_shared/http.ts";
+import { choose, guardOn, page } from "../../_shared/html.ts";
 
 const { signal } = new AbortController();
 type Request = Parameters<typeof wire.send>[0];

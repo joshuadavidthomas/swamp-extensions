@@ -1,5 +1,5 @@
 // swamp-quality-ignore testing-completeness
-import { stillToRead } from "../../../_shared/to_read.ts";
+import { stillToRead } from "../../_shared/to_read.ts";
 import { z } from "npm:zod@4";
 import {
   all,
@@ -11,22 +11,22 @@ import {
   now,
   one,
   type StoredRecord,
-} from "../../../_shared/runtime.ts";
-import { loadFile, Review, reviewLists } from "../../../_shared/file.ts";
-import { DeskSettings } from "../../../_shared/desk_settings.ts";
-import { openHandouts } from "../../../_shared/handouts.ts";
-import { completedSearch, loadSearches } from "../../../_shared/history.ts";
+} from "../../_shared/runtime.ts";
+import { loadFile, Review, reviewLists } from "../../_shared/file.ts";
+import { DeskSettings } from "../../_shared/desk_settings.ts";
+import { openHandouts } from "../../_shared/handouts.ts";
+import { completedSearch, loadSearches } from "../../_shared/history.ts";
 import {
   Investigation,
   isUncollected,
   wakeCandidate,
-} from "../../../_shared/investigation.ts";
+} from "../../_shared/investigation.ts";
 import {
   backoffMinutes,
   current,
   finished,
   type Job,
-} from "../../../_shared/jobs.ts";
+} from "../../_shared/jobs.ts";
 import {
   currentFiling,
   Filing,
@@ -35,9 +35,9 @@ import {
   loadHolds,
   loadJobs,
   loadStates,
-} from "../../../_shared/queue_data.ts";
-import { autoSettlement, UNCOMPARED } from "../../../_shared/record_rules.ts";
-import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
+} from "../../_shared/queue_data.ts";
+import { autoSettlement, UNCOMPARED } from "../../_shared/record_rules.ts";
+import { resolveSites, SITE_PRESETS } from "../../_shared/site_registry.ts";
 
 const Desk = z.object({
   mainThread: z.string().describe("Where the owner is talking"),

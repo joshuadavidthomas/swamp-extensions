@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/library-of-virginia`
 
-Library of Virginia archive adapter for `@josh/genealogy/research`.
+Library of Virginia archive adapter for `@josh/genealogy`.
 
 Search Library of Virginia Chancery causes and Virginia Land Office patents/grants, inspect case files, and download scans (`search_chancery`, `open_case`, `search_land`, `download`).
 

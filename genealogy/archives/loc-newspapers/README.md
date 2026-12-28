@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/loc-newspapers`
 
-Library of Congress Chronicling America archive adapter for `@josh/genealogy/research`.
+Library of Congress Chronicling America archive adapter for `@josh/genealogy`.
 
 Search historical U.S. newspapers via the Library of Congress Chronicling America API (`search`) with date/state filters and search history deduplication.
 

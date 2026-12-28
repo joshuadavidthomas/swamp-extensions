@@ -9,7 +9,7 @@ paths:
 description: |
   Search Fold3 military service and pension files, list multi-page file images, and download scans (`search`, `open_file`, `download`).
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/fold3.ts

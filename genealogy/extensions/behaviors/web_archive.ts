@@ -1,27 +1,27 @@
 import { z } from "npm:zod@4";
-import { browse } from "../../../_shared/browse.ts";
-import { guardIn, lines, page as read, words } from "../../../_shared/html.ts";
+import { browse } from "../../_shared/browse.ts";
+import { guardIn, lines, page as read, words } from "../../_shared/html.ts";
 import {
   decode,
   laneOf,
   publicAddresses,
   publicUrl,
   refusal,
-} from "../../../_shared/http.ts";
+} from "../../_shared/http.ts";
 import {
   type Context,
   KEEP_EVERYTHING,
   now,
   sha256,
   slug,
-} from "../../../_shared/runtime.ts";
-import { scanType } from "../../../_shared/scan.ts";
+} from "../../_shared/runtime.ts";
+import { scanType } from "../../_shared/scan.ts";
 import {
   Hit,
   judge,
   ManualSavedSearch,
   SavedSearch,
-} from "../../../_shared/saved_search.ts";
+} from "../../_shared/saved_search.ts";
 import {
   anyHost,
   API,
@@ -36,7 +36,7 @@ import {
   visit,
   writeHold,
   Year,
-} from "../../../_shared/site.ts";
+} from "../../_shared/site.ts";
 
 const MOST_TEXT = 200_000;
 const MOST_LINKS = 1_000;

@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/census-1950`
 
-1950 U.S. Census (NARA) archive adapter for `@josh/genealogy/research`.
+1950 U.S. Census (NARA) archive adapter for `@josh/genealogy`.
 
 Search the NARA 1950 U.S. Census index and download enumeration district population schedules (`search`, `download`).
 

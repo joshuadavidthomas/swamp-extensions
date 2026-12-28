@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/missouri-heritage`
 
-Missouri Digital Heritage archive adapter for `@josh/genealogy/research`.
+Missouri Digital Heritage archive adapter for `@josh/genealogy`.
 
 Search Missouri Digital Heritage death certificates, soldiers database, early records, and land patents, open records, and download scans (`search`, `open_record`, `download`).
 

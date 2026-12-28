@@ -9,7 +9,7 @@ paths:
 description: |
   Search FamilySearch indexed records and full-text digitized books, open transcript/film pages, and download scans (`search_records`, `search_text`, `open_page`, `open_image`, `download`).
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/familysearch.ts

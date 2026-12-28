@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/national-archives`
 
-U.S. National Archives (NARA) archive adapter for `@josh/genealogy/research`.
+U.S. National Archives (NARA) archive adapter for `@josh/genealogy`.
 
 Search the U.S. National Archives Catalog and Access to Archival Databases (AAD / Social Security Numident), open records/people, and download scans (`search`, `open_record`, `search_people`, `search_numident`, `open_person`, `download`).
 

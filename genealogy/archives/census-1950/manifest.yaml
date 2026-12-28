@@ -9,7 +9,7 @@ paths:
 description: |
   Search the NARA 1950 U.S. Census index and download enumeration district population schedules (`search`, `download`).
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/census_1950.ts

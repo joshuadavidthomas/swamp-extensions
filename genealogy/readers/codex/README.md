@@ -1,6 +1,6 @@
 # `@josh/genealogy/readers/codex`
 
-Sealed blind scan reader implementation of the `@josh/genealogy/research` reader
+Sealed blind scan reader implementation of the `@josh/genealogy` reader
 contract, powered by OpenAI's `codex` CLI.
 
 Runs `codex exec` with `--sandbox read-only`, `--ephemeral`,

@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/newspapers-com`
 
-Newspapers.com archive adapter for `@josh/genealogy/research`.
+Newspapers.com archive adapter for `@josh/genealogy`.
 
 Search Newspapers.com clippings and download page images (`search`, `download`) through the pluggable browser driver.
 

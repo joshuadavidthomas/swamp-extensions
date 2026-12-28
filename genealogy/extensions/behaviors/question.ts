@@ -9,32 +9,29 @@ import {
   now,
   one,
   slug,
-} from "../../../_shared/runtime.ts";
+} from "../../_shared/runtime.ts";
 import {
   Investigation,
   loadItems,
   readyToWake,
   wakeCandidate,
   wakeMessage,
-} from "../../../_shared/investigation.ts";
+} from "../../_shared/investigation.ts";
 import {
   readDeskSettings,
   savedSettings,
-} from "../../../_shared/desk_settings.ts";
-import { notifierFor } from "../../../_shared/notifier.ts";
-import { completedSearch, savedSearches } from "../../../_shared/history.ts";
-import { current, type Job } from "../../../_shared/jobs.ts";
-import { loadJobs, loadStates } from "../../../_shared/queue_data.ts";
+} from "../../_shared/desk_settings.ts";
+import { notifierFor } from "../../_shared/notifier.ts";
+import { completedSearch, savedSearches } from "../../_shared/history.ts";
+import { current, type Job } from "../../_shared/jobs.ts";
+import { loadJobs, loadStates } from "../../_shared/queue_data.ts";
 import {
   Likely,
   notColdYet,
   RECHECK_DAYS,
   workLeft,
-} from "../../../_shared/leads.ts";
-import {
-  resolveSites,
-  searchableSites,
-} from "../../../_shared/site_registry.ts";
+} from "../../_shared/leads.ts";
+import { resolveSites, searchableSites } from "../../_shared/site_registry.ts";
 
 const Question = z.object({
   asks: z.string(),

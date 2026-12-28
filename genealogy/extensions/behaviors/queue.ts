@@ -8,7 +8,7 @@ import {
   KEEP_EVERYTHING,
   now,
   sha256,
-} from "../../../_shared/runtime.ts";
+} from "../../_shared/runtime.ts";
 import {
   combine,
   current,
@@ -18,14 +18,10 @@ import {
   Job,
   sameWork,
   State,
-} from "../../../_shared/jobs.ts";
-import { readDeskSettings } from "../../../_shared/desk_settings.ts";
-import {
-  loadHolds,
-  loadJobs,
-  loadStates,
-} from "../../../_shared/queue_data.ts";
-import { resolveSites } from "../../../_shared/site_registry.ts";
+} from "../../_shared/jobs.ts";
+import { readDeskSettings } from "../../_shared/desk_settings.ts";
+import { loadHolds, loadJobs, loadStates } from "../../_shared/queue_data.ts";
+import { resolveSites } from "../../_shared/site_registry.ts";
 
 const Add = z.object({
   jobs: z.array(z.object({

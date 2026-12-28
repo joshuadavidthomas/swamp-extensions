@@ -7,7 +7,7 @@ repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
 description: |
-  Sealed blind scan reader for @josh/genealogy/research powered by OpenAI's
+  Sealed blind scan reader for @josh/genealogy powered by OpenAI's
   Codex CLI.
 
   Implements the genealogy reader contract (`read` method writing a `reading`

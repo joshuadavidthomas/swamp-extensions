@@ -5,18 +5,12 @@ import {
   KEEP_EVERYTHING,
   now,
   slug,
-} from "../../../_shared/runtime.ts";
-import { readDeskSettings } from "../../../_shared/desk_settings.ts";
-import { loadSearches, pastSearches } from "../../../_shared/history.ts";
-import {
-  ManualSavedSearch,
-  SavedSearch,
-} from "../../../_shared/saved_search.ts";
-import { Year } from "../../../_shared/site.ts";
-import {
-  resolveSites,
-  searchableSites,
-} from "../../../_shared/site_registry.ts";
+} from "../../_shared/runtime.ts";
+import { readDeskSettings } from "../../_shared/desk_settings.ts";
+import { loadSearches, pastSearches } from "../../_shared/history.ts";
+import { ManualSavedSearch, SavedSearch } from "../../_shared/saved_search.ts";
+import { Year } from "../../_shared/site.ts";
+import { resolveSites, searchableSites } from "../../_shared/site_registry.ts";
 
 const Find = z.object({
   name: z.string().min(2).describe("Surname, or given name and surname"),

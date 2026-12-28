@@ -1,12 +1,12 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import { DRIVERS } from "../../../_shared/browse.ts";
+import { DRIVERS } from "../../_shared/browse.ts";
 import {
   type Asked,
   compare,
   type Past,
   pastSearches,
   soundex,
-} from "../../../_shared/history.ts";
+} from "../../_shared/history.ts";
 import {
   arrivals,
   download,
@@ -16,9 +16,9 @@ import {
   silentRefusal,
   snapshotDownloads,
   withDownloadLock,
-} from "../../../_shared/site.ts";
-import { scanType } from "../../../_shared/scan.ts";
-import { bytes, JPG, mockContext } from "../../../_shared/test_http.ts";
+} from "../../_shared/site.ts";
+import { scanType } from "../../_shared/scan.ts";
+import { bytes, JPG, mockContext } from "../../_shared/test_http.ts";
 import { behavior as searchHistory } from "./search_history.ts";
 
 const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({

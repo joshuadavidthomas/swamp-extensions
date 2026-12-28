@@ -1,13 +1,13 @@
 /** A download somebody is paying for is never held up by a date or an ID. */
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import { z } from "npm:zod@4";
-import { inMemory, type Runs } from "../../../_shared/in_memory.ts";
-import type { JsonRecord } from "../../../_shared/runtime.ts";
+import { inMemory, type Runs } from "../../_shared/in_memory.ts";
+import type { JsonRecord } from "../../_shared/runtime.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as fold3 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
-import { behavior as locNewspapers } from "../../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
+import { behavior as fold3 } from "../../archives/fold3/extensions/behaviors/fold3.ts";
+import { behavior as locNewspapers } from "../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
 import { behavior as queue } from "./queue.ts";
-import { behavior as record } from "../../../extensions/behaviors/record.ts";
+import { behavior as record } from "./record.ts";
 import { behavior as runner } from "./runner.ts";
 
 /** Fold3 without a browser. Everything around it is the real thing. */

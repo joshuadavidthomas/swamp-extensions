@@ -3,7 +3,7 @@ import {
   judge,
   reusable,
   type SavedSearch,
-} from "../../../_shared/saved_search.ts";
+} from "../../_shared/saved_search.ts";
 
 const saved = (over: Partial<SavedSearch> = {}): SavedSearch => ({
   fields: { text: "Example" },

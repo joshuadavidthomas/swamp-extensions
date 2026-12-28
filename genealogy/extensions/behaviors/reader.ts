@@ -11,8 +11,8 @@ import {
   now,
   one,
   type StoredRecord,
-} from "../../../_shared/runtime.ts";
-import { savedSettings } from "../../../_shared/desk_settings.ts";
+} from "../../_shared/runtime.ts";
+import { savedSettings } from "../../_shared/desk_settings.ts";
 import {
   ANSWER_HOURS,
   answersTo,
@@ -21,19 +21,19 @@ import {
   isStale,
   openHandouts,
   writeTask,
-} from "../../../_shared/handouts.ts";
+} from "../../_shared/handouts.ts";
 import {
   backoffMinutes,
   RunSummary,
   summarizeBatch,
-} from "../../../_shared/jobs.ts";
-import { notifierFor } from "../../../_shared/notifier.ts";
+} from "../../_shared/jobs.ts";
+import { notifierFor } from "../../_shared/notifier.ts";
 import {
   allPagesIn,
   loadFilings,
   loadJobs,
   loadStates,
-} from "../../../_shared/queue_data.ts";
+} from "../../_shared/queue_data.ts";
 import {
   currentReadings,
   readersNeeded,
@@ -41,7 +41,7 @@ import {
   readingBasisOf,
   readingsLeft,
   unreadSince,
-} from "../../../_shared/record_rules.ts";
+} from "../../_shared/record_rules.ts";
 import {
   type Backend,
   backendFor,
@@ -51,8 +51,8 @@ import {
   modelOf,
   nameOf,
   ReaderSettings,
-} from "../../../_shared/reader_backends.ts";
-import { worthReading } from "../../../_shared/to_read.ts";
+} from "../../_shared/reader_backends.ts";
+import { worthReading } from "../../_shared/to_read.ts";
 
 const GlobalArgs = z.object({
   pass: z.union([z.literal(1), z.literal(2)]).describe(

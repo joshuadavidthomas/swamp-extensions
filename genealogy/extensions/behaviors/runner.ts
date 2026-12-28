@@ -1,11 +1,7 @@
 // swamp-quality-ignore testing-completeness
 import { z } from "npm:zod@4";
-import {
-  type Context,
-  KEEP_EVERYTHING,
-  now,
-} from "../../../_shared/runtime.ts";
-import { readDeskSettings } from "../../../_shared/desk_settings.ts";
+import { type Context, KEEP_EVERYTHING, now } from "../../_shared/runtime.ts";
+import { readDeskSettings } from "../../_shared/desk_settings.ts";
 import {
   current,
   nextUp,
@@ -14,13 +10,9 @@ import {
   settle,
   State,
   summarizeBatch,
-} from "../../../_shared/jobs.ts";
-import {
-  loadHolds,
-  loadJobs,
-  loadStates,
-} from "../../../_shared/queue_data.ts";
-import { resolveSites, SITE_PRESETS } from "../../../_shared/site_registry.ts";
+} from "../../_shared/jobs.ts";
+import { loadHolds, loadJobs, loadStates } from "../../_shared/queue_data.ts";
+import { resolveSites, SITE_PRESETS } from "../../_shared/site_registry.ts";
 
 const GlobalArgs = z.object({
   site: z.string().min(1).optional().describe(

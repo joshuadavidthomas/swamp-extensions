@@ -4,36 +4,33 @@ import type {
   Context,
   JsonRecord,
   StoredRecord,
-} from "../../../_shared/runtime.ts";
-import { DeskSettings } from "../../../_shared/desk_settings.ts";
-import { itemOf, readyToWake } from "../../../_shared/investigation.ts";
-import { Job, type State } from "../../../_shared/jobs.ts";
-import { allPagesIn, Filing } from "../../../_shared/queue_data.ts";
-import { problemsIn } from "../../../readers/codex/extensions/behaviors/codex.ts";
-import { behavior as archiveOrg } from "../../../archives/archive-org/extensions/behaviors/archive_org.ts";
-import { behavior as blmLand } from "../../../archives/blm-land/extensions/behaviors/blm_land.ts";
-import { behavior as census1950 } from "../../../archives/census-1950/extensions/behaviors/census_1950.ts";
+} from "../../_shared/runtime.ts";
+import { DeskSettings } from "../../_shared/desk_settings.ts";
+import { itemOf, readyToWake } from "../../_shared/investigation.ts";
+import { Job, type State } from "../../_shared/jobs.ts";
+import { allPagesIn, Filing } from "../../_shared/queue_data.ts";
+import { problemsIn } from "../../readers/codex/extensions/behaviors/codex.ts";
+import { behavior as archiveOrg } from "../../archives/archive-org/extensions/behaviors/archive_org.ts";
+import { behavior as blmLand } from "../../archives/blm-land/extensions/behaviors/blm_land.ts";
+import { behavior as census1950 } from "../../archives/census-1950/extensions/behaviors/census_1950.ts";
 import { behavior as desk } from "./desk.ts";
-import { behavior as familysearch } from "../../../archives/familysearch/extensions/behaviors/familysearch.ts";
-import { behavior as findagrave } from "../../../archives/findagrave/extensions/behaviors/findagrave.ts";
-import { behavior as fold3 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
-import { behavior as libraryOfVirginia } from "../../../archives/library-of-virginia/extensions/behaviors/library_of_virginia.ts";
-import { behavior as locNewspapers } from "../../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
-import { behavior as missouriHeritage } from "../../../archives/missouri-heritage/extensions/behaviors/missouri_heritage.ts";
-import { behavior as nationalArchives } from "../../../archives/national-archives/extensions/behaviors/national_archives.ts";
-import { behavior as newspapersCom } from "../../../archives/newspapers-com/extensions/behaviors/newspapers_com.ts";
+import { behavior as familysearch } from "../../archives/familysearch/extensions/behaviors/familysearch.ts";
+import { behavior as findagrave } from "../../archives/findagrave/extensions/behaviors/findagrave.ts";
+import { behavior as fold3 } from "../../archives/fold3/extensions/behaviors/fold3.ts";
+import { behavior as libraryOfVirginia } from "../../archives/library-of-virginia/extensions/behaviors/library_of_virginia.ts";
+import { behavior as locNewspapers } from "../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
+import { behavior as missouriHeritage } from "../../archives/missouri-heritage/extensions/behaviors/missouri_heritage.ts";
+import { behavior as nationalArchives } from "../../archives/national-archives/extensions/behaviors/national_archives.ts";
+import { behavior as newspapersCom } from "../../archives/newspapers-com/extensions/behaviors/newspapers_com.ts";
 import { behavior as queue } from "./queue.ts";
 import { behavior as runner } from "./runner.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as searchHistory } from "./search_history.ts";
 import { behavior as webArchive } from "./web_archive.ts";
-import { searchName } from "../../../_shared/site.ts";
-import {
-  ManualSavedSearch,
-  SavedSearch,
-} from "../../../_shared/saved_search.ts";
-import { SITE_PRESETS } from "../../../_shared/site_registry.ts";
-import { stillToRead, worthReading } from "../../../_shared/to_read.ts";
+import { searchName } from "../../_shared/site.ts";
+import { ManualSavedSearch, SavedSearch } from "../../_shared/saved_search.ts";
+import { SITE_PRESETS } from "../../_shared/site_registry.ts";
+import { stillToRead, worthReading } from "../../_shared/to_read.ts";
 import { type Attempt, shouldRead } from "./reader.ts";
 
 function mockContextWith<G>(

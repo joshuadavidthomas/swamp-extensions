@@ -1,6 +1,6 @@
 # `@josh/genealogy/readers/claude`
 
-Sealed blind scan reader implementation of the `@josh/genealogy/research` reader
+Sealed blind scan reader implementation of the `@josh/genealogy` reader
 contract, powered by Claude through `@swamp/agent-runner`.
 
 Every tool except `Read` is disabled (`disallowedTools`), session persistence is
