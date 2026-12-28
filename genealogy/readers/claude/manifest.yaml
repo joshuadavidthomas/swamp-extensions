@@ -7,7 +7,7 @@ repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
 description: |
-  Sealed blind scan reader for @josh/genealogy/research powered by Claude via
+  Sealed blind scan reader for @josh/genealogy powered by Claude via
   @swamp/agent-runner.
 
   Implements the genealogy reader contract (`read` method writing a `reading`

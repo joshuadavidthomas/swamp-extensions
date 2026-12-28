@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/familysearch`
 
-FamilySearch archive adapter for `@josh/genealogy/research`.
+FamilySearch archive adapter for `@josh/genealogy`.
 
 Search FamilySearch indexed records and full-text digitized books, open transcript/film pages, and download scans (`search_records`, `search_text`, `open_page`, `open_image`, `download`).
 

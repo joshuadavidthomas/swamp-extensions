@@ -9,7 +9,7 @@ paths:
 description: |
   Search Internet Archive books and digitized county histories (`search`, `search_inside`) with rate-limited rests and search history deduplication.
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/archive_org.ts

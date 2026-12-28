@@ -9,7 +9,7 @@ paths:
 description: |
   Search and download U.S. Bureau of Land Management General Land Office land patents (`search`, `download`) through the pluggable browser driver.
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/blm_land.ts

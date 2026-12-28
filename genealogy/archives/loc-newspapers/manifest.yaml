@@ -9,7 +9,7 @@ paths:
 description: |
   Search historical U.S. newspapers via the Library of Congress Chronicling America API (`search`) with date/state filters and search history deduplication.
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/loc_newspapers.ts

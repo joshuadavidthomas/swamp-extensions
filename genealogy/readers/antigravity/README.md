@@ -1,6 +1,6 @@
 # `@josh/genealogy/readers/antigravity`
 
-Guarded blind scan reader implementation of the `@josh/genealogy/research`
+Guarded blind scan reader implementation of the `@josh/genealogy`
 reader contract, powered by Google's Antigravity CLI (`agy`).
 
 Runs `agy` with `--sandbox`, `--no-server`, `--disable-slash-commands`,

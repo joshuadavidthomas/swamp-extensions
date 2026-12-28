@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/findagrave`
 
-Find a Grave archive adapter for `@josh/genealogy/research`.
+Find a Grave archive adapter for `@josh/genealogy`.
 
 Search Find a Grave memorials, inspect attached headstone and document photos, and download images (`search`, `open_memorial`, `download`).
 

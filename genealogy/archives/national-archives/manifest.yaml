@@ -9,7 +9,7 @@ paths:
 description: |
   Search the U.S. National Archives Catalog and Access to Archival Databases (AAD / Social Security Numident), open records/people, and download scans (`search`, `open_record`, `search_people`, `search_numident`, `open_person`, `download`).
 
-  Implements the @josh/genealogy/research site contract (rate-limit holds,
+  Implements the @josh/genealogy site contract (rate-limit holds,
   rests, search history deduplication, hit verdicts, and queued downloads).
 behaviors:
   - extensions/behaviors/national_archives.ts

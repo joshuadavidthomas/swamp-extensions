@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/fold3`
 
-Fold3 Military Records archive adapter for `@josh/genealogy/research`.
+Fold3 Military Records archive adapter for `@josh/genealogy`.
 
 Search Fold3 military service and pension files, list multi-page file images, and download scans (`search`, `open_file`, `download`).
 

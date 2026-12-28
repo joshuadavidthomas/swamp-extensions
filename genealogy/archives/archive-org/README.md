@@ -1,6 +1,6 @@
 # `@josh/genealogy/archives/archive-org`
 
-Internet Archive archive adapter for `@josh/genealogy/research`.
+Internet Archive archive adapter for `@josh/genealogy`.
 
 Search Internet Archive books and digitized county histories (`search`, `search_inside`) with rate-limited rests and search history deduplication.
 
