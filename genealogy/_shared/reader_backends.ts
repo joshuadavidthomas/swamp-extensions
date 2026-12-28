@@ -179,7 +179,8 @@ export function choiceKey(choice: Choice, index: number): string {
   }:${choice.model}`;
 }
 
-function shortHash(value: string): string {
+/** Short deterministic FNV-1a hex hash for collision-free Swamp names. */
+export function shortHash(value: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
     hash ^= value.charCodeAt(i);
@@ -255,6 +256,33 @@ export function backendFor(
 /** Longer than any part of a file should take. */
 export const READING_MINUTES = 20;
 
+/**
+ * Serialize `runModel` + `readModelData` per backend definition name so
+ * concurrent slots sharing an explicit `behaviorName` cannot overwrite each
+ * other's `reading` resource before reading it back.
+ */
+const behaviorLocks = new Map<string, Promise<void>>();
+
+async function withBehaviorLock<T>(
+  name: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const prev = behaviorLocks.get(name) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => current);
+  behaviorLocks.set(name, tail);
+  await prev;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (behaviorLocks.get(name) === tail) behaviorLocks.delete(name);
+  }
+}
+
 function behaviorBackend(
   config: {
     modelType: string;
@@ -269,43 +297,45 @@ function behaviorBackend(
 ): Backend {
   return {
     sealed: config.defaultSealed,
-    ask: async ({ folder, prompt, schema }) => {
-      const args: JsonRecord = {
-        ...config.extraArgs,
-        folder,
-        prompt,
-        schema,
-        model: config.model,
-        effort: config.effort,
-        minutes: READING_MINUTES,
-      };
-      const result = await context.runModel({
-        modelType: config.modelType,
-        name: config.behaviorName,
-        method: config.method,
-        arguments: args,
-      });
-      if (!result.ok) throw new Error(result.error.message);
-      const names = new Set(result.resources.map((r) => r.name));
-      const saved = (await context.readModelData(config.behaviorName))
-        .find((d) => d.specName === "reading" && names.has(d.name))?.attributes;
-      if (!saved) {
-        throw new Error(
-          `${config.modelType} ${config.method} saved no reading resource.`,
-        );
-      }
-      const parsed = ReaderResult.safeParse(saved);
-      if (!parsed.success) {
-        throw new Error(
-          `${config.modelType} ${config.method} saved an invalid reading resource: ${parsed.error.message}`,
-        );
-      }
-      return {
-        output: parsed.data.output,
-        outOfUsage: parsed.data.outOfUsage,
-        sealed: parsed.data.sealed,
-      };
-    },
+    ask: ({ folder, prompt, schema }) =>
+      withBehaviorLock(config.behaviorName, async () => {
+        const args: JsonRecord = {
+          ...config.extraArgs,
+          folder,
+          prompt,
+          schema,
+          model: config.model,
+          effort: config.effort,
+          minutes: READING_MINUTES,
+        };
+        const result = await context.runModel({
+          modelType: config.modelType,
+          name: config.behaviorName,
+          method: config.method,
+          arguments: args,
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        const names = new Set(result.resources.map((r) => r.name));
+        const saved = (await context.readModelData(config.behaviorName))
+          .find((d) => d.specName === "reading" && names.has(d.name))
+          ?.attributes;
+        if (!saved) {
+          throw new Error(
+            `${config.modelType} ${config.method} saved no reading resource.`,
+          );
+        }
+        const parsed = ReaderResult.safeParse(saved);
+        if (!parsed.success) {
+          throw new Error(
+            `${config.modelType} ${config.method} saved an invalid reading resource: ${parsed.error.message}`,
+          );
+        }
+        return {
+          output: parsed.data.output,
+          outOfUsage: parsed.data.outOfUsage,
+          sealed: parsed.data.sealed,
+        };
+      }),
   };
 }
 

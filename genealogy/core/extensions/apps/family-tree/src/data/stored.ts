@@ -370,8 +370,13 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
       copy,
       made: s.made as string | undefined,
     }));
+  const allReadings = all<Reading>(data, "reading");
+  const readings = allReadings.filter((r) =>
+    r.at > since && (!r.basis || basisMatches(r.basis, basis))
+  );
   const rawSettlement = one<Settlement>(data, "settlement");
-  const settlement = rawSettlement && (!since || rawSettlement.at > since)
+  const settlement = rawSettlement && (!since || rawSettlement.at > since) &&
+      !(allReadings.length > 0 && readings.length === 0)
     ? rawSettlement
     : null;
   return {
@@ -381,9 +386,7 @@ export function readRecord(name: string, data: Stored[]): RecordDetail {
       ...scans("scanInfo", "scan", false),
       ...scans("workingCopy", "working-scan", true),
     ],
-    readings: all<Reading>(data, "reading").filter((r) =>
-      r.at > since && (!r.basis || basisMatches(r.basis, basis))
-    ),
+    readings,
     settlement,
     dispute,
     people: all(data, "name"),

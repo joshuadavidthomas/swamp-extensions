@@ -164,6 +164,10 @@ const AssignInvestigation = z.object({
   ),
 });
 
+const Reservation = AssignInvestigation.extend({
+  at: z.string(),
+});
+
 const query = <G>(context: Context<G>, type: string) =>
   context.queryData(
     `modelType == "@josh/genealogy/${type}" && dataType == "resource"`,
@@ -289,6 +293,13 @@ export const behavior = {
       schema: Filing,
       ...KEEP_EVERYTHING,
     },
+    reservation: {
+      description:
+        "Serialized investigation admission written under the desk lock before assigning a question",
+      schema: Reservation,
+      lifetime: "infinite" as const,
+      garbageCollection: 10,
+    },
   },
   methods: {
     save_settings: {
@@ -347,6 +358,13 @@ export const behavior = {
             }. Release one before starting another, or raise the desk's maxInvestigations.`,
           );
         }
+        handles.push(
+          await context.writeResource(
+            "reservation",
+            `reservation-${args.question}`,
+            { ...args, at: now() },
+          ),
+        );
         const assigned = await context.runModel({
           modelType: "@josh/genealogy/question",
           name: args.question,
@@ -355,7 +373,6 @@ export const behavior = {
             mainThread: args.mainThread,
             childThread: args.childThread,
             maxRounds: args.maxRounds,
-            admittedByDesk: true,
           },
         });
         if (!assigned.ok) throw new Error(assigned.error.message);

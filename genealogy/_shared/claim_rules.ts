@@ -210,6 +210,55 @@ function parentLinks(standing: Standing | null | undefined): string[] {
   return out;
 }
 
+function reachableAncestors(record: string, records: Records): Set<string> {
+  const seen = new Set<string>();
+  const stack = [record];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    for (const next of parentLinks(records.get(node))) {
+      if (!seen.has(next)) stack.push(next);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Count independent original documents among cited records. Two records that
+ * share any reachable `copyOf`/`partOf` ancestor belong to the same connected
+ * document component and count once, even under legacy dual-linked graphs.
+ */
+export function independentOriginals(
+  recordNames: string[],
+  records: Records,
+): number {
+  const unique = [...new Set(recordNames)];
+  const byAncestor = new Map<string, number[]>();
+  for (const [idx, rec] of unique.entries()) {
+    for (const anc of reachableAncestors(rec, records)) {
+      const group = byAncestor.get(anc);
+      if (group) group.push(idx);
+      else byAncestor.set(anc, [idx]);
+    }
+  }
+  const parent = unique.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  for (const group of byAncestor.values()) {
+    const root = find(group[0]);
+    for (let i = 1; i < group.length; i++) {
+      parent[find(group[i])] = root;
+    }
+  }
+  return new Set(unique.map((_, i) => find(i))).size;
+}
+
 /**
  * The document a record belongs to. Copies and further pages aren't new ones.
  * Follows both `copyOf` and `partOf` links; if legacy data contains a cycle
@@ -264,11 +313,12 @@ function provenProblems(
   const stated = documents.some((e) =>
     e.direct && e.informed && (!told(e) || !!e.informant?.trim())
   );
-  const originals = new Set(
-    documents.filter((e) => !told(e)).map((e) => wholeOf(e.record, records)),
+  const originalCount = independentOriginals(
+    documents.filter((e) => !told(e)).map((e) => e.record),
+    records,
   );
   const problems: string[] = [];
-  if (!stated && originals.size < 2) {
+  if (!stated && originalCount < 2) {
     problems.push(
       "Proven needs a record that states this outright, made by someone likely to know, or at least two independent originals.",
       ...weighed.filter((e) => !documents.includes(e)).map((e) =>

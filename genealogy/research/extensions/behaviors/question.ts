@@ -3,6 +3,8 @@ import { z } from "npm:zod@4";
 import {
   all,
   type Context,
+  JsonObject,
+  type JsonRecord,
   KEEP_EVERYTHING,
   keepAttributes,
   now,
@@ -22,7 +24,7 @@ import {
 } from "../../../_shared/desk_settings.ts";
 import { notifierFor } from "../../../_shared/notifier.ts";
 import { completedSearch, savedSearches } from "../../../_shared/history.ts";
-import { current } from "../../../_shared/jobs.ts";
+import { current, type Job } from "../../../_shared/jobs.ts";
 import { loadJobs, loadStates } from "../../../_shared/queue_data.ts";
 import {
   Likely,
@@ -125,10 +127,25 @@ const Assign = z.object({
   maxRounds: z.number().int().min(1).max(20).default(6).describe(
     "Wakes before stopping and reporting back",
   ),
-  admittedByDesk: z.boolean().optional().describe(
-    "Set by desk.assign_investigation once admission checks passed under the desk lock",
-  ),
 });
+
+const META_JOB_ARGS = new Set(["by", "question", "again", "limit"]);
+
+function jobMatchesSearch(job: Job, searchAttrs: JsonRecord): boolean {
+  const parsedFields = JsonObject.safeParse(searchAttrs.fields);
+  if (!parsedFields.success) return false;
+  const fields = parsedFields.data;
+  const queryEntries = Object.entries(job.arguments).filter(([k, v]) =>
+    !META_JOB_ARGS.has(k) && v !== undefined && v !== null &&
+    String(v).trim() !== ""
+  );
+  if (queryEntries.length === 0) return false;
+  return queryEntries.every(([k, v]) => {
+    const actual = fields[k];
+    return actual !== undefined && actual !== null &&
+      String(actual).trim().toLowerCase() === String(v).trim().toLowerCase();
+  });
+}
 const Wait = z.object({ by: z.string() });
 
 /** An expired hold is no hold, so a stopped agent never locks a question. */
@@ -288,11 +305,6 @@ export const behavior = {
           readDeskSettings(context),
         ]);
         const completedSearches = allSearches.filter(completedSearch);
-        const sitesWithCompletedSearch = new Set(
-          completedSearches.map((item) =>
-            String(item.attributes.site ?? item.modelName)
-          ),
-        );
         const queuedResults = new Set<string>();
         const searchedSites = new Set<string>();
         for (const job of jobs) {
@@ -304,9 +316,14 @@ export const behavior = {
           if (state?.status !== "done") continue;
           if (state.result) {
             queuedResults.add(`${job.site}/${state.result}`);
-          } else if (sitesWithCompletedSearch.has(job.site)) {
-            // Only credit a zero-resource "already saved" run when a real
-            // completed search resource exists for that site.
+          } else if (
+            completedSearches.some((item) =>
+              String(item.attributes.site ?? item.modelName) === job.site &&
+              jobMatchesSearch(job, item.attributes)
+            )
+          ) {
+            // Only credit a zero-resource "already saved" run when a completed
+            // search on that site actually matches this job's query fields.
             searchedSites.add(job.site);
           }
         }
@@ -373,41 +390,26 @@ export const behavior = {
     assign: {
       kind: "update",
       description:
-        "Record who is investigating and how to reach them. Prefer desk.assign_investigation for serialized admission under the desk lock",
+        "Record who is investigating and how to reach them. Must be admitted through desk.assign_investigation when a desk is configured",
       arguments: Assign,
       execute: async (args: z.infer<typeof Assign>, context: Context) => {
-        const { about } = await load(context);
-        if (!args.admittedByDesk) {
-          const ofQuestions = (spec: string) =>
-            context.queryData(
-              `modelType == "@josh/genealogy/question" && specName == "${spec}" && dataType == "resource"`,
-            );
-          const others = (await ofQuestions("investigation")).filter((d) =>
-            d.modelName !== context.definition.name &&
-            !Investigation.parse(d.attributes).stopped
-          ).map((d) => d.modelName);
-          for (
-            const { modelName, attributes } of await ofQuestions("question")
-          ) {
-            if (!others.includes(modelName)) continue;
-            const shared = Question.parse(attributes).about
-              .filter((person) => about.includes(person));
-            if (shared.length > 0) {
-              throw new Error(
-                `${modelName} is already being investigated and is also about ${
-                  shared.join(" and ")
-                }. Wait for it, or add this to it as a lead.`,
-              );
-            }
-          }
-          const { maxInvestigations } = await savedSettings(context);
-          if (others.length >= maxInvestigations) {
-            throw new Error(
-              `Already investigating ${
-                others.join(" and ")
-              }. Release one before starting another, or raise the desk's maxInvestigations.`,
-            );
-          }
+        await load(context);
+        const deskData = await context.readModelData("desk");
+        const hasDesk = deskData.some((d) =>
+          d.specName === "desk" || d.specName === "settings" ||
+          d.specName === "reservation"
+        );
+        const reserved = deskData.some((d) =>
+          d.specName === "reservation" &&
+          d.attributes.question === context.definition.name &&
+          d.attributes.mainThread === args.mainThread &&
+          d.attributes.childThread === args.childThread &&
+          d.attributes.maxRounds === args.maxRounds
+        );
+        if (hasDesk && !reserved) {
+          throw new Error(
+            "Use desk.assign_investigation to assign an investigator so maxInvestigations and overlapping people are serialized under the desk lock.",
+          );
         }
         const before = await investigation(context);
         return {

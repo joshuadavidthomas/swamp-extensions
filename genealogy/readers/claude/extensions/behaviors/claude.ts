@@ -5,7 +5,16 @@ import {
   keepAttributes,
   now,
 } from "../../../../_shared/runtime.ts";
-import { ReaderResult } from "../../../../_shared/reader_backends.ts";
+import {
+  ReaderResult,
+  shortHash,
+} from "../../../../_shared/reader_backends.ts";
+
+/** Derive a <= 64-char @swamp/agent-runner instance name without truncating away distinctiveness. */
+export function agentNameFor(definitionName: string): string {
+  if (definitionName.length <= 58) return `${definitionName}-agent`;
+  return `${definitionName.slice(0, 51)}-${shortHash(definitionName)}-agent`;
+}
 
 /** Tools that could show Claude more than the scan images, or act on anything. */
 export const NOT_FOR_READERS = [
@@ -107,7 +116,7 @@ export const behavior = {
             "Set agentVersion on the reader or defaultAgentVersion on reader-claude.",
           );
         }
-        const agent = `${context.definition.name.slice(0, 58)}-agent`;
+        const agent = agentNameFor(context.definition.name);
         const baseArgs = {
           version,
           auth: settings.auth,

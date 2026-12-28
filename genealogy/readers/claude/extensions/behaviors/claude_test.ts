@@ -1,7 +1,7 @@
 import { assertEquals, assertRejects } from "jsr:@std/assert@1.0.15";
 import { z } from "npm:zod@4";
 import { inMemory } from "../../../../_shared/in_memory.ts";
-import { behavior as claude, NOT_FOR_READERS } from "./claude.ts";
+import { agentNameFor, behavior as claude, NOT_FOR_READERS } from "./claude.ts";
 
 Deno.test("readers/claude delegates a sealed Read-only run to @swamp/agent-runner", async () => {
   const seenCalls: Array<{
@@ -125,6 +125,15 @@ Deno.test("readers/claude passes timeLimitMinutes and falls back when older agen
     swamp.of("@josh/genealogy/readers/claude", "r1").get("reading")?.output,
     '{"transcription":"Fallback ok"}',
   );
+});
+
+Deno.test("readers/claude derives distinct <=64-char agent names even for long colliding prefixes", () => {
+  const prefix = "a".repeat(58);
+  const first = agentNameFor(`${prefix}-one`);
+  const second = agentNameFor(`${prefix}-two`);
+  assertEquals(first !== second, true);
+  assertEquals(first.length <= 64, true);
+  assertEquals(second.length <= 64, true);
 });
 
 Deno.test("readers/claude requires agentVersion when no defaultAgentVersion is configured", async () => {

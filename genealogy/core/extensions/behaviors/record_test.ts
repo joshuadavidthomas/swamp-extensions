@@ -5,9 +5,10 @@ import {
 } from "jsr:@std/assert@1.0.15";
 import { z } from "npm:zod@4";
 import { behavior } from "./record.ts";
-import { wholeOf } from "../../../_shared/claim_rules.ts";
+import { independentOriginals, wholeOf } from "../../../_shared/claim_rules.ts";
 import {
   autoSettlement,
+  currentSettlement,
   readingBasisOf,
 } from "../../../_shared/record_rules.ts";
 import type { Context, JsonRecord } from "../../../_shared/runtime.ts";
@@ -462,4 +463,62 @@ Deno.test("cyclic copyOf/partOf links are rejected on cite and collapse to one o
     new Set([wholeOf("rec-a", dualCyclic), wholeOf("rec-b", dualCyclic)]).size,
     1,
   );
+  // A legacy record with {copyOf: rec-x, partOf: rec-z} cited alongside rec-z
+  // shares reachable ancestor rec-z and counts as 1 independent original.
+  const dualShared = new Map([
+    ["rec-a", {
+      form: "image" as const,
+      copyOf: "rec-x",
+      partOf: "rec-z",
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-x", {
+      form: "image" as const,
+      copyOf: null,
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+    ["rec-z", {
+      form: "image" as const,
+      copyOf: null,
+      partOf: null,
+      findable: true,
+      problem: null,
+      changedAt: "",
+    }],
+  ]);
+  assertEquals(independentOriginals(["rec-a", "rec-z"], dualShared), 1);
+  assertEquals(independentOriginals(["rec-x", "rec-z"], dualShared), 2);
+});
+
+Deno.test("changing citation part invalidates both readings and the old settlement", () => {
+  const rec = (specName: string, attributes: JsonRecord, name = specName) => ({
+    name,
+    modelType: behavior.type,
+    modelName: "will",
+    specName,
+    attributes,
+  });
+  const afterPartEdit = [
+    rec("citation", { title: "Will", form: "image", part: "lines 20-30" }),
+    rec("scanInfo", { file: "p1.jpg", sha256: "aaa", read: true, at: "1" }),
+    rec("reading", {
+      reader: "reader-1 (m)",
+      text: "Old lines 1-10",
+      blind: true,
+      at: "2",
+      basis: { scans: ["aaa"], part: "lines 1-10", disputeAt: null },
+    }, "reading-1"),
+    rec("settlement", {
+      by: "owner",
+      differences: "none",
+      text: "Old settled text",
+      at: "3",
+    }),
+  ];
+  assertEquals(currentSettlement(afterPartEdit), null);
 });

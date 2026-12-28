@@ -216,33 +216,83 @@ function asking(others: number, settings: Data) {
 }
 
 Deno.test("the desk decides how many questions run at once", async () => {
-  const assign = (others: number, settings: Data) =>
-    question.methods.assign.execute(
-      { mainThread: "main", childThread: "child", maxRounds: 6 },
-      asking(others, settings).context,
+  const assign = (others: number, settings: Data) => {
+    const { investigation } = asking(others, settings);
+    const deskCtx = mockContextWith(DeskSettings.parse(settings), {
+      definition: { name: "desk" },
+      readModelData: (owner) =>
+        Promise.resolve(
+          owner === "who"
+            ? [
+              item("who", "question", { asks: "?", about: [], status: "open" }),
+            ]
+            : [],
+        ),
+      queryData: () =>
+        Promise.resolve(
+          Array.from(
+            { length: others },
+            (_, i) => item(`other-${i}`, "investigation", investigation),
+          ),
+        ),
+      runModel: () => Promise.resolve({ ok: true, resources: [] }),
+    });
+    return desk.methods.assign_investigation.execute(
+      {
+        question: "who",
+        mainThread: "main",
+        childThread: "child",
+        maxRounds: 6,
+      },
+      deskCtx,
     );
+  };
   await assign(1, {});
   await assertRejects(() => assign(2, {}), Error, "maxInvestigations");
   await assign(7, { maxInvestigations: 8 });
   await assertRejects(() => assign(8, { maxInvestigations: 8 }));
   assertThrows(() => DeskSettings.parse({ maxInvestigations: 0 }));
+  // Direct unserialized question.assign is rejected when a desk exists without a reservation,
+  // and no public admittedByDesk bypass exists.
+  assertEquals(
+    "admittedByDesk" in question.methods.assign.arguments.shape,
+    false,
+  );
+  await assertRejects(
+    () =>
+      question.methods.assign.execute(
+        { mainThread: "main", childThread: "child", maxRounds: 6 },
+        asking(0, {}).context,
+      ),
+    Error,
+    "desk.assign_investigation",
+  );
 });
 
 Deno.test("two investigators can't be given the same person", async () => {
-  const { context, saved, investigation } = asking(0, {});
+  const { saved, investigation } = asking(0, {});
   saved.question.about = ["ann-example", "bob-example"];
   const assign = (theirs: Data, about: string[]) =>
-    question.methods.assign.execute(
-      { mainThread: "main", childThread: "child", maxRounds: 6 },
+    desk.methods.assign_investigation.execute(
       {
-        ...context,
-        queryData: (q: string) =>
+        question: "who",
+        mainThread: "main",
+        childThread: "child",
+        maxRounds: 6,
+      },
+      mockContextWith(DeskSettings.parse({}), {
+        definition: { name: "desk" },
+        readModelData: (owner) =>
+          Promise.resolve(
+            owner === "who" ? [item("who", "question", saved.question)] : [],
+          ),
+        queryData: () =>
           Promise.resolve([
-            q.includes('"investigation"')
-              ? item("other", "investigation", { ...investigation, ...theirs })
-              : item("other", "question", { ...saved.question, about }),
+            item("other", "investigation", { ...investigation, ...theirs }),
+            item("other", "question", { ...saved.question, about }),
           ]),
-      } as Context,
+        runModel: () => Promise.resolve({ ok: true, resources: [] }),
+      }),
     );
   await assertRejects(
     () => assign({}, ["bob-example"]),
@@ -1351,37 +1401,52 @@ Deno.test("reader backend names are distinct across providers and parallel slots
   assertEquals(maxLenReader.length <= 58, true);
   assertEquals(`${maxLenReader}-agent`.length <= 64, true);
 
-  // Explicit behaviorName is preserved across parallel slots (never synthesizes -s2).
+  // Explicit behaviorName is preserved across parallel slots (never synthesizes -s2)
+  // AND concurrent calls against that shared behaviorName serialize runModel + readModelData
+  // so slot B cannot overwrite slot A's reading before slot A reads it back.
   const explicitCalls: string[] = [];
-  const explicitBackend = backendFor(
-    ReaderSettings.parse({
-      model: "m-1",
-      provider: "behavior",
-      modelType: "@example/my-reader",
-      behaviorName: "configured-ocr",
-    }),
-    {
-      definition: { name: "reader-1" },
-      signal,
-      runModel: (call) => {
-        explicitCalls.push(call.name);
-        return Promise.resolve({ ok: true, resources: [{ name: "reading" }] });
-      },
-      readModelData: () =>
-        Promise.resolve([{
-          ...item("configured-ocr", "reading", {
-            output: '{"transcription":"ok"}',
-            outOfUsage: false,
-            sealed: true,
-            at: "2026-01-01T00:00:00Z",
-          }),
-          name: "reading",
-        }]),
+  let latestReading = "";
+  const sharedCtx: BackendContext = {
+    definition: { name: "reader-1" },
+    signal,
+    runModel: async (call) => {
+      explicitCalls.push(call.name);
+      const label = String(call.arguments.prompt);
+      // Delay A longer than B so an unlocked interleaving would return [B, B].
+      await new Promise((r) => setTimeout(r, label === "A" ? 20 : 2));
+      latestReading = `{"transcription":"${label}"}`;
+      return { ok: true, resources: [{ name: "reading" }] };
     },
-    1,
-  );
-  await explicitBackend.ask(task);
-  assertEquals(explicitCalls, ["configured-ocr"]);
+    readModelData: async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return [{
+        ...item("configured-ocr", "reading", {
+          output: latestReading,
+          outOfUsage: false,
+          sealed: true,
+          at: "2026-01-01T00:00:00Z",
+        }),
+        name: "reading",
+      }];
+    },
+  };
+  const explicitChoice = ReaderSettings.parse({
+    model: "m-1",
+    provider: "behavior",
+    modelType: "@example/my-reader",
+    behaviorName: "configured-ocr",
+  });
+  const slot0 = backendFor(explicitChoice, sharedCtx, 0);
+  const slot1 = backendFor(explicitChoice, sharedCtx, 1);
+  const [ansA, ansB] = await Promise.all([
+    slot0.ask({ ...task, prompt: "A" }),
+    slot1.ask({ ...task, prompt: "B" }),
+  ]);
+  assertEquals(explicitCalls, ["configured-ocr", "configured-ocr"]);
+  assertEquals([ansA.output, ansB.output], [
+    '{"transcription":"A"}',
+    '{"transcription":"B"}',
+  ]);
 
   // Non-reading resources or malformed payloads are rejected cleanly.
   const badSpec = reading(
@@ -1663,10 +1728,15 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
   );
   assertEquals(assignedCalls.length, 0);
 
-  // With capacity available, desk delegates unidirectionally with admittedByDesk: true.
+  // With capacity available, desk writes a reservation and delegates unidirectionally.
+  const writtenReservations: string[] = [];
   const okCtx = {
     ...dCtx,
     globalArgs: DeskSettings.parse({ maxInvestigations: 2 }),
+    writeResource: (spec: string, name: string) => {
+      if (spec === "reservation") writtenReservations.push(name);
+      return Promise.resolve({ name });
+    },
   };
   await desk.methods.assign_investigation.execute(
     {
@@ -1677,6 +1747,7 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
     },
     okCtx,
   );
+  assertEquals(writtenReservations, ["reservation-q-new"]);
   assertEquals(assignedCalls, [{
     modelType: "@josh/genealogy/question",
     name: "q-new",
@@ -1685,7 +1756,6 @@ Deno.test("settle treats blocked search without hold as retryable, and desk.assi
       mainThread: "m",
       childThread: "c2",
       maxRounds: 6,
-      admittedByDesk: true,
     },
   }]);
 });
@@ -1783,8 +1853,37 @@ Deno.test("go_cold rejects zero-resource jobs without a saved search and accepts
     Error,
     "custom-arch",
   );
-  // Once a real completed search exists on custom-arch, the custom lookup job qualifies.
+  // Another question's Jones search on the same site must NOT credit a Smith lookup.
   savedSearchesList = [{
+    modelType: customSite.modelType,
+    modelName: "custom-arch",
+    specName: "search",
+    name: "search-jones",
+    attributes: {
+      fields: { text: "Jones" },
+      url: "https://example.org",
+      by: "agent",
+      at,
+      status: "complete",
+      total: 0,
+      hits: [],
+    },
+  }];
+  await assertRejects(
+    () =>
+      question.methods.go_cold.execute(
+        question.methods.go_cold.arguments.parse({
+          by: "agent",
+          why: "Exhausted",
+          warmedBy: "New indexes",
+        }),
+        ctx,
+      ),
+    Error,
+    "custom-arch",
+  );
+  // Once a matching completed Smith search exists on custom-arch, the custom lookup qualifies.
+  savedSearchesList.push({
     modelType: customSite.modelType,
     modelName: "custom-arch",
     specName: "search",
@@ -1798,7 +1897,7 @@ Deno.test("go_cold rejects zero-resource jobs without a saved search and accepts
       total: 0,
       hits: [],
     },
-  }];
+  });
   await question.methods.go_cold.execute(
     question.methods.go_cold.arguments.parse({
       by: "agent",

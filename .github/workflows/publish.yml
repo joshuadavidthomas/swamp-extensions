@@ -131,12 +131,23 @@ jobs:
         with:
           bun-version: "1.4.3"
 
-      - name: Rebuild bundled Swamp apps
+      - name: Install bundled app dependencies
         if: steps.version.outputs.should_publish == 'true'
         run: |
           for app_dir in "$EXTENSION"/extensions/apps/*/; do
             [ -f "$app_dir/app.yaml" ] || continue
-            (cd "$app_dir" && bun install --frozen-lockfile && swamp app build)
+            (cd "$app_dir" && bun install --frozen-lockfile)
+          done
+
+      - name: Build bundled Swamp apps
+        if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        run: |
+          for app_dir in "$EXTENSION"/extensions/apps/*/; do
+            [ -f "$app_dir/app.yaml" ] || continue
+            (cd "$app_dir" && swamp app build)
           done
 
       - name: Prepare source for publishing
@@ -149,6 +160,9 @@ jobs:
 
       - name: Run extension quality checks
         if: steps.version.outputs.should_publish == 'true'
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
         run: ./scripts/swamp.sh quality "$EXTENSION"
 
       - name: Publish extension

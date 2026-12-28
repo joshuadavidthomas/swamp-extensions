@@ -188,10 +188,14 @@ class OutOfUsage extends Error {}
 /** This execution reached Swamp's nested-call budget; remaining scans wait for the next run. */
 class BudgetReached extends Error {}
 
-/** Nested-call cost for one part on this choice (Claude delegates to @swamp/agent-runner). */
+/**
+ * Nested-call cost for one part on this choice (Claude delegates to
+ * `@swamp/agent-runner` and may perform one compatibility retry on older
+ * runner releases, taking up to 3 nested calls per part).
+ */
 function nestedCostPerPart(choice: Choice): number {
   if (choice.provider !== "behavior") return 0;
-  return choice.modelType === "@josh/genealogy/readers/claude" ? 2 : 1;
+  return choice.modelType === "@josh/genealogy/readers/claude" ? 3 : 1;
 }
 
 /** Lay the scan out for reading. Returns a folder and a prompt for each part. */

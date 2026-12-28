@@ -107,4 +107,32 @@ test("readRecord suppresses stale settlements and readings with an outdated basi
   expect(detail.readings.map((r) => r.text)).toEqual([
     "Fresh reading of both pages",
   ]);
+
+  // Changing citation part also invalidates all old readings and the old settlement.
+  const partChanged = readRecord("will", [
+    item("citation", { title: "Will", form: "image", part: "lines 20-30" }),
+    item(
+      "scanInfo",
+      { file: "p1.jpg", sha256: "aaa", read: true, at: "2026-01-01T00:00:00Z" },
+      "info-p1",
+    ),
+    item(
+      "reading",
+      {
+        reader: "reader-1 (m)",
+        text: "Old lines 1-10",
+        at: "2026-01-02T00:00:00Z",
+        basis: { scans: ["aaa"], part: "lines 1-10", disputeAt: null },
+      },
+      "reading-1",
+    ),
+    item("settlement", {
+      by: "owner",
+      differences: "none",
+      text: "Old settled text",
+      at: "2026-01-03T00:00:00Z",
+    }),
+  ]);
+  expect(partChanged.readings).toEqual([]);
+  expect(partChanged.settlement).toBeNull();
 });

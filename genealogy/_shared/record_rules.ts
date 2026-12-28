@@ -203,7 +203,7 @@ export function currentReadings(data: StoredRecord[]): Reading[] {
     .filter((r) => r.at > since && (!r.basis || basisMatches(r.basis, basis)));
 }
 
-/** The current settlement, if it post-dates the latest page or dispute. */
+/** The current settlement, if it post-dates the latest page/dispute and readings remain current. */
 export function currentSettlement(data: StoredRecord[]): JsonRecord | null {
   const stored = one(data, "settlement");
   if (!stored) return null;
@@ -211,6 +211,9 @@ export function currentSettlement(data: StoredRecord[]): JsonRecord | null {
   const parsedAt = z.string().safeParse(stored.at);
   const at = parsedAt.success ? parsedAt.data : "";
   if (since && at <= since) return null;
+  if (all(data, "reading").length > 0 && currentReadings(data).length === 0) {
+    return null;
+  }
   return stored;
 }
 
