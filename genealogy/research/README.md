@@ -1,6 +1,6 @@
 # `@josh/genealogy/research`
 
-Vendor- and archive-agnostic research automation rig for `@josh/genealogy/core`.
+Vendor- and archive-agnostic research automation rig for `@josh/genealogy`.
 
 Coordinates research questions, shared rate-limited search/download queues,
 per-site runners, dual blind scan readers, search history deduplication,
@@ -13,8 +13,8 @@ workflows.
 swamp extension pull @josh/genealogy/research
 ```
 
-`@josh/genealogy/research` declares `@josh/genealogy/core` as a dependency so
-pulling it installs core automatically.
+`@josh/genealogy/research` declares `@josh/genealogy` as a dependency so
+pulling it installs the base extension automatically.
 
 Optional companion extensions (pull only what you use):
 

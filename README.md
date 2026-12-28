@@ -6,7 +6,7 @@ Custom extensions for [Swamp](https://github.com/swamp-club/swamp).
 
 | Extension | Description |
 | --- | --- |
-| [`@josh/genealogy/core`](genealogy/core/) | Evidence-based genealogy data model, Genealogical Proof Standard engine, multi-judge panels, sign-off, and the Family Tree app. |
+| [`@josh/genealogy`](genealogy/) | Evidence-based genealogy data model, Genealogical Proof Standard engine, multi-judge panels, sign-off, and the Family Tree app. |
 | [`@josh/genealogy/research`](genealogy/research/) | Vendor- and archive-agnostic research automation rig: desk, questions, queues, runners, blind scan reader contract, search history, `web-archive`, starter workflows, and skill. |
 | [`@josh/genealogy/readers/claude`](genealogy/readers/claude/) | Sealed blind scan reader implementation powered by Claude via `@swamp/agent-runner`. |
 | [`@josh/genealogy/readers/codex`](genealogy/readers/codex/) | Sealed blind scan reader implementation powered by OpenAI Codex CLI. |

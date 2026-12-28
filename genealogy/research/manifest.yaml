@@ -1,13 +1,13 @@
 manifestVersion: 1
 name: "@josh/genealogy/research"
-version: "2026.12.27.1"
+version: "2026.12.28.1"
 license: MIT
 minSwampVersion: "20261227.115938.0"
 repository: https://github.com/joshuadavidthomas/swamp-extensions
 paths:
   base: manifest
 description: |
-  Vendor- and archive-agnostic research automation rig for @josh/genealogy/core.
+  Vendor- and archive-agnostic research automation rig for @josh/genealogy.
 
   Coordinates research questions, shared rate-limited search/download queues,
   per-site runners, dual blind scan readers, search history deduplication,
@@ -44,4 +44,4 @@ labels:
   - research
   - workflows
 dependencies:
-  - "@josh/genealogy/core"
+  - "@josh/genealogy"

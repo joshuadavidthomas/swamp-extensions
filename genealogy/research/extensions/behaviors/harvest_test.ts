@@ -7,7 +7,7 @@ import { behavior as desk } from "./desk.ts";
 import { behavior as fold3 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
 import { behavior as locNewspapers } from "../../../archives/loc-newspapers/extensions/behaviors/loc_newspapers.ts";
 import { behavior as queue } from "./queue.ts";
-import { behavior as record } from "../../../core/extensions/behaviors/record.ts";
+import { behavior as record } from "../../../extensions/behaviors/record.ts";
 import { behavior as runner } from "./runner.ts";
 
 /** Fold3 without a browser. Everything around it is the real thing. */
