@@ -1,4 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
+import { DRIVERS } from "../../../_shared/browse.ts";
 import {
   type Asked,
   compare,
@@ -8,12 +9,16 @@ import {
 } from "../../../_shared/history.ts";
 import {
   arrivals,
+  download,
   holdMinutes,
   nextAllowed,
   refusalIn,
   silentRefusal,
+  snapshotDownloads,
+  withDownloadLock,
 } from "../../../_shared/site.ts";
 import { scanType } from "../../../_shared/scan.ts";
+import { bytes, JPG, mockContext } from "../../../_shared/test_http.ts";
 import { behavior as searchHistory } from "./search_history.ts";
 
 const past = (fields: Past["fields"], over: Partial<Past> = {}): Past => ({
@@ -95,17 +100,170 @@ Deno.test("an unfinished search never counts as an answer", () => {
   assertEquals(gaps({ status: "blocked", reason: "r" }), ["blocked: r"]);
 });
 
-Deno.test("only a new picture or PDF counts as a download", async () => {
+Deno.test("only a new or changed non-empty picture or PDF counts as a download", async () => {
   const dir = await Deno.makeTempDir();
   try {
-    const start = Date.now() - 1000;
+    await Deno.writeTextFile(`${dir}/existing.jpg`, "old");
+    const before = await snapshotDownloads(dir);
     await Deno.writeTextFile(`${dir}/note.txt`, "x");
     await Deno.writeTextFile(`${dir}/half.jpg.crdownload`, "x");
-    await Deno.writeTextFile(`${dir}/page.jpg`, "<html>");
-    assertEquals(await arrivals(dir, start, /page/), [`${dir}/page.jpg`]);
-    assertEquals(await arrivals(dir, Date.now() + 60_000, /page/), []);
-    assertEquals(await arrivals(dir, start, /other site/), []);
+    await Deno.writeTextFile(`${dir}/empty.jpg`, "");
+    assertEquals(await arrivals(dir, before), []);
+
+    await Deno.writeTextFile(`${dir}/image (1).jpg`, "new-jpeg");
+    assertEquals(await arrivals(dir, before), [`${dir}/image (1).jpg`]);
+
+    // Modifying a pre-existing file's size is also detected.
+    await Deno.writeTextFile(`${dir}/existing.jpg`, "old-but-longer");
+    assertEquals(await arrivals(dir, before), [
+      `${dir}/existing.jpg`,
+      `${dir}/image (1).jpg`,
+    ]);
   } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("withDownloadLock serializes concurrent downloads and recovers stale locks", async () => {
+  const dir = await Deno.makeTempDir();
+  const controller = new AbortController();
+  try {
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    const run = (label: string) =>
+      withDownloadLock(
+        dir,
+        controller.signal,
+        async () => {
+          active++;
+          peak = Math.max(peak, active);
+          order.push(`start:${label}`);
+          await new Promise((done) => setTimeout(done, 25));
+          order.push(`end:${label}`);
+          active--;
+          return label;
+        },
+        { pollMs: 5 },
+      );
+    const results = await Promise.all([run("a"), run("b")]);
+    assertEquals(results, ["a", "b"]);
+    assertEquals(peak, 1);
+    assertEquals(order[1].replace("end:", ""), order[0].replace("start:", ""));
+
+    // Simulate a stale lock by running a quick check with staleMs: 0 while a lock exists.
+    let innerEntered = false;
+    const staleHolder = withDownloadLock(
+      dir,
+      controller.signal,
+      async () => {
+        await new Promise((done) => setTimeout(done, 40));
+      },
+      { pollMs: 5, staleMs: 60_000 },
+    );
+    await new Promise((done) => setTimeout(done, 10));
+    await withDownloadLock(
+      dir,
+      controller.signal,
+      () => {
+        innerEntered = true;
+        return Promise.resolve();
+      },
+      { pollMs: 5, staleMs: 1 },
+    );
+    assertEquals(innerEntered, true);
+    await staleHolder;
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("download captures any newly arrived scan, removes the temp file, and preserves pre-existing files", async () => {
+  const dir = await Deno.makeTempDir();
+  const prevDriver = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  const keepPath = `${dir}/user-photo.jpg`;
+  const arrivedPath = `${dir}/image (4).jpg`;
+  const partialPath = `${dir}/image (4).jpg.crdownload`;
+  const refusedPath = `${dir}/bad-page.jpg`;
+  await Deno.writeFile(keepPath, bytes(JPG));
+  Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
+  let mode: "ok" | "refused" = "ok";
+  DRIVERS.fake = {
+    downloadsFolder: () => dir,
+    isOffline: () => false,
+    run: async (_script, _signal, beforeClosing) => {
+      if (mode === "ok") {
+        await Deno.writeTextFile(partialPath, "partial");
+        setTimeout(async () => {
+          await Deno.writeFile(arrivedPath, bytes(JPG));
+          await Deno.remove(partialPath);
+        }, 40);
+      } else {
+        await Deno.writeTextFile(refusedPath, "<html>not an image</html>");
+      }
+      await beforeClosing();
+      return { loaded: true, title: "Example Page", text: "" };
+    },
+  };
+  try {
+    const savedResources: Array<
+      { spec: string; name: string; status: unknown }
+    > = [];
+    const savedFiles: string[] = [];
+    const ctx = mockContext({
+      definition: { name: "familysearch" },
+      writeResource: (spec, name, data) => {
+        savedResources.push({ spec, name, status: data.status });
+        return Promise.resolve({ name });
+      },
+      createFileWriter: (_spec, name) => ({
+        writeAll: () => {
+          savedFiles.push(name);
+          return Promise.resolve({ name });
+        },
+        writeText: () => Promise.resolve({ name }),
+      }),
+    });
+
+    await download(
+      ctx,
+      { id: "3:1:TEST-1", by: "tester" },
+      "https://www.familysearch.org/ark:/61903/3:1:TEST-1",
+      "// script",
+    );
+    assertEquals(savedFiles, ["scan-3-1-test-1"]);
+    assertEquals(
+      savedResources.find((r) => r.spec === "download")?.status,
+      "saved",
+    );
+    // Pre-existing user file stays; captured temp download is cleaned up.
+    assertEquals((await Deno.stat(keepPath)).isFile, true);
+    let arrivedExists = true;
+    try {
+      await Deno.stat(arrivedPath);
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) arrivedExists = false;
+      else throw error;
+    }
+    assertEquals(arrivedExists, false);
+
+    // A refused non-image file is NOT deleted.
+    mode = "refused";
+    await download(
+      ctx,
+      { id: "3:1:TEST-2", by: "tester" },
+      "https://www.familysearch.org/ark:/61903/3:1:TEST-2",
+      "// script",
+    );
+    assertEquals(
+      savedResources.filter((r) => r.spec === "download").at(-1)?.status,
+      "refused",
+    );
+    assertEquals((await Deno.stat(refusedPath)).isFile, true);
+  } finally {
+    delete DRIVERS.fake;
+    if (prevDriver === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", prevDriver);
     await Deno.remove(dir, { recursive: true });
   }
 });

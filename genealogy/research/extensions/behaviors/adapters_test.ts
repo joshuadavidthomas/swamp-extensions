@@ -28,7 +28,6 @@ import { behavior as familysearch } from "../../../archives/familysearch/extensi
 import {
   address as fold3Address,
   behavior as fold3,
-  namedAfter,
 } from "../../../archives/fold3/extensions/behaviors/fold3.ts";
 import { behavior as question } from "./question.ts";
 import { behavior as reader, choicesFor } from "./reader.ts";
@@ -1080,17 +1079,6 @@ Deno.test("a Fold3 search can ask for a person and a war", () => {
     fold3.methods.search.arguments.safeParse({ by: "a" }).success,
     false,
   );
-});
-
-Deno.test("a Fold3 file is known by the title of its page", () => {
-  const card =
-    "Company C,B - Example, Ann - US, Civil War Pensions Index - Fold3";
-  assertEquals(namedAfter("Company C B - Example Ann.jpg", card), true);
-  assertEquals(namedAfter("Company C B - Example Ann (1).jpg", card), true);
-  assertEquals(namedAfter("Example Ann - Page 1.jpg", card), false);
-  assertEquals(namedAfter("image - 2026-12-24T051209.735.jpg", card), false);
-  const page = "Example, Ann - Page 1 - US, Civil War Service Records - Fold3";
-  assertEquals(namedAfter("Example Ann - Page 1.jpg", page), true);
 });
 
 Deno.test("a reader reads several scans side by side, each once, and no more than asked", async () => {

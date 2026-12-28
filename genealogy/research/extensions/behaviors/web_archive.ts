@@ -466,7 +466,6 @@ export const behavior = {
           args,
           url.href,
           fileScript(url.href, args.from ?? url.origin, `web-${args.id}`),
-          new RegExp(`^web-${args.id}\\.`),
           { pace: API, lane },
         );
       },

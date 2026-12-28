@@ -391,10 +391,6 @@ async function openAndSave(context: Context, from: string, number?: number) {
   };
 }
 
-/** Download filenames saved by FamilySearch (e.g. `image.jpg`, `image (1).jpg`, `image - 2026-01-02T030405.678.jpg`, or `004818752_00452.jpg`). */
-export const DOWNLOAD_FILE_PATTERN =
-  /^image(?: \(\d+\))?\.|^image - \d{4}-\d{2}-\d{2}T|^\d{9}_\d{5}/i;
-
 /** Behavior definition for searching FamilySearch indexed and full-text records and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/archives/familysearch",
@@ -495,7 +491,6 @@ export const behavior = {
           args,
           url,
           downloadScript(`${url}?view=fullText&lang=en`),
-          DOWNLOAD_FILE_PATTERN,
           { gap: DOWNLOAD_GAP },
         );
       },

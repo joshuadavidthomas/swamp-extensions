@@ -153,9 +153,7 @@ export const behavior = {
       arguments: GetPage,
       execute: (args: z.infer<typeof GetPage>, context: Context) => {
         const url = `https://www.newspapers.com/image/${args.id}/`;
-        // Such as Example_Times_1910_03_10_7.jpg
-        const named = /_\d{4}_\d{2}_\d{2}_/;
-        return download(context, args, url, downloadScript(url), named, {
+        return download(context, args, url, downloadScript(url), {
           pace: PACE,
           perHour: DOWNLOADS_AN_HOUR,
         });

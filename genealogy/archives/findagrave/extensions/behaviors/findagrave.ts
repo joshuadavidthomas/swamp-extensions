@@ -482,7 +482,6 @@ export const behavior = {
           args,
           `${HOST}/memorial/${memorial}/-/photo#view-photo=${photo}`,
           photoScript(memorial, photo),
-          new RegExp(`^findagrave-${memorial}-${photo}\\b`),
         );
       },
     },

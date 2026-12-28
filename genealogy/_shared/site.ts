@@ -125,7 +125,9 @@ export const HttpDownload = DownloadBase.extend({
 export type HttpDownload = z.infer<typeof HttpDownload>;
 
 export const BrowserDownload = DownloadBase.extend({
-  path: z.string().optional().describe("Give this to a record's attach"),
+  path: z.string().optional().describe(
+    "Original download path captured before ingesting into Swamp",
+  ),
   answers: z.array(Answer).optional().describe(
     "What the site answered after the button was pressed, when no file came",
   ),
@@ -578,25 +580,124 @@ export const siteMethods = {
 const POLL_INTERVAL_MS = 500;
 const START_WAIT_MS = 10_000;
 const FINISH_WAIT_MS = 120_000;
+const DOWNLOAD_LOCK_STALE_MS = 150_000;
+const DOWNLOAD_LOCK_POLL_MS = 200;
+const SCAN_EXT = /^\.(jpe?g|png|pdf)$/i;
+
+export type DownloadEntry = { size: number; mtimeMs: number };
+export type DownloadSnapshot = Map<string, DownloadEntry>;
+
+const lockDir = () =>
+  Deno.env.get("TMPDIR") || Deno.env.get("TEMP") || Deno.env.get("TMP") ||
+  "/tmp";
+
+async function downloadLockPath(folder: string): Promise<string> {
+  const digest = await sha256(new TextEncoder().encode(folder));
+  return join(lockDir(), `genealogy-download-${digest.slice(0, 16)}.lock`);
+}
+
+async function removeFileIfPresent(path: string): Promise<void> {
+  try {
+    await Deno.remove(path);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
+async function tryAcquireLock(
+  lockPath: string,
+  token: string,
+  staleMs: number,
+): Promise<boolean> {
+  try {
+    const file = await Deno.open(lockPath, { write: true, createNew: true });
+    try {
+      await file.write(new TextEncoder().encode(token));
+    } finally {
+      file.close();
+    }
+    return true;
+  } catch (error) {
+    if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
+    const info = await statOrNull(lockPath);
+    const age = info ? Date.now() - (info.mtime?.getTime() ?? 0) : 0;
+    if (info && age >= staleMs) await removeFileIfPresent(lockPath);
+    return false;
+  }
+}
+
+async function releaseLock(lockPath: string, token: string): Promise<void> {
+  try {
+    if (await Deno.readTextFile(lockPath) === token) {
+      await removeFileIfPresent(lockPath);
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
 
 /**
- * Finished pictures and PDFs that turned up in the folder since then. Each site
- * names its files its own way, so two sites can download at once.
+ * Serialize the browser download click -> file-arrival window across sites
+ * sharing the same downloads folder. Recovers stale locks after `staleMs`.
  */
-export async function arrivals(folder: string, since: number, named: RegExp) {
-  const found: string[] = [];
+export async function withDownloadLock<T>(
+  folder: string,
+  signal: AbortSignal,
+  fn: () => Promise<T>,
+  {
+    staleMs = DOWNLOAD_LOCK_STALE_MS,
+    pollMs = DOWNLOAD_LOCK_POLL_MS,
+  }: { staleMs?: number; pollMs?: number } = {},
+): Promise<T> {
+  const lockPath = await downloadLockPath(folder);
+  const token = crypto.randomUUID();
+  while (!await tryAcquireLock(lockPath, token, staleMs)) {
+    await sleep(pollMs, signal);
+  }
+  try {
+    return await fn();
+  } finally {
+    await releaseLock(lockPath, token);
+  }
+}
+
+/** Record existing pictures and PDFs in a downloads folder before clicking Download. */
+export async function snapshotDownloads(
+  folder: string,
+): Promise<DownloadSnapshot> {
+  const entries: DownloadSnapshot = new Map();
   for await (const { name, isFile } of Deno.readDir(folder)) {
-    if (!isFile || !/^\.(jpe?g|png|pdf)$/i.test(extname(name))) continue;
-    if (!named.test(name)) continue;
+    if (!isFile || !SCAN_EXT.test(extname(name))) continue;
     const info = await statOrNull(join(folder, name));
     if (!info) continue;
-    const modified = info.mtime?.getTime() ?? 0;
-    const created = info.birthtime?.getTime() ?? 0;
-    if (Math.max(modified, created) >= since) {
+    entries.set(name, {
+      size: info.size,
+      mtimeMs: info.mtime?.getTime() ?? 0,
+    });
+  }
+  return entries;
+}
+
+/**
+ * Finished non-empty pictures and PDFs that appeared or changed in `folder`
+ * since `before` was taken.
+ */
+export async function arrivals(
+  folder: string,
+  before: DownloadSnapshot,
+): Promise<string[]> {
+  const after = await snapshotDownloads(folder);
+  const found: string[] = [];
+  for (const [name, entry] of after) {
+    if (entry.size === 0) continue;
+    const prior = before.get(name);
+    if (
+      !prior || prior.size !== entry.size || prior.mtimeMs !== entry.mtimeMs
+    ) {
       found.push(join(folder, name));
     }
   }
-  return found;
+  return found.sort();
 }
 
 const partly = async (folder: string, since: number) => {
@@ -608,15 +709,19 @@ const partly = async (folder: string, since: number) => {
   return false;
 };
 /** Ten seconds for a file to turn up, or two minutes once one has started. */
-async function waitForFile(since: number, named: RegExp) {
-  const folder = downloadsFolder();
+async function waitForFile(
+  folder: string,
+  before: DownloadSnapshot,
+  since: number,
+  signal: AbortSignal,
+) {
   const maxPolls = FINISH_WAIT_MS / POLL_INTERVAL_MS;
   const startWaitPolls = START_WAIT_MS / POLL_INTERVAL_MS;
   for (let i = 0; i < maxPolls; i++) {
-    const files = await arrivals(folder, since, named);
+    const files = await arrivals(folder, before);
     if (files.length > 0) return files;
-    if (i >= startWaitPolls && !await partly(folder, since)) break;
-    await new Promise((done) => setTimeout(done, POLL_INTERVAL_MS));
+    if (i >= startWaitPolls && !await partly(folder, since - 1000)) break;
+    await sleep(POLL_INTERVAL_MS, signal);
   }
   return [];
 }
@@ -699,19 +804,46 @@ function refusalReason(
  * between downloads, and `perHour` how many a site allows. Neither holds up
  * searches.
  */
+type CapturedDownload = {
+  path: string;
+  bytes: Uint8Array<ArrayBuffer>;
+  isNew: boolean;
+};
+
+async function captureDownload(script: string, signal: AbortSignal): Promise<{
+  found: unknown;
+  files: string[];
+  captured: CapturedDownload | null;
+}> {
+  const folder = downloadsFolder();
+  return await withDownloadLock(folder, signal, async () => {
+    const before = await snapshotDownloads(folder);
+    const started = Date.now();
+    let files: string[] = [];
+    const found = await browse(script, signal, async () => {
+      files = await waitForFile(folder, before, started, signal);
+    });
+    const captured = files.length === 1
+      ? {
+        path: files[0],
+        bytes: await Deno.readFile(files[0]),
+        isNew: !before.has(basename(files[0])),
+      }
+      : null;
+    return { found, files, captured };
+  });
+}
+
 export async function download(
   context: Context,
   { id, by }: { id: string; by: string },
   url: string,
   script: string,
-  named: RegExp,
-  { pace, lane, gap, perHour, fits = () => true }: {
+  { pace, lane, gap, perHour }: {
     pace?: Pace;
     lane?: string;
     gap?: number;
     perHour?: number;
-    /** Whether a file's name goes with the page's title. */
-    fits?: (file: string, title: string) => boolean;
   } = {},
 ) {
   const name = `download-${slug(id)}`;
@@ -719,15 +851,13 @@ export async function download(
     return { dataHandles: [] };
   }
   await checkHold(context, "download", lane);
-  let started = 0;
-  let files: string[] = [];
-  const { found, handles } = await visit(context, "download", () => {
-    // Another agent's file can land while this one waits its turn.
-    started = Date.now();
-    return browse(script, context.signal, async () => {
-      files = await waitForFile(started, named);
-    });
-  }, { pace, lane });
+  const { found: ran, handles } = await visit(
+    context,
+    "download",
+    () => captureDownload(script, context.signal),
+    { pace, lane },
+  );
+  const { found, files, captured } = ran;
   const { loaded, title, text, answers, locked, address } = z.object({
     loaded: z.boolean().describe("The page and its download button appeared"),
     title: z.string(),
@@ -737,7 +867,6 @@ export async function download(
     address: z.string().optional().describe("Where the browser ended up"),
   }).parse(found);
   if (address) await publicAddresses(publicUrl(address).hostname);
-  files = files.filter((file) => fits(basename(file), title));
   const earlier = (await context.readModelData(
     context.definition.name,
     "download",
@@ -761,23 +890,23 @@ export async function download(
       at: now(),
       ...rest,
     });
-  if (files.length === 1) {
-    const bytes = await Deno.readFile(files[0]);
+  if (captured) {
+    const { path, bytes, isNew } = captured;
     const kind = scanType(bytes);
     if (kind) {
-      return {
-        dataHandles: [
-          await context.createFileWriter("scan", `scan-${slug(id)}`, {
-            contentType: kind.contentType,
-          }).writeAll(bytes),
-          await save({
-            status: "saved",
-            path: files[0],
-            sha256: await sha256(bytes),
-          }),
-          ...handles,
-        ],
-      };
+      const dataHandles = [
+        await context.createFileWriter("scan", `scan-${slug(id)}`, {
+          contentType: kind.contentType,
+        }).writeAll(bytes),
+        await save({
+          status: "saved",
+          path,
+          sha256: await sha256(bytes),
+        }),
+        ...handles,
+      ];
+      if (isNew) await removeFileIfPresent(path);
+      return { dataHandles };
     }
   }
   // A page that loaded shows old newsprint, which can say anything.

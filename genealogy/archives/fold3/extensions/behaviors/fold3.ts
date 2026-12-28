@@ -232,17 +232,6 @@ const answers = await answersTo(
 );
 return { loaded, title, text: (await text()).slice(0, 3000), answers };`;
 
-/**
- * Files are named after the start of the page's title: "Example Ann - Page 1.jpg"
- * in a file, but "Company F - Example Ann.jpg" for a card on its own.
- */
-export function namedAfter(file: string, title: string): boolean {
-  const plain = (s: string) =>
-    s.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  const name = plain(file.replace(/( \(\d+\))?\.\w+$/, ""));
-  return name.length > 0 && plain(title).startsWith(name);
-}
-
 /** Behavior definition for searching Fold3 military records and downloading images. */
 export const behavior = {
   type: "@josh/genealogy/archives/fold3",
@@ -336,9 +325,7 @@ export const behavior = {
       arguments: GetPage,
       execute: (args: z.infer<typeof GetPage>, context: Context) => {
         const url = `https://www.fold3.com/image/${args.id}`;
-        return download(context, args, url, downloadScript(url), /./, {
-          fits: namedAfter,
-        });
+        return download(context, args, url, downloadScript(url));
       },
     },
   },

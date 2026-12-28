@@ -316,7 +316,6 @@ export const behavior = {
           args,
           `${HOST}#/searchresults?documentid=${args.id}`,
           imageScript(args.id, `glo-${args.id}.pdf`),
-          new RegExp(`^glo-${args.id}\\.pdf$`),
         ),
     },
   },
