@@ -74,24 +74,59 @@ export const allPagesIn = (
         !!currentFiling(filings.get(j.id), state)?.gaveUp;
   });
 
+async function loadSpecUntil<G>(
+  context: Context<G>,
+  targetType: string,
+  site: string,
+  spec: "hold" | "rest",
+): Promise<Holds> {
+  const out: Record<string, string> = {};
+  const found: StoredRecord[] = await loadByType(context, targetType, spec);
+  for (const { modelName, name, attributes } of found) {
+    if (modelName && modelName !== site) continue;
+    const what = name.replace(`${spec}-`, "");
+    const until = String(attributes.until);
+    if (until > (out[what] ?? "")) out[what] = until;
+  }
+  return out;
+}
+
+const targetSiteType = (site: string, modelType?: string) =>
+  modelType ??
+    SITE_PRESETS[site]?.modelType ??
+    `@josh/genealogy/archives/${site}`;
+
+/** Load real site holds separately from merged hold+rest wait windows. */
+export async function loadSitePauses<G>(
+  context: Context<G>,
+  site: string,
+  modelType?: string,
+): Promise<{ holds: Holds; wait: Holds }> {
+  const targetType = targetSiteType(site, modelType);
+  const [holds, rests] = await Promise.all([
+    loadSpecUntil(context, targetType, site, "hold"),
+    loadSpecUntil(context, targetType, site, "rest"),
+  ]);
+  const wait: Holds = { ...holds };
+  for (const [what, until] of Object.entries(rests)) {
+    if (until > (wait[what] ?? "")) wait[what] = until;
+  }
+  return { holds, wait };
+}
+
 export async function loadHolds<G>(
   context: Context<G>,
   site: string,
   modelType?: string,
+  { includeRest = true }: { includeRest?: boolean } = {},
 ): Promise<Holds> {
-  const targetType = modelType ??
-    SITE_PRESETS[site]?.modelType ??
-    `@josh/genealogy/archives/${site}`;
-  const holds: Record<string, string> = {};
-  // The site's own pauses, and the gaps we leave between downloads.
-  for (const spec of ["hold", "rest"]) {
-    const found: StoredRecord[] = await loadByType(context, targetType, spec);
-    for (const { modelName, name, attributes } of found) {
-      if (modelName && modelName !== site) continue;
-      const what = name.replace(`${spec}-`, "");
-      const until = String(attributes.until);
-      if (until > (holds[what] ?? "")) holds[what] = until;
-    }
+  if (!includeRest) {
+    return await loadSpecUntil(
+      context,
+      targetSiteType(site, modelType),
+      site,
+      "hold",
+    );
   }
-  return holds;
+  return (await loadSitePauses(context, site, modelType)).wait;
 }

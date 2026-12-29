@@ -14,6 +14,7 @@ import {
   currentFiling,
   loadFilings,
   loadHolds,
+  loadSitePauses,
   loadStates,
 } from "./queue_data.ts";
 import { resolveSites } from "./site_registry.ts";
@@ -221,10 +222,10 @@ export async function loadItems(
   ]);
   const siteMap = resolveSites(deskSettings?.sites);
   const sites = [...new Set(jobs.map((j) => j.site))];
-  const holds = new Map(
+  const pauses = new Map(
     await Promise.all(
       sites.map(async (s) =>
-        [s, await loadHolds(context, s, siteMap[s]?.modelType)] as const
+        [s, await loadSitePauses(context, s, siteMap[s]?.modelType)] as const
       ),
     ),
   );
@@ -242,11 +243,11 @@ export async function loadItems(
     const filing = currentFiling(filings.get(job.id), state);
     const since = unreadSince(record);
     const siteEntry = siteMap[job.site];
-    const siteHolds = holds.get(job.site)!;
+    const sitePauses = pauses.get(job.site)!;
     const item = itemOf(
       job,
       state,
-      dueAt(job, state, siteHolds, siteEntry),
+      dueAt(job, state, sitePauses.wait, siteEntry),
       record,
       [
         ...(filing?.gaveUp ? [filing] : []),
@@ -259,7 +260,7 @@ export async function loadItems(
     );
     if (
       item.stage === "queued" &&
-      siteHolds[heldBy(job, siteEntry)] > at.toISOString()
+      sitePauses.holds[heldBy(job, siteEntry)] > at.toISOString()
     ) {
       item.held = true;
     }

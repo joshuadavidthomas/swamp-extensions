@@ -887,7 +887,14 @@ function searchDesk() {
     }
     if (q.includes('"search"')) return Promise.resolve(searches);
     if (q.includes('"hold"')) {
-      return Promise.resolve(holds.filter((d) => q.includes(d.modelType)));
+      return Promise.resolve(
+        holds.filter((d) => d.specName === "hold" && q.includes(d.modelType)),
+      );
+    }
+    if (q.includes('"rest"')) {
+      return Promise.resolve(
+        holds.filter((d) => d.specName === "rest" && q.includes(d.modelType)),
+      );
     }
     return Promise.resolve([]);
   };
@@ -1078,6 +1085,90 @@ Deno.test("a finished download wakes through a short site hold, but not a runnab
   await errands();
   assertEquals([wakes(), messages.length], [1, 1]);
   assertEquals(messages[0].includes("Still paused"), true);
+});
+
+Deno.test("a routine download rest waits for the batch while a real site hold wakes early and appears in desk pauses", async () => {
+  const { saved, jobs, states, holds, messages, context, errands } =
+    searchDesk();
+  jobs.push(
+    job("scan-1", { site: "familysearch", method: "download" }),
+    job("scan-2", { site: "familysearch", method: "download" }),
+  );
+  saved.investigation.waitingFor = ["scan-1", "scan-2"];
+  states.push(state("scan-1"));
+  // A polite 4-minute rest-download is within SOON_MINUTES (20) and is NOT a site hold.
+  holds.push({
+    ...item(
+      "familysearch",
+      "rest",
+      { until: minutes(4) },
+      "archives/familysearch",
+    ),
+    name: "rest-download",
+  });
+  await errands();
+  assertEquals([
+    messages.length,
+    saved.investigation.round,
+    saved.investigation.waitingFor,
+  ], [0, 1, ["scan-1", "scan-2"]]);
+
+  // desk.where_are_we does not surface routine download rests as site pauses.
+  await desk.methods.where_are_we.execute({}, {
+    ...context,
+    globalArgs: DeskSettings.parse({
+      sites: ["familysearch"],
+      notifier: { kind: "none" },
+    }),
+  });
+  assertEquals(saved.summary.pauses, []);
+
+  // A longer rest beyond SOON_MINUTES still wakes so finished scans aren't stranded.
+  holds[0] = {
+    ...item(
+      "familysearch",
+      "rest",
+      { until: minutes(30) },
+      "archives/familysearch",
+    ),
+    name: "rest-download",
+  };
+  await errands();
+  assertEquals([
+    messages.length,
+    saved.investigation.round,
+    saved.investigation.waitingFor,
+  ], [1, 2, []]);
+
+  // Reset to a short 5-minute real site hold: marks item.held = true, wakes early, and appears in desk pauses.
+  saved.investigation.waitingFor = ["scan-1", "scan-2"];
+  holds[0] = {
+    ...item(
+      "familysearch",
+      "hold",
+      { until: minutes(5) },
+      "archives/familysearch",
+    ),
+    name: "hold-download",
+  };
+  await errands();
+  assertEquals([
+    messages.length,
+    saved.investigation.round,
+    saved.investigation.waitingFor,
+  ], [2, 3, []]);
+  assertEquals(messages[1].includes("Still paused"), true);
+
+  await desk.methods.where_are_we.execute({}, {
+    ...context,
+    globalArgs: DeskSettings.parse({
+      sites: ["familysearch"],
+      notifier: { kind: "none" },
+    }),
+  });
+  const pauses = z.array(z.string()).parse(saved.summary.pauses);
+  assertEquals(pauses.length, 1);
+  assertEquals(pauses[0].startsWith("familysearch: no download until "), true);
 });
 
 Deno.test("active rounds never wake on direct or unawaited searches; waiting rounds coalesce queued searches and keep pending scans", async () => {
