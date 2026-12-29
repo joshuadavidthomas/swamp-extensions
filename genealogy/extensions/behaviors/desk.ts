@@ -449,7 +449,11 @@ export const behavior = {
         const sites = resolveSites(settings.sites);
         const holds = await Promise.all(
           Object.values(sites).map(async (site) =>
-            Object.entries(await loadHolds(context, site.name, site.modelType))
+            Object.entries(
+              await loadHolds(context, site.name, site.modelType, {
+                includeRest: false,
+              }),
+            )
               .filter(([, until]) => until > at)
               .map(([what, until]) => `${site.name}: no ${what} until ${until}`)
           ),
