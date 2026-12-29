@@ -727,14 +727,51 @@ async function waitForFile(
 }
 
 const NOTHING = "No file arrived";
+const FORBIDDEN_REFUSAL = "The site refused with 403 from ";
+
+const latestOtherDownload = (
+  id: string,
+  earlier: Download[],
+): Download | undefined =>
+  earlier.filter((d) => d.id !== id)
+    .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+
 /**
  * One missing file may be a bad page. Two different ones in a row look like a
  * site that refuses without saying so.
  */
 export function silentRefusal(id: string, earlier: Download[]): boolean {
-  const last = earlier.filter((d) => d.id !== id)
-    .sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-  return last?.reason === NOTHING;
+  return latestOtherDownload(id, earlier)?.reason === NOTHING;
+}
+
+/**
+ * One 403 on a loaded page is often an affiliate/contract-restricted film.
+ * Two different images in a row getting 403 looks like a site-wide block.
+ */
+export function repeatedForbidden(id: string, earlier: Download[]): boolean {
+  return latestOtherDownload(id, earlier)?.reason?.startsWith(
+    FORBIDDEN_REFUSAL,
+  ) ?? false;
+}
+
+function downloadHold(
+  id: string,
+  limit: string | null,
+  reason: string,
+  earlier: Download[],
+): { reason: string; told: boolean } | null {
+  if (limit) {
+    if (limit.startsWith(FORBIDDEN_REFUSAL)) {
+      return repeatedForbidden(id, earlier)
+        ? { reason: limit, told: false }
+        : null;
+    }
+    return { reason: limit, told: true };
+  }
+  if (reason === NOTHING && silentRefusal(id, earlier)) {
+    return { reason: "Two files in a row never arrived", told: false };
+  }
+  return null;
 }
 
 /** Why the site sent no file, when its answers say so. */
@@ -873,7 +910,7 @@ export async function download(
   )).map((d) => Download.parse(d.attributes)).filter((d) =>
     !lane || laneOf(d.url) === laneOf(url)
   );
-  const until = restUntil(earlier, gap, perHour);
+  const until = locked ? null : restUntil(earlier, gap, perHour);
   if (until) {
     handles.push(
       await context.writeResource("rest", inLane("rest-download", lane), {
@@ -912,7 +949,7 @@ export async function download(
   // A page that loaded shows old newsprint, which can say anything.
   const limit = detectLimit(files, locked, loaded, text, answers);
   const reason = refusalReason(limit, files, locked);
-  const silent = reason === NOTHING && silentRefusal(id, earlier);
+  const hold = downloadHold(id, limit, reason, earlier);
   const refused: Partial<BrowserDownload> = { status: "refused", reason };
   if (answers.length > 0) refused.answers = answers;
   const lastSaved = earlier
@@ -922,13 +959,13 @@ export async function download(
     dataHandles: [
       await save(refused),
       ...handles,
-      ...(limit || silent
+      ...(hold
         ? [
           await writeHold(
             context,
             "download",
-            limit ?? "Two files in a row never arrived",
-            !silent,
+            hold.reason,
+            hold.told,
             lastSaved,
             lane,
           ),

@@ -230,6 +230,14 @@ export function settle(
   if (status === "failed" || status === "refused" || status === "blocked") {
     const why = String(reason ?? status);
     if (isOffline(why)) return offline(main!.name);
+    if (why.startsWith("This page can't be downloaded here:")) {
+      return state({
+        status: "gave_up",
+        tries: (before?.tries ?? 0) + 1,
+        note: why,
+        result: main!.name,
+      });
+    }
     return again(why, main!.name);
   }
   let note: string;
