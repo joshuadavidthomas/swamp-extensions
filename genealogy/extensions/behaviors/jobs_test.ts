@@ -93,6 +93,22 @@ Deno.test("a pause we only guessed at still costs a try, so a bad page ends", ()
   assertEquals([state.status, state.notBefore], ["gave_up", null]);
 });
 
+Deno.test("a permanently locked film gives up on the first try without burning retries", () => {
+  const reason =
+    "This page can't be downloaded here: Due to contract restrictions this feature is disabled";
+  const locked: Ran = {
+    ok: true,
+    saved: [saved("download", { status: "refused", reason })],
+  };
+  const state = settle(job("a"), null, locked, T);
+  assertEquals([state.status, state.tries, state.notBefore, state.note], [
+    "gave_up",
+    1,
+    null,
+    reason,
+  ]);
+});
+
 Deno.test("a closed browser doesn't use up a job's tries", () => {
   const reason = "Error: The paired browser isn't connected right now";
   const runs: Ran[] = [

@@ -13,10 +13,12 @@ import {
   holdMinutes,
   nextAllowed,
   refusalIn,
+  repeatedForbidden,
   silentRefusal,
   snapshotDownloads,
   withDownloadLock,
 } from "../../_shared/site.ts";
+import type { JsonRecord } from "../../_shared/runtime.ts";
 import { scanType } from "../../_shared/scan.ts";
 import { bytes, JPG, mockContext } from "../../_shared/test_http.ts";
 import { behavior as searchHistory } from "./search_history.ts";
@@ -300,6 +302,149 @@ Deno.test("two different pages that never arrive look like a refusal, one doesn'
   assertEquals(silentRefusal("a", [got("a", 1, none)]), false);
   assertEquals(silentRefusal("b", [got("a", 1, none)]), true);
   assertEquals(silentRefusal("c", [got("a", 1, none), got("b", 2)]), false);
+
+  const forbidden =
+    "The site refused with 403 from deepzoomcloud.familysearch.org/dz/v1/apid/$dist";
+  assertEquals(repeatedForbidden("a", []), false);
+  assertEquals(repeatedForbidden("a", [got("a", 1, forbidden)]), false);
+  assertEquals(repeatedForbidden("b", [got("a", 1, forbidden)]), true);
+  assertEquals(
+    repeatedForbidden("c", [got("a", 1, forbidden), got("b", 2)]),
+    false,
+  );
+});
+
+Deno.test("single-image 403 and locked films do not trip site-wide hold-download while 401, 429, and repeated 403 do", async () => {
+  const dir = await Deno.makeTempDir();
+  const prevDriver = Deno.env.get("GENEALOGY_BROWSER_DRIVER");
+  Deno.env.set("GENEALOGY_BROWSER_DRIVER", "fake");
+  type FakeBrowseResult = {
+    loaded: boolean;
+    title: string;
+    text: string;
+    answers?: Array<{ status: number | null; from: string; type: string }>;
+    locked?: string | null;
+  };
+  let nextResult: FakeBrowseResult = {
+    loaded: true,
+    title: "Restricted Film",
+    text: "",
+  };
+  DRIVERS.fake = {
+    downloadsFolder: () => dir,
+    isOffline: () => false,
+    run: () => Promise.resolve(nextResult),
+  };
+  try {
+    const downloads: Array<{ name: string; attributes: JsonRecord }> = [];
+    const written: Array<{ spec: string; name: string; data: JsonRecord }> = [];
+    const ctx = mockContext({
+      definition: { name: "familysearch" },
+      readModelData: (_owner, spec) =>
+        Promise.resolve(
+          spec === "download"
+            ? downloads.map((d) => ({
+              modelType: "@josh/genealogy/archives/familysearch",
+              modelName: "familysearch",
+              specName: "download",
+              name: d.name,
+              attributes: d.attributes,
+            }))
+            : [],
+        ),
+      writeResource: (spec, name, data) => {
+        written.push({ spec, name, data });
+        if (spec === "download") downloads.push({ name, attributes: data });
+        return Promise.resolve({ name });
+      },
+    });
+    const runOne = async (id: string) => {
+      written.length = 0;
+      await download(
+        ctx,
+        { id, by: "tester" },
+        `https://www.familysearch.org/ark:/61903/${id}`,
+        "// script",
+        { gap: 5 },
+      );
+      return [...written];
+    };
+
+    // 1. Disabled/contract-restricted film: locked refusal, NO hold, NO rest.
+    nextResult = {
+      loaded: true,
+      title: "Contract Film",
+      text: "",
+      answers: [],
+      locked: "Due to contract restrictions this feature is disabled",
+    };
+    const lockedRes = await runOne("3:1:LOCKED-1");
+    assertEquals(lockedRes.some((r) => r.spec === "hold"), false);
+    assertEquals(lockedRes.some((r) => r.spec === "rest"), false);
+    assertEquals(
+      lockedRes.find((r) => r.spec === "download")?.data.reason,
+      "This page can't be downloaded here: Due to contract restrictions this feature is disabled",
+    );
+
+    // 2. Single-image 403 from deepzoomcloud: per-image refusal, NO site-wide hold.
+    const dist403 = {
+      status: 403,
+      from:
+        "deepzoomcloud.familysearch.org/service/records/storage/deepzoomcloud/dz/v1/apid:TH-909/$dist",
+      type: "",
+    };
+    nextResult = {
+      loaded: true,
+      title: "Affiliate Film 1",
+      text: "",
+      answers: [dist403],
+    };
+    const first403 = await runOne("3:1:AFFIL-1");
+    assertEquals(first403.some((r) => r.spec === "hold"), false);
+    assertEquals(
+      String(first403.find((r) => r.spec === "download")?.data.reason)
+        .startsWith("The site refused with 403 from "),
+      true,
+    );
+
+    // 3. Second consecutive DIFFERENT image returning 403: triggers inferred hold (told: false).
+    nextResult = {
+      loaded: true,
+      title: "Affiliate Film 2",
+      text: "",
+      answers: [dist403],
+    };
+    const second403 = await runOne("3:1:AFFIL-2");
+    const hold403 = second403.find((r) => r.spec === "hold");
+    assertEquals(Boolean(hold403), true);
+    assertEquals(hold403?.data.told, false);
+
+    // 4. 429 and 401 still trigger immediate site-wide holds (told: true) on the very first try.
+    downloads.length = 0;
+    nextResult = {
+      loaded: true,
+      title: "Rate Limited",
+      text: "",
+      answers: [{ status: 429, from: "familysearch.org/download", type: "" }],
+    };
+    const res429 = await runOne("3:1:LIMIT-1");
+    assertEquals(res429.find((r) => r.spec === "hold")?.data.told, true);
+
+    downloads.length = 0;
+    nextResult = {
+      loaded: true,
+      title: "Signed Out",
+      text: "",
+      answers: [{ status: 401, from: "familysearch.org/download", type: "" }],
+    };
+    const res401 = await runOne("3:1:AUTH-1");
+    assertEquals(res401.find((r) => r.spec === "hold")?.data.told, true);
+  } finally {
+    delete DRIVERS.fake;
+    if (prevDriver === undefined) Deno.env.delete("GENEALOGY_BROWSER_DRIVER");
+    else Deno.env.set("GENEALOGY_BROWSER_DRIVER", prevDriver);
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("a missing file is explained by what the site answered", () => {

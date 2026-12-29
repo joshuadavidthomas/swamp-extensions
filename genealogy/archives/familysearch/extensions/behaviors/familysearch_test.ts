@@ -1,5 +1,18 @@
 import { assertEquals } from "jsr:@std/assert@1.0.15";
-import { behavior as familysearch } from "./familysearch.ts";
+import { behavior as familysearch, downloadScript } from "./familysearch.ts";
+
+Deno.test("archives/familysearch downloadScript checks disabled download button before clicking", () => {
+  const script = downloadScript(
+    "https://www.familysearch.org/ark:/61903/3:1:3Q9M-CSZX-RLT7?view=fullText&lang=en",
+  );
+  const disabledIdx = script.indexOf('btn.matches(":disabled")');
+  const clickIdx = script.indexOf(
+    'page.locator("button[data-testid=full-text-download]").first().click()',
+  );
+  assertEquals(disabledIdx > 0, true);
+  assertEquals(clickIdx > disabledIdx, true);
+  assertEquals(script.includes("locked: disabled"), true);
+});
 
 Deno.test("archives/familysearch declares its slash-scoped type and validates record search args", () => {
   assertEquals(familysearch.type, "@josh/genealogy/archives/familysearch");

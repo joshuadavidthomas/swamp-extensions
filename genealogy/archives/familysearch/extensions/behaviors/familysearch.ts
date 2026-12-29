@@ -306,7 +306,8 @@ return result;`;
  */
 const DOWNLOAD_GAP = 5;
 
-const downloadScript = (url: string) => `
+/** Page script to open a FamilySearch image and click JPG Only -> Download. */
+export const downloadScript = (url: string) => `
 await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
 const loaded = await until(() =>
   document.querySelector("button[data-testid=full-text-download]") &&
@@ -316,6 +317,34 @@ const title = await page.evaluate(() => document.title);
 const text = () => page.evaluate(() => document.body.innerText);
 if (!loaded) return { loaded, title, text: (await text()).slice(0, 3000) };
 await page.waitForTimeout(500);
+const disabled = await page.evaluate(() => {
+  const btn = document.querySelector("button[data-testid=full-text-download]");
+  if (!btn) return null;
+  const off = btn.matches(":disabled") ||
+    btn.getAttribute("aria-disabled") === "true";
+  if (!off) return null;
+  const labelled = (btn.getAttribute("aria-labelledby") ?? "")
+    .split(/\\s+/)
+    .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+    .filter(Boolean)
+    .join(" ");
+  return (
+    btn.getAttribute("aria-label") ||
+    labelled ||
+    btn.getAttribute("title") ||
+    btn.textContent ||
+    "Download button is disabled"
+  ).trim();
+});
+if (disabled) {
+  return {
+    loaded,
+    title,
+    text: (await text()).slice(0, 3000),
+    answers: [],
+    locked: disabled,
+  };
+}
 await page.locator("button[data-testid=full-text-download]").first().click();
 await until(() => /JPG Only/.test(document.body.innerText), 10);
 const before = await text();
