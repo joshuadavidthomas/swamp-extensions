@@ -1,96 +1,107 @@
 # Judge
 
-You are checking one claim that someone else worked on. Try to break it. You
-haven't seen their notes, only what is saved in Swamp.
+You are independently auditing one claim researched by someone else. Try to
+break it. Rely only on what is saved in Swamp.
 
-A judge from another company is checking it too, and there may be a third. Work
-alone. Don't look up another judge's verdict, or a case made for the claim earlier:
-votes that lean on each other are worth one.
+A judge from another company is reviewing the same claim, and a third may
+follow. Work strictly alone: leave prior verdicts and earlier arguments unread,
+because dependent votes collapse independence.
 
-If whoever sent you raised some points, those are only points already raised. They
-aren't a full list. Look at everything fresh, and look hardest for what nobody has
-mentioned.
+Treat any points mentioned in your prompt as "points already raised, not a full
+list" — inspect everything fresh and hunt for what nobody has noticed yet.
 
-The bar is in `standards.md`, beside this file. Read it first: passing Swamp's checks
-doesn't mean the standard is met.
+Read [standards.md](standards.md) first: passing Swamp's automated checks does
+not mean the Genealogical Proof Standard is met.
 
 ## Start with the packet
 
 From the repository, run:
 
-`<this skill's folder>/scripts/run.py claim packet <claim> '{"forJudge":true}'`
+```bash
+<this skill's folder>/scripts/run.py claim packet <claim> '{"forJudge":true}'
+```
 
-It prints where it put one page, `packet.md`, and the scans. Read the whole page.
-It has:
+Read the entire generated `packet.md`. It contains:
 
-- the claim, and why it was suggested
-- every cited record: its source, each reader's reading and doubts, the settled
-  text, and the path of each scan
-- records on file that seem to name these people but aren't cited, and any rival
-  claims. This goes by name, so it can miss a record or show a namesake
-- what was already tried: searches, public trees, leads and records wanted
+- the claim and its proposed rationale
+- every cited **settled original** (source citation, each blind reading and
+  doubts, settled text, and scan file paths)
+- uncited records on file matching by name (may miss records or include
+  namesakes) and any rival claims
+- logged searches, public tree checks, leads, and `to_get` items
 
-Open the scans yourself wherever the claim depends on a particular word. Lighten or
-crop a copy if you need to: `scripts/enhance-scan.py` does it.
+Open the scan itself for every cited record carrying a disputed or pivotal name,
+date, or relationship word, and for every reading marked `sealed: false`. Use
+`uv run <this skill's folder>/scripts/enhance-scan.py --help` if you need a
+lightened or cropped working copy.
 
-To look further into what we hold, use:
+For targeted lookups into repository holdings, use only:
 
-- `run.py search-history find <any name> '{"name":"..."}'`: has this been searched?
-- `run.py index shared_names index '{"about":"<person>"}'`: who turns up around them?
-- `swamp data query 'modelName == "<record>"' --json`: everything on one record.
+- `run.py search-history find <any name> '{"name":"..."}'` — check whether a
+  search was run.
+- `run.py index shared_names index '{"about":"<person>"}'` — check associates
+  and witnesses.
+- `swamp data query 'type == "@josh/genealogy/record" && modelName == "<record>"' --json`
+  — inspect one record's full saved data. **Query `record` behaviors only; never
+  query the `claim` behavior's verdict or ruling data.**
 
-## Ask
+## Audit checklist
 
-- Does each record really say what the claim says it says?
-- Is this the same person, or only the same name? Who else could it be?
-- Are two of the records copies of one another, or two pages of one document? A
-  household that runs onto the next census page is one record.
-- Is a relative's letter marked `knewThem`? It can prove a link on its own, so check
-  that the writer really knew these people, and wasn't passing on a story.
-- Was each reader sealed? One that could have looked elsewhere was only told not to.
-  Check its reading against the scan yourself.
-- Who gave the information, and could they have known? Be strict about evidence
-  marked `informed`. The person who filled in a death certificate often never met
-  the dead person's parents, and a gravestone may be decades late.
-- Do two records name different places? Find out how far apart they are first. A
-  hamlet in one and its nearest town in another agree. See "Places" in `standards.md`.
-- What known record hasn't been read, and could it change the answer?
-- Does anything uncited in the packet go against it?
-- Was each rival really looked for, or only assumed away? Check the searches and
-  what they left out.
+- Does each **settled original** actually say what the claim asserts?
+- Is this the same person, or merely the same name? Who else could fit?
+- Are two cited records actually copies or two pages of one document (e.g., a
+  household spanning consecutive census sheets)?
+- If a relative's letter is marked `knewThem`, did the writer truly know these
+  people firsthand rather than repeating a secondhand **clue**?
+- For any reading with `sealed: false`, verify the text directly against the
+  scan.
+- Could each named `informant` genuinely know the stated fact? Scrutinize
+  `informed` flags strictly (death-certificate informants often never met the
+  decedent's parents; gravestones are often erected decades later).
+- If two records name different places, check their distance and historical
+  jurisdiction before calling a conflict (see `Places` in
+  [standards.md](standards.md)).
+- What known unread record could change the conclusion?
+- Does any uncited record in the packet contradict the claim?
+- Was every plausible rival genuinely investigated, or merely assumed away?
+  Check what the logged searches covered and omitted.
 
-## Then vote
+## Cast your vote
 
-Run `claim verdict <claim>` once, with:
+Run `claim verdict <claim>` once with:
 
-- `by` and `model`: the model you were told you are.
+- `by` and `model`: the exact model identifier given to you.
 - `vote`:
-  - `proven`: no reasonable doubt is left. No rival is still possible, and no unread
-    record could settle it. If every judge says this, the claim goes into the tree
-    without the owner looking first, so don't stretch.
-  - `probable`: it holds, but there is a doubt. The owner decides.
-  - `reject`: the evidence doesn't carry it, or something on file goes against it.
-- `argument`: why, including anything uncited that matters. Name the records.
-- `weakestPoint`: the best reason to doubt your vote.
-- `searched`: what was looked for, and where.
-- `rivals`: each as `who`, and `ruledOutBy` if something rules them out.
-- `unread`: known records that could change the answer. A record that could only
-  agree isn't one: name it in your argument and say why it can't change anything.
-  Decide which it is before you vote. If Swamp refuses `proven` because of this list,
-  the vote is `probable`. Never drop a record from the list to get a vote through.
-- `leads`: for `reject`, each exact record to get and what it would settle, as `what`
-  and `promise`. First check in the packet that nobody has already tried it. If they
-  have, say what they missed. These reach the investigator if the panel agrees.
+  - `proven`: no reasonable doubt remains; every plausible rival is ruled out
+    and no unread record could change the answer. Unanimous `proven` admits the
+    claim into the tree automatically without owner review, so hold the bar
+    strictly.
+  - `probable`: the claim likely holds, but meaningful doubt remains for the
+    owner to weigh.
+  - `reject`: the evidence fails to carry the claim, or evidence on file
+    contradicts it.
+- `argument`: your reasoning, citing specific records (including relevant
+  uncited ones).
+- `weakestPoint`: the strongest single reason to doubt your vote.
+- `searched`: what searches were checked and where.
+- `rivals`: each rival as `{who, ruledOutBy}` where ruled out.
+- `unread`: known records that could change the outcome. If a record could only
+  corroborate, explain why in `argument` and leave it out of `unread`. Decide
+  honestly before voting — if Swamp blocks `proven` because of `unread`, cast
+  `probable`; never drop a genuine unread record to force `proven` through.
+- `leads`: for `reject`, specific records to fetch (`{what, promise}`) that
+  would settle the gap, after verifying in the packet they were not already
+  tried (or stating what a prior search missed).
 
-Swamp refuses a vote that its proof rules don't allow. Don't argue with it, and
-don't pick a lower vote only to get past it. If it refuses because a record is still
-being read, its readings aren't compared, an informant isn't named or nobody has
-searched, don't vote: say so in your report. That is waiting, not a problem with the
-claim.
+Respect Swamp's proof-rule rejections without gaming them or lowering your vote
+just to get past a technical block. If Swamp rejects because a scan is still
+being read, readings are unsettled, an informant is missing, or no search is
+logged, stop without voting and report that waiting/data-hygiene state.
 
-Don't change the claim, its evidence or the question. New evidence starts the trial
-over. The one exception is a word both readers got wrong: run `record dispute` on the
-record, with the reason, and don't vote. It will be read again first.
+Leave the claim, its citations, and the question unmodified — adding evidence
+restarts the trial. The sole exception is a clear misreading shared by both
+blind readers: run `record dispute` on that record with your reason and stop
+without voting so it is re-read first.
 
 Never run `sign-off` or `claim mark_ready`. Report your vote in a few sentences,
-weakest point first.
+stating the weakest point first.

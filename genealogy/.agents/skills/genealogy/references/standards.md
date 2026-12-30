@@ -1,78 +1,93 @@
 # Standards
 
-The research follows the Genealogical Proof Standard, from the Board for Certification
-of Genealogists, and the way Elizabeth Shown Mills sorts evidence in *Evidence
-Explained*. Swamp checks some of it. The rest is up to you.
+Research follows the Genealogical Proof Standard (Board for Certification of
+Genealogists) and Elizabeth Shown Mills's evidence analysis (*Evidence
+Explained*). Swamp automates mechanical checks; judgment belongs to you.
+
+## Clue vs. settled original
+
+Use this distinction everywhere:
+
+- **Clue**: an index entry, abstract, OCR or automatic transcript, county
+  history, public family tree, or secondhand family story. Clues point you
+  toward records; they never prove a link.
+- **Settled original**: an original record (or faithful scan/image of it) filed
+  with a complete citation whose blind readings have been compared and settled
+  in Swamp. Proof rests on **settled originals** (plus owner `firsthand`
+  testimony for people the owner knew personally).
 
 ## The Genealogical Proof Standard
 
-A conclusion is proven only when all five are met.
+A conclusion is `proven` only when all five elements are met. Passing Swamp's
+checks is necessary, not sufficient.
 
-| What it asks | What Swamp does | What is left to you |
-|---|---|---|
-| Reasonably exhaustive research | Saves every search, won't let a question go cold while leads or sites are left, and wants a search and a note of it before anything is proven | Deciding which records could answer this, for this place and time |
-| Complete, accurate citations | Keeps the citation with the scan, and won't count a record nobody could find again | Giving enough for a stranger to find the same page |
-| Analysis and correlation | Compares two blind readings of handwriting, and counts copies and pages of one record once | Checking the named informant really could know, and comparing records with each other |
-| Conflicts resolved | Won't prove a claim with an unanswered contradiction, a possible rival or an unread record that is listed | Finding the conflicts and rivals, and listing them |
-| A written conclusion | Keeps the argument with the claim | Reasoning that someone else could follow and check |
-
-Passing Swamp's checks doesn't mean the standard is met.
+| Element | What Swamp enforces | What you must verify |
+| --- | --- | --- |
+| Reasonably exhaustive research | Records every search, blocks `go_cold` while leads or sites remain, requires a logged search and zero open free-online `to_get` items before `proven` | Identifying which record classes could answer the question for that time and place |
+| Complete, accurate citations | Pairs each citation with its scan and excludes records lacking a repository, locator, or URL | Providing enough detail for another researcher to relocate the exact page |
+| Analysis and correlation | Compares two blind readings of handwriting and deduplicates copies/multi-page documents | Verifying each named informant could actually know the fact, and correlating across records |
+| Conflicts resolved | Blocks `proven` on unanswered contradictions, unruled-out rivals, or listed unread records | Finding and explicitly resolving conflicts and rival candidates |
+| Written conclusion | Stores the written argument with the claim | Clear reasoning another researcher can audit |
 
 ## Sort evidence in three layers
 
-Judge each layer by itself. A good answer to one says nothing about the others.
+Evaluate each layer independently — strength in one implies nothing about the
+others.
 
-1. **Source: is it the first recording, or made from one?** An original, or an image of
-   it, comes first. An index, abstract or transcription points to the original. A
-   county history or a family tree is somebody's conclusion: a clue.
-2. **Information: did the person who gave it know it firsthand?** Primary information
-   comes from someone who was there or knew the people. Secondary information was told to
-   them. Often nobody can say who gave it: call it undetermined, and don't mark it
-   `informed`. One record can hold both. On a death certificate the doctor knew the date
-   of death, while the parents' names may be a grandchild's guess.
-3. **Evidence: does it answer the question?** Direct evidence states the answer, and can
-   be wrong. Indirect evidence has to be put together from several facts. Negative
-   evidence is a silence that means something, such as a child left out of a full list of
-   heirs. A silence counts only if the record survives and should have named them.
+1. **Source (original vs. derivative vs. authored):** Originals and faithful
+   images come first. Indexes, abstracts, and transcripts are **clues** pointing
+   to originals. County histories and public trees are authored conclusions:
+   **clues**.
+2. **Information (primary vs. secondary vs. undetermined):** Primary information
+   comes from someone who witnessed the event or knew the people. Secondary
+   information was told to them. When the informant is unknown, treat it as
+   undetermined and omit `informed`. One record can mix layers — on a death
+   certificate, the doctor had primary knowledge of death, while the parents'
+   names may be a grandchild's guess.
+3. **Evidence (direct vs. indirect vs. negative):** Direct evidence states the
+   answer (and can still be wrong). Indirect evidence combines multiple facts.
+   Negative evidence is meaningful silence — such as an heir omitted from a
+   complete estate distribution — valid only when the record survives and should
+   have named them.
 
-Family testimony is sorted the same way. A person's own knowledge of their parents is
-firsthand, like a will naming a son. What they were told about people nobody living knew
-is secondary, and needs records. A letter by a relative who knew the people counts as a
-direct statement even after everyone in it has died: cite it with `informed`, `knewThem`
-and an `informant` that says how they knew. A story that was passed down reaches
-`probable` at most.
+Apply the same layers to family testimony:
 
-Look at neighbors, witnesses, bondsmen and in-laws too. They often tell apart two people
-with one name, and lead to the record that names a parent.
+- The owner's personal knowledge of parents or grandparents is `firsthand`
+  primary evidence (equivalent to a will naming a child).
+- A contemporaneous letter by a relative who knew the people counts as a direct
+  statement even after everyone has died: cite it with `informed`, `knewThem`,
+  and an `informant` explaining how they knew.
+- Secondhand stories passed down about earlier generations are **clues** and
+  reach `probable` at most without **settled originals**.
+
+Examine neighbors, witnesses, bondsmen, and in-laws (FAN club) — they separate
+people of the same name and point directly to records naming parents.
 
 ## Places
 
-People name the place their listener will know. One paper gives the farm, another the
-post office, and another the nearest town of any size. Two names for the same few miles
-agree with each other. They aren't a conflict, and they are no reason for a lower vote.
+People named whatever landmark their listener recognized: a farm, a post office,
+or the nearest market town. Two names covering the same few miles agree rather
+than conflict, and do not justify lowering a vote.
 
-- **Find out how far apart they are before calling two places different.** Land Maps
-  does it, if it is installed: `how_far` on `@josh/land-maps/map`. Think about how
-  people lived then: where was the nearest store, doctor, church or courthouse?
-- **A name missing from the map isn't a mistake.** Plenty of settlements were never
-  incorporated, went by a family's or a store's name, or were renamed later. A
-  relative who lived there knows what it was called. Save the name with
-  `remember_place`, and who says so.
-- **Check the date.** County lines moved, post offices opened and closed, and a town
-  may be younger than the person born "in" it.
-- **Say it once and move on.** Use the most exact place in the tree, with the other
-  name in a note.
+- **Measure distance before calling a conflict.** If `@josh/land-maps/map` is
+  installed, run `how_far`. Consider local geography: nearest store, doctor,
+  church, or courthouse.
+- **Unmapped names are normal.** Unincorporated settlements often used a family
+  or store name or changed names later; save local names with `remember_place`
+  and note who provided them.
+- **Check historical dates.** County lines shifted, post offices opened and
+  closed, and towns may postdate a birth recorded "in" them.
+- **Record once and move on.** Store the most exact place in the tree and note
+  alternate names.
 
-It is a real conflict when the places are too far apart for one to stand for the other,
-or when the claim depends on the exact spot, as it does when two people share a name
-and only the place tells them apart. Being near each other doesn't make two people one.
+Treat places as a genuine conflict when they are too far apart to stand for each
+other, or when exact location is the sole separator between two namesakes (being
+nearby never makes two people one).
 
-## People
+## Ethics & stewardship
 
-- Keep the living private, and don't research them.
-- Name enslaved people wherever a record does, as it does, with who held them.
-- Keep the original scan and spelling. Mark what can't be read.
+- Keep living people private; never research living people online.
+- Name enslaved people wherever a record does, preserving original spelling and
+  recording who held them.
+- Preserve original scans and spelling, marking illegible words explicitly.
 - Credit whoever did the work.
-
-More: <https://bcgcertification.org>, <https://www.evidenceexplained.com>,
-<https://www.ngsgenealogy.org>.
