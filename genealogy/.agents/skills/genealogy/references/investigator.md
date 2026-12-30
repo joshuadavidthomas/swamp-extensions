@@ -104,8 +104,23 @@ Their traps are in [archives.md](archives.md).
   censuses, marriages and other records. Give `givenName` or `surname`, and
   optionally `place`, `from`, `to` and `eventType` (any, birth, marriage,
   death or residence). Narrow by `collectionId` or a relative such as
-  `spouseSurname`. Follow an indexed person's `1:1:` link to look for the
-  scan. Only image IDs beginning with `3:1:` work for downloads.
+  `spouseSurname`. Always follow relevant `1:1:` hits with `open_record`
+  (`run.py archives/familysearch open_record familysearch '{"ark":"1:1:…"}'`,
+  or queue `open_record` on `familysearch` if held): it extracts household
+  details, film/NARA publication/roll/page/line metadata, the linked `3:1:`
+  `imageArk`, and any `restricted` affiliate/contract notice.
+  - When `imageArk` is present and `restricted` is `null`, immediately queue
+    `download` on `familysearch` with `id: imageArk` and `fileAs` (only `3:1:`
+    IDs work for downloads).
+  - When FamilySearch is held or `imageArk` is `null` (and `restricted` is
+    `null`), use the extracted NARA publication/roll/page metadata to fetch the
+    census/film page via `archive-org` or `web-archive`.
+  - Only when `restricted` says affiliate library / FamilySearch Center /
+    contract restrictions should you record `question add_to_get` with
+    `access: "in_person"` or `"order"`. Never punt `access: "open"` or
+    `"browser"` records to the owner — `question release --blockedBy` and
+    `claim verdict (proven)` refuse while free online `to_get` items remain
+    unfetched.
   For handwritten books use `search_text`, then `open_page` with the `ark` for the automatic
   transcript, which is a clue. `open_image` takes an `ark` and an image number, and
   goes to that image of the same film. Use it to step through a book: work out from

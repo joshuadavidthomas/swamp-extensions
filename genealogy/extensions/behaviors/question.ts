@@ -280,20 +280,38 @@ export const behavior = {
     },
     release: {
       kind: "update",
-      description: "Stop work, and say what blocks it if something does",
+      description:
+        "Stop work, and say what blocks it if something does. Refuses blockedBy while free online records in to_get are still unfetched",
       arguments: Release,
-      execute: async (args: z.infer<typeof Release>, context: Context) => ({
-        dataHandles: [
-          await save(context, {
-            ...await load(context, args.by),
-            status: args.blockedBy ? "blocked" : "open",
-            note: args.blockedBy ?? "",
-            takenBy: null,
-            takenUntil: null,
-          }),
-          ...await stop(context, args.blockedBy ?? "Released"),
-        ],
-      }),
+      execute: async (args: z.infer<typeof Release>, context: Context) => {
+        const question = await load(context, args.by);
+        if (args.blockedBy) {
+          const work = workLeft(
+            context.definition.name,
+            await context.readModelData(context.definition.name),
+            now(),
+          );
+          if (work && work.online.length > 0) {
+            throw new Error(
+              `Cannot block for the owner while free online records are still unfetched (queue/fetch them first, or close/reclassify them in to_get):\n${
+                work.online.map((r) => `- ${r}`).join("\n")
+              }`,
+            );
+          }
+        }
+        return {
+          dataHandles: [
+            await save(context, {
+              ...question,
+              status: args.blockedBy ? "blocked" : "open",
+              note: args.blockedBy ?? "",
+              takenBy: null,
+              takenUntil: null,
+            }),
+            ...await stop(context, args.blockedBy ?? "Released"),
+          ],
+        };
+      },
     },
     go_cold: {
       kind: "update",

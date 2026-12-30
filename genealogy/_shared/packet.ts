@@ -359,6 +359,24 @@ function renderQuestionSection(
   ];
 }
 
+/** Open free/browser-accessible `to_get` items ready to fetch now across related questions. */
+export function openOnlineToGet(
+  asked: ReturnType<typeof questionsAbout>,
+  at: string,
+): string[] {
+  return asked.flatMap(({ question, data }) =>
+    all(data, "toGet")
+      .filter((t) =>
+        !t.outcome &&
+        (t.access === "open" || t.access === "browser") &&
+        String(t.retryAfter ?? "") <= at
+      )
+      .map((t) =>
+        `${line(t.what)} (${line(t.where)}, ${t.access} on ${question})`
+      )
+  );
+}
+
 /** Everything needed to judge a claim, as one page to read. */
 export function packet(
   file: File,
@@ -381,9 +399,12 @@ export function packet(
   const asked = questionsAbout(claim, questions);
   const searched = searchesFor(file, claim, { searches, verdicts });
   const mentions = uncited(file, claim);
-  const gaps = claim.status === "signed_off"
-    ? []
-    : beforeProven(claim, neverSearched(file, claim, { searches, verdicts }));
+  const onlineToGet = openOnlineToGet(asked, new Date().toISOString());
+  const gaps = claim.status === "signed_off" ? [] : beforeProven(
+    claim,
+    neverSearched(file, claim, { searches, verdicts }),
+    onlineToGet,
+  );
 
   return [
     ...renderHeaderAndCase(file, claim, name, gaps, forJudge),

@@ -15,13 +15,20 @@ import { tally, votesOn } from "./trial.ts";
  * What a new trial needs before anyone may call it proven. Kept out of
  * `problemsWith`, so that links settled before these rules stay settled.
  */
-export const beforeProven = (claim: JudgedClaim, unsearched: boolean) => [
+export const beforeProven = (
+  claim: JudgedClaim,
+  unsearched: boolean,
+  onlineToGet: string[] = [],
+) => [
   ...unnamedInformants(claim),
   ...(unsearched
     ? [
       "No saved search looks for these names. Search for records that could go against it first.",
     ]
     : []),
+  ...onlineToGet.map((item) =>
+    `Online record still unfetched: ${item}. Queue or fetch it before judging, or close/reclassify it in to_get.`
+  ),
 ];
 
 /** Why this judge can't vote now, or null. */
@@ -30,6 +37,7 @@ export function cannotVote(
   claim: JudgedClaim,
   verdict: Verdict,
   unsearched = false,
+  onlineToGet: string[] = [],
 ): string | null {
   if (claim.status === "signed_off") return "It is already in the tree.";
   if (claim.status === "set_aside") {
@@ -50,7 +58,9 @@ export function cannotVote(
       file.records,
       file.ruledOut,
     ),
-    ...(verdict.vote === "proven" ? beforeProven(claim, unsearched) : []),
+    ...(verdict.vote === "proven"
+      ? beforeProven(claim, unsearched, onlineToGet)
+      : []),
   ];
   return problems.length > 0
     ? `This can't be called ${verdict.vote} yet:\n${

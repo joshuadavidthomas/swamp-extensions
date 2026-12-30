@@ -218,7 +218,10 @@ Private records are in them, so don't share a list unless the owner says so.
 
 When an investigator says a claim is worth judging, hold a trial. Don't ask the owner
 first. Look at the claim yourself before that: if a filed record that matters isn't
-cited, have it read and cited, because new evidence starts a trial over.
+cited, have it read and cited, because new evidence starts a trial over. Also check
+any open `to_get` items with `access: "open"` or `"browser"` on related questions —
+queue and fetch those free online records first (the factory blocks a `proven` verdict
+while free online `to_get` items remain unfetched).
 
 1. Start two judges at the same time, as separate children that haven't worked on the
    claim. They must come from different companies. Use the strongest available

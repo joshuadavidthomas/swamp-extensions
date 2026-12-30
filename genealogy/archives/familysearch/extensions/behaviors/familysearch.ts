@@ -192,6 +192,17 @@ const Ark = z.string().regex(
   /^3:1:[A-Z0-9-]+$/,
   "Expected an ID like 3:1:3QS7-…",
 );
+const RecordArk = z.string().regex(
+  /^1:1:[A-Z0-9-]+$/,
+  "Expected a record ID like 1:1:MHDL-54V",
+);
+const OpenRecord = z.object({
+  ark: RecordArk.describe("Indexed record ARK returned by search_records"),
+  by: z.string().optional().describe(
+    "Who asked (set automatically by the queue)",
+  ),
+  again: z.boolean().default(false).describe("Open it even if it is saved"),
+});
 const Open = z.object({
   ark: Ark,
   by: z.string().optional().describe(
@@ -209,6 +220,22 @@ const OpenImage = z.object({
 const GetPage = z.object({
   id: Ark.describe("The image's ark, as open_page takes it"),
   by: z.string(),
+});
+
+const IndexedRecord = z.object({
+  ark: z.string(),
+  url: z.string(),
+  title: z.string(),
+  text: z.string().describe(
+    "Indexed record details, household members, dates, places, and film/NARA publication/roll/page/line metadata",
+  ),
+  imageArk: z.string().nullable().describe(
+    "First linked 3:1: image ARK on the record page, or null when no scan is linked",
+  ),
+  restricted: z.string().nullable().describe(
+    "Affiliate library, FamilySearch Center, or contract restriction notice if shown, or null",
+  ),
+  at: z.string(),
 });
 
 const PageText = z.object({
@@ -269,6 +296,46 @@ const words = async (not = "") => {
   }
   return "";
 };`;
+
+/** Page script to open an indexed 1:1: FamilySearch record and extract details, 3:1: image ARK, and any restriction notice. */
+export const recordScript = (url: string) => `
+await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded" });
+await until(() =>
+  document.querySelector("main h1, a[href*='3:1:']") ||
+  /Record Not Found|Sign In|Access Denied/i.test(document.body.innerText)
+);
+await page.waitForTimeout(500);
+return await page.evaluate(() => {
+  const main = document.querySelector("main");
+  const title = (
+    main?.querySelector("h1")?.innerText ||
+    document.querySelector("h1")?.innerText ||
+    document.title ||
+    ""
+  ).trim();
+  const text = (main?.innerText || document.body.innerText || "").trim();
+  const links = [
+    ...(main ? main.querySelectorAll("a[href*='3:1:']") : []),
+    ...document.querySelectorAll("a[href*='3:1:']"),
+  ];
+  let imageArk = null;
+  for (const a of links) {
+    const match = /3:1:[A-Z0-9-]+/.exec(a.getAttribute("href") || a.href || "");
+    if (match) {
+      imageArk = match[0];
+      break;
+    }
+  }
+  const restricted =
+    /[^.\\n]*(?:only (?:be )?(?:available|downloaded|viewed) (?:at|in)|visit) an? (?:FamilySearch|family search|affiliate)[^.\\n]*|[^.\\n]*contract restrictions[^.\\n]*|[^.\\n]*Image Unavailable[^.\\n]*/i
+      .exec(text)?.[0].trim() ?? null;
+  return {
+    title,
+    text: text.slice(0, 12000),
+    imageArk,
+    restricted,
+  };
+});`;
 
 /** With `image`, go on from there to that image of the same film. */
 const openScript = (url: string, image?: number) => `
@@ -420,6 +487,48 @@ async function openAndSave(context: Context, from: string, number?: number) {
   };
 }
 
+async function openRecordAndSave(context: Context, ark: string) {
+  await checkHold(context, "search");
+  const url = `https://www.familysearch.org/ark:/61903/${ark}`;
+  const { found, handles } = await visit(
+    context,
+    "search",
+    () => browse(recordScript(`${url}?lang=en`), context.signal),
+  );
+  const { title, text, imageArk, restricted } = z.object({
+    title: z.string(),
+    text: z.string(),
+    imageArk: z.string().regex(/^3:1:[A-Z0-9-]+$/).nullable(),
+    restricted: z.string().nullable(),
+  }).parse(found);
+  const blocked = !imageArk ? blockIn(text) : null;
+  if (blocked) {
+    return {
+      dataHandles: [
+        ...handles,
+        await writeHold(context, "search", blocked),
+      ],
+    };
+  }
+  if (!text.trim()) {
+    throw new Error(`Indexed record ${ark} loaded empty. Nothing saved.`);
+  }
+  return {
+    dataHandles: [
+      ...handles,
+      await context.writeResource("record", `record-${slug(ark)}`, {
+        ark,
+        url,
+        title: title || ark,
+        text,
+        imageArk,
+        restricted,
+        at: now(),
+      }),
+    ],
+  };
+}
+
 /** Behavior definition for searching FamilySearch indexed and full-text records and downloading scans. */
 export const behavior = {
   type: "@josh/genealogy/archives/familysearch",
@@ -429,6 +538,12 @@ export const behavior = {
   globalArguments: z.object({}),
   resources: {
     ...searchResources,
+    record: {
+      description:
+        "One indexed record page (1:1: ARK), its details, linked 3:1: image ARK, and any restriction notice",
+      schema: IndexedRecord,
+      ...KEEP_EVERYTHING,
+    },
     page: {
       description: "One page's title, image number and automatic transcript",
       schema: PageText,
@@ -487,6 +602,19 @@ export const behavior = {
           url,
           () => browse(searchScript(url.href), context.signal),
         );
+      },
+    },
+    open_record: {
+      kind: "update",
+      description:
+        "Open an indexed 1:1: record page to extract its details, film/NARA metadata, linked 3:1: image ARK, and any affiliate/contract restriction notice",
+      arguments: OpenRecord,
+      execute: async (args: z.infer<typeof OpenRecord>, context: Context) => {
+        const name = `record-${slug(args.ark)}`;
+        if (!args.again && await context.readResource(name)) {
+          return { dataHandles: [] };
+        }
+        return await openRecordAndSave(context, args.ark);
       },
     },
     open_page: {

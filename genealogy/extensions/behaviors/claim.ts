@@ -21,7 +21,12 @@ import {
 import { describe, identities, loadFile } from "../../_shared/file.ts";
 import { readDeskSettings } from "../../_shared/desk_settings.ts";
 import { loadSearches } from "../../_shared/history.ts";
-import { neverSearched, packet, questionsAbout } from "../../_shared/packet.ts";
+import {
+  neverSearched,
+  openOnlineToGet,
+  packet,
+  questionsAbout,
+} from "../../_shared/packet.ts";
 import { cannotVote, hear } from "../../_shared/panel.ts";
 import { makerOf } from "../../_shared/reader_backends.ts";
 import { decodeRecord } from "../../_shared/record_rules.ts";
@@ -390,9 +395,24 @@ export const behavior = {
           basis: evidenceNow(claim, file.records),
           at: now(),
         });
+        const asked = verdict.vote === "proven"
+          ? questionsAbout(
+            claim,
+            await context.queryData(
+              `modelType == "@josh/genealogy/question" && dataType == "resource"`,
+            ),
+          )
+          : null;
         const unsearched = verdict.vote === "proven" &&
           neverSearched(file, claim, await loadSearches(context));
-        const refused = cannotVote(file, claim, verdict, unsearched);
+        const onlineToGet = asked ? openOnlineToGet(asked, verdict.at) : [];
+        const refused = cannotVote(
+          file,
+          claim,
+          verdict,
+          unsearched,
+          onlineToGet,
+        );
         if (refused) throw new Error(refused);
         const { ruling, case: agreed, admission, leads } = hear(
           file,
@@ -416,14 +436,14 @@ export const behavior = {
         }
         if (!ruling) return { dataHandles: handles };
         if (leads.length > 0) {
-          const asked = questionsAbout(
+          const targets = asked ?? questionsAbout(
             claim,
             await context.queryData(
               `modelType == "@josh/genealogy/question" && dataType == "resource"`,
             ),
           );
           const failed: string[] = [];
-          for (const { question } of asked) {
+          for (const { question } of targets) {
             for (const [i, lead] of leads.entries()) {
               const result = await context.runModel({
                 modelType: "@josh/genealogy/question",
@@ -439,7 +459,7 @@ export const behavior = {
             }
             ruling.leadsFor.push(question);
           }
-          if (asked.length === 0 || failed.length > 0) {
+          if (targets.length === 0 || failed.length > 0) {
             ruling.note += ` Leads not passed on: ${
               failed.join("; ") || "no question asks about this"
             }.`;
