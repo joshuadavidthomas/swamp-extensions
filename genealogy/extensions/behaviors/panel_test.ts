@@ -1,7 +1,11 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.15";
 import type { Decision, Verdict } from "../../_shared/claim_rules.ts";
 import { buildFile, type File, reviewLists } from "../../_shared/file.ts";
-import { packet } from "../../_shared/packet.ts";
+import {
+  openOnlineToGet,
+  packet,
+  questionsAbout,
+} from "../../_shared/packet.ts";
 import { cannotVote, hear } from "../../_shared/panel.ts";
 import type { JsonRecord, StoredRecord } from "../../_shared/runtime.ts";
 import { evidenceNow } from "../../_shared/trial.ts";
@@ -254,4 +258,93 @@ Deno.test("judges don't see each other's views, and the owner does", () => {
   }
   assertStringIncludes(packet(file, "dad", around), "argument 0");
   assertEquals(packet(one, "dad", around).includes("argument 0"), false);
+});
+
+Deno.test("unfetched open or browser to_get records block proven verdicts and appear in claim packets", () => {
+  const file = build({ dad: [evidence("r1")] });
+  const questions = [
+    {
+      modelType: "@josh/genealogy/question",
+      modelName: "q-dad",
+      specName: "question",
+      name: "question",
+      attributes: {
+        asks: "Who was me's father?",
+        about: ["me"],
+        status: "open",
+      },
+    },
+    {
+      modelType: "@josh/genealogy/question",
+      modelName: "q-dad",
+      specName: "toGet",
+      name: "to-get-census",
+      attributes: {
+        id: "census-1860",
+        what: "1860 US Census",
+        where: "FamilySearch 1:1:MHDL-54V",
+        access: "browser",
+        outcome: "",
+      },
+    },
+    {
+      modelType: "@josh/genealogy/question",
+      modelName: "q-dad",
+      specName: "toGet",
+      name: "to-get-order",
+      attributes: {
+        id: "probate-order",
+        what: "Courthouse probate packet",
+        where: "County clerk",
+        access: "order",
+        outcome: "",
+      },
+    },
+    {
+      modelType: "@josh/genealogy/question",
+      modelName: "q-dad",
+      specName: "toGet",
+      name: "to-get-closed",
+      attributes: {
+        id: "census-1870",
+        what: "1870 US Census",
+        where: "FamilySearch 1:1:MHKZ-QXX",
+        access: "open",
+        outcome: "Downloaded as census-1870",
+      },
+    },
+  ];
+  const asked = questionsAbout(file.claims[0], questions);
+  const online = openOnlineToGet(asked, "2026-12-30T12:00:00Z");
+  assertEquals(online, [
+    "1860 US Census (FamilySearch 1:1:MHDL-54V, browser on q-dad)",
+  ]);
+
+  const md = packet(file, "dad", { questions, searches: [], verdicts: [] });
+  assertStringIncludes(md, "Online record still unfetched: 1860 US Census");
+  assertEquals(md.includes("Online record still unfetched: Courthouse"), false);
+  assertEquals(md.includes("Online record still unfetched: 1870"), false);
+
+  const refused = cannotVote(
+    file,
+    file.claims[0],
+    verdict(file, "proven", 0, 10),
+    false,
+    online,
+  );
+  assertStringIncludes(
+    refused!,
+    "Online record still unfetched: 1860 US Census",
+  );
+  // Probable verdicts are still allowed if judges want to weigh partial evidence.
+  assertEquals(
+    cannotVote(
+      file,
+      file.claims[0],
+      verdict(file, "probable", 0, 10),
+      false,
+      online,
+    ),
+    null,
+  );
 });

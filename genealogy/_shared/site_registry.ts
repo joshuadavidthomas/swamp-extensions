@@ -56,6 +56,7 @@ export const SITE_PRESETS: SiteMap = {
   "familysearch": archivePreset("familysearch", [
     "search_records",
     "search_text",
+    "open_record",
     "open_page",
     "open_image",
     "download",

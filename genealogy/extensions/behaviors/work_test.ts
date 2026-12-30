@@ -1877,3 +1877,69 @@ Deno.test("archive and search-history resource schemas only declare reachable ou
   assertEquals("answers" in fgFields, false);
   assertEquals("path" in fgFields, true);
 });
+
+Deno.test("question.release refuses blockedBy while open or browser to_get items remain unfetched", async () => {
+  const bucket = new Map<string, StoredRecord>();
+  const ctx = mockContext({
+    definition: { name: "q-owens" },
+    readResource: (name) =>
+      Promise.resolve(bucket.get(name)?.attributes ?? null),
+    readModelData: () => Promise.resolve([...bucket.values()]),
+    writeResource: (spec, name, data) => {
+      bucket.set(name, {
+        modelType: "@josh/genealogy/question",
+        modelName: "q-owens",
+        specName: spec,
+        name,
+        attributes: data,
+      });
+      return Promise.resolve({ name });
+    },
+  });
+  await question.methods.open.execute(
+    { asks: "Parents of Mary Ann Owens?", about: ["mary-ann-owens"] },
+    ctx,
+  );
+  await question.methods.take.execute({ by: "inv-1", hours: 4 }, ctx);
+  await question.methods.add_to_get.execute(
+    question.methods.add_to_get.arguments.parse({
+      id: "census-1860",
+      what: "1860 US Census",
+      where: "FamilySearch 1:1:MHDL-54V",
+      access: "browser",
+    }),
+    ctx,
+  );
+
+  // Punting to the owner with blockedBy is refused while a free online record sits unfetched.
+  await assertRejects(
+    () =>
+      question.methods.release.execute(
+        { by: "inv-1", blockedBy: "Need owner to check 1860 census" },
+        ctx,
+      ),
+    Error,
+    "free online records are still unfetched",
+  );
+
+  // Plain handoff release (no blockedBy) still works so another investigator can pick it up.
+  await question.methods.release.execute({ by: "inv-1" }, ctx);
+  assertEquals(bucket.get("question")?.attributes.status, "open");
+
+  // Once reclassified to in_person (e.g. affiliate-restricted), blockedBy is allowed.
+  await question.methods.take.execute({ by: "inv-2", hours: 4 }, ctx);
+  await question.methods.add_to_get.execute(
+    question.methods.add_to_get.arguments.parse({
+      id: "census-1860",
+      what: "1860 US Census",
+      where: "FamilySearch affiliate library",
+      access: "in_person",
+    }),
+    ctx,
+  );
+  await question.methods.release.execute(
+    { by: "inv-2", blockedBy: "Affiliate library visit required" },
+    ctx,
+  );
+  assertEquals(bucket.get("question")?.attributes.status, "blocked");
+});
